@@ -3,3 +3,4 @@
 - [x] **Track: Foundation Workspace, Standalone Build, and Linux CI Smoke** — [20261223-foundation-workspace-smoke](./archive/20261223-foundation-workspace-smoke/index.md) — chore — high
 - [x] **Track: Spike platform runtime capabilities and record go/no-go findings** — [20261223-platform-runtime-capability-spike](./archive/20261223-platform-runtime-capability-spike/index.md) — chore — high
 - [x] **Track: Build Pinned gdtoolkit Compatibility Oracle Harness and Baseline Corpus** — [20261223-gdtoolkit-compatibility-oracle-harness](./archive/20261223-gdtoolkit-compatibility-oracle-harness/index.md) — feature — high
+- [ ] **Track: Implement Shared CLI Contract for Config, Discovery, Exclusions, JSON Envelopes, and Exit Codes** — [20261223-shared-cli-contract](./tracks/20261223-shared-cli-contract/index.md) — feature — high
