@@ -138,3 +138,19 @@
 - [x] **R1.T4: Resolve F4 trailing trivia ordering** — covers: F4
 - [x] **R1.T5: Resolve F5 pattern expected terminal names** — covers: F5
 - [x] **R1.T6: Resolve F6/F7 Python line-length style findings** — covers: F6, F7
+
+## Phase R2: Review Fixes
+
+- **Goal:** Resolve round-2 review findings F8–F11 from `review.md`.
+- **Depends on:** Phase R1
+- **Covers:** F8, F9, F10, F11
+- **Touches:** `blood/packages/gdscript/parser.blood`,
+  `blood/packages/gdscript/parser_tests.blood`,
+  `blood/packages/gdscript/recovery_tests.blood`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m unittest discover -s compat/tests`
+- **Status:** pending
+
+- [ ] **R2.T1: Resolve F8 keyword atoms over-accepted after `return`** — covers: F8
+- [ ] **R2.T2: Resolve F9 `get`/`set` generic type hints in class vars** — covers: F9
+- [ ] **R2.T3: Resolve F10 context-sensitive assignment-target expected set** — covers: F10
+- [ ] **R2.T4: Resolve F11 context-sensitive pattern-atom expected sets** — covers: F11
