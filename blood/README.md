@@ -76,7 +76,8 @@ in [docs/cli-contract.md](../docs/cli-contract.md):
 Run it from any directory inside a Godot project (a directory tree containing
 `project.godot`), or pass `--project/-p DIRECTORY`. Root flags include
 `--verbose/-v`, `--quiet/-q`, `--json`, and `--help`; `config show` also
-accepts `--format toml|json` (mutually exclusive with its own `--json`).
+accepts `--format toml` or `--json` (mutually exclusive; `--format` only
+accepts `toml`).
 Exit codes are 0 for success/warnings-only, 1 for schema/validation failures,
 and 2 for config/usage/root contract exits (see the contract doc for the full
 table, envelope shape, config defaults, and discovery rules).

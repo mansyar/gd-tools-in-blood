@@ -1,9 +1,9 @@
 namespace gdtools;
 
-/// True when `path` names a regular file.
+/// True when `path` names a regular file after following symlinks.
 priv fn path_is_file(path: str) -> bool needs { std.sys.Fs } {
     let result = try {
-        let stat = std.sys.Fs.lstat(path)?
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
         stat.kind == std.sys.FileKind.File
     } catch {
         std.sys.IoError { .. } => false
@@ -11,10 +11,10 @@ priv fn path_is_file(path: str) -> bool needs { std.sys.Fs } {
     result
 }
 
-/// True when `path` names a directory.
+/// True when `path` names a directory after following symlinks.
 priv fn path_is_dir(path: str) -> bool needs { std.sys.Fs } {
     let result = try {
-        let stat = std.sys.Fs.lstat(path)?
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
         stat.kind == std.sys.FileKind.Dir
     } catch {
         std.sys.IoError { .. } => false
@@ -163,19 +163,279 @@ priv fn map_toml_error(message: str) -> str {
     message.clone()
 }
 
+priv fn hex_digit(n: u64) -> str {
+    if n < 10 {
+        return "${n}"
+    }
+    if n == 10 {
+        return "a"
+    }
+    if n == 11 {
+        return "b"
+    }
+    if n == 12 {
+        return "c"
+    }
+    if n == 13 {
+        return "d"
+    }
+    if n == 14 {
+        return "e"
+    }
+    "f"
+}
+
+priv fn push_hex2(mut out: std.text.Builder, value: u64) {
+    out.push_str(hex_digit((value / 16) % 16))
+    out.push_str(hex_digit(value % 16))
+}
+
+priv fn push_unicode_escape(mut out: std.text.Builder, codepoint: u64) {
+    out.push_str("\\u")
+    out.push_str(hex_digit((codepoint / 4096) % 16))
+    out.push_str(hex_digit((codepoint / 256) % 16))
+    out.push_str(hex_digit((codepoint / 16) % 16))
+    out.push_str(hex_digit(codepoint % 16))
+}
+
+priv fn utf8_codepoint(value: str, index: u64) -> (u64, u64) {
+    let b0 = std.text.byte(value, index).to_u64()
+    if b0 < 128 {
+        return (b0, 1)
+    }
+    if b0 < 224 {
+        let b1 = std.text.byte(value, index + 1).to_u64()
+        return (((b0 % 32) * 64) + (b1 % 64), 2)
+    }
+    if b0 < 240 {
+        let b1 = std.text.byte(value, index + 1).to_u64()
+        let b2 = std.text.byte(value, index + 2).to_u64()
+        return (((b0 % 16) * 4096) + ((b1 % 64) * 64) + (b2 % 64), 3)
+    }
+    let b1 = std.text.byte(value, index + 1).to_u64()
+    let b2 = std.text.byte(value, index + 2).to_u64()
+    let b3 = std.text.byte(value, index + 3).to_u64()
+    (((b0 % 8) * 262144) + ((b1 % 64) * 4096) + ((b2 % 64) * 64) + (b3 % 64), 4)
+}
+
+/// JSON-escape a string with Python `json.dumps(..., ensure_ascii=False)` style.
 priv fn json_escape(value: str) -> str {
-    let out = std.text.replace(value, "\\", "\\\\")
-    out = std.text.replace(out, "\"", "\\\"")
-    out = std.text.replace(out, "\n", "\\n")
-    out = std.text.replace(out, "\r", "\\r")
-    out = std.text.replace(out, "\t", "\\t")
-    out
+    let out = std.text.Builder.new()
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == 34 || b == 10 || b == 13 || b == 9 || b == 8 || b == 12 || b < 32
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else if b == 34 {
+                out.push_str("\\\"")
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 9 {
+                out.push_str("\\t")
+            } else if b == 8 {
+                out.push_str("\\b")
+            } else if b == 12 {
+                out.push_str("\\f")
+            } else {
+                out.push_str("\\u00")
+                push_hex2(mut out, b.to_u64())
+            }
+            i = i + 1
+            raw_start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.finish()
+}
+
+/// JSON-escape a string with Python `json.dumps(..., ensure_ascii=True)` style
+/// as used by `format_config_json`.
+priv fn json_escape_ascii(value: str) -> str {
+    let out = std.text.Builder.new()
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == 34 || b == 10 || b == 13 || b == 9 || b == 8 || b == 12 || b < 32 || b == 127 || b >= 128
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+                i = i + 1
+            } else if b == 34 {
+                out.push_str("\\\"")
+                i = i + 1
+            } else if b == 10 {
+                out.push_str("\\n")
+                i = i + 1
+            } else if b == 13 {
+                out.push_str("\\r")
+                i = i + 1
+            } else if b == 9 {
+                out.push_str("\\t")
+                i = i + 1
+            } else if b == 8 {
+                out.push_str("\\b")
+                i = i + 1
+            } else if b == 12 {
+                out.push_str("\\f")
+                i = i + 1
+            } else if b < 32 || b == 127 {
+                out.push_str("\\u00")
+                push_hex2(mut out, b.to_u64())
+                i = i + 1
+            } else {
+                let decoded = utf8_codepoint(value, i)
+                let codepoint = decoded.0
+                let size = decoded.1
+                if codepoint > 65535 {
+                    let adjusted = codepoint - 65536
+                    push_unicode_escape(mut out, 55296 + adjusted / 1024)
+                    push_unicode_escape(mut out, 56320 + adjusted % 1024)
+                } else {
+                    push_unicode_escape(mut out, codepoint)
+                }
+                i = i + size
+            }
+            raw_start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.finish()
+}
+
+/// Escape a basic TOML string the way `tomli_w` does.
+priv fn toml_escape(value: str) -> str {
+    let out = std.text.Builder.new()
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == 34 || b == 10 || b == 13 || b == 8 || b == 12 || (b < 32 && b != 9) || b == 127
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else if b == 34 {
+                out.push_str("\\\"")
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 8 {
+                out.push_str("\\b")
+            } else if b == 12 {
+                out.push_str("\\f")
+            } else {
+                out.push_str("\\u00")
+                push_hex2(mut out, b.to_u64())
+            }
+            i = i + 1
+            raw_start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.finish()
 }
 
 priv fn python_str_repr(value: str) -> str {
-    let out = std.text.replace(value, "\\", "\\\\")
-    out = std.text.replace(out, "'", "\\'")
-    "'$out'"
+    let quote_code: u8 = if value.contains("'") && !value.contains("\"") { 34 } else { 39 }
+    let quote = if quote_code == 34 { "\"" } else { "'" }
+    let out = std.text.Builder.new()
+    out.push_str(quote.clone())
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == quote_code || b == 10 || b == 13 || b == 9 || b < 32 || b == 127
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else if b == quote_code {
+                if quote_code == 39 {
+                    out.push_str("\\'")
+                } else {
+                    out.push_str("\\\"")
+                }
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 9 {
+                out.push_str("\\t")
+            } else {
+                out.push_str("\\x")
+                push_hex2(mut out, b.to_u64())
+            }
+            i = i + 1
+            raw_start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.push_str(quote)
+    out.finish()
+}
+
+/// Format a float like Python's `repr(float)` exponent spelling.
+priv fn python_float_text(value: f64) -> str {
+    let raw = "$value"
+    let marker = try {
+        raw.find("e")?
+    } catch {
+        std.NotFound { .. } => return raw.clone()
+    }
+    let mantissa: str = raw[0..marker].clone()
+    let tail: str = raw[marker + 1..raw.len()].clone()
+    let sign = "+"
+    let digits = tail.clone()
+    let first: str = tail[0..1].clone()
+    if first == "-" {
+        sign = "-"
+        digits = tail[1..tail.len()].clone()
+    } else if first == "+" {
+        digits = tail[1..tail.len()].clone()
+    }
+    if digits.len() == 1 {
+        digits = "0${digits}"
+    } else if digits.len() == 0 {
+        digits = "00"
+    }
+    "${mantissa}e${sign}${digits}"
 }
 
 priv fn push_value_repr(mut out: std.text.Builder, value: toml.Value) {
@@ -188,7 +448,7 @@ priv fn push_value_repr(mut out: std.text.Builder, value: toml.Value) {
         return
     }
     if value is toml.Value.Float { v: f } {
-        out.push_str("$f")
+        out.push_str(python_float_text(f))
         return
     }
     if value is toml.Value.Bool { v: flag } {
@@ -541,15 +801,15 @@ priv fn opt_str_field(raw: Option<toml.Value>, loc: str, mut issues: Vec<Validat
     .None
 }
 
-priv fn ensure_table(raw: Option<toml.Value>, section: str, mut issues: Vec<ValidationIssue>) -> Option<toml.Value> {
+priv fn ensure_table(raw: Option<toml.Value>, key: str, model: str, mut issues: Vec<ValidationIssue>) -> Option<toml.Value> {
     if raw is .Some(value) {
         if value is toml.Value.Table { .. } {
             return .Some(value.clone())
         }
         let repr = value_repr(value.clone())
         let typ = value_type(value.clone())
-        let msg = "Input should be a valid dictionary or instance of $section"
-        record_issue(mut issues, make_issue(section, "model_type", msg, repr, typ, ""))
+        let msg = "Input should be a valid dictionary or instance of $model"
+        record_issue(mut issues, make_issue(key, "model_type", msg, repr, typ, ""))
         return .None
     }
     .None
@@ -579,7 +839,7 @@ priv fn parse_godot(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -
     if raw is .None {
         return cfg
     }
-    let table = ensure_table(raw, "GodotConfig", mut issues)
+    let table = ensure_table(raw, "godot", "GodotConfig", mut issues)
     if table is .None {
         return cfg
     }
@@ -610,7 +870,17 @@ priv fn parse_test_table(tv: toml.Value, mut issues: Vec<ValidationIssue>) -> Te
         ".gd"
     }
     let runtime = if tv.clone().get("runtime") is .Some(v) {
-        str_field(v, "test.runtime", "native", mut issues)
+        let chosen = "native"
+        if v is toml.Value.Str { v: s } {
+            if s == "native" {
+                chosen = "native"
+            } else {
+                record_issue(mut issues, make_issue("test.runtime", "literal_error", "Input should be 'native'", value_repr(v.clone()), "str", ""))
+            }
+        } else {
+            record_issue(mut issues, make_issue("test.runtime", "literal_error", "Input should be 'native'", value_repr(v.clone()), value_type(v.clone()), ""))
+        }
+        chosen
     } else {
         "native"
     }
@@ -667,7 +937,7 @@ priv fn parse_test_table(tv: toml.Value, mut issues: Vec<ValidationIssue>) -> Te
 
 priv fn parse_lint(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> LintConfig {
     let default = LintConfig { exclude: default_excludes(), jobs: .None, cache: true }
-    let table = ensure_table(raw, "LintConfig", mut issues)
+    let table = ensure_table(raw, "lint", "LintConfig", mut issues)
     if table is .None {
         return default
     }
@@ -689,7 +959,7 @@ priv fn parse_lint(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) ->
 
 priv fn parse_format(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> FormatConfig {
     let default = FormatConfig { exclude: default_excludes(), max_line_length: 100, jobs: .None, cache: true }
-    let table = ensure_table(raw, "FormatConfig", mut issues)
+    let table = ensure_table(raw, "format", "FormatConfig", mut issues)
     if table is .None {
         return default
     }
@@ -732,7 +1002,7 @@ priv fn parse_coverage(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>
         exclude: default_excludes(),
         test_dirs: default_test_dirs()
     }
-    let table = ensure_table(raw, "CoverageConfig", mut issues)
+    let table = ensure_table(raw, "coverage", "CoverageConfig", mut issues)
     if table is .None {
         return default
     }
@@ -898,7 +1168,7 @@ priv fn has_gut_issue(issues: Vec<ValidationIssue>) -> bool {
 
 priv fn push_json_string(mut out: std.text.Builder, value: str) {
     out.push_str("\"")
-    out.push_str(json_escape(value.clone()))
+    out.push_str(json_escape_ascii(value.clone()))
     out.push_str("\"")
 }
 
@@ -941,7 +1211,7 @@ priv fn push_json_int_prop(mut out: std.text.Builder, indent: str, key: str, val
 
 priv fn push_json_float_prop(mut out: std.text.Builder, indent: str, key: str, value: f64, trailing: bool) {
     push_json_prop_name(mut out, indent, key)
-    out.push_str("$value")
+    out.push_str(python_float_text(value))
     push_json_end(mut out, trailing)
 }
 
@@ -1028,7 +1298,7 @@ priv fn format_config_json(config: GdToolsConfig) -> str {
 
 priv fn push_toml_string(mut out: std.text.Builder, value: str) {
     out.push_str("\"")
-    out.push_str(json_escape(value.clone()))
+    out.push_str(toml_escape(value.clone()))
     out.push_str("\"")
 }
 
@@ -1057,7 +1327,9 @@ priv fn push_toml_int_prop(mut out: std.text.Builder, key: str, value: i64) {
 
 priv fn push_toml_float_prop(mut out: std.text.Builder, key: str, value: f64) {
     out.push_str(key.clone())
-    out.push_str(" = $value\n")
+    out.push_str(" = ")
+    out.push_str(python_float_text(value))
+    out.push_str("\n")
 }
 
 priv fn push_toml_opt_int_prop(mut out: std.text.Builder, key: str, value: Option<i64>) {

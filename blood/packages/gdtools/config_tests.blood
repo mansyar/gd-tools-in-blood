@@ -328,6 +328,107 @@ test "config Pydantic summary matches oracle message" {
     }
 }
 
+priv fn pydantic_summary(text: str) -> str {
+    match parse_config_text(text) {
+        ConfigParseResult.InvalidConfig { issues: list } => format_pydantic_issues(list),
+        ConfigParseResult.InvalidToml { detail: d } => "TOML: $d",
+        ConfigParseResult.Parsed { .. } => "PARSED"
+    }
+}
+
+priv fn issue_shapes(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match parse_config_text(text) {
+        ConfigParseResult.InvalidConfig { issues: list } => {
+            for i in 0..list.len() {
+                let issue = list[i].clone()
+                out.push("${issue.loc}|${issue.kind}|${issue.msg}|${issue.input_repr}|${issue.input_type}")
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn assert_str_vec(actual: Vec<str>, expected: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("length", actual.len(), expected.len())
+    for i in 0..expected.len() {
+        std.test.assert_eq("item", actual[i].clone(), expected[i].clone())
+    }
+}
+
+test "config path checks follow symlinks and reject broken links" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdcfgsymlink")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        let project = std.path.join(work.clone(), "project")
+        std.sys.Fs.make_dir_all(project.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(work.clone(), "shared"))?
+        std.sys.write_text(std.path.join(project.clone(), "project.godot"), "config_version=5\n")?
+        std.sys.write_text(std.path.join(work.clone(), "shared/config.toml"), "[test]\nretries = 4\n")?
+        std.sys.Fs.symlink("../shared/config.toml", std.path.join(project.clone(), "gd-tools.toml"))?
+        match load_config(project.clone()) {
+            ConfigLoadResult.Loaded { config: cfg, .. } => assert cfg.r#test.retries == 4,
+            _ => assert false
+        }
+
+        std.sys.Fs.symlink("real_bin", std.path.join(project.clone(), "link_bin"))?
+        std.sys.Fs.symlink("real_tests", std.path.join(project.clone(), "link_tests"))?
+        std.sys.Fs.symlink("real_exclude", std.path.join(project.clone(), "link_exclude"))?
+        std.sys.Fs.symlink("outdir", std.path.join(project.clone(), "outlink"))?
+        std.sys.write_text(std.path.join(project.clone(), "real_bin"), "#!/bin/sh\n")?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "real_tests"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "real_exclude"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "outdir"))?
+        let linked_toml = r##"[godot]
+binary = "link_bin"
+
+[test]
+test_dirs = ["link_tests"]
+
+[lint]
+exclude = ["link_exclude"]
+
+[format]
+exclude = ["link_exclude"]
+
+[coverage]
+output_dir = "outlink/coverage"
+exclude = ["link_exclude"]
+test_dirs = ["link_tests"]
+"##
+        let linked_cfg = parsed_config(linked_toml)
+        if linked_cfg is .Some(cfg) {
+            let warnings = validate_paths(cfg, project.clone())
+            assert warnings.len() == 0
+        } else {
+            assert false
+        }
+
+        std.sys.Fs.symlink("missing_target", std.path.join(project.clone(), "broken_link"))?
+        let broken_toml = r##"[godot]
+binary = "broken_link"
+
+[test]
+test_dirs = ["broken_link"]
+
+[coverage]
+output_dir = "broken_link/coverage"
+"##
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), broken_toml)?
+        let broken_cfg = parsed_config(broken_toml)
+        if broken_cfg is .Some(cfg) {
+            let warnings = validate_paths(cfg, project)
+            assert warnings[0] == "test.test_dirs: directory 'broken_link' does not exist"
+            assert warnings[1] == "godot.binary: file 'broken_link' does not exist"
+            assert warnings[2] == "coverage.output_dir: parent directory of 'broken_link/coverage' does not exist"
+        } else {
+            assert false
+        }
+    }
+}
+
 test "config path warnings match oracle order" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdcfg")?
@@ -347,6 +448,306 @@ test "config path warnings match oracle order" {
         std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".git"))?
         let clean = validate_paths(default_config(), root.clone())
         assert clean.len() == 0
+    }
+}
+
+test "config runtime literal validation matches pydantic oracle" {
+    let python_summary = "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='python', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = \"python\"\n") == python_summary
+    let python_messages = issue_messages("[test]\nruntime = \"python\"\n")
+    assert python_messages.len() == 1
+    assert python_messages[0] == "test.runtime: Input should be 'native'"
+
+    let int_summary = "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = 5\n") == int_summary
+    assert pydantic_summary("[test]\nruntime = true\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = 5.5\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=5.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = [\"native\"]\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=['native'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = { x = 1 }\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value={'x': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = \"\"\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert pydantic_summary("[test]\nruntime = \"GUT\"\n") == "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='GUT', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+
+    let ordered = issue_shapes("[test]\nruntime = \"python\"\nretries = \"fast\"\nbogus = true\n")
+    let expected_ordered: Vec<str> = [
+        "test.runtime|literal_error|Input should be 'native'|'python'|str",
+        "test.retries|int_parsing|Input should be a valid integer, unable to parse string as an integer|'fast'|str",
+        "test.bogus|extra_forbidden|Extra inputs are not permitted|True|bool"
+    ]
+    assert_str_vec(ordered, expected_ordered)
+
+    let gut_summary = "1 validation error for GdToolsConfig\ntest\n  Value error, ${gut_migration_message()} [type=value_error, input_value={'runtime': 'gut', 'retries': 'bad'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    assert pydantic_summary("[test]\nruntime = \"gut\"\nretries = \"bad\"\n") == gut_summary
+}
+
+test "config non-table sections and field order match pydantic oracle" {
+    let non_table = "coverage = true\nformat = [1]\ntest = \"x\"\ngodot = \"x\"\nlint = 5\n"
+    let shapes = issue_shapes(non_table)
+    let expected_shapes: Vec<str> = [
+        "godot|model_type|Input should be a valid dictionary or instance of GodotConfig|'x'|str",
+        "test|model_type|Input should be a valid dictionary or instance of TestConfig|'x'|str",
+        "lint|model_type|Input should be a valid dictionary or instance of LintConfig|5|int",
+        "format|model_type|Input should be a valid dictionary or instance of FormatConfig|[1]|list",
+        "coverage|model_type|Input should be a valid dictionary or instance of CoverageConfig|True|bool"
+    ]
+    assert_str_vec(shapes, expected_shapes)
+    let summary = "5 validation errors for GdToolsConfig\ngodot\n  Input should be a valid dictionary or instance of GodotConfig [type=model_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ntest\n  Input should be a valid dictionary or instance of TestConfig [type=model_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\nlint\n  Input should be a valid dictionary or instance of LintConfig [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\nformat\n  Input should be a valid dictionary or instance of FormatConfig [type=model_type, input_value=[1], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ncoverage\n  Input should be a valid dictionary or instance of CoverageConfig [type=model_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+    assert pydantic_summary(non_table) == summary
+
+    let all_bad = "[test]\ntest_dirs = \"x\"\nruntime = \"python\"\ntimeout_seconds = 0\nretries = \"fast\"\n\n[lint]\nexclude = \"x\"\njobs = 0\n\n[format]\nmax_line_length = \"wide\"\n\n[coverage]\nformat = \"xml\"\n"
+    let bad_shapes = issue_shapes(all_bad)
+    let expected_bad: Vec<str> = [
+        "test.test_dirs|list_type|Input should be a valid list|'x'|str",
+        "test.runtime|literal_error|Input should be 'native'|'python'|str",
+        "test.timeout_seconds|greater_than|Input should be greater than 0|0|int",
+        "test.retries|int_parsing|Input should be a valid integer, unable to parse string as an integer|'fast'|str",
+        "lint.exclude|list_type|Input should be a valid list|'x'|str",
+        "lint.jobs|greater_than_equal|Input should be greater than or equal to 1|0|int",
+        "format.max_line_length|int_parsing|Input should be a valid integer, unable to parse string as an integer|'wide'|str",
+        "coverage|value_error|Value error, Invalid coverage format: xml. Valid values: html, lcov, cobertura, text, json, github-actions|{'format': 'xml'}|dict"
+    ]
+    assert_str_vec(bad_shapes, expected_bad)
+}
+
+test "config python repr and escape bytes match oracle" {
+    assert python_str_repr("a'b") == "\"a'b\""
+    assert python_str_repr("a\"b") == "'a\"b'"
+    assert python_str_repr("a'b\"c") == "'a\\'b\"c'"
+    assert python_str_repr("a\\b") == "'a\\\\b'"
+    assert python_str_repr("tëst_✓") == "'tëst_✓'"
+    let raw_opt = parsed_config(r##"[test]
+prefix = "a\nb\rc\td\be\ff\u0001g\u001fh\u007fi\u0000j\u000bk"
+"##)
+    if raw_opt is .Some(cfg) {
+        assert python_str_repr(cfg.r#test.prefix.clone()) == "'a\\nb\\rc\\td\\x08e\\x0cf\\x01g\\x1fh\\x7fi\\x00j\\x0bk'"
+    } else {
+        assert false
+    }
+
+    let nested_toml = "[test]\nruntime = { a = [1, { b = \"x'y\" }], c = true }\n"
+    let nested_shapes = issue_shapes(nested_toml)
+    assert nested_shapes.len() == 1
+    assert nested_shapes[0] == "test.runtime|literal_error|Input should be 'native'|{'a': [1, {'b': \"x'y\"}], 'c': True}|dict"
+
+    let float_zero = issue_shapes("[test]\ntimeout_seconds = 0.0\n")
+    assert float_zero[0] == "test.timeout_seconds|greater_than|Input should be greater than 0|0.0|float"
+    let float_neg = issue_shapes("[test]\ntimeout_seconds = -1.5\n")
+    assert float_neg[0] == "test.timeout_seconds|greater_than|Input should be greater than 0|-1.5|float"
+
+    let esc_toml = r##"[test]
+prefix = "a\"b\\c\nd\re\tf\bg\fh\u0001i"
+"##
+    let esc_cfg_opt = parsed_config(esc_toml)
+    if esc_cfg_opt is .Some(cfg) {
+        let json = format_config_json(cfg.clone())
+        let expected_json_line = r##"    "prefix": "a\"b\\c\nd\re\tf\bg\fh\u0001i","##
+        assert std.text.contains(json, expected_json_line)
+        let toml = format_config_toml(cfg.clone())
+        let expected_toml_line = "prefix = \"a\\\"b\\\\c\\nd\\re\tf\\bg\\fh\\u0001i\"\n"
+        assert std.text.contains(toml, expected_toml_line)
+
+        let raw_value = cfg.r#test.prefix.clone()
+        assert json_escape(raw_value.clone()) == "a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i"
+        assert envelope_json_escape(raw_value.clone()) == "a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i"
+        let envelope_warnings: Vec<str> = []
+        envelope_warnings.push(raw_value)
+        let envelope_errors: Vec<EnvelopeError> = []
+        let envelope = serialize_envelope(build_envelope("cli", 0, "{}", envelope_warnings, envelope_errors))
+        assert std.text.contains(envelope, "[\"a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i\"]")
+    } else {
+        assert false
+    }
+
+    let unicode_cfg_opt = parsed_config("[test]\nprefix = \"tëst_✓\"\n")
+    if unicode_cfg_opt is .Some(cfg) {
+        assert std.text.contains(format_config_json(cfg.clone()), "\"prefix\": \"t\\u00ebst_\\u2713\",")
+        assert std.text.contains(format_config_toml(cfg), "prefix = \"tëst_✓\"\n")
+    } else {
+        assert false
+    }
+    let unicode_warnings: Vec<str> = []
+    unicode_warnings.push("tëst_✓")
+    let unicode_errors: Vec<EnvelopeError> = []
+    assert std.text.contains(serialize_envelope(build_envelope("cli", 0, "{}", unicode_warnings, unicode_errors)), "[\"tëst_✓\"]")
+}
+
+test "config float rendering matches python for common inputs" {
+    let cases_toml = ["1.0", "2.5", "0.1", "1e10", "1e-7", "1e20"]
+    let cases_expected = ["1.0", "2.5", "0.1", "10000000000.0", "1e-07", "1e+20"]
+    // Blood formats common pydantic floats like Python; exotic limits checked below.
+    for i in 0..cases_toml.len() {
+        let opt = parsed_config("[test]\ntimeout_seconds = ${cases_toml[i]}\n")
+        if opt is .Some(cfg) {
+            let expected = cases_expected[i].clone()
+            assert std.text.contains(format_config_json(cfg.clone()), "\"timeout_seconds\": $expected,")
+            assert std.text.contains(format_config_toml(cfg), "timeout_seconds = $expected\n")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "config baseline load matrix matches committed oracle" {
+    let defaults_json = format_config_json(default_config())
+    let missing_partial = parsed_config("[test]\nretries = 3\n")
+    if missing_partial is .Some(cfg) {
+        assert cfg.r#test.retries == 3
+        assert cfg.r#test.prefix == "test_"
+        assert cfg.lint.cache
+        assert format_config_json(cfg.clone()) != defaults_json
+    } else {
+        assert false
+    }
+    let empty = parsed_config("")
+    if empty is .Some(cfg) {
+        assert format_config_json(cfg) == defaults_json
+    } else {
+        assert false
+    }
+    let schema_allowed = parsed_config("\"$$schema\" = \"https://example.invalid/schema.json\"\n\n[test]\ntimeout_seconds = 10\n")
+    if schema_allowed is .Some(cfg) {
+        assert cfg.r#test.timeout_seconds == 10.0
+    } else {
+        assert false
+    }
+    let coercion = "[test]\ntimeout_seconds = 3\nretries = 2.0\nparallel = 2\n\n[coverage]\nenabled = true\n"
+    let coerced = parsed_config(coercion)
+    if coerced is .Some(cfg) {
+        assert cfg.r#test.timeout_seconds == 3.0
+        assert cfg.r#test.retries == 2
+        assert cfg.r#test.parallel is .Some(2)
+        assert cfg.coverage.enabled
+    } else {
+        assert false
+    }
+    let bool_coerced = parsed_config("[test]\nretries = true\n")
+    if bool_coerced is .Some(cfg) {
+        assert cfg.r#test.retries == 1
+    } else {
+        assert false
+    }
+
+    assert pydantic_summary("unknown = true\n") == "1 validation error for GdToolsConfig\nunknown\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+    assert pydantic_summary("[lint]\nbogus = true\n") == "1 validation error for GdToolsConfig\nlint.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+    assert pydantic_summary("[coverage]\nformat = \"xml\"\n") == "1 validation error for GdToolsConfig\ncoverage\n  Value error, Invalid coverage format: xml. Valid values: html, lcov, cobertura, text, json, github-actions [type=value_error, input_value={'format': 'xml'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    assert pydantic_summary("[coverage]\nmin_percent = -1\n") == "1 validation error for GdToolsConfig\ncoverage\n  Value error, min_percent must be 0-100, got -1 [type=value_error, input_value={'min_percent': -1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    assert pydantic_summary("[coverage]\nmin_percent = 101\n") == "1 validation error for GdToolsConfig\ncoverage\n  Value error, min_percent must be 0-100, got 101 [type=value_error, input_value={'min_percent': 101}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    assert pydantic_summary("[test]\nretries = 2.5\n") == "1 validation error for GdToolsConfig\ntest.retries\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=2.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+    assert pydantic_summary("[test]\ntags = \"unit\"\n") == "1 validation error for GdToolsConfig\ntest.tags\n  Input should be a valid list [type=list_type, input_value='unit', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/list_type"
+    assert pydantic_summary("[test]\nruntime = \"gut\"\n") == "1 validation error for GdToolsConfig\ntest\n  Value error, ${gut_migration_message()} [type=value_error, input_value={'runtime': 'gut'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    match parse_config_text("test = [\n") {
+        ConfigParseResult.InvalidToml { detail: message } => assert message == "Invalid value (at end of document)",
+        _ => assert false
+    }
+
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdcfgmatrix")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        std.sys.Fs.make_dir_all(project.clone())?
+        std.sys.write_text(std.path.join(project.clone(), "project.godot"), "config_version=5\n")?
+        match load_config(project.clone()) {
+            ConfigLoadResult.Missing { config_file: file, config: cfg } => {
+                assert file == std.path.join(project.clone(), "gd-tools.toml")
+                assert format_config_json(cfg) == defaults_json
+            }
+            _ => assert false
+        }
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "")?
+        match load_config(project.clone()) {
+            ConfigLoadResult.Loaded { config: cfg, .. } => assert format_config_json(cfg) == defaults_json,
+            _ => assert false
+        }
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "test = [\n")?
+        match load_config(project.clone()) {
+            ConfigLoadResult.InvalidToml { detail: d, .. } => assert d == "Invalid value (at end of document)",
+            _ => assert false
+        }
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "[lint]\nbogus = true\n")?
+        match load_config(project) {
+            ConfigLoadResult.InvalidConfig { issues: list, .. } => assert pydantic_summary("[lint]\nbogus = true\n") == format_pydantic_issues(list),
+            _ => assert false
+        }
+    }
+}
+
+test "validate paths baseline matrix matches committed oracle" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdcfgpaths")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let empty_work = tmp.join("empty")?
+        std.sys.Fs.make_dir_all(empty_work.clone())?
+        let empty_project = std.path.join(empty_work.clone(), "project")
+        std.sys.Fs.make_dir_all(empty_project.clone())?
+        std.sys.write_text(std.path.join(empty_project.clone(), "project.godot"), "config_version=5\n")?
+        let defaults_warnings = validate_paths(default_config(), empty_project.clone())
+        let expected_defaults: Vec<str> = [
+            "test.test_dirs: directory 'test' does not exist",
+            "test.test_dirs: directory 'tests' does not exist",
+            "coverage.output_dir: parent directory of '.gd-tools/coverage' does not exist",
+            "lint.exclude: directory 'addons' does not exist",
+            "lint.exclude: directory '.godot' does not exist",
+            "lint.exclude: directory '.gd-tools' does not exist",
+            "lint.exclude: directory '.git' does not exist",
+            "format.exclude: directory 'addons' does not exist",
+            "format.exclude: directory '.godot' does not exist",
+            "format.exclude: directory '.gd-tools' does not exist",
+            "format.exclude: directory '.git' does not exist",
+            "coverage.exclude: directory 'addons' does not exist",
+            "coverage.exclude: directory '.godot' does not exist",
+            "coverage.exclude: directory '.gd-tools' does not exist",
+            "coverage.exclude: directory '.git' does not exist"
+        ]
+        assert_str_vec(defaults_warnings, expected_defaults)
+
+        let clean_project = std.path.join(empty_work.clone(), "clean")
+        std.sys.Fs.make_dir_all(clean_project.clone())?
+        std.sys.write_text(std.path.join(clean_project.clone(), "project.godot"), "config_version=5\n")?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), "test"))?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), "tests"))?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), "addons"))?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), ".godot"))?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), ".gd-tools"))?
+        std.sys.Fs.make_dir_all(std.path.join(clean_project.clone(), ".git"))?
+        let clean = validate_paths(default_config(), clean_project)
+        assert clean.len() == 0
+
+        let partial_toml = r##"[godot]
+binary = "godot"
+
+[test]
+test_dirs = ["tests", "missing_tests"]
+
+[lint]
+exclude = ["addons", "missing_lint"]
+
+[format]
+exclude = ["addons", "missing_format"]
+
+[coverage]
+output_dir = "missing_parent/coverage"
+exclude = ["addons", "missing_cov"]
+"##
+        let mixed_project = std.path.join(empty_work.clone(), "mixed")
+        std.sys.Fs.make_dir_all(mixed_project.clone())?
+        std.sys.write_text(std.path.join(mixed_project.clone(), "project.godot"), "config_version=5\n")?
+        std.sys.write_text(std.path.join(mixed_project.clone(), "gd-tools.toml"), partial_toml)?
+        std.sys.Fs.make_dir_all(std.path.join(mixed_project.clone(), "tests"))?
+        std.sys.Fs.make_dir_all(std.path.join(mixed_project.clone(), "addons"))?
+        let mixed_cfg = parsed_config(partial_toml)
+        if mixed_cfg is .Some(cfg) {
+            let mixed = validate_paths(cfg, mixed_project)
+            let expected_mixed: Vec<str> = [
+                "test.test_dirs: directory 'missing_tests' does not exist",
+                "godot.binary: file 'godot' does not exist",
+                "coverage.output_dir: parent directory of 'missing_parent/coverage' does not exist",
+                "lint.exclude: directory 'missing_lint' does not exist",
+                "format.exclude: directory 'missing_format' does not exist",
+                "coverage.exclude: directory 'missing_cov' does not exist"
+            ]
+            assert_str_vec(mixed, expected_mixed)
+        } else {
+            assert false
+        }
     }
 }
 

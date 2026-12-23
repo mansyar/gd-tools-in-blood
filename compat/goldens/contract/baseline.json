@@ -1489,6 +1489,1114 @@
       },
       "fixture": {},
       "id": "command_local_json_unknown_option"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Non-native string runtime fails config show with envelope.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='python', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='python', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='python', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "[test]\nruntime = \"python\"\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_runtime_string_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Non-string runtime fails config show with envelope.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=5, input_type=int]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=5, input_type=int]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "[test]\nruntime = 5\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_runtime_int_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Show summary preserves Python repr quotes and controls.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 2 validation errors for GdToolsConfig\nbogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\'b\"c\\\\d\\ne\\rf\\tg\\x08h\\x0ci\\x01j', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\nnested\n  Extra inputs are not permitted [type=extra_forbidden, input_value={'flag': True, 'items': [1, \"x'y\"]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 2 validation errors for GdToolsConfig\\nbogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\\\'b\\\"c\\\\\\\\d\\\\ne\\\\rf\\\\tg\\\\x08h\\\\x0ci\\\\x01j', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\\nnested\\n  Extra inputs are not permitted [type=extra_forbidden, input_value={'flag': True, 'items': [1, \\\"x'y\\\"]}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 2 validation errors for GdToolsConfig\\nbogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\\\'b\\\"c\\\\\\\\d\\\\ne\\\\rf\\\\tg\\\\x08h\\\\x0ci\\\\x01j', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\\nnested\\n  Extra inputs are not permitted [type=extra_forbidden, input_value={'flag': True, 'items': [1, \\\"x'y\\\"]}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "bogus = \"a'b\\\"c\\\\d\\ne\\rf\\tg\\bh\\fi\\u0001j\"\nnested = { flag = true, items = [1, \"x'y\"] }\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_repr_error_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Symlinked gd-tools.toml is followed like Path.is_file.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "                          gd-tools Configuration                          \n┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Section  ┃ Key             ┃ Value                                     ┃\n┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ godot    │ binary          │ None                                      │\n│ test     │ test_dirs       │ ['test', 'tests']                         │\n│ test     │ prefix          │ test_                                     │\n│ test     │ suffix          │ .gd                                       │\n│ test     │ runtime         │ native                                    │\n│ test     │ timeout_seconds │ 5.0                                       │\n│ test     │ retries         │ 4                                         │\n│ test     │ tags            │ []                                        │\n│ test     │ parallel        │ None                                      │\n│ test     │ durations       │ None                                      │\n│ test     │ random_order    │ False                                     │\n│ test     │ seed            │ None                                      │\n│ test     │ strict_orphans  │ False                                     │\n│ test     │ snapshot_check  │ False                                     │\n│ lint     │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ lint     │ jobs            │ None                                      │\n│ lint     │ cache           │ True                                      │\n│ format   │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ format   │ max_line_length │ 100                                       │\n│ format   │ jobs            │ None                                      │\n│ format   │ cache           │ True                                      │\n│ coverage │ enabled         │ False                                     │\n│ coverage │ min_percent     │ 0                                         │\n│ coverage │ format          │ html                                      │\n│ coverage │ output_dir      │ .gd-tools/coverage                        │\n│ coverage │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ coverage │ test_dirs       │ ['test', 'tests']                         │\n└──────────┴─────────────────┴───────────────────────────────────────────┘\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"format\": \"table\", \"config\": {\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\", \"timeout_seconds\": 5.0, \"retries\": 4, \"tags\": [], \"parallel\": null, \"durations\": null, \"random_order\": false, \"seed\": null, \"strict_orphans\": false, \"snapshot_check\": false}, \"lint\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"jobs\": null, \"cache\": true}, \"format\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"max_line_length\": 100, \"jobs\": null, \"cache\": true}, \"coverage\": {\"enabled\": false, \"min_percent\": 0, \"format\": \"html\", \"output_dir\": \".gd-tools/coverage\", \"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"test_dirs\": [\"test\", \"tests\"]}}}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n",
+          "shared/gd-tools.toml": "[test]\nretries = 4\n"
+        },
+        "symlinks": {
+          "project/gd-tools.toml": "../shared/gd-tools.toml"
+        }
+      },
+      "id": "config_show_symlinked_config_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "--project",
+        "project",
+        "config",
+        "show"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "outside",
+      "description": "Symlinked --project directory is accepted.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "                          gd-tools Configuration                          \n┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Section  ┃ Key             ┃ Value                                     ┃\n┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ godot    │ binary          │ None                                      │\n│ test     │ test_dirs       │ ['test', 'tests']                         │\n│ test     │ prefix          │ test_                                     │\n│ test     │ suffix          │ .gd                                       │\n│ test     │ runtime         │ native                                    │\n│ test     │ timeout_seconds │ 5.0                                       │\n│ test     │ retries         │ 1                                         │\n│ test     │ tags            │ []                                        │\n│ test     │ parallel        │ None                                      │\n│ test     │ durations       │ None                                      │\n│ test     │ random_order    │ False                                     │\n│ test     │ seed            │ None                                      │\n│ test     │ strict_orphans  │ False                                     │\n│ test     │ snapshot_check  │ False                                     │\n│ lint     │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ lint     │ jobs            │ None                                      │\n│ lint     │ cache           │ True                                      │\n│ format   │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ format   │ max_line_length │ 100                                       │\n│ format   │ jobs            │ None                                      │\n│ format   │ cache           │ True                                      │\n│ coverage │ enabled         │ False                                     │\n│ coverage │ min_percent     │ 0                                         │\n│ coverage │ format          │ html                                      │\n│ coverage │ output_dir      │ .gd-tools/coverage                        │\n│ coverage │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ coverage │ test_dirs       │ ['test', 'tests']                         │\n└──────────┴─────────────────┴───────────────────────────────────────────┘\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"format\": \"table\", \"config\": {\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\", \"timeout_seconds\": 5.0, \"retries\": 1, \"tags\": [], \"parallel\": null, \"durations\": null, \"random_order\": false, \"seed\": null, \"strict_orphans\": false, \"snapshot_check\": false}, \"lint\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"jobs\": null, \"cache\": true}, \"format\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"max_line_length\": 100, \"jobs\": null, \"cache\": true}, \"coverage\": {\"enabled\": false, \"min_percent\": 0, \"format\": \"html\", \"output_dir\": \".gd-tools/coverage\", \"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"test_dirs\": [\"test\", \"tests\"]}}}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "outside"
+        ],
+        "files": {
+          "realproject/gd-tools.toml": "[test]\nretries = 1\n",
+          "realproject/project.godot": "config_version=5\n"
+        },
+        "symlinks": {
+          "outside/project": "../realproject"
+        }
+      },
+      "id": "config_show_symlinked_project_dir_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show",
+        "--format=toml"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--format=toml is parsed as a long option.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "[godot]\n\n[test]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\nprefix = \"test_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 5.0\nretries = 0\ntags = []\nrandom_order = false\nstrict_orphans = false\nsnapshot_check = false\n\n[lint]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ncache = true\n\n[format]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\nmax_line_length = 100\ncache = true\n\n[coverage]\nenabled = false\nmin_percent = 0\nformat = \"html\"\noutput_dir = \".gd-tools/coverage\"\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\n\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"format\": \"toml\", \"config\": {\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\", \"timeout_seconds\": 5.0, \"retries\": 0, \"tags\": [], \"parallel\": null, \"durations\": null, \"random_order\": false, \"seed\": null, \"strict_orphans\": false, \"snapshot_check\": false}, \"lint\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"jobs\": null, \"cache\": true}, \"format\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"max_line_length\": 100, \"jobs\": null, \"cache\": true}, \"coverage\": {\"enabled\": false, \"min_percent\": 0, \"format\": \"html\", \"output_dir\": \".gd-tools/coverage\", \"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"test_dirs\": [\"test\", \"tests\"]}}}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_format_eq_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "show",
+        "--format=toml"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": "project",
+      "description": "--format=toml human output exits 0.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "[godot]\n\n[test]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\nprefix = \"test_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 5.0\nretries = 0\ntags = []\nrandom_order = false\nstrict_orphans = false\nsnapshot_check = false\n\n[lint]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ncache = true\n\n[format]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\nmax_line_length = 100\ncache = true\n\n[coverage]\nenabled = false\nmin_percent = 0\nformat = \"html\"\noutput_dir = \".gd-tools/coverage\"\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\n\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_format_eq_toml_human"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show",
+        "--format=json"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Invalid --format= value reports BadParameter.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: 'json' is not 'toml'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"'json' is not 'toml'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_format_eq_invalid_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show",
+        "--format="
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Empty --format= value reports BadParameter.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: '' is not 'toml'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"'' is not 'toml'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_format_eq_empty_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show",
+        "--",
+        "--json"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "-- on show makes a following flag an extra argument.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Got unexpected extra argument (--json)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"UsageError\", \"message\": \"Got unexpected extra argument (--json)\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_dashdash_extra_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "show",
+        "--"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": "project",
+      "description": "Bare -- on show is accepted and exits 0.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "                          gd-tools Configuration                          \n┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Section  ┃ Key             ┃ Value                                     ┃\n┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ godot    │ binary          │ None                                      │\n│ test     │ test_dirs       │ ['test', 'tests']                         │\n│ test     │ prefix          │ test_                                     │\n│ test     │ suffix          │ .gd                                       │\n│ test     │ runtime         │ native                                    │\n│ test     │ timeout_seconds │ 5.0                                       │\n│ test     │ retries         │ 0                                         │\n│ test     │ tags            │ []                                        │\n│ test     │ parallel        │ None                                      │\n│ test     │ durations       │ None                                      │\n│ test     │ random_order    │ False                                     │\n│ test     │ seed            │ None                                      │\n│ test     │ strict_orphans  │ False                                     │\n│ test     │ snapshot_check  │ False                                     │\n│ lint     │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ lint     │ jobs            │ None                                      │\n│ lint     │ cache           │ True                                      │\n│ format   │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ format   │ max_line_length │ 100                                       │\n│ format   │ jobs            │ None                                      │\n│ format   │ cache           │ True                                      │\n│ coverage │ enabled         │ False                                     │\n│ coverage │ min_percent     │ 0                                         │\n│ coverage │ format          │ html                                      │\n│ coverage │ output_dir      │ .gd-tools/coverage                        │\n│ coverage │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ coverage │ test_dirs       │ ['test', 'tests']                         │\n└──────────┴─────────────────┴───────────────────────────────────────────┘\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_dashdash_only_human"
+    },
+    {
+      "argv": [
+        "config",
+        "show",
+        "--format"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": "project",
+      "description": "Missing --format value exits 2 with BadOptionUsage.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Option '--format' requires an argument.\n",
+        "stdout": ""
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_show_missing_format_value_human"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "show",
+        "-h"
+      ],
+      "category": "config_show",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-h is not a help alias on show.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '-h'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '-h'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "config_show_h_unknown_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Non-native string runtime exits 1 in validate data.",
+      "expected": {
+        "exit_code": 1,
+        "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "[test]\nruntime = \"python\"\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_validate_runtime_string_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Non-string runtime exits 1 in validate data.",
+      "expected": {
+        "exit_code": 1,
+        "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "[test]\nruntime = 5\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_validate_runtime_int_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Non-table sections report ordered model_type errors.",
+      "expected": {
+        "exit_code": 1,
+        "stderr": "Schema Errors:\n  ✗ godot: Input should be a valid dictionary or instance of GodotConfig\n  ✗ test: Input should be a valid dictionary or instance of TestConfig\n  ✗ lint: Input should be a valid dictionary or instance of LintConfig\n  ✗ format: Input should be a valid dictionary or instance of FormatConfig\n  ✗ coverage: Input should be a valid dictionary or instance of CoverageConfig\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 5 schema error(s), 0 path warning(s)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"godot: Input should be a valid dictionary or instance of GodotConfig\", \"test: Input should be a valid dictionary or instance of TestConfig\", \"lint: Input should be a valid dictionary or instance of LintConfig\", \"format: Input should be a valid dictionary or instance of FormatConfig\", \"coverage: Input should be a valid dictionary or instance of CoverageConfig\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/gd-tools.toml": "coverage = true\nformat = [1]\ntest = \"x\"\ngodot = \"x\"\nlint = 5\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_validate_non_table_sections_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project/sub/deep",
+      "description": "Upward search accepts symlinked project.godot.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "Configuration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\n✓ Configuration is valid.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": true, \"schema_errors\": [], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/sub/deep",
+          "project/test",
+          "project/tests",
+          "project/addons",
+          "project/.godot",
+          "project/.gd-tools",
+          "project/.git"
+        ],
+        "files": {
+          "project/gd-tools.toml": "",
+          "project/real.godot": "config_version=5\n"
+        },
+        "symlinks": {
+          "project/project.godot": "real.godot"
+        }
+      },
+      "id": "config_validate_symlinked_project_godot_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Configured binary, dirs, and output parent follow symlinks.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "Configuration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\n✓ Configuration is valid.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": true, \"schema_errors\": [], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/real_tests",
+          "project/real_exclude",
+          "project/outdir"
+        ],
+        "files": {
+          "project/gd-tools.toml": "[godot]\nbinary = \"link_bin\"\n\n[test]\ntest_dirs = [\"link_tests\"]\n\n[lint]\nexclude = [\"link_exclude\"]\n\n[format]\nexclude = [\"link_exclude\"]\n\n[coverage]\noutput_dir = \"outlink/coverage\"\nexclude = [\"link_exclude\"]\ntest_dirs = [\"link_tests\"]\n",
+          "project/project.godot": "config_version=5\n",
+          "project/real_bin": "#!/bin/sh\n"
+        },
+        "symlinks": {
+          "project/link_bin": "real_bin",
+          "project/link_exclude": "real_exclude",
+          "project/link_tests": "real_tests",
+          "project/outlink": "outdir"
+        }
+      },
+      "id": "config_validate_symlinked_paths_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate",
+        "--"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Bare -- on validate is accepted.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "Configuration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\n✓ Configuration is valid.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": true, \"schema_errors\": [], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/test",
+          "project/tests",
+          "project/addons",
+          "project/.godot",
+          "project/.gd-tools",
+          "project/.git"
+        ],
+        "files": {
+          "project/gd-tools.toml": "",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_validate_dashdash_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "validate",
+        "-h"
+      ],
+      "category": "config_validate",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-h is not a help alias on validate.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '-h'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '-h'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "config_validate_h_unknown_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "schema",
+        "--output=out/schema.json"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "--output=PATH writes schema output.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "Schema written to out/schema.json\n"
+      },
+      "expected_files": {
+        "out/schema.json": "{\n  \"$defs\": {\n    \"CoverageConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for code coverage.\\n\\nAttributes:\\n    enabled: Whether coverage is enabled.\\n    min_percent: Minimum coverage percentage threshold.\\n    format: Report format (html, lcov, cobertura, text, json,\\n        github-actions).\\n    output_dir: Directory for coverage data and reports.\\n    exclude: Directories excluded from coverage measurement.\\n    test_dirs: Directories containing test files.\",\n      \"properties\": {\n        \"enabled\": {\n          \"default\": false,\n          \"title\": \"Enabled\",\n          \"type\": \"boolean\"\n        },\n        \"min_percent\": {\n          \"default\": 0,\n          \"title\": \"Min Percent\",\n          \"type\": \"integer\"\n        },\n        \"format\": {\n          \"default\": \"html\",\n          \"title\": \"Format\",\n          \"type\": \"string\"\n        },\n        \"output_dir\": {\n          \"default\": \".gd-tools/coverage\",\n          \"title\": \"Output Dir\",\n          \"type\": \"string\"\n        },\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"test_dirs\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Test Dirs\",\n          \"type\": \"array\"\n        }\n      },\n      \"title\": \"CoverageConfig\",\n      \"type\": \"object\"\n    },\n    \"FormatConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for formatting.\\n\\nAttributes:\\n    exclude: List of directories excluded from formatting.\\n    max_line_length: Maximum line length for formatted output.\\n    jobs: Optional persistent worker count (at least 1), or None.\\n        Validated by the config schema; an invocation sets its worker\\n        count with ``--jobs`` / ``-j``.\\n    cache: Optional cache toggle. Validated by the config schema; an\\n        invocation currently disables format caching with ``--no-cache``.\",\n      \"properties\": {\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"max_line_length\": {\n          \"default\": 100,\n          \"title\": \"Max Line Length\",\n          \"type\": \"integer\"\n        },\n        \"jobs\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Jobs\"\n        },\n        \"cache\": {\n          \"default\": true,\n          \"title\": \"Cache\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"FormatConfig\",\n      \"type\": \"object\"\n    },\n    \"GodotConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for the Godot binary.\\n\\nAttributes:\\n    binary: Path to the Godot binary. If None, auto-detection\\n        is used (Track 4).\",\n      \"properties\": {\n        \"binary\": {\n          \"anyOf\": [\n            {\n              \"type\": \"string\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Binary\"\n        }\n      },\n      \"title\": \"GodotConfig\",\n      \"type\": \"object\"\n    },\n    \"LintConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for linting.\\n\\nAttributes:\\n    exclude: List of directories excluded from linting.\\n    jobs: Optional persistent worker count (at least 1), or None.\\n        Validated by the config schema; an invocation sets its worker\\n        count with ``--jobs`` / ``-j``.\\n    cache: Optional cache toggle. Validated by the config schema; an\\n        invocation currently disables lint caching with ``--no-cache``.\",\n      \"properties\": {\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"jobs\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Jobs\"\n        },\n        \"cache\": {\n          \"default\": true,\n          \"title\": \"Cache\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"LintConfig\",\n      \"type\": \"object\"\n    },\n    \"TestConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for test discovery and native execution.\\n\\nAttributes:\\n    test_dirs: Directories containing test files.\\n    prefix: Test file prefix.\\n    suffix: Test file suffix.\\n    runtime: Test execution runtime. Only ``\\\"native\\\"`` is valid;\\n        the GUT runtime was removed in v0.6.0.\\n    timeout_seconds: Default per-test timeout for native async tests.\\n    retries: Number of explicit opt-in retries per native test.\\n    tags: Optional native suite tag filters.\\n    parallel: Number of suites to run concurrently (1-32), or\\n        None for sequential execution.\\n    durations: Number of slowest tests to report (0 shows all),\\n        or None to disable durations reporting.\\n    random_order: Shuffle the suite and test-method execution\\n        order. Off by default; opt in per project.\\n    seed: Shuffle seed for random ordering, or None to generate a\\n        fresh seed on every run.\\n    strict_orphans: Fail tests that leak orphan nodes instead of\\n        warning. Off by default; opt in per project.\\n    snapshot_check: Fail missing snapshots instead of writing them.\\n        Off by default; CI=true enables it per invocation unless\\n        --snapshot-update is passed.\",\n      \"properties\": {\n        \"test_dirs\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Test Dirs\",\n          \"type\": \"array\"\n        },\n        \"prefix\": {\n          \"default\": \"test_\",\n          \"title\": \"Prefix\",\n          \"type\": \"string\"\n        },\n        \"suffix\": {\n          \"default\": \".gd\",\n          \"title\": \"Suffix\",\n          \"type\": \"string\"\n        },\n        \"runtime\": {\n          \"const\": \"native\",\n          \"default\": \"native\",\n          \"title\": \"Runtime\",\n          \"type\": \"string\"\n        },\n        \"timeout_seconds\": {\n          \"default\": 5.0,\n          \"exclusiveMinimum\": 0,\n          \"title\": \"Timeout Seconds\",\n          \"type\": \"number\"\n        },\n        \"retries\": {\n          \"default\": 0,\n          \"minimum\": 0,\n          \"title\": \"Retries\",\n          \"type\": \"integer\"\n        },\n        \"tags\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Tags\",\n          \"type\": \"array\"\n        },\n        \"parallel\": {\n          \"anyOf\": [\n            {\n              \"maximum\": 32,\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Parallel\"\n        },\n        \"durations\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 0,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Durations\"\n        },\n        \"random_order\": {\n          \"default\": false,\n          \"title\": \"Random Order\",\n          \"type\": \"boolean\"\n        },\n        \"seed\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 0,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Seed\"\n        },\n        \"strict_orphans\": {\n          \"default\": false,\n          \"title\": \"Strict Orphans\",\n          \"type\": \"boolean\"\n        },\n        \"snapshot_check\": {\n          \"default\": false,\n          \"title\": \"Snapshot Check\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"TestConfig\",\n      \"type\": \"object\"\n    }\n  },\n  \"additionalProperties\": false,\n  \"description\": \"Configuration schema for gd-tools.toml.\",\n  \"properties\": {\n    \"godot\": {\n      \"$ref\": \"#/$defs/GodotConfig\"\n    },\n    \"test\": {\n      \"$ref\": \"#/$defs/TestConfig\"\n    },\n    \"lint\": {\n      \"$ref\": \"#/$defs/LintConfig\"\n    },\n    \"format\": {\n      \"$ref\": \"#/$defs/FormatConfig\"\n    },\n    \"coverage\": {\n      \"$ref\": \"#/$defs/CoverageConfig\"\n    }\n  },\n  \"title\": \"gd-tools configuration (gd-tools.toml)\",\n  \"type\": \"object\",\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"$id\": \"https://raw.githubusercontent.com/mansyar/gd-tools/main/docs/gd-tools.schema.json\"\n}\n"
+      },
+      "fixture": {},
+      "id": "config_schema_output_eq_human"
+    },
+    {
+      "argv": [
+        "config",
+        "schema",
+        "-oout/schema.json"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Attached -oPATH writes schema output.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "Schema written to out/schema.json\n"
+      },
+      "expected_files": {
+        "out/schema.json": "{\n  \"$defs\": {\n    \"CoverageConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for code coverage.\\n\\nAttributes:\\n    enabled: Whether coverage is enabled.\\n    min_percent: Minimum coverage percentage threshold.\\n    format: Report format (html, lcov, cobertura, text, json,\\n        github-actions).\\n    output_dir: Directory for coverage data and reports.\\n    exclude: Directories excluded from coverage measurement.\\n    test_dirs: Directories containing test files.\",\n      \"properties\": {\n        \"enabled\": {\n          \"default\": false,\n          \"title\": \"Enabled\",\n          \"type\": \"boolean\"\n        },\n        \"min_percent\": {\n          \"default\": 0,\n          \"title\": \"Min Percent\",\n          \"type\": \"integer\"\n        },\n        \"format\": {\n          \"default\": \"html\",\n          \"title\": \"Format\",\n          \"type\": \"string\"\n        },\n        \"output_dir\": {\n          \"default\": \".gd-tools/coverage\",\n          \"title\": \"Output Dir\",\n          \"type\": \"string\"\n        },\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"test_dirs\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Test Dirs\",\n          \"type\": \"array\"\n        }\n      },\n      \"title\": \"CoverageConfig\",\n      \"type\": \"object\"\n    },\n    \"FormatConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for formatting.\\n\\nAttributes:\\n    exclude: List of directories excluded from formatting.\\n    max_line_length: Maximum line length for formatted output.\\n    jobs: Optional persistent worker count (at least 1), or None.\\n        Validated by the config schema; an invocation sets its worker\\n        count with ``--jobs`` / ``-j``.\\n    cache: Optional cache toggle. Validated by the config schema; an\\n        invocation currently disables format caching with ``--no-cache``.\",\n      \"properties\": {\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"max_line_length\": {\n          \"default\": 100,\n          \"title\": \"Max Line Length\",\n          \"type\": \"integer\"\n        },\n        \"jobs\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Jobs\"\n        },\n        \"cache\": {\n          \"default\": true,\n          \"title\": \"Cache\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"FormatConfig\",\n      \"type\": \"object\"\n    },\n    \"GodotConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for the Godot binary.\\n\\nAttributes:\\n    binary: Path to the Godot binary. If None, auto-detection\\n        is used (Track 4).\",\n      \"properties\": {\n        \"binary\": {\n          \"anyOf\": [\n            {\n              \"type\": \"string\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Binary\"\n        }\n      },\n      \"title\": \"GodotConfig\",\n      \"type\": \"object\"\n    },\n    \"LintConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for linting.\\n\\nAttributes:\\n    exclude: List of directories excluded from linting.\\n    jobs: Optional persistent worker count (at least 1), or None.\\n        Validated by the config schema; an invocation sets its worker\\n        count with ``--jobs`` / ``-j``.\\n    cache: Optional cache toggle. Validated by the config schema; an\\n        invocation currently disables lint caching with ``--no-cache``.\",\n      \"properties\": {\n        \"exclude\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Exclude\",\n          \"type\": \"array\"\n        },\n        \"jobs\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Jobs\"\n        },\n        \"cache\": {\n          \"default\": true,\n          \"title\": \"Cache\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"LintConfig\",\n      \"type\": \"object\"\n    },\n    \"TestConfig\": {\n      \"additionalProperties\": false,\n      \"description\": \"Configuration for test discovery and native execution.\\n\\nAttributes:\\n    test_dirs: Directories containing test files.\\n    prefix: Test file prefix.\\n    suffix: Test file suffix.\\n    runtime: Test execution runtime. Only ``\\\"native\\\"`` is valid;\\n        the GUT runtime was removed in v0.6.0.\\n    timeout_seconds: Default per-test timeout for native async tests.\\n    retries: Number of explicit opt-in retries per native test.\\n    tags: Optional native suite tag filters.\\n    parallel: Number of suites to run concurrently (1-32), or\\n        None for sequential execution.\\n    durations: Number of slowest tests to report (0 shows all),\\n        or None to disable durations reporting.\\n    random_order: Shuffle the suite and test-method execution\\n        order. Off by default; opt in per project.\\n    seed: Shuffle seed for random ordering, or None to generate a\\n        fresh seed on every run.\\n    strict_orphans: Fail tests that leak orphan nodes instead of\\n        warning. Off by default; opt in per project.\\n    snapshot_check: Fail missing snapshots instead of writing them.\\n        Off by default; CI=true enables it per invocation unless\\n        --snapshot-update is passed.\",\n      \"properties\": {\n        \"test_dirs\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Test Dirs\",\n          \"type\": \"array\"\n        },\n        \"prefix\": {\n          \"default\": \"test_\",\n          \"title\": \"Prefix\",\n          \"type\": \"string\"\n        },\n        \"suffix\": {\n          \"default\": \".gd\",\n          \"title\": \"Suffix\",\n          \"type\": \"string\"\n        },\n        \"runtime\": {\n          \"const\": \"native\",\n          \"default\": \"native\",\n          \"title\": \"Runtime\",\n          \"type\": \"string\"\n        },\n        \"timeout_seconds\": {\n          \"default\": 5.0,\n          \"exclusiveMinimum\": 0,\n          \"title\": \"Timeout Seconds\",\n          \"type\": \"number\"\n        },\n        \"retries\": {\n          \"default\": 0,\n          \"minimum\": 0,\n          \"title\": \"Retries\",\n          \"type\": \"integer\"\n        },\n        \"tags\": {\n          \"items\": {\n            \"type\": \"string\"\n          },\n          \"title\": \"Tags\",\n          \"type\": \"array\"\n        },\n        \"parallel\": {\n          \"anyOf\": [\n            {\n              \"maximum\": 32,\n              \"minimum\": 1,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Parallel\"\n        },\n        \"durations\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 0,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Durations\"\n        },\n        \"random_order\": {\n          \"default\": false,\n          \"title\": \"Random Order\",\n          \"type\": \"boolean\"\n        },\n        \"seed\": {\n          \"anyOf\": [\n            {\n              \"minimum\": 0,\n              \"type\": \"integer\"\n            },\n            {\n              \"type\": \"null\"\n            }\n          ],\n          \"default\": null,\n          \"title\": \"Seed\"\n        },\n        \"strict_orphans\": {\n          \"default\": false,\n          \"title\": \"Strict Orphans\",\n          \"type\": \"boolean\"\n        },\n        \"snapshot_check\": {\n          \"default\": false,\n          \"title\": \"Snapshot Check\",\n          \"type\": \"boolean\"\n        }\n      },\n      \"title\": \"TestConfig\",\n      \"type\": \"object\"\n    }\n  },\n  \"additionalProperties\": false,\n  \"description\": \"Configuration schema for gd-tools.toml.\",\n  \"properties\": {\n    \"godot\": {\n      \"$ref\": \"#/$defs/GodotConfig\"\n    },\n    \"test\": {\n      \"$ref\": \"#/$defs/TestConfig\"\n    },\n    \"lint\": {\n      \"$ref\": \"#/$defs/LintConfig\"\n    },\n    \"format\": {\n      \"$ref\": \"#/$defs/FormatConfig\"\n    },\n    \"coverage\": {\n      \"$ref\": \"#/$defs/CoverageConfig\"\n    }\n  },\n  \"title\": \"gd-tools configuration (gd-tools.toml)\",\n  \"type\": \"object\",\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"$id\": \"https://raw.githubusercontent.com/mansyar/gd-tools/main/docs/gd-tools.schema.json\"\n}\n"
+      },
+      "fixture": {},
+      "id": "config_schema_o_attached_human"
+    },
+    {
+      "argv": [
+        "config",
+        "schema",
+        "--output",
+        "link-blocker/schema.json"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Symlinked parent file still blocks schema output.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: cannot write schema file: [Errno 17] File exists: 'link-blocker'\n",
+        "stdout": ""
+      },
+      "fixture": {
+        "files": {
+          "blocker": "not a directory\n"
+        },
+        "symlinks": {
+          "link-blocker": "blocker"
+        }
+      },
+      "id": "config_schema_symlink_blocker_human"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "schema",
+        "--",
+        "-o",
+        "x.json"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-- makes following schema options extra arguments.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Got unexpected extra arguments (-o x.json)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"UsageError\", \"message\": \"Got unexpected extra arguments (-o x.json)\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "config_schema_dashdash_extra_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "schema",
+        "-h"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-h is not a help alias on schema.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '-h'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '-h'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "config_schema_h_unknown_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "schema",
+        "--output"
+      ],
+      "category": "config_schema",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Missing --output value exits 2.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Option '--output' requires an argument.\n",
+        "stdout": ""
+      },
+      "fixture": {},
+      "id": "config_schema_missing_output_value_human"
+    },
+    {
+      "argv": [
+        "--json",
+        "--project=../project",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "outside",
+      "description": "Root --project=DIR resolves explicit projects.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "                          gd-tools Configuration                          \n┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Section  ┃ Key             ┃ Value                                     ┃\n┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ godot    │ binary          │ None                                      │\n│ test     │ test_dirs       │ ['test', 'tests']                         │\n│ test     │ prefix          │ test_                                     │\n│ test     │ suffix          │ .gd                                       │\n│ test     │ runtime         │ native                                    │\n│ test     │ timeout_seconds │ 5.0                                       │\n│ test     │ retries         │ 1                                         │\n│ test     │ tags            │ []                                        │\n│ test     │ parallel        │ None                                      │\n│ test     │ durations       │ None                                      │\n│ test     │ random_order    │ False                                     │\n│ test     │ seed            │ None                                      │\n│ test     │ strict_orphans  │ False                                     │\n│ test     │ snapshot_check  │ False                                     │\n│ lint     │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ lint     │ jobs            │ None                                      │\n│ lint     │ cache           │ True                                      │\n│ format   │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ format   │ max_line_length │ 100                                       │\n│ format   │ jobs            │ None                                      │\n│ format   │ cache           │ True                                      │\n│ coverage │ enabled         │ False                                     │\n│ coverage │ min_percent     │ 0                                         │\n│ coverage │ format          │ html                                      │\n│ coverage │ output_dir      │ .gd-tools/coverage                        │\n│ coverage │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ coverage │ test_dirs       │ ['test', 'tests']                         │\n└──────────┴─────────────────┴───────────────────────────────────────────┘\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"format\": \"table\", \"config\": {\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\", \"timeout_seconds\": 5.0, \"retries\": 1, \"tags\": [], \"parallel\": null, \"durations\": null, \"random_order\": false, \"seed\": null, \"strict_orphans\": false, \"snapshot_check\": false}, \"lint\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"jobs\": null, \"cache\": true}, \"format\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"max_line_length\": 100, \"jobs\": null, \"cache\": true}, \"coverage\": {\"enabled\": false, \"min_percent\": 0, \"format\": \"html\", \"output_dir\": \".gd-tools/coverage\", \"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"test_dirs\": [\"test\", \"tests\"]}}}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "outside"
+        ],
+        "files": {
+          "project/gd-tools.toml": "[test]\nretries = 1\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "root_project_eq_root_json"
+    },
+    {
+      "argv": [
+        "-p../project",
+        "config",
+        "show",
+        "--json"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "outside",
+      "description": "Attached -pDIR with command-local --json emits config JSON.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "{\n  \"godot\": {\n    \"binary\": null\n  },\n  \"test\": {\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ],\n    \"prefix\": \"test_\",\n    \"suffix\": \".gd\",\n    \"runtime\": \"native\",\n    \"timeout_seconds\": 5.0,\n    \"retries\": 1,\n    \"tags\": [],\n    \"parallel\": null,\n    \"durations\": null,\n    \"random_order\": false,\n    \"seed\": null,\n    \"strict_orphans\": false,\n    \"snapshot_check\": false\n  },\n  \"lint\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"format\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"max_line_length\": 100,\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"coverage\": {\n    \"enabled\": false,\n    \"min_percent\": 0,\n    \"format\": \"html\",\n    \"output_dir\": \".gd-tools/coverage\",\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]\n  }\n}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "outside"
+        ],
+        "files": {
+          "project/gd-tools.toml": "[test]\nretries = 1\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "root_attached_project_short_command_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "-vp../project",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "outside",
+      "description": "Combined -vpDIR consumes the attached project path.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "                          gd-tools Configuration                          \n┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Section  ┃ Key             ┃ Value                                     ┃\n┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ godot    │ binary          │ None                                      │\n│ test     │ test_dirs       │ ['test', 'tests']                         │\n│ test     │ prefix          │ test_                                     │\n│ test     │ suffix          │ .gd                                       │\n│ test     │ runtime         │ native                                    │\n│ test     │ timeout_seconds │ 5.0                                       │\n│ test     │ retries         │ 1                                         │\n│ test     │ tags            │ []                                        │\n│ test     │ parallel        │ None                                      │\n│ test     │ durations       │ None                                      │\n│ test     │ random_order    │ False                                     │\n│ test     │ seed            │ None                                      │\n│ test     │ strict_orphans  │ False                                     │\n│ test     │ snapshot_check  │ False                                     │\n│ lint     │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ lint     │ jobs            │ None                                      │\n│ lint     │ cache           │ True                                      │\n│ format   │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ format   │ max_line_length │ 100                                       │\n│ format   │ jobs            │ None                                      │\n│ format   │ cache           │ True                                      │\n│ coverage │ enabled         │ False                                     │\n│ coverage │ min_percent     │ 0                                         │\n│ coverage │ format          │ html                                      │\n│ coverage │ output_dir      │ .gd-tools/coverage                        │\n│ coverage │ exclude         │ ['addons', '.godot', '.gd-tools', '.git'] │\n│ coverage │ test_dirs       │ ['test', 'tests']                         │\n└──────────┴─────────────────┴───────────────────────────────────────────┘\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": true, \"exit_code\": 0, \"data\": {\"format\": \"table\", \"config\": {\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\", \"timeout_seconds\": 5.0, \"retries\": 1, \"tags\": [], \"parallel\": null, \"durations\": null, \"random_order\": false, \"seed\": null, \"strict_orphans\": false, \"snapshot_check\": false}, \"lint\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"jobs\": null, \"cache\": true}, \"format\": {\"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"max_line_length\": 100, \"jobs\": null, \"cache\": true}, \"coverage\": {\"enabled\": false, \"min_percent\": 0, \"format\": \"html\", \"output_dir\": \".gd-tools/coverage\", \"exclude\": [\"addons\", \".godot\", \".gd-tools\", \".git\"], \"test_dirs\": [\"test\", \"tests\"]}}}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "outside"
+        ],
+        "files": {
+          "project/gd-tools.toml": "[test]\nretries = 1\n",
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "root_combined_short_project_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "--project=",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "Empty --project= value fails BadParameter.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Directory '' does not exist.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory '' does not exist.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "root_project_eq_empty_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "--project=missing",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "Missing --project= directory fails BadParameter.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Directory 'missing' does not exist.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory 'missing' does not exist.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "root_project_eq_missing_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "-p"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "Missing -p value reports option name -p.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Option '-p' requires an argument.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadOptionUsage\", \"message\": \"Option '-p' requires an argument.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "root_missing_short_p_value_root_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "-h"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "Root -h is an unknown option in JSON mode.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '-h'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '-h'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "root_h_unknown_root_json"
+    },
+    {
+      "argv": [
+        "-h"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Root -h is an unknown option in human mode.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '-h'.\n",
+        "stdout": ""
+      },
+      "fixture": {},
+      "id": "root_h_unknown_human"
+    },
+    {
+      "argv": [
+        "--json=x",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Flag with an attached value reports BadOptionUsage.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Option '--json' does not take a value.\n",
+        "stdout": ""
+      },
+      "fixture": {},
+      "id": "root_json_eq_human"
+    },
+    {
+      "argv": [
+        "--",
+        "config",
+        "show",
+        "--json"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Root -- ends options and runs config show --json.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "{\n  \"godot\": {\n    \"binary\": null\n  },\n  \"test\": {\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ],\n    \"prefix\": \"test_\",\n    \"suffix\": \".gd\",\n    \"runtime\": \"native\",\n    \"timeout_seconds\": 5.0,\n    \"retries\": 0,\n    \"tags\": [],\n    \"parallel\": null,\n    \"durations\": null,\n    \"random_order\": false,\n    \"seed\": null,\n    \"strict_orphans\": false,\n    \"snapshot_check\": false\n  },\n  \"lint\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"format\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"max_line_length\": 100,\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"coverage\": {\n    \"enabled\": false,\n    \"min_percent\": 0,\n    \"format\": \"html\",\n    \"output_dir\": \".gd-tools/coverage\",\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]\n  }\n}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "root_dashdash_config_show_json"
+    },
+    {
+      "argv": [
+        "--",
+        "--help"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Click reparses -- followed by --help as help.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "Usage: cli [OPTIONS] COMMAND [ARGS]...\n\n  gd-tools: A modern development workflow CLI for GDScript.\n\nOptions:\n  --version                Show the version and exit.\n  -v, --verbose            Show verbose output including underlying commands and\n                           timing.\n  -q, --quiet              Suppress non-essential output (update checks,\n                           progress info).\n  -p, --project DIRECTORY  Path to the Godot project root. Defaults to discovery\n                           from the current working directory.\n  --json                   Emit one JSON envelope on stdout; send human output\n                           to stderr.\n  --help                   Show this message and exit.\n\nCommands:\n  addons         Inspect and update gd-tools' managed Godot addons.\n  check          Run format check, lint, and tests in sequence.\n  clean          Remove generated artifacts under .gd-tools (inventory only...\n  completion     Generate shell completion scripts for gd-tools.\n  config         Configuration management commands.\n  coverage       Coverage reporting commands.\n  doctor         Check the environment for required tools.\n  format         Format GDScript files.\n  init           Initialize a new gd-tools configuration.\n  install-hooks  Install pre-commit hooks for gd-tools in the current project.\n  lint           Lint GDScript files.\n  migrate        Migrate GUT suites to the native runtime.\n  test           Run GDScript tests with the native runtime.\n  version        Display version information for all components.\n"
+      },
+      "fixture": {},
+      "id": "root_dashdash_help_human"
+    },
+    {
+      "argv": [
+        "--"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Bare root -- exits 2 with Missing command.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: Missing command.\n",
+        "stdout": ""
+      },
+      "fixture": {},
+      "id": "root_dashdash_only_human"
+    },
+    {
+      "argv": [
+        "--",
+        "--json",
+        "config",
+        "show"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-- then --json makes --json an unknown command.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such command '--json'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchCommand\", \"message\": \"No such command '--json'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "root_dashdash_before_json_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "--",
+        "show",
+        "--json"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Config group -- ends options and runs show --json.",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "",
+        "stdout": "{\n  \"godot\": {\n    \"binary\": null\n  },\n  \"test\": {\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ],\n    \"prefix\": \"test_\",\n    \"suffix\": \".gd\",\n    \"runtime\": \"native\",\n    \"timeout_seconds\": 5.0,\n    \"retries\": 0,\n    \"tags\": [],\n    \"parallel\": null,\n    \"durations\": null,\n    \"random_order\": false,\n    \"seed\": null,\n    \"strict_orphans\": false,\n    \"snapshot_check\": false\n  },\n  \"lint\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"format\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"max_line_length\": 100,\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"coverage\": {\n    \"enabled\": false,\n    \"min_percent\": 0,\n    \"format\": \"html\",\n    \"output_dir\": \".gd-tools/coverage\",\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]\n  }\n}\n"
+      },
+      "fixture": {
+        "files": {
+          "project/project.godot": "config_version=5\n"
+        }
+      },
+      "id": "config_dashdash_show_json"
+    },
+    {
+      "argv": [
+        "--json",
+        "config",
+        "-h"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "description": "-h is not a help alias on config.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '-h'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '-h'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {},
+      "id": "config_h_unknown_root_json"
+    },
+    {
+      "argv": [
+        "config",
+        "--"
+      ],
+      "category": "root_cli",
+      "compare": {
+        "exit_code": "exact",
+        "stderr": "exit_only",
+        "stdout": "exit_only"
+      },
+      "cwd": ".",
+      "description": "Bare -- on config group exits 2.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Usage: cli config [OPTIONS] COMMAND [ARGS]...\nTry 'cli config --help' for help.\n\nError: Missing command.\n",
+        "stdout": ""
+      },
+      "fixture": {},
+      "id": "config_dashdash_only_human"
     }
   ],
   "config": [
@@ -2140,6 +3248,58 @@
       "status": "error"
     },
     {
+      "config": null,
+      "description": "Non-native runtime strings are literal errors.",
+      "error": {
+        "exit_code": 2,
+        "hint": null,
+        "message": "Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='python', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error",
+        "type": "ConfigError"
+      },
+      "id": "load_runtime_python_rejected",
+      "input_toml": "[test]\nruntime = \"python\"\n",
+      "status": "error"
+    },
+    {
+      "config": null,
+      "description": "Non-string runtime values are literal errors.",
+      "error": {
+        "exit_code": 2,
+        "hint": null,
+        "message": "Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error",
+        "type": "ConfigError"
+      },
+      "id": "load_runtime_int_rejected",
+      "input_toml": "[test]\nruntime = 5\n",
+      "status": "error"
+    },
+    {
+      "config": null,
+      "description": "Every section rejects non-table values in field order.",
+      "error": {
+        "exit_code": 2,
+        "hint": null,
+        "message": "Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 5 validation errors for GdToolsConfig\ngodot\n  Input should be a valid dictionary or instance of GodotConfig [type=model_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ntest\n  Input should be a valid dictionary or instance of TestConfig [type=model_type, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\nlint\n  Input should be a valid dictionary or instance of LintConfig [type=model_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\nformat\n  Input should be a valid dictionary or instance of FormatConfig [type=model_type, input_value=[1], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type\ncoverage\n  Input should be a valid dictionary or instance of CoverageConfig [type=model_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type",
+        "type": "ConfigError"
+      },
+      "id": "load_non_table_sections",
+      "input_toml": "coverage = true\nformat = [1]\ntest = \"x\"\ngodot = \"x\"\nlint = 5\n",
+      "status": "error"
+    },
+    {
+      "config": null,
+      "description": "Error input_value preserves Python repr rules.",
+      "error": {
+        "exit_code": 2,
+        "hint": null,
+        "message": "Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 2 validation errors for GdToolsConfig\nbogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\'b\"c\\\\d\\ne\\rf\\tg\\x08h\\x0ci\\x01j', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\nnested\n  Extra inputs are not permitted [type=extra_forbidden, input_value={'flag': True, 'items': [1, \"x'y\"]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden",
+        "type": "ConfigError"
+      },
+      "id": "load_repr_quotes_controls",
+      "input_toml": "bogus = \"a'b\\\"c\\\\d\\ne\\rf\\tg\\bh\\fi\\u0001j\"\nnested = { flag = true, items = [1, \"x'y\"] }\n",
+      "status": "error"
+    },
+    {
       "description": "format_config_json emits defaults without newline.",
       "format": "json",
       "id": "format_json_defaults",
@@ -2161,6 +3321,38 @@
       "id": "format_toml_full",
       "input_toml": "[godot]\nbinary = \"godot\"\n\n[test]\ntest_dirs = [\"tests\"]\nprefix = \"spec_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 2.5\nretries = 1\ntags = [\"unit\", \"fast\"]\nparallel = 4\ndurations = 5\nrandom_order = true\nseed = 42\nstrict_orphans = true\nsnapshot_check = true\n\n[lint]\nexclude = [\"addons\", \"vendor\"]\njobs = 2\ncache = false\n\n[format]\nexclude = [\"addons\", \"generated\"]\nmax_line_length = 88\njobs = 3\ncache = false\n\n[coverage]\nenabled = true\nmin_percent = 85\nformat = \"lcov\"\noutput_dir = \"build/coverage\"\nexclude = [\"addons\"]\ntest_dirs = [\"tests\"]\n",
       "output": "[godot]\nbinary = \"godot\"\n\n[test]\ntest_dirs = [\n    \"tests\",\n]\nprefix = \"spec_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 2.5\nretries = 1\ntags = [\n    \"unit\",\n    \"fast\",\n]\nparallel = 4\ndurations = 5\nrandom_order = true\nseed = 42\nstrict_orphans = true\nsnapshot_check = true\n\n[lint]\nexclude = [\n    \"addons\",\n    \"vendor\",\n]\njobs = 2\ncache = false\n\n[format]\nexclude = [\n    \"addons\",\n    \"generated\",\n]\nmax_line_length = 88\njobs = 3\ncache = false\n\n[coverage]\nenabled = true\nmin_percent = 85\nformat = \"lcov\"\noutput_dir = \"build/coverage\"\nexclude = [\n    \"addons\",\n]\ntest_dirs = [\n    \"tests\",\n]\n",
+      "status": "ok"
+    },
+    {
+      "description": "format_config_json escapes quotes, backslashes, and C0.",
+      "format": "json",
+      "id": "format_json_escapes_control",
+      "input_toml": "[test]\nprefix = \"a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i\"\n",
+      "output": "{\n  \"godot\": {\n    \"binary\": null\n  },\n  \"test\": {\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ],\n    \"prefix\": \"a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i\",\n    \"suffix\": \".gd\",\n    \"runtime\": \"native\",\n    \"timeout_seconds\": 5.0,\n    \"retries\": 0,\n    \"tags\": [],\n    \"parallel\": null,\n    \"durations\": null,\n    \"random_order\": false,\n    \"seed\": null,\n    \"strict_orphans\": false,\n    \"snapshot_check\": false\n  },\n  \"lint\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"format\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"max_line_length\": 100,\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"coverage\": {\n    \"enabled\": false,\n    \"min_percent\": 0,\n    \"format\": \"html\",\n    \"output_dir\": \".gd-tools/coverage\",\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]\n  }\n}",
+      "status": "ok"
+    },
+    {
+      "description": "format_config_toml matches tomli_w string escaping.",
+      "format": "toml",
+      "id": "format_toml_escapes_control",
+      "input_toml": "[test]\nprefix = \"a\\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i\"\n",
+      "output": "[godot]\n\n[test]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\nprefix = \"a\\\"b\\\\c\\nd\\re\tf\\bg\\fh\\u0001i\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 5.0\nretries = 0\ntags = []\nrandom_order = false\nstrict_orphans = false\nsnapshot_check = false\n\n[lint]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ncache = true\n\n[format]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\nmax_line_length = 100\ncache = true\n\n[coverage]\nenabled = false\nmin_percent = 0\nformat = \"html\"\noutput_dir = \".gd-tools/coverage\"\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\n",
+      "status": "ok"
+    },
+    {
+      "description": "format_config_json escapes non-ASCII with ASCII-safe JSON.",
+      "format": "json",
+      "id": "format_json_unicode",
+      "input_toml": "[test]\ntest_dirs = [\"tëst_✓\"]\n",
+      "output": "{\n  \"godot\": {\n    \"binary\": null\n  },\n  \"test\": {\n    \"test_dirs\": [\n      \"t\\u00ebst_\\u2713\"\n    ],\n    \"prefix\": \"test_\",\n    \"suffix\": \".gd\",\n    \"runtime\": \"native\",\n    \"timeout_seconds\": 5.0,\n    \"retries\": 0,\n    \"tags\": [],\n    \"parallel\": null,\n    \"durations\": null,\n    \"random_order\": false,\n    \"seed\": null,\n    \"strict_orphans\": false,\n    \"snapshot_check\": false\n  },\n  \"lint\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"format\": {\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"max_line_length\": 100,\n    \"jobs\": null,\n    \"cache\": true\n  },\n  \"coverage\": {\n    \"enabled\": false,\n    \"min_percent\": 0,\n    \"format\": \"html\",\n    \"output_dir\": \".gd-tools/coverage\",\n    \"exclude\": [\n      \"addons\",\n      \".godot\",\n      \".gd-tools\",\n      \".git\"\n    ],\n    \"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]\n  }\n}",
+      "status": "ok"
+    },
+    {
+      "description": "format_config_toml preserves raw UTF-8 non-ASCII.",
+      "format": "toml",
+      "id": "format_toml_unicode",
+      "input_toml": "[test]\ntest_dirs = [\"tëst_✓\"]\n",
+      "output": "[godot]\n\n[test]\ntest_dirs = [\n    \"tëst_✓\",\n]\nprefix = \"test_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 5.0\nretries = 0\ntags = []\nrandom_order = false\nstrict_orphans = false\nsnapshot_check = false\n\n[lint]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ncache = true\n\n[format]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\nmax_line_length = 100\ncache = true\n\n[coverage]\nenabled = false\nmin_percent = 0\nformat = \"html\"\noutput_dir = \".gd-tools/coverage\"\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\n",
       "status": "ok"
     },
     {
@@ -2233,6 +3425,31 @@
         "format.exclude: directory 'missing_format' does not exist",
         "coverage.exclude: directory 'missing_cov' does not exist"
       ]
+    },
+    {
+      "description": "Symlinked binary, test, exclude, and output parent paths satisfy path checks.",
+      "fixture": {
+        "dirs": [
+          "project/real_tests",
+          "project/real_exclude",
+          "project/outdir"
+        ],
+        "files": {
+          "project/gd-tools.toml": "[godot]\nbinary = \"link_bin\"\n\n[test]\ntest_dirs = [\"link_tests\"]\n\n[lint]\nexclude = [\"link_exclude\"]\n\n[format]\nexclude = [\"link_exclude\"]\n\n[coverage]\noutput_dir = \"outlink/coverage\"\nexclude = [\"link_exclude\"]\ntest_dirs = [\"link_tests\"]\n",
+          "project/project.godot": "config_version=5\n",
+          "project/real_bin": "#!/bin/sh\n"
+        },
+        "symlinks": {
+          "project/link_bin": "real_bin",
+          "project/link_exclude": "real_exclude",
+          "project/link_tests": "real_tests",
+          "project/outlink": "outdir"
+        }
+      },
+      "id": "validate_paths_symlinked_clean",
+      "input_toml": "[godot]\nbinary = \"link_bin\"\n\n[test]\ntest_dirs = [\"link_tests\"]\n\n[lint]\nexclude = [\"link_exclude\"]\n\n[format]\nexclude = [\"link_exclude\"]\n\n[coverage]\noutput_dir = \"outlink/coverage\"\nexclude = [\"link_exclude\"]\ntest_dirs = [\"link_tests\"]\n",
+      "status": "ok",
+      "warnings": []
     }
   ],
   "discovery": [
@@ -2745,6 +3962,46 @@
       "id": "explicit_missing_project_godot",
       "root": null,
       "status": "error"
+    },
+    {
+      "cwd": "project/a/b",
+      "description": "Upward search follows a symlinked project.godot.",
+      "error": null,
+      "explicit": null,
+      "fixture": {
+        "dirs": [
+          "project/a/b"
+        ],
+        "files": {
+          "project/real.godot": "config_version=5\n"
+        },
+        "symlinks": {
+          "project/project.godot": "real.godot"
+        }
+      },
+      "id": "upward_symlinked_project_godot",
+      "root": "<TEMP_DIR>/work/project",
+      "status": "ok"
+    },
+    {
+      "cwd": "outside",
+      "description": "Explicit --project accepts a symlinked project.godot.",
+      "error": null,
+      "explicit": "../project",
+      "fixture": {
+        "dirs": [
+          "outside"
+        ],
+        "files": {
+          "project/real.godot": "config_version=5\n"
+        },
+        "symlinks": {
+          "project/project.godot": "real.godot"
+        }
+      },
+      "id": "explicit_symlinked_project_godot",
+      "root": "<TEMP_DIR>/work/project",
+      "status": "ok"
     }
   ],
   "schema": {
@@ -2756,19 +4013,19 @@
   "summary": {
     "cli_vectors": {
       "by_category": {
-        "config_schema": 4,
-        "config_show": 14,
-        "config_validate": 23,
-        "root_cli": 15
+        "config_schema": 10,
+        "config_show": 27,
+        "config_validate": 30,
+        "root_cli": 31
       },
-      "exit_only_stdout": 13,
-      "strict_stdout": 43,
-      "total": 56,
-      "with_expected_files": 2
+      "exit_only_stdout": 25,
+      "strict_stdout": 73,
+      "total": 98,
+      "with_expected_files": 4
     },
-    "config_cases": 23,
+    "config_cases": 32,
     "discovery_cases": 20,
-    "project_root_cases": 4,
+    "project_root_cases": 6,
     "schema_bytes": 8621,
     "schema_sha256": "9fb38f38a74b6f55ac04ec63dfff28c9d864eae000c989f5564bf302b9ff700d"
   },

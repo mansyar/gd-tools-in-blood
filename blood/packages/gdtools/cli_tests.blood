@@ -167,6 +167,226 @@ test "root project path validation messages match vectors" {
     }
 }
 
+test "root json detection and command extraction handle equals and dashdash" {
+    assert has_root_json_flag(argv3("--project=dir", "--json", "config"))
+    assert has_root_json_flag(argv3("--", "--json", "config"))
+    assert parse_error_command(argv3("--project=dir", "--json", "config")) == "config"
+    assert parse_error_command(argv4("--", "--json", "config", "show")) == "config"
+    assert parse_error_command(argv3("--json", "--project=missing", "config")) == "config"
+
+    let split = split_long_option("--project=../project")
+    assert split.0 == "--project"
+    if split.1 is .Some(value) {
+        assert value == "../project"
+    } else {
+        assert false
+    }
+    let empty_split = split_long_option("--format=")
+    assert empty_split.0 == "--format"
+    if empty_split.1 is .Some(value) {
+        assert value == ""
+    } else {
+        assert false
+    }
+    let no_split = split_long_option("--json")
+    assert no_split.0 == "--json"
+    assert no_split.1 is .None
+}
+
+test "root option parsing matches click equals attached short and dashdash" {
+    match parse_root_args(argv3("--project=proj", "config", "show")) {
+        RootAction.Command { command: cmd, project: proj, rest: rest, .. } => {
+            assert cmd == "config"
+            assert rest.len() == 1
+            assert rest[0] == "show"
+            if proj is .Some(path) {
+                assert path == "proj"
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv3("--project=", "config", "show")) {
+        RootAction.Command { command: cmd, project: proj, .. } => {
+            assert cmd == "config"
+            if proj is .Some(path) {
+                assert path == ""
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv3("-p../project", "config", "show")) {
+        RootAction.Command { command: cmd, project: proj, .. } => {
+            assert cmd == "config"
+            if proj is .Some(path) {
+                assert path == "../project"
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv4("-vp../project", "config", "show", "--json")) {
+        RootAction.Command { command: cmd, project: proj, verbose: v, rest: rest, .. } => {
+            assert cmd == "config"
+            assert v
+            assert rest.len() == 2
+            assert rest[0] == "show"
+            assert rest[1] == "--json"
+            if proj is .Some(path) {
+                assert path == "../project"
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv4("--", "config", "show", "--json")) {
+        RootAction.Command { command: cmd, rest: rest, .. } => {
+            assert cmd == "config"
+            assert rest.len() == 2
+            assert rest[0] == "show"
+            assert rest[1] == "--json"
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv2("--", "--help")) {
+        RootAction.Help => assert true,
+        _ => assert false
+    }
+
+    let dash_help = argv2("config", "--")
+    match parse_root_args(dash_help) {
+        RootAction.Command { command: cmd, rest: rest, .. } => {
+            assert cmd == "config"
+            assert rest.len() == 1
+            assert rest[0] == "--"
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv4("-v", "-q", "config", "show")) {
+        RootAction.Command { verbose: v, quiet: q, .. } => {
+            assert v
+            assert q
+        }
+        _ => assert false
+    }
+}
+
+test "root option parse failures match click errors" {
+    let value_for_flag_args = argv3("--json=x", "config", "show")
+    match parse_root_args(value_for_flag_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "BadOptionUsage"
+            assert err.message == "Option '--json' does not take a value."
+        }
+        _ => assert false
+    }
+
+    let verbose_value_args = argv2("--verbose=x", "config")
+    match parse_root_args(verbose_value_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "BadOptionUsage"
+            assert err.message == "Option '--verbose' does not take a value."
+        }
+        _ => assert false
+    }
+
+    let short_p_args = argv2("--json", "-p")
+    match parse_root_args(short_p_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "BadOptionUsage"
+            assert err.message == "Option '-p' requires an argument."
+        }
+        _ => assert false
+    }
+
+    let h_args = argv2("--json", "-h")
+    match parse_root_args(h_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "NoSuchOption"
+            assert err.message == "No such option '-h'."
+        }
+        _ => assert false
+    }
+
+    let unknown_eq_args = argv2("--format=toml", "config")
+    match parse_root_args(unknown_eq_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "NoSuchOption"
+            assert err.message == "No such option '--format'."
+        }
+        _ => assert false
+    }
+
+    let dashdash_json_args = argv4("--", "--json", "config", "show")
+    match parse_root_args(dashdash_json_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "NoSuchCommand"
+            assert err.message == "No such command '--json'."
+        }
+        _ => assert false
+    }
+
+    let dashdash_only_args = argv1("--")
+    match parse_root_args(dashdash_only_args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "UsageError"
+            assert err.message == "Missing command."
+        }
+        _ => assert false
+    }
+
+    let one_extra: Vec<str> = ["--json"]
+    assert unexpected_args_message(one_extra) == "Got unexpected extra argument (--json)"
+    let two_extras: Vec<str> = ["-o", "x.json"]
+    assert unexpected_args_message(two_extras) == "Got unexpected extra arguments (-o x.json)"
+}
+
+test "root project path validation follows symlinks" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdclipsymlink")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let real_dir = tmp.join("real-dir")?
+        std.sys.Fs.make_dir_all(real_dir.clone())?
+        let link_dir = tmp.join("link-dir")?
+        std.sys.Fs.symlink("real-dir", link_dir.clone())?
+        let ok_dir = validate_project_option(.Some(link_dir))
+        assert ok_dir is .None
+
+        let real_file = tmp.join("real-file")?
+        std.sys.write_text(real_file.clone(), "x")?
+        let link_file = tmp.join("link-file")?
+        std.sys.Fs.symlink("real-file", link_file.clone())?
+        let file_err = validate_project_option(.Some(link_file.clone()))
+        if file_err is .Some(err) {
+            assert err.code == "BadParameter"
+            assert err.message == "Directory '$link_file' is a file."
+        } else {
+            assert false
+        }
+
+        let broken_link = tmp.join("broken-link")?
+        std.sys.Fs.symlink("missing-target", broken_link.clone())?
+        let broken_err = validate_project_option(.Some(broken_link.clone()))
+        if broken_err is .Some(err) {
+            assert err.code == "BadParameter"
+            assert err.message == "Directory '$broken_link' does not exist."
+        } else {
+            assert false
+        }
+    }
+}
+
 test "hidden smoke option is absent from help" {
     assert !std.text.contains(root_help_text(), "--smoke")
     assert !std.text.contains(config_help_text(), "--smoke")

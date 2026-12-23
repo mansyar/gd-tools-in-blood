@@ -59,6 +59,36 @@ priv fn find_project_root(explicit: Option<str>, start_path: Option<str>) -> str
     }
 }
 
+test "project root follows symlinked project.godot and rejects broken links" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdrootsymlink")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        let nested = std.path.join(project.clone(), "scripts/nested")
+        std.sys.Fs.make_dir_all(nested.clone())?
+        std.sys.write_text(std.path.join(project.clone(), "real.godot"), "config_version=5\n")?
+        std.sys.Fs.symlink("real.godot", std.path.join(project.clone(), "project.godot"))?
+        let resolved_project = std.path.resolve(project.clone())?
+
+        let upward = find_project_root(.None, .Some(nested))?
+        assert upward == resolved_project
+        let work = tmp.join("work")?
+        let explicit = find_project_root(.Some(project.clone()), .Some(work.clone()))?
+        assert explicit == resolved_project
+
+        let broken = tmp.join("work/broken")?
+        std.sys.Fs.make_dir_all(broken.clone())?
+        std.sys.Fs.symlink("missing.godot", std.path.join(broken.clone(), "project.godot"))?
+        let broken_msg = try {
+            let _bad = find_project_root(.None, .Some(broken.clone()))?
+            ""
+        } catch {
+            ConfigError.Message(m) => m.clone()
+        }
+        assert broken_msg == "project.godot not found in any parent directory starting from $broken"
+    }
+}
+
 test "project root walks upward and honors explicit roots" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdroot")?

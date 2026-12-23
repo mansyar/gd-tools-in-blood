@@ -427,6 +427,30 @@ test "discovery default excludes and explicit override" {
     }
 }
 
+test "discovery production fs list is name-sorted with documented divergence" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        // Creation order is deliberately not the lexicographic order.
+        fixture_write(work.clone(), "search/z.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/m.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/a.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/zdir/z.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/adir/a.gd", "extends Node\n")?
+        let search_root = std.path.join(work.clone(), "search")
+        let found = discover_gd_files(search_root.clone(), Option.None)
+        let expected: Vec<str> = [
+            std.path.join(search_root.clone(), "a.gd"),
+            std.path.join(search_root.clone(), "m.gd"),
+            std.path.join(search_root.clone(), "z.gd"),
+            std.path.join(search_root.clone(), "adir/a.gd"),
+            std.path.join(search_root.clone(), "zdir/z.gd")
+        ]
+        assert_files(found, expected)
+    }
+}
+
 test "discovery public api absolute roots and many dedup" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?

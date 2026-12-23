@@ -239,10 +239,11 @@ compat/goldens/
   playtest coverage, cache behavior, project exclusion/autoload discovery outside
   the isolated fixture projects, and CLI coverage subcommands are not captured.
 - `compat/goldens/contract/baseline.json` records deterministic contract
-  vectors captured from the pinned `gd-tools` snapshot: 23 config loading,
-  validation, and path-warning cases; 4 project-root resolution cases; 20
-  file-discovery/exclusion cases; and 56 CLI vectors across `config show`,
-  `config validate`, `config schema`, and root global-flag/error handling.
+  vectors captured from the pinned `gd-tools` snapshot: 32 config loading,
+  validation, formatting, and path-warning cases; 6 project-root resolution
+  cases; 20 file-discovery/exclusion cases; and 98 CLI vectors across
+  `config show`, `config validate`, `config schema`, and root
+  global-flag/error handling.
   Those CLI vectors include fixture setup, argv, exit code, normalized
   stdout/stderr bytes, and expected output-file effects. `schema.json` stores
   the exact bytes from `generate_schema_text()`.

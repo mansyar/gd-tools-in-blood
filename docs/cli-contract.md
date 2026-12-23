@@ -48,8 +48,21 @@ Root flags conflict/parse behavior:
 
 - `--verbose`/`-v` and `--quiet`/`-q` are mutually exclusive; using both exits 2
   with `Error: --verbose and --quiet are mutually exclusive.`
-- `--project`/`-p` without a value exits 2 with
-  `Option '--project' requires an argument.` (`BadOptionUsage`).
+- A value-taking option without a value exits 2 with
+  `Option '<option>' requires an argument.` (`BadOptionUsage`), e.g.
+  `Option '--project' requires an argument.` or
+  `Option '-p' requires an argument.`; the same applies to `--format`,
+  `--output`, and `-o`.
+- Long options accept `=` (`--project=DIR`, `--format=toml`,
+  `--output=PATH`); short value options accept attached values (`-pDIR`,
+  `-oPATH`) and combined short clusters (`-vpDIR`). A value on a flag
+  (`--json=x`) exits 2 with `Option '--json' does not take a value.`
+- `--` ends option parsing at the root, `config`, and leaf subcommand levels.
+  Leaf extra positionals exit 2 with `Got unexpected extra argument (<arg>)`
+  (or plural `Got unexpected extra arguments (<args>)`); at group levels a
+  leading `-- --help` still prints help.
+- Only `--help` is accepted; `-h` is an unknown option (`NoSuchOption`
+  `No such option '-h'.`) at the root, `config`, and every config subcommand.
 - An unknown root option exits 2 (`NoSuchOption`), an unknown root command exits
   2 (`NoSuchCommand`), and a missing command when args are non-empty/only global
   flags exits 2 (`UsageError`). No arguments (or `--help`) prints root help and
@@ -62,9 +75,11 @@ Root flags conflict/parse behavior:
   unknown config subcommand exits 2 (`NoSuchCommand`), and a config-level
   unknown option exits 2 (`NoSuchOption`).
 - Root `--json` is recognized only in root position (before the first
-  positional subcommand, skipping `--project`/`-p` values). It enables the root
-  envelope. `config show --json` is command-local and never emits a root
-  envelope; on other config subcommands `--json` is an unknown option (exit 2).
+  positional subcommand). The raw token scan skips option tokens including
+  `--project`/`-p` values, attached/`=` forms (`-pDIR`, `--project=DIR`), and
+  `--`, matching Click's group reparse behavior. It enables the root envelope.
+  `config show --json` is command-local and never emits a root envelope; on
+  other config subcommands `--json` is an unknown option (exit 2).
 
 ### Exit-code table
 
@@ -77,7 +92,7 @@ Root flags conflict/parse behavior:
 
 Error codes map to exits in the envelope layer: `NativeInterruptError` → 130;
 `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`,
-`BadParameter` → 2; everything else → 1.
+`BadParameter`, `UsageError` → 2; everything else → 1.
 
 ## Project-root resolution
 
@@ -106,7 +121,7 @@ Sections and defaults:
 | `test` | `test_dirs` | `["test", "tests"]` | String list. |
 | `test` | `prefix` | `"test_"` | String. |
 | `test` | `suffix` | `".gd"` | String. |
-| `test` | `runtime` | `"native"` | Only `"native"` is valid; `"gut"` is a special migration error (exit 2 in validate / load failure in show). |
+| `test` | `runtime` | `"native"` | Only `"native"` is valid; `"gut"` is a special migration error (exit 2 in validate / load failure in show); any other value (string or non-string) is a `literal_error` at `test.runtime` with `Input should be 'native'`. |
 | `test` | `timeout_seconds` | `5.0` | Number > 0. |
 | `test` | `retries` | `0` | Integer >= 0. |
 | `test` | `tags` | `[]` | String list. |
@@ -140,7 +155,14 @@ Load and validation rules (matching the pinned Pydantic behavior):
 - Unknown keys are rejected with `extra_forbidden`/`Extra inputs are not
   permitted`, including nested section keys. Top-level `"$schema"` is the one
   allowed extra key and is ignored. A section that is not a table is rejected
-  with `model_type`.
+  with `model_type` at the lowercase section key (`godot`, `test`, `lint`,
+  `format`, `coverage`) and message
+  `Input should be a valid dictionary or instance of <ModelClass>`.
+- Validation issues follow Pydantic model field order (`godot`, `test`,
+  `lint`, `format`, `coverage`), independent of TOML declaration order;
+  unknown keys are appended after section/field issues. `input_value` uses
+  Python `repr()` quote selection and escaping (`\\`, chosen quote, `\n`, `\r`,
+  `\t`, `\xNN` for other controls, raw non-ASCII).
 - Coercions: integers accept integral floats, booleans (true→1/false→0), and
   whitespace-trimmed integer strings; fractional floats and unparseable strings
   fail. Numbers accept integers, booleans, and numeric strings. Booleans accept
@@ -257,14 +279,17 @@ algorithm:
 - Symlinked directories are not followed for recursion (classification of the
   entry follows symlinks only to avoid treating links as files).
 
-Note on traversal order: native directory listing uses `std.sys.Fs.list`, which
-on Linux returns entries name-sorted. The Python source preserves raw
+Note on traversal order: production discovery uses `std.sys.Fs.list`, which on
+Linux returns entries name-sorted, so the public `discover_gd_files` API
+produces deterministic sorted-order traversal. The Python source preserves raw
 `os.walk`/`os.scandir` listing order. The algorithm and pure-Blood tests accept
-an injected listing order, and three oracle discovery goldens
+an injected listing order (including public-API tests that assert the sorted
+production order); three raw-order oracle discovery goldens
 (`path_prefix_relative_search_root`, `hidden_paths_included`,
-`hidden_dir_excluded_when_listed`) preserve that raw source order. Native
-output therefore has a documented deterministic sorted-order divergence for
-directory entries, while contents, exclusions, and dedup match all 20 oracle
+`hidden_dir_excluded_when_listed`) capture the source's raw order using
+injected listing order. Native output therefore has a documented deterministic
+sorted-order divergence for directory entries (tracked as Medium debt; FR-6/
+AC-4 partial), while contents, exclusions, and dedup match all 20 oracle
 discovery cases.
 
 ## Hidden `--smoke`
@@ -329,7 +354,7 @@ compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/b
   verifies it offline.
 - `generate` writes deterministic goldens (repeat-clean); `verify` checks
   committed bytes offline and fails on missing/altered/unexpected goldens.
-- `compare-native --binary PATH` runs the 56 committed CLI contract vectors
+- `compare-native --binary PATH` runs the 98 committed CLI contract vectors
   against a supplied executable in isolated temporary fixtures. `PATH` may be
   relative or absolute; the oracle resolves it before changing into each
   vector's temporary working directory. It prints deterministic

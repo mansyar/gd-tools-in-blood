@@ -21,7 +21,7 @@ priv fn source_exit_code(code: str) -> u8 {
     if code == "NativeInterruptError" {
         return 130
     }
-    if code == "ConfigError" || code == "NoSuchCommand" || code == "NoSuchOption" || code == "BadOptionUsage" || code == "BadParameter" {
+    if code == "ConfigError" || code == "NoSuchCommand" || code == "NoSuchOption" || code == "BadOptionUsage" || code == "BadParameter" || code == "UsageError" {
         return 2
     }
     1
@@ -29,12 +29,7 @@ priv fn source_exit_code(code: str) -> u8 {
 
 /// JSON-escape a string with Python `json.dumps(..., ensure_ascii=False)` style.
 priv fn envelope_json_escape(value: str) -> str {
-    let out = std.text.replace(value, "\\", "\\\\")
-    out = std.text.replace(out, "\"", "\\\"")
-    out = std.text.replace(out, "\n", "\\n")
-    out = std.text.replace(out, "\r", "\\r")
-    out = std.text.replace(out, "\t", "\\t")
-    out
+    json_escape(value.clone())
 }
 
 priv fn envelope_push_json_string(mut out: std.text.Builder, value: str) {

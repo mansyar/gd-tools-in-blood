@@ -98,14 +98,14 @@ class ContractGoldenTests(unittest.TestCase):
                 baseline["vector_strictness"]["allowed_values"],
             )
         self.assertEqual(summary["by_category"], by_category)
-        self.assertEqual(summary["strict_stdout"], 43)
-        self.assertEqual(summary["exit_only_stdout"], 13)
-        self.assertEqual(summary["with_expected_files"], 2)
+        self.assertEqual(summary["strict_stdout"], 73)
+        self.assertEqual(summary["exit_only_stdout"], 25)
+        self.assertEqual(summary["with_expected_files"], 4)
 
-        self.assertEqual(baseline["summary"]["config_cases"], 23)
+        self.assertEqual(baseline["summary"]["config_cases"], 32)
         self.assertEqual(baseline["summary"]["discovery_cases"], 20)
         self.assertEqual(
-            baseline["summary"]["project_root_cases"], 4
+            baseline["summary"]["project_root_cases"], 6
         )
 
         text = baseline_path.read_text(encoding="utf-8")
@@ -239,6 +239,49 @@ class ContractGoldenTests(unittest.TestCase):
         self.assertEqual(
             config_cases["validate_paths_clean"]["warnings"], []
         )
+        runtime_python = config_cases["load_runtime_python_rejected"]
+        self.assertIn("test.runtime", runtime_python["error"]["message"])
+        self.assertIn(
+            "Input should be 'native'", runtime_python["error"]["message"]
+        )
+        self.assertIn("literal_error", runtime_python["error"]["message"])
+        runtime_int = config_cases["load_runtime_int_rejected"]
+        self.assertIn(
+            "input_value=5, input_type=int",
+            runtime_int["error"]["message"],
+        )
+        non_tables = config_cases["load_non_table_sections"]
+        self.assertIn(
+            "5 validation errors for GdToolsConfig",
+            non_tables["error"]["message"],
+        )
+        self.assertIn(
+            "instance of CoverageConfig", non_tables["error"]["message"]
+        )
+        repr_case = config_cases["load_repr_quotes_controls"]
+        self.assertIn(
+            "input_value='a\\'b\"c\\\\d\\ne\\rf\\tg\\x08h\\x0ci\\x01j'",
+            repr_case["error"]["message"],
+        )
+        self.assertEqual(
+            config_cases["validate_paths_symlinked_clean"]["warnings"], []
+        )
+        self.assertIn(
+            '"prefix": "a\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i"',
+            config_cases["format_json_escapes_control"]["output"],
+        )
+        self.assertIn(
+            'prefix = "a\\"b\\\\c\\nd\\re\tf\\bg\\fh\\u0001i"',
+            config_cases["format_toml_escapes_control"]["output"],
+        )
+        self.assertIn(
+            '"test_dirs": [\n      "t\\u00ebst_\\u2713"\n    ]',
+            config_cases["format_json_unicode"]["output"],
+        )
+        self.assertIn(
+            '"tëst_✓"',
+            config_cases["format_toml_unicode"]["output"],
+        )
 
         project_cases = {
             case["id"]: case for case in baseline["project_root"]
@@ -261,6 +304,14 @@ class ContractGoldenTests(unittest.TestCase):
         self.assertEqual(
             project_cases["explicit_missing_project_godot"]["status"],
             "error",
+        )
+        self.assertEqual(
+            project_cases["upward_symlinked_project_godot"]["root"],
+            "<TEMP_DIR>/work/project",
+        )
+        self.assertEqual(
+            project_cases["explicit_symlinked_project_godot"]["root"],
+            "<TEMP_DIR>/work/project",
         )
 
         discovery = {

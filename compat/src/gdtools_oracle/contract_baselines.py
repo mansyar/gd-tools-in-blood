@@ -133,6 +133,73 @@ _SCHEMA_KEY_TOML = (
     "[test]\ntimeout_seconds = 10\n"
 )
 _UNICODE_TOML = '[test]\ntest_dirs = ["tëst_✓"]\n'
+_RUNTIME_PYTHON_TOML = '[test]\nruntime = "python"\n'
+_RUNTIME_INT_TOML = "[test]\nruntime = 5\n"
+_NON_TABLE_SECTIONS_TOML = (
+    "coverage = true\nformat = [1]\ntest = \"x\"\n"
+    "godot = \"x\"\nlint = 5\n"
+)
+_REPR_ERROR_TOML = (
+    "bogus = \"a'b\\\"c\\\\d\\ne\\rf\\tg\\bh\\fi\\u0001j\"\n"
+    "nested = { flag = true, items = [1, \"x'y\"] }\n"
+)
+_ESCAPE_TOML = (
+    "[test]\n"
+    'prefix = "a\\"b\\\\c\\nd\\re\\tf\\bg\\fh\\u0001i"\n'
+)
+_SYMLINK_PATHS_TOML = (
+    '[godot]\nbinary = "link_bin"\n\n'
+    '[test]\ntest_dirs = ["link_tests"]\n\n'
+    '[lint]\nexclude = ["link_exclude"]\n\n'
+    '[format]\nexclude = ["link_exclude"]\n\n'
+    '[coverage]\noutput_dir = "outlink/coverage"\n'
+    'exclude = ["link_exclude"]\ntest_dirs = ["link_tests"]\n'
+)
+_SYMLINK_CONFIG_FIXTURE: dict[str, Any] = {
+    "files": {
+        "project/project.godot": "config_version=5\n",
+        "shared/gd-tools.toml": "[test]\nretries = 4\n",
+    },
+    "symlinks": {"project/gd-tools.toml": "../shared/gd-tools.toml"},
+}
+_SYMLINK_PROJECT_GODOT_FIXTURE: dict[str, Any] = {
+    "files": {
+        "project/real.godot": "config_version=5\n",
+        "project/gd-tools.toml": "",
+    },
+    "dirs": ["project/sub/deep", *_CLEAN_DIRS],
+    "symlinks": {"project/project.godot": "real.godot"},
+}
+_SYMLINK_PROJECT_DIR_FIXTURE: dict[str, Any] = {
+    "files": {
+        "realproject/project.godot": "config_version=5\n",
+        "realproject/gd-tools.toml": "[test]\nretries = 1\n",
+    },
+    "dirs": ["outside"],
+    "symlinks": {"outside/project": "../realproject"},
+}
+_SYMLINK_PATHS_FIXTURE: dict[str, Any] = {
+    "files": {
+        "project/project.godot": "config_version=5\n",
+        "project/gd-tools.toml": _SYMLINK_PATHS_TOML,
+        "project/real_bin": "#!/bin/sh\n",
+    },
+    "dirs": [
+        "project/real_tests",
+        "project/real_exclude",
+        "project/outdir",
+    ],
+    "symlinks": {
+        "project/link_bin": "real_bin",
+        "project/link_tests": "real_tests",
+        "project/link_exclude": "real_exclude",
+        "project/outlink": "outdir",
+    },
+}
+_SYMLINK_SCHEMA_BLOCKER_FIXTURE: dict[str, Any] = {
+    "files": {"blocker": "not a directory\n"},
+    "symlinks": {"link-blocker": "blocker"},
+}
 
 
 def _serialize_json(data: Any) -> bytes:
@@ -738,6 +805,358 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             ["config", "validate", "--json"],
             local_json_error,
         ),
+        _vector(
+            "config_show_runtime_string_root_json",
+            "config_show",
+            "Non-native string runtime fails config show with envelope.",
+            ["--json", "config", "show"],
+            exact,
+            fixture=_project_fixture_with_config(_RUNTIME_PYTHON_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_show_runtime_int_root_json",
+            "config_show",
+            "Non-string runtime fails config show with envelope.",
+            ["--json", "config", "show"],
+            exact,
+            fixture=_project_fixture_with_config(_RUNTIME_INT_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_show_repr_error_root_json",
+            "config_show",
+            "Show summary preserves Python repr quotes and controls.",
+            ["--json", "config", "show"],
+            exact,
+            fixture=_project_fixture_with_config(_REPR_ERROR_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_show_symlinked_config_root_json",
+            "config_show",
+            "Symlinked gd-tools.toml is followed like Path.is_file.",
+            ["--json", "config", "show"],
+            exact,
+            fixture=_SYMLINK_CONFIG_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_symlinked_project_dir_root_json",
+            "config_show",
+            "Symlinked --project directory is accepted.",
+            ["--json", "--project", "project", "config", "show"],
+            exact,
+            fixture=_SYMLINK_PROJECT_DIR_FIXTURE,
+            cwd="outside",
+        ),
+        _vector(
+            "config_show_format_eq_root_json",
+            "config_show",
+            "--format=toml is parsed as a long option.",
+            ["--json", "config", "show", "--format=toml"],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_format_eq_toml_human",
+            "config_show",
+            "--format=toml human output exits 0.",
+            ["config", "show", "--format=toml"],
+            human,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_format_eq_invalid_root_json",
+            "config_show",
+            "Invalid --format= value reports BadParameter.",
+            ["--json", "config", "show", "--format=json"],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_format_eq_empty_root_json",
+            "config_show",
+            "Empty --format= value reports BadParameter.",
+            ["--json", "config", "show", "--format="],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_dashdash_extra_root_json",
+            "config_show",
+            "-- on show makes a following flag an extra argument.",
+            ["--json", "config", "show", "--", "--json"],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_dashdash_only_human",
+            "config_show",
+            "Bare -- on show is accepted and exits 0.",
+            ["config", "show", "--"],
+            human,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_missing_format_value_human",
+            "config_show",
+            "Missing --format value exits 2 with BadOptionUsage.",
+            ["config", "show", "--format"],
+            human,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_show_h_unknown_root_json",
+            "config_show",
+            "-h is not a help alias on show.",
+            ["--json", "config", "show", "-h"],
+            exact,
+        ),
+        _vector(
+            "config_validate_runtime_string_root_json",
+            "config_validate",
+            "Non-native string runtime exits 1 in validate data.",
+            ["--json", "config", "validate"],
+            exact,
+            fixture=_project_fixture_with_config(_RUNTIME_PYTHON_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_validate_runtime_int_root_json",
+            "config_validate",
+            "Non-string runtime exits 1 in validate data.",
+            ["--json", "config", "validate"],
+            exact,
+            fixture=_project_fixture_with_config(_RUNTIME_INT_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_validate_non_table_sections_root_json",
+            "config_validate",
+            "Non-table sections report ordered model_type errors.",
+            ["--json", "config", "validate"],
+            exact,
+            fixture=_project_fixture_with_config(_NON_TABLE_SECTIONS_TOML),
+            cwd="project",
+        ),
+        _vector(
+            "config_validate_symlinked_project_godot_root_json",
+            "config_validate",
+            "Upward search accepts symlinked project.godot.",
+            ["--json", "config", "validate"],
+            exact,
+            fixture=_SYMLINK_PROJECT_GODOT_FIXTURE,
+            cwd="project/sub/deep",
+        ),
+        _vector(
+            "config_validate_symlinked_paths_root_json",
+            "config_validate",
+            "Configured binary, dirs, and output parent follow symlinks.",
+            ["--json", "config", "validate"],
+            exact,
+            fixture=_SYMLINK_PATHS_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_validate_dashdash_root_json",
+            "config_validate",
+            "Bare -- on validate is accepted.",
+            ["--json", "config", "validate", "--"],
+            exact,
+            fixture=_clean_project_fixture_with_config(""),
+            cwd="project",
+        ),
+        _vector(
+            "config_validate_h_unknown_root_json",
+            "config_validate",
+            "-h is not a help alias on validate.",
+            ["--json", "config", "validate", "-h"],
+            exact,
+        ),
+        _vector(
+            "config_schema_output_eq_human",
+            "config_schema",
+            "--output=PATH writes schema output.",
+            ["config", "schema", "--output=out/schema.json"],
+            human,
+            expected_files=["out/schema.json"],
+        ),
+        _vector(
+            "config_schema_o_attached_human",
+            "config_schema",
+            "Attached -oPATH writes schema output.",
+            ["config", "schema", "-oout/schema.json"],
+            human,
+            expected_files=["out/schema.json"],
+        ),
+        _vector(
+            "config_schema_symlink_blocker_human",
+            "config_schema",
+            "Symlinked parent file still blocks schema output.",
+            ["config", "schema", "--output", "link-blocker/schema.json"],
+            human,
+            fixture=_SYMLINK_SCHEMA_BLOCKER_FIXTURE,
+        ),
+        _vector(
+            "config_schema_dashdash_extra_root_json",
+            "config_schema",
+            "-- makes following schema options extra arguments.",
+            ["--json", "config", "schema", "--", "-o", "x.json"],
+            exact,
+        ),
+        _vector(
+            "config_schema_h_unknown_root_json",
+            "config_schema",
+            "-h is not a help alias on schema.",
+            ["--json", "config", "schema", "-h"],
+            exact,
+        ),
+        _vector(
+            "config_schema_missing_output_value_human",
+            "config_schema",
+            "Missing --output value exits 2.",
+            ["config", "schema", "--output"],
+            human,
+        ),
+        _vector(
+            "root_project_eq_root_json",
+            "root_cli",
+            "Root --project=DIR resolves explicit projects.",
+            ["--json", "--project=../project", "config", "show"],
+            exact,
+            fixture={
+                **_project_fixture_with_config("[test]\nretries = 1\n"),
+                "dirs": ["outside"],
+            },
+            cwd="outside",
+        ),
+        _vector(
+            "root_attached_project_short_command_json",
+            "root_cli",
+            "Attached -pDIR with command-local --json emits config JSON.",
+            ["-p../project", "config", "show", "--json"],
+            exact,
+            fixture={
+                **_project_fixture_with_config("[test]\nretries = 1\n"),
+                "dirs": ["outside"],
+            },
+            cwd="outside",
+        ),
+        _vector(
+            "root_combined_short_project_root_json",
+            "root_cli",
+            "Combined -vpDIR consumes the attached project path.",
+            ["--json", "-vp../project", "config", "show"],
+            exact,
+            fixture={
+                **_project_fixture_with_config("[test]\nretries = 1\n"),
+                "dirs": ["outside"],
+            },
+            cwd="outside",
+        ),
+        _vector(
+            "root_project_eq_empty_root_json",
+            "root_cli",
+            "Empty --project= value fails BadParameter.",
+            ["--json", "--project=", "config", "show"],
+            exact,
+        ),
+        _vector(
+            "root_project_eq_missing_root_json",
+            "root_cli",
+            "Missing --project= directory fails BadParameter.",
+            ["--json", "--project=missing", "config", "show"],
+            exact,
+        ),
+        _vector(
+            "root_missing_short_p_value_root_json",
+            "root_cli",
+            "Missing -p value reports option name -p.",
+            ["--json", "-p"],
+            exact,
+        ),
+        _vector(
+            "root_h_unknown_root_json",
+            "root_cli",
+            "Root -h is an unknown option in JSON mode.",
+            ["--json", "-h"],
+            exact,
+        ),
+        _vector(
+            "root_h_unknown_human",
+            "root_cli",
+            "Root -h is an unknown option in human mode.",
+            ["-h"],
+            human,
+        ),
+        _vector(
+            "root_json_eq_human",
+            "root_cli",
+            "Flag with an attached value reports BadOptionUsage.",
+            ["--json=x", "config", "show"],
+            human,
+        ),
+        _vector(
+            "root_dashdash_config_show_json",
+            "root_cli",
+            "Root -- ends options and runs config show --json.",
+            ["--", "config", "show", "--json"],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "root_dashdash_help_human",
+            "root_cli",
+            "Click reparses -- followed by --help as help.",
+            ["--", "--help"],
+            human,
+        ),
+        _vector(
+            "root_dashdash_only_human",
+            "root_cli",
+            "Bare root -- exits 2 with Missing command.",
+            ["--"],
+            human,
+        ),
+        _vector(
+            "root_dashdash_before_json_root_json",
+            "root_cli",
+            "-- then --json makes --json an unknown command.",
+            ["--", "--json", "config", "show"],
+            exact,
+        ),
+        _vector(
+            "config_dashdash_show_json",
+            "root_cli",
+            "Config group -- ends options and runs show --json.",
+            ["config", "--", "show", "--json"],
+            exact,
+            fixture=_PROJECT_FIXTURE,
+            cwd="project",
+        ),
+        _vector(
+            "config_h_unknown_root_json",
+            "root_cli",
+            "-h is not a help alias on config.",
+            ["--json", "config", "-h"],
+            exact,
+        ),
+        _vector(
+            "config_dashdash_only_human",
+            "root_cli",
+            "Bare -- on config group exits 2.",
+            ["config", "--"],
+            human,
+        ),
     )
 
 
@@ -1158,6 +1577,26 @@ _CONFIG_LOAD_SPECS: tuple[dict[str, Any], ...] = (
         "description": "Unknown keys in sections are rejected.",
         "toml": _UNKNOWN_KEY_TOML,
     },
+    {
+        "id": "load_runtime_python_rejected",
+        "description": "Non-native runtime strings are literal errors.",
+        "toml": _RUNTIME_PYTHON_TOML,
+    },
+    {
+        "id": "load_runtime_int_rejected",
+        "description": "Non-string runtime values are literal errors.",
+        "toml": _RUNTIME_INT_TOML,
+    },
+    {
+        "id": "load_non_table_sections",
+        "description": "Every section rejects non-table values in field order.",
+        "toml": _NON_TABLE_SECTIONS_TOML,
+    },
+    {
+        "id": "load_repr_quotes_controls",
+        "description": "Error input_value preserves Python repr rules.",
+        "toml": _REPR_ERROR_TOML,
+    },
 )
 
 _PROJECT_ROOT_SPECS: tuple[dict[str, Any], ...] = (
@@ -1199,6 +1638,35 @@ _PROJECT_ROOT_SPECS: tuple[dict[str, Any], ...] = (
         "fixture": {"dirs": ["empty"]},
         "cwd": ".",
         "explicit": "empty",
+    },
+    {
+        "id": "upward_symlinked_project_godot",
+        "description": (
+            "Upward search follows a symlinked project.godot."
+        ),
+        "fixture": {
+            "files": {
+                "project/real.godot": "config_version=5\n"
+            },
+            "dirs": ["project/a/b"],
+            "symlinks": {"project/project.godot": "real.godot"},
+        },
+        "cwd": "project/a/b",
+    },
+    {
+        "id": "explicit_symlinked_project_godot",
+        "description": (
+            "Explicit --project accepts a symlinked project.godot."
+        ),
+        "fixture": {
+            "files": {
+                "project/real.godot": "config_version=5\n"
+            },
+            "dirs": ["outside"],
+            "symlinks": {"project/project.godot": "real.godot"},
+        },
+        "cwd": "outside",
+        "explicit": "../project",
     },
 )
 
@@ -1545,6 +2013,30 @@ def build_contract_golden_files(
                 toml=_VALID_CONFIG_TOML,
                 formatter="toml",
             ),
+            _capture_config_format_case(
+                "format_json_escapes_control",
+                "format_config_json escapes quotes, backslashes, and C0.",
+                toml=_ESCAPE_TOML,
+                formatter="json",
+            ),
+            _capture_config_format_case(
+                "format_toml_escapes_control",
+                "format_config_toml matches tomli_w string escaping.",
+                toml=_ESCAPE_TOML,
+                formatter="toml",
+            ),
+            _capture_config_format_case(
+                "format_json_unicode",
+                "format_config_json escapes non-ASCII with ASCII-safe JSON.",
+                toml=_UNICODE_TOML,
+                formatter="json",
+            ),
+            _capture_config_format_case(
+                "format_toml_unicode",
+                "format_config_toml preserves raw UTF-8 non-ASCII.",
+                toml=_UNICODE_TOML,
+                formatter="toml",
+            ),
             _capture_validate_paths_case(
                 {
                     "id": "validate_paths_defaults_missing",
@@ -1591,6 +2083,17 @@ def build_contract_golden_files(
                         ],
                     },
                     "toml": _PARTIAL_VALID_TOML,
+                }
+            ),
+            _capture_validate_paths_case(
+                {
+                    "id": "validate_paths_symlinked_clean",
+                    "description": (
+                        "Symlinked binary, test, exclude, and output "
+                        "parent paths satisfy path checks."
+                    ),
+                    "fixture": _SYMLINK_PATHS_FIXTURE,
+                    "toml": _SYMLINK_PATHS_TOML,
                 }
             ),
         ]

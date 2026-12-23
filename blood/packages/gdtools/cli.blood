@@ -90,8 +90,8 @@ priv fn write_stderr(text: str) -> bool needs { std.sys.Stdio } {
 }
 
 /// True when the first positional subcommand is preceded by a root `--json`.
-/// Values of `--project` / `-p` are skipped without being treated as the
-/// subcommand.
+/// Values and attached values of `--project` / `-p` are skipped without being
+/// treated as the subcommand, matching the snapshot's raw-token scan.
 priv fn has_root_json_flag(args: Vec<str>) -> bool {
     let i: u64 = 0
     let skip_next = false
@@ -149,6 +149,65 @@ priv fn parse_error_command(args: Vec<str>) -> str {
     "cli"
 }
 
+/// Split a long option token at the first `=`.
+priv fn split_long_option(arg: str) -> (str, Option<str>) {
+    let eq_index = try {
+        arg.find("=")?
+    } catch {
+        std.NotFound { .. } => return (arg.clone(), .None)
+    }
+    let name_part: str = arg[0..eq_index].clone()
+    let value_part: str = arg[eq_index + 1..arg.len()].clone()
+    (name_part, Option.Some(value_part))
+}
+
+/// Parse a short-option cluster, returning consumed-next and an optional
+/// usage failure.
+priv fn parse_short_root_cluster(
+    arg: str,
+    args: Vec<str>,
+    index: u64,
+    verbose_in: bool,
+    quiet_in: bool,
+    project_in: Option<str>
+) -> (bool, Option<EnvelopeError>, bool, bool, Option<str>) {
+    let verbose = verbose_in
+    let quiet = quiet_in
+    let project = project_in.clone()
+    let j: u64 = 1
+    let consumed_next = false
+    while j < arg.len() {
+        let ch: str = arg[j..j + 1].clone()
+        if ch == "v" {
+            verbose = true
+            j = j + 1
+            continue
+        }
+        if ch == "q" {
+            quiet = true
+            j = j + 1
+            continue
+        }
+        if ch == "p" {
+            if j + 1 < arg.len() {
+                let attached: str = arg[j + 1..arg.len()].clone()
+                project = Option.Some(attached)
+                j = arg.len()
+                continue
+            }
+            if index + 1 >= args.len() {
+                return (consumed_next, Option.Some(bad_option_usage_entry("Option '-p' requires an argument.")), verbose, quiet, project)
+            }
+            project = Option.Some(args[index + 1].clone())
+            consumed_next = true
+            j = arg.len()
+            continue
+        }
+        return (consumed_next, Option.Some(no_such_option_entry("-$ch")), verbose, quiet, project)
+    }
+    (consumed_next, Option.None, verbose, quiet, project)
+}
+
 enum RootAction {
     Help,
     Failure { failure: EnvelopeError },
@@ -161,35 +220,88 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
     let quiet = false
     let project: Option<str> = .None
     let command: Option<str> = .None
+    let end_of_options = false
     while i < args.len() {
         let arg = args[i].clone()
-        if arg == "--help" || arg == "-h" {
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--help" {
             return RootAction.Help
         }
-        if arg == "--json" {
+        if !end_of_options && arg == "--json" {
             i = i + 1
             continue
         }
-        if arg == "--verbose" || arg == "-v" {
-            verbose = true
-            i = i + 1
-            continue
-        }
-        if arg == "--quiet" || arg == "-q" {
-            quiet = true
-            i = i + 1
-            continue
-        }
-        if arg == "--project" || arg == "-p" {
-            if i + 1 >= args.len() {
-                let option = if arg == "-p" { "-p" } else { "--project" }
-                return RootAction.Failure { failure: bad_option_usage_entry("Option '$option' requires an argument.") }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return RootAction.Failure { failure: bad_option_usage_entry("Option '--help' does not take a value.") }
+                }
+                return RootAction.Help
             }
-            project = .Some(args[i + 1].clone())
-            i = i + 2
+            if name == "--json" || name == "--verbose" || name == "--quiet" {
+                if explicit is .Some(_) {
+                    return RootAction.Failure { failure: bad_option_usage_entry("Option '$name' does not take a value.") }
+                }
+                if name == "--json" {
+                    // Root JSON rendering is decided by has_root_json_flag.
+                } else if name == "--verbose" {
+                    verbose = true
+                } else {
+                    quiet = true
+                }
+                i = i + 1
+                continue
+            }
+            if name == "--project" {
+                if explicit is .Some(value) {
+                    project = .Some(value.clone())
+                    i = i + 1
+                    continue
+                }
+                if i + 1 >= args.len() {
+                    return RootAction.Failure { failure: bad_option_usage_entry("Option '--project' requires an argument.") }
+                }
+                project = .Some(args[i + 1].clone())
+                i = i + 2
+                continue
+            }
+            return RootAction.Failure { failure: no_such_option_entry(name.clone()) }
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let parsed = parse_short_root_cluster(arg.clone(), args, i, verbose, quiet, project.clone())
+            if parsed.1 is .Some(failure_err) {
+                return RootAction.Failure { failure: failure_err.clone() }
+            }
+            verbose = parsed.2
+            quiet = parsed.3
+            project = parsed.4
+            if parsed.0 {
+                i = i + 2
+            } else {
+                i = i + 1
+            }
             continue
         }
-        if arg.starts_with("-") {
+        if end_of_options && (arg == "--help" || arg.starts_with("-")) {
+            if arg == "--help" {
+                return RootAction.Help
+            }
+            if arg.starts_with("--") {
+                let parts = split_long_option(arg.clone())
+                let name = parts.0.clone()
+                let known = name == "--json" || name == "--verbose" || name == "--quiet" || name == "--project" || name == "--help"
+                if known {
+                    return RootAction.Failure { failure: envelope_error("NoSuchCommand", "No such command '$arg'.", .None) }
+                }
+                return RootAction.Failure { failure: no_such_option_entry(name.clone()) }
+            }
             return RootAction.Failure { failure: no_such_option_entry(arg.clone()) }
         }
         command = .Some(arg)
@@ -259,13 +371,47 @@ priv fn config_failure(root_json: bool, code: str, message: str, exit_code: u8) 
     exit_code
 }
 
+priv fn unexpected_args_message(extras: Vec<str>) -> str {
+    if extras.len() == 1 {
+        return "Got unexpected extra argument (${extras[0]})"
+    }
+    let out = std.text.Builder.new()
+    for i in 0..extras.len() {
+        if i > 0 {
+            out.push_str(" ")
+        }
+        out.push_str(extras[i].clone())
+    }
+    "Got unexpected extra arguments (${out.finish()})"
+}
+
+priv fn invalid_format_choice(chosen: str, root_json: bool) -> u8 needs { std.sys.Stdio } {
+    if root_json {
+        return config_failure(true, "BadParameter", "'$chosen' is not 'toml'.", 2)
+    }
+    write_stderr("Error: Invalid value for '--format': '$chosen' is not 'toml'.\n")
+    2
+}
+
 priv fn dispatch_config_show(project: Option<str>, args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let format: Option<str> = .None
     let json_flag = false
+    let extras: Vec<str> = []
+    let end_of_options = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i].clone()
-        if arg == "--help" || arg == "-h" {
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if end_of_options {
+            extras.push(arg)
+            i = i + 1
+            continue
+        }
+        if arg == "--help" {
             write_stdout(show_help_text())
             return 0
         }
@@ -274,22 +420,60 @@ priv fn dispatch_config_show(project: Option<str>, args: Vec<str>, root_json: bo
             i = i + 1
             continue
         }
-        if arg == "--format" {
-            if i + 1 >= args.len() {
-                return config_failure(root_json, "BadOptionUsage", "Option '--format' requires an argument.", 2)
+        if arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
+                }
+                write_stdout(show_help_text())
+                return 0
             }
-            let chosen = args[i + 1].clone()
-            if chosen != "toml" {
-                return config_failure(root_json, "BadParameter", "Invalid value for '--format': '$chosen' is not one of 'toml'.", 2)
+            if name == "--json" {
+                if explicit is .Some(_) {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--json' does not take a value.", 2)
+                }
+                json_flag = true
+                i = i + 1
+                continue
             }
-            format = .Some(chosen)
-            i = i + 2
-            continue
+            if name == "--format" {
+                let chosen = ""
+                let consumed = false
+                if explicit is .Some(value) {
+                    chosen = value.clone()
+                    consumed = true
+                } else if i + 1 < args.len() {
+                    chosen = args[i + 1].clone()
+                    consumed = true
+                }
+                if !consumed {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--format' requires an argument.", 2)
+                }
+                if chosen != "toml" {
+                    return invalid_format_choice(chosen, root_json)
+                }
+                format = .Some(chosen)
+                if explicit is .Some(_) {
+                    i = i + 1
+                } else {
+                    i = i + 2
+                }
+                continue
+            }
+            return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
         }
-        if arg.starts_with("-") {
-            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        if arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
         }
-        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+        extras.push(arg)
+        i = i + 1
+    }
+    if extras.len() > 0 {
+        return config_failure(root_json, "UsageError", unexpected_args_message(extras), 2)
     }
 
     let cwd = current_directory()
@@ -322,17 +506,47 @@ priv fn dispatch_config_show(project: Option<str>, args: Vec<str>, root_json: bo
 }
 
 priv fn dispatch_config_validate(project: Option<str>, args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let extras: Vec<str> = []
+    let end_of_options = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i].clone()
-        if arg == "--help" || arg == "-h" {
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if end_of_options {
+            extras.push(arg)
+            i = i + 1
+            continue
+        }
+        if arg == "--help" {
             write_stdout(validate_help_text())
             return 0
         }
-        if arg.starts_with("-") {
-            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        if arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
+                }
+                write_stdout(validate_help_text())
+                return 0
+            }
+            return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
         }
-        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+        if arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
+        }
+        extras.push(arg)
+        i = i + 1
+    }
+    if extras.len() > 0 {
+        return config_failure(root_json, "UsageError", unexpected_args_message(extras), 2)
     }
 
     let cwd = current_directory()
@@ -367,25 +581,74 @@ priv fn dispatch_config_validate(project: Option<str>, args: Vec<str>, root_json
 
 priv fn dispatch_config_schema(args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let output: Option<str> = .None
+    let extras: Vec<str> = []
+    let end_of_options = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i].clone()
-        if arg == "--help" || arg == "-h" {
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if end_of_options {
+            extras.push(arg)
+            i = i + 1
+            continue
+        }
+        if arg == "--help" {
             write_stdout(schema_help_text())
             return 0
         }
-        if arg == "--output" || arg == "-o" {
-            if i + 1 >= args.len() {
-                return config_failure(root_json, "BadOptionUsage", "Option '$arg' requires an argument.", 2)
+        if arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
+                }
+                write_stdout(schema_help_text())
+                return 0
             }
-            output = .Some(args[i + 1].clone())
-            i = i + 2
-            continue
+            if name == "--output" {
+                if explicit is .Some(value) {
+                    output = .Some(value.clone())
+                    i = i + 1
+                    continue
+                }
+                if i + 1 >= args.len() {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--output' requires an argument.", 2)
+                }
+                output = .Some(args[i + 1].clone())
+                i = i + 2
+                continue
+            }
+            return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
         }
-        if arg.starts_with("-") {
-            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        if arg.starts_with("-") && arg.len() > 1 {
+            if arg.starts_with("-o") {
+                if arg.len() > 2 {
+                    let attached_output: str = arg[2..arg.len()].clone()
+                    output = Option.Some(attached_output)
+                    i = i + 1
+                    continue
+                }
+                if i + 1 >= args.len() {
+                    return config_failure(root_json, "BadOptionUsage", "Option '-o' requires an argument.", 2)
+                }
+                output = .Some(args[i + 1].clone())
+                i = i + 2
+                continue
+            }
+            let short: str = arg[1..2].clone()
+            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
         }
-        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+        extras.push(arg)
+        i = i + 1
+    }
+    if extras.len() > 0 {
+        return config_failure(root_json, "UsageError", unexpected_args_message(extras), 2)
     }
 
     let result = config_schema_handler(output, root_json)
@@ -422,19 +685,71 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
         }
         return 2
     }
-    let first = rest[0].clone()
-    if first == "--help" || first == "-h" {
-        write_stdout(config_help_text())
-        return 0
+    let end_of_options = false
+    let i: u64 = 0
+    let first = ""
+    let have_first = false
+    while i < rest.len() {
+        let arg = rest[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--help" {
+            write_stdout(config_help_text())
+            return 0
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
+                }
+                write_stdout(config_help_text())
+                return 0
+            }
+            return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
+        }
+        if end_of_options && arg == "--help" {
+            write_stdout(config_help_text())
+            return 0
+        }
+        if end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            if arg.starts_with("--") {
+                let parts = split_long_option(arg.clone())
+                let name = parts.0.clone()
+                let explicit = parts.1
+                if name == "--help" {
+                    if explicit is .Some(_) {
+                        return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
+                    }
+                    write_stdout(config_help_text())
+                    return 0
+                }
+                return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
+            }
+            let short: str = arg[1..2].clone()
+            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
+        }
+        first = arg
+        have_first = true
+        i = i + 1
+        break
     }
-    if first.starts_with("-") {
-        return config_failure(root_json, "NoSuchOption", "No such option '$first'.", 2)
+    if !have_first {
+        return config_failure(root_json, "UsageError", "Missing command.", 2)
     }
     if first != "show" && first != "validate" && first != "schema" {
         return config_failure(root_json, "NoSuchCommand", "No such command '$first'.", 2)
     }
     let subargs: Vec<str> = []
-    let i: u64 = 1
     while i < rest.len() {
         subargs.push(rest[i].clone())
         i = i + 1

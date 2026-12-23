@@ -104,5 +104,21 @@ test "config handlers show validate and schema match oracle behavior" {
         let failed = config_schema_handler(.Some(failed_out), false)
         assert failed.exit_code == 2
         assert failed.stderr == "Error: cannot write schema file: [Errno 17] File exists: '$blocker'\n"
+
+        let link_blocker = tmp.join("link-blocker")?
+        std.sys.Fs.symlink("blocker", link_blocker.clone())?
+        let linked_failed = config_schema_handler(.Some(std.path.join(link_blocker.clone(), "schema.json")), false)
+        assert linked_failed.exit_code == 2
+        assert linked_failed.stderr == "Error: cannot write schema file: [Errno 17] File exists: '$link_blocker'\n"
+
+        let real_out = tmp.join("real-out")?
+        std.sys.Fs.make_dir_all(real_out.clone())?
+        let link_out = tmp.join("link-out")?
+        std.sys.Fs.symlink("real-out", link_out.clone())?
+        let linked_out = std.path.join(link_out.clone(), "schema.json")
+        let linked_written = config_schema_handler(.Some(linked_out.clone()), false)
+        assert linked_written.exit_code == 0
+        assert linked_written.stdout == "Schema written to $linked_out\n"
+        assert std.sys.Fs.read_text(std.path.join(real_out.clone(), "schema.json"))? == config_schema_text()
     }
 }
