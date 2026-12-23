@@ -1,0 +1,517 @@
+namespace gdscript;
+
+/// Typed lossless concrete syntax tree node kinds covering the pinned
+/// gdtoolkit 4.8.0 GDScript grammar.
+@derive(Copy, Eq)
+pub enum CstNodeKind {
+    SourceFile,
+    SimpleStmt,
+    Annotation,
+    AnnotationArgs,
+    ClassDef,
+    EnumDecl,
+    EnumBody,
+    EnumElement,
+    SignalDecl,
+    SignalArg,
+    ExtendsDecl,
+    ExtendsTarget,
+    ClassNameDecl,
+    VarDecl,
+    ConstDecl,
+    PropertyBody,
+    PropertyDelegate,
+    PropertyAccessor,
+    FuncDef,
+    FuncHeader,
+    FuncArgs,
+    FuncArg,
+    TypeHint,
+    Lambda,
+    Suite,
+    PassStmt,
+    ReturnStmt,
+    BreakStmt,
+    BreakpointStmt,
+    ContinueStmt,
+    ExprStmt,
+    DocstringStmt,
+    IfStmt,
+    IfBranch,
+    ElifBranch,
+    ElseBranch,
+    WhileStmt,
+    ForStmt,
+    MatchStmt,
+    MatchBranch,
+    Pattern,
+    PatternList,
+    ArrayPattern,
+    DictPattern,
+    PatternElement,
+    AssignmentExpr,
+    TernaryExpr,
+    BinaryExpr,
+    UnaryExpr,
+    AwaitExpr,
+    TypeCastExpr,
+    TypeTestExpr,
+    CallExpr,
+    AttrExpr,
+    SubscriptExpr,
+    ParenExpr,
+    ArrayExpr,
+    DictExpr,
+    DictEntry,
+    NameExpr,
+    LiteralExpr,
+    NodePathExpr,
+    StringNameExpr,
+    Error
+}
+
+/// One ordered child of a CST node: a nested node id or a leaf index.
+@derive(Copy, Eq)
+pub enum CstChild {
+    Node(u64),
+    Leaf(u64)
+}
+
+/// A typed CST node with half-open byte span and ordered children.
+pub struct CstNode {
+    pub kind: CstNodeKind,
+    pub span: Span,
+    pub children: Vec<CstChild>
+}
+
+/// Lossless concrete syntax tree. Leaves are the ordered lossless stream of
+/// real tokens, trivia, and zero-width parser synthetic tokens.
+pub struct Cst {
+    pub nodes: Vec<CstNode>,
+    pub leaves: Vec<LexItem>,
+    pub root: u64,
+    pub source_len: u64
+}
+
+/// Parser configuration for strict parsing and future recovery limits.
+@derive(Copy, Eq)
+pub struct ParseOptions {
+    pub max_nesting_depth: u64,
+    pub max_diagnostics: u64
+}
+
+pub fn ParseOptions.default() -> ParseOptions {
+    ParseOptions {
+        max_nesting_depth: 1024,
+        max_diagnostics: 100
+    }
+}
+
+/// Result of strict parsing: lossless CST, structured diagnostics, and status.
+pub struct ParseResult {
+    pub cst: Cst,
+    pub diagnostics: Vec<ParseDiagnostic>,
+    pub ok: bool,
+    pub source_len: u64,
+    pub end_location: Location
+}
+
+pub fn CstChild.is_node(child: CstChild) -> bool {
+    match child {
+        CstChild.Node(_) => true,
+        CstChild.Leaf(_) => false
+    }
+}
+
+pub fn CstChild.node_id(child: CstChild) -> Option<u64> {
+    match child {
+        CstChild.Node(id) => .Some(id),
+        CstChild.Leaf(_) => .None
+    }
+}
+
+pub fn CstChild.leaf_id(child: CstChild) -> Option<u64> {
+    match child {
+        CstChild.Leaf(id) => .Some(id),
+        CstChild.Node(_) => .None
+    }
+}
+
+pub fn Cst.node_kind(cst: Cst, id: u64) -> Option<CstNodeKind> {
+    if id >= cst.nodes.len() {
+        return .None
+    }
+    .Some(cst.nodes[id].kind)
+}
+
+pub fn Cst.node_span(cst: Cst, id: u64) -> Option<Span> {
+    if id >= cst.nodes.len() {
+        return .None
+    }
+    .Some(cst.nodes[id].span)
+}
+
+pub fn Cst.node_child_count(cst: Cst, id: u64) -> u64 {
+    if id >= cst.nodes.len() {
+        return 0
+    }
+    cst.nodes[id].children.len()
+}
+
+pub fn Cst.child_at(cst: Cst, id: u64, index: u64) -> Option<CstChild> {
+    if id >= cst.nodes.len() {
+        return .None
+    }
+    if index >= cst.nodes[id].children.len() {
+        return .None
+    }
+    .Some(cst.nodes[id].children[index])
+}
+
+pub fn Cst.child_span(cst: Cst, child: CstChild) -> Option<Span> {
+    match child {
+        CstChild.Node(id) => cst.node_span(id),
+        CstChild.Leaf(index) => {
+            if index >= cst.leaves.len() {
+                return .None
+            }
+            .Some(LexItem.span(cst.leaves[index]))
+        }
+    }
+}
+
+pub fn Cst.leaf_at(cst: Cst, index: u64) -> Option<LexItem> {
+    cst.leaves.get_cloned(index)
+}
+
+pub fn Cst.leaf_span(cst: Cst, index: u64) -> Option<Span> {
+    if index >= cst.leaves.len() {
+        return .None
+    }
+    .Some(LexItem.span(cst.leaves[index]))
+}
+
+/// Preorder traversal of node ids starting at `start`.
+pub fn Cst.walk_preorder(cst: Cst, start: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if start >= cst.nodes.len() {
+        return out
+    }
+    let stack: Vec<u64> = []
+    stack.push(start)
+    while stack.len() > 0 {
+        let id = stack[stack.len() - 1]
+        stack.truncate(stack.len() - 1)
+        out.push(id)
+        let count = cst.nodes[id].children.len()
+        let i = count
+        while i > 0 {
+            i -= 1
+            match cst.nodes[id].children[i] {
+                CstChild.Node(child_id) => stack.push(child_id),
+                CstChild.Leaf(_) => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn Cst.walk_all(cst: Cst) -> Vec<u64> {
+    cst.walk_preorder(cst.root)
+}
+
+pub fn Cst.find_nodes_in(cst: Cst, start: u64, kind: CstNodeKind) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let all = cst.walk_preorder(start)
+    for i in 0..all.len() {
+        let id = all[i]
+        if cst.nodes[id].kind == kind {
+            out.push(id)
+        }
+    }
+    out
+}
+
+pub fn Cst.find_nodes(cst: Cst, kind: CstNodeKind) -> Vec<u64> {
+    cst.find_nodes_in(cst.root, kind)
+}
+
+pub fn Cst.first_node(cst: Cst, kind: CstNodeKind) -> Option<u64> {
+    let all = cst.walk_preorder(cst.root)
+    for i in 0..all.len() {
+        let id = all[i]
+        if cst.nodes[id].kind == kind {
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+pub fn Cst.has_kind(cst: Cst, kind: CstNodeKind) -> bool {
+    cst.first_node(kind).is_some()
+}
+
+pub fn Cst.node_count(cst: Cst) -> u64 {
+    cst.nodes.len()
+}
+
+pub fn Cst.leaf_count(cst: Cst) -> u64 {
+    cst.leaves.len()
+}
+
+pub fn Cst.token_count(cst: Cst) -> u64 {
+    let total: u64 = 0
+    for i in 0..cst.leaves.len() {
+        match cst.leaves[i] {
+            LexItem.Token(_) => total += 1,
+            LexItem.Trivia(_) => {}
+        }
+    }
+    total
+}
+
+pub fn Cst.trivia_count(cst: Cst) -> u64 {
+    let total: u64 = 0
+    for i in 0..cst.leaves.len() {
+        match cst.leaves[i] {
+            LexItem.Trivia(_) => total += 1,
+            LexItem.Token(_) => {}
+        }
+    }
+    total
+}
+
+/// Direct trivia children of a node.
+pub fn Cst.node_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
+    let out: Vec<Trivia> = []
+    if id >= cst.nodes.len() {
+        return out
+    }
+    for i in 0..cst.nodes[id].children.len() {
+        match cst.nodes[id].children[i] {
+            CstChild.Leaf(index) => {
+                if index < cst.leaves.len() {
+                    if cst.leaves[index] is .Trivia(trivia) {
+                        out.push(trivia)
+                    }
+                }
+            }
+            CstChild.Node(_) => {}
+        }
+    }
+    out
+}
+
+/// Direct token children of a node, including zero-width synthetic tokens.
+pub fn Cst.node_tokens(cst: Cst, id: u64) -> Vec<Token> {
+    let out: Vec<Token> = []
+    if id >= cst.nodes.len() {
+        return out
+    }
+    for i in 0..cst.nodes[id].children.len() {
+        match cst.nodes[id].children[i] {
+            CstChild.Leaf(index) => {
+                if index < cst.leaves.len() {
+                    if cst.leaves[index] is .Token(token) {
+                        out.push(token)
+                    }
+                }
+            }
+            CstChild.Node(_) => {}
+        }
+    }
+    out
+}
+
+/// All trivia leaves under a node in source order.
+pub fn Cst.subtree_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
+    let out: Vec<Trivia> = []
+    let all = cst.walk_preorder(id)
+    for i in 0..all.len() {
+        let trivia = cst.node_trivia(all[i])
+        for j in 0..trivia.len() {
+            out.push(trivia[j])
+        }
+    }
+    out
+}
+
+/// Trivia leaves leading a node's direct children.
+pub fn Cst.leading_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
+    let out: Vec<Trivia> = []
+    if id >= cst.nodes.len() {
+        return out
+    }
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            CstChild.Leaf(index) => {
+                if index < cst.leaves.len() {
+                    if cst.leaves[index] is .Trivia(trivia) {
+                        out.push(trivia)
+                        i += 1
+                        continue
+                    }
+                }
+                break
+            }
+            CstChild.Node(_) => break
+        }
+    }
+    out
+}
+
+/// Trivia leaves trailing a node's direct children.
+pub fn Cst.trailing_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
+    let out: Vec<Trivia> = []
+    if id >= cst.nodes.len() {
+        return out
+    }
+    let children = cst.nodes[id].children
+    let reversed: Vec<Trivia> = []
+    let i = children.len()
+    while i > 0 {
+        i -= 1
+        match children[i] {
+            CstChild.Leaf(index) => {
+                if index < cst.leaves.len() {
+                    if cst.leaves[index] is .Trivia(trivia) {
+                        reversed.push(trivia)
+                        continue
+                    }
+                }
+                break
+            }
+            CstChild.Node(_) => break
+        }
+    }
+    let j = reversed.len()
+    while j > 0 {
+        j -= 1
+        out.push(reversed[j])
+    }
+    out
+}
+
+pub fn Cst.node_has_trivia(cst: Cst, id: u64) -> bool {
+    cst.node_trivia(id).len() > 0
+}
+
+/// Reconstruct the exact source bytes represented by the CST leaves.
+pub fn Cst.reconstruct(cst: Cst, source: str) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..cst.leaves.len() {
+        let span = LexItem.span(cst.leaves[i])
+        if span.end > span.start {
+            out.push_str_range(source, span.start, span.end - span.start)
+        }
+    }
+    out.finish()
+}
+
+/// Text covered by one node span.
+pub fn Cst.node_text(cst: Cst, source: str, id: u64) -> str {
+    let out = std.text.Builder.new()
+    match cst.node_span(id) {
+        .Some(span) => {
+            if span.is_valid_for(source.len()) && span.end > span.start {
+                out.push_str_range(source, span.start, span.end - span.start)
+            }
+        }
+        .None => {}
+    }
+    out.finish()
+}
+
+/// True when leaves are in bounds, ordered, contiguous, and cover every byte.
+pub fn Cst.leaves_cover_source(cst: Cst, source_len: u64) -> bool {
+    let covered: u64 = 0
+    for i in 0..cst.leaves.len() {
+        let span = LexItem.span(cst.leaves[i])
+        if !span.is_valid_for(source_len) {
+            return false
+        }
+        if span.start != covered {
+            return false
+        }
+        covered = span.end
+    }
+    covered == source_len
+}
+
+/// True when every node span is valid and children stay within their parent.
+pub fn Cst.node_spans_are_valid(cst: Cst, source_len: u64) -> bool {
+    if cst.root >= cst.nodes.len() {
+        return false
+    }
+    let root_span = cst.nodes[cst.root].span
+    if root_span.start != 0 || root_span.end != source_len {
+        return false
+    }
+    for i in 0..cst.nodes.len() {
+        let span = cst.nodes[i].span
+        if !span.is_valid_for(source_len) {
+            return false
+        }
+        let children = cst.nodes[i].children
+        for j in 0..children.len() {
+            match cst.child_span(children[j]) {
+                .Some(child_span) => {
+                    if child_span.start < span.start || child_span.end > span.end {
+                        return false
+                    }
+                }
+                .None => return false
+            }
+        }
+    }
+    true
+}
+
+/// True when spans are valid and reconstruction matches `source` byte-for-byte.
+pub fn Cst.is_lossless(cst: Cst, source: str) -> bool {
+    if !cst.leaves_cover_source(source.len()) {
+        return false
+    }
+    if !cst.node_spans_are_valid(source.len()) {
+        return false
+    }
+    cst.reconstruct(source) == source
+}
+
+pub fn ParseResult.is_ok(result: ParseResult) -> bool {
+    result.ok
+}
+
+pub fn ParseResult.diagnostic_count(result: ParseResult) -> u64 {
+    result.diagnostics.len()
+}
+
+pub fn ParseResult.has_errors(result: ParseResult) -> bool {
+    result.diagnostics.len() > 0
+}
+
+pub fn ParseResult.reconstruct(result: ParseResult, source: str) -> str {
+    result.cst.reconstruct(source)
+}
+
+pub fn ParseResult.is_lossless(result: ParseResult, source: str) -> bool {
+    result.cst.is_lossless(source)
+}
+
+pub fn ParseResult.node_count(result: ParseResult) -> u64 {
+    result.cst.node_count()
+}
+
+pub fn ParseResult.node_kind(result: ParseResult, id: u64) -> Option<CstNodeKind> {
+    result.cst.node_kind(id)
+}
+
+pub fn ParseResult.find_nodes(result: ParseResult, kind: CstNodeKind) -> Vec<u64> {
+    result.cst.find_nodes(kind)
+}
+
+pub fn ParseResult.first_node(result: ParseResult, kind: CstNodeKind) -> Option<u64> {
+    result.cst.first_node(kind)
+}

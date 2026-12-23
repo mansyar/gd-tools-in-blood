@@ -1,0 +1,749 @@
+namespace gdscript;
+
+priv fn assert_parses(source: str) {
+    let result = parse_strict(source)
+    assert result.ok
+    assert result.diagnostics.len() == 0
+    assert result.is_lossless(source)
+    assert result.reconstruct(source) == source
+    assert result.cst.leaves_cover_source(result.source_len)
+    assert result.cst.node_spans_are_valid(result.source_len)
+}
+
+priv fn clone_strings(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < values.len() {
+        out.push(values[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn clone_tokens(values: Vec<DiagnosticToken>) -> Vec<DiagnosticToken> {
+    let out: Vec<DiagnosticToken> = []
+    let i: u64 = 0
+    while i < values.len() {
+        let tok = values[i]
+        out.push(DiagnosticToken { token_type: tok.token_type.clone(), value: tok.value.clone() })
+        i += 1
+    }
+    out
+}
+
+priv fn clone_diagnostic(diag: ParseDiagnostic) -> ParseDiagnostic {
+    let token_copy: Option<DiagnosticToken> = match diag.token {
+        .Some(tok) => .Some(DiagnosticToken { token_type: tok.token_type.clone(), value: tok.value.clone() }),
+        .None => .None
+    }
+    let char_copy: Option<str> = match diag.char {
+        .Some(ch) => .Some(ch.clone()),
+        .None => .None
+    }
+    ParseDiagnostic {
+        kind: diag.kind,
+        message: diag.message.clone(),
+        span: diag.span,
+        location: diag.location,
+        has_location: diag.has_location,
+        token: token_copy,
+        expected: clone_strings(diag.expected),
+        allowed: clone_strings(diag.allowed),
+        char: char_copy,
+        previous_tokens: clone_tokens(diag.previous_tokens)
+    }
+}
+
+priv fn assert_rejected(source: str, kind: ParseErrorKind) -> ParseDiagnostic {
+    let result = parse_strict(source)
+    assert !result.ok
+    assert result.diagnostics.len() >= 1
+    assert result.is_lossless(source)
+    assert result.reconstruct(source) == source
+    assert result.cst.leaves_cover_source(result.source_len)
+    let diag = result.diagnostics[0]
+    assert diag.kind == kind
+    clone_diagnostic(diag)
+}
+
+priv fn assert_has_diagnostic_name(diag: ParseDiagnostic, expected: str) {
+    assert diag.has_expected(expected) || diag.has_allowed(expected)
+}
+
+priv fn diag_token_type(diag: ParseDiagnostic) -> str {
+    match diag.token {
+        .Some(tok) => tok.token_type.clone(),
+        .None => ""
+    }
+}
+
+priv fn assert_diag_char(diag: ParseDiagnostic, expected: str) {
+    match diag.char {
+        .Some(ch) => assert ch == expected,
+        .None => assert false
+    }
+}
+
+priv fn diag_token_value(diag: ParseDiagnostic) -> str {
+    match diag.token {
+        .Some(tok) => tok.value.clone(),
+        .None => ""
+    }
+}
+
+test "parses class declarations annotations enums signals and constants" {
+    let source = r##"@tool
+extends Node
+class_name Example
+enum State
+{
+	IDLE,
+	RUN = 2,
+}
+enum { A, B }
+signal changed(value: int, other)
+class_name Child extends "res://base.gd"
+const DEFAULT := 0xFF
+const TYPED: int = 1
+const INFER := [1, 2,]
+@export_range(1, 10, 1, "or_greater") var health: int = 10
+var data = {"key": 1, "path": $"Child/Sub"}
+static var counter = 0
+"""class docstring"""
+class Inner extends Node:
+	pass
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.Annotation)
+    assert result.cst.has_kind(.ClassDef)
+    assert result.cst.has_kind(.EnumDecl)
+    assert result.cst.node_count() >= 12
+}
+
+test "parses functions arguments annotations and lambdas" {
+    let source = r##"func foo(a: int, b := 2, ...rest, c: int = 3) -> int:
+	return a + b
+@abstract func abstract_missing() -> void
+static func bar() -> void:
+	pass
+@abstract
+func separated_annotation() -> void
+func lambdas(source):
+	var f = func(x: int) -> int:
+		return x + 1
+	stack(func():
+		print("x")
+		pass)
+	var g = func():
+		pass
+	var h = func(): pass
+	var f16 = func():
+		pass
+		@warning_ignore("unused_variable")
+	var f18 = func():
+		@warning_ignore("unused_variable") var x
+	var f3s = [func():
+		pass
+		pass
+	]
+	var f6s = [func():
+		pass, func():
+		pass]
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.FuncDef)
+    assert result.cst.has_kind(.Lambda)
+    assert result.cst.find_nodes(.FuncArg).len() >= 5
+}
+
+test "parses properties inline delegates and custom accessors" {
+    let source = r##"var p1:
+	set(value):
+		pass
+	get:
+		pass
+var p2: int = 1:
+	get: pass;pass;return 1
+	set(value): pass;pass
+var p3:
+	get = __get,
+	set = __set
+var p4:
+	set = __set,
+	get = __get
+var p5:
+	get = __get,	set = __set
+var p9: set = __set
+var p10: set = __set, get = __get
+func __get():
+	return 1
+func __set(v):
+	pass
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.PropertyBody)
+    assert result.cst.has_kind(.PropertyDelegate)
+    assert result.cst.has_kind(.PropertyAccessor)
+    assert result.cst.find_nodes(.PropertyAccessor).len() >= 4
+}
+
+test "parses statements and match patterns" {
+    let source = r##"var y
+func logic(xs):
+	if xs:
+		pass
+	elif xs == null:
+		pass
+	else:
+		pass
+	while true:
+		break
+	for i in xs:
+		continue
+	for j: int in xs:
+		pass
+	match xs:
+		1, 2, 3:
+			pass
+		5 when true:
+			pass
+		6 when 1 + 2 > 0:
+			pass
+		"a" when y == 1:
+			pass
+		[var first, _, ..]:
+			pass
+		{"name": var name, "key": "value", ..}:
+			pass
+		{"name", "age"}:
+			pass
+		Vector3(1, 1 + 1, 2):
+			pass
+		1 if true else 2:
+			pass
+		_:
+			breakpoint
+	return xs
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.IfStmt)
+    assert result.cst.has_kind(.WhileStmt)
+    assert result.cst.has_kind(.ForStmt)
+    assert result.cst.has_kind(.MatchStmt)
+    assert result.cst.has_kind(.ArrayPattern)
+    assert result.cst.has_kind(.DictPattern)
+}
+
+test "parses expressions precedence casts and node literals" {
+    let source = r##"func exprs(cond, x, obj):
+	var a = 1 + 2 * 3 ** 2
+	var b = (a if cond else 0) as int
+	var c = x is not Array[int]
+	var d = await call()
+	var e = [1, 2,] if cond else {"a": 1, "b": 2,}
+	var d1 = {"eq": 1, "nested": [1, 2]}
+	var d2 = {key = 1, other = 2}
+	var n1 = $Child/Sub
+	var n2 = $/root/A/B/C
+	var n3 = %UniqueNodeName
+	var n4 = $"a/b/c"
+	var n5 = ^"path"
+	var n6 = &"string_name"
+	var t = x as XNode . YNode
+	x[0] += 2
+	x.attr = 34
+	obj.method(1, 2,).prop[0]
+	print(1.5 + 1.5 as int)
+	print(1.5 if true else 0 as int)
+	print(true and x is bool)
+	5 ** 5
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.TernaryExpr)
+    assert result.cst.has_kind(.TypeCastExpr)
+    assert result.cst.has_kind(.TypeTestExpr)
+    assert result.cst.has_kind(.AwaitExpr)
+    assert result.cst.has_kind(.AssignmentExpr)
+    assert result.cst.has_kind(.NodePathExpr)
+    assert result.cst.has_kind(.StringNameExpr)
+}
+
+test "parses edge accepted inputs losslessly" {
+    assert_parses("")
+    assert_parses("   \n\t\n")
+    assert_parses("extends Node")
+    assert_parses("pass")
+    assert_parses("@tool")
+    assert_parses("class X:\n\tpass")
+    assert_parses("extends Node\r\nfunc _ready():\r\n\tpass\r\n")
+    assert_parses("var greeting = \"héllo ✓\"\n")
+    assert_parses("func f():\n\t1 == \\\n\t2\n")
+    assert_parses("const x = 1; const y = 2\nfunc f(): pass;pass;\n")
+    assert_parses("func f():\n\tstack(func():\n\t\tpass)\n\tpass\n")
+}
+
+test "rejects malformed inputs with structured diagnostics" {
+    let d1 = assert_rejected("func f(:\n\tpass\n", .UnexpectedToken)
+    assert d1.error_kind() == "UnexpectedToken"
+    assert d1.has_token()
+    assert diag_token_type(d1) == "COLON"
+    assert d1.previous_count() >= 1
+    assert_has_diagnostic_name(d1, "NAME")
+
+    let d2 = assert_rejected("func f():\n\tpass\n  pass\n", .DedentError)
+    assert d2.error_kind() == "DedentError"
+    assert !d2.has_location
+    assert d2.message.contains("Unexpected dedent to column 2. Expected dedent to 0")
+
+    let d3 = assert_rejected("var x = `abc`\n", .UnexpectedCharacters)
+    assert d3.error_kind() == "UnexpectedCharacters"
+    assert_diag_char(d3, "`")
+
+    let d4 = assert_rejected("var x = \"abc\n", .UnexpectedCharacters)
+    assert d4.is_lexical()
+    assert d4.char.is_some()
+
+    let d5 = assert_rejected("func f():\n\tvar x = (1 + 2\n", .UnexpectedToken)
+    assert d5.has_expected("RPAR")
+    assert !d5.has_location
+
+    let d6 = assert_rejected("var x = $`weird`\n", .UnexpectedCharacters)
+    assert_diag_char(d6, "`")
+
+    let d7 = assert_rejected("var x = 1\x00\n", .UnexpectedToken)
+    assert d7.has_token()
+
+    let d8 = assert_rejected("func foo(x):\n\t1 < 2 < 3\n", .UnexpectedToken)
+    assert d8.has_token()
+}
+
+test "rejects grammar-specific malformed constructs" {
+    let d1 = assert_rejected("func foo(x):\n\t[1] as Array [0]\n", .UnexpectedToken)
+    assert d1.has_token()
+
+    let d2 = assert_rejected("func foo(x):\n\tx as Node . name . size()\n", .UnexpectedToken)
+    assert d2.has_token()
+
+    let d3 = assert_rejected("enum Foo { A B }\n", .UnexpectedToken)
+    assert d3.has_token()
+
+    let d4 = assert_rejected("var x = {\"a\": 1, b = 2}\n", .UnexpectedToken)
+    assert d4.has_token()
+
+    assert_parses("func f():\n")
+    assert_parses("func foo():\n\t# comment-only body\n")
+}
+
+test "cst exposes traversal trivia bytes and deterministic output" {
+    let source = r##"# file comment
+extends Node
+
+func greet(name: String) -> String:
+	# body comment
+	return "hi " + name
+"##
+    let first = parse_strict(source)
+    let second = parse_strict(source)
+    assert first.ok
+    assert second.ok
+    assert first.cst.reconstruct(source) == source
+    assert second.cst.reconstruct(source) == source
+    assert first.cst.node_count() == second.cst.node_count()
+    assert first.cst.leaf_count() == second.cst.leaf_count()
+    assert first.cst.leaf_count() == second.cst.leaf_count()
+    assert first.cst.trivia_count() > 0
+    assert first.cst.token_count() > 0
+    let all = first.cst.walk_all()
+    assert all.len() == first.cst.node_count()
+    let preorder = first.cst.walk_preorder(first.cst.root)
+    assert preorder.len() == all.len()
+    assert preorder[0] == first.cst.root
+    let funcs = first.cst.find_nodes(.FuncDef)
+    assert funcs.len() == 1
+    let func_id = funcs[0]
+    assert first.cst.has_kind(.FuncDef)
+    assert first.cst.node_has_trivia(func_id)
+    assert first.cst.node_trivia(func_id).len() > 0
+    assert first.cst.subtree_trivia(func_id).len() > 0
+    assert first.cst.node_tokens(func_id).len() > 0
+    let text = first.cst.node_text(source, func_id)
+    assert text.contains("func greet")
+    assert text.contains("body comment")
+    assert first.cst.leaves_cover_source(source.len())
+    assert first.cst.node_spans_are_valid(source.len())
+}
+
+test "parse options and nesting limit produce structured diagnostics" {
+    let defaults = ParseOptions.default()
+    assert defaults.max_nesting_depth == 1024
+    assert defaults.max_diagnostics == 100
+    let opts = ParseOptions { max_nesting_depth: 16, max_diagnostics: 4 }
+    let ok = parse_strict_with_options("var x = 1\n", opts)
+    assert ok.ok
+    assert ok.diagnostics.len() == 0
+    assert parse_strict_parses_cleanly("func f():\n\treturn 1\n")
+    assert !parse_strict_parses_cleanly("func f(:\n")
+    let deep = "var x = (((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))\n"
+    let limited = parse_strict_with_options(deep, opts)
+    assert !limited.ok
+    assert limited.diagnostics.len() >= 1
+    assert limited.diagnostics[0].kind == .LimitExceeded
+    assert limited.is_lossless(deep)
+}
+
+test "multiline strings unary plus patterns and bare lambda returns parse losslessly" {
+    let source = r##"extends Node
+var a := "first
+second"
+func foo():
+	var s = 'abdfafasdf
+	klskfjalk'
+	bar(func(): return, true)
+	match x:
+		+1:
+			pass
+		~1:
+			pass
+"##
+    assert_parses(source)
+    let result = parse_strict(source)
+    assert result.cst.has_kind(.MatchStmt)
+    assert result.cst.has_kind(.Lambda)
+    assert result.cst.find_nodes(.UnaryExpr).len() >= 2
+    assert result.reconstruct(source) == source
+}
+
+test "inline declaration corners reject like the strict grammar" {
+    let broken = assert_rejected("extends Node\n\nfunc ():\n\tpass\n", .UnexpectedToken)
+    assert broken.has_expected("NAME")
+    let annotation_semicolon = assert_rejected("@onready;var y;pass\n", .UnexpectedToken)
+    assert diag_token_type(annotation_semicolon) == "SEMICOLON"
+    let attrcall_cast = assert_rejected("func foo(x):\n\tx as Node . name . size()\n", .UnexpectedToken)
+    assert diag_token_type(attrcall_cast) == "LPAR"
+}
+
+test "matches oracle exact strict diagnostics on declared parser edges" {
+    let unterminated = assert_rejected("var x = \"abc\n", .UnexpectedCharacters)
+    assert unterminated.message == "No terminal matches '\"' in the current parser context, at line 1, column 9. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('EQUAL', '=')."
+    assert unterminated.allowed.len() == 20
+    assert unterminated.previous_tokens[0].token_type == "EQUAL"
+    assert unterminated.previous_tokens[0].value == "="
+
+    let invalid = assert_rejected("var x = `abc`\n", .UnexpectedCharacters)
+    assert invalid.char is .Some(ch) && ch == "`"
+
+    let node_path = assert_rejected("var x = $`weird`\n", .UnexpectedCharacters)
+    assert node_path.message == "No terminal matches '`' in the current parser context, at line 1, column 10. Expected one of: LONG_STRING, NAME, PERCENT, REGULAR_STRING, SLASH, _NL. Previous tokens: Token('DOLLAR', '$$')."
+
+    let keyword = assert_rejected("func f(:\n\tpass\n", .UnexpectedToken)
+    assert keyword.expected.len() == 4
+    assert keyword.has_expected("__ANON_1")
+    assert keyword.previous_tokens[0].token_type == "LPAR"
+    assert keyword.previous_tokens[0].value == "("
+
+    let unclosed = assert_rejected("func f():\n\tvar x = (1 + 2\n", .UnexpectedToken)
+    assert !unclosed.has_location
+    assert diag_token_type(unclosed) == "_DEDENT"
+    assert diag_token_value(unclosed) == ""
+    assert unclosed.message == "Unexpected token Token('_DEDENT', '') at line None, column None. Expected one of: RPAR."
+    assert unclosed.previous_tokens.len() == 0
+
+    let nul = assert_rejected("var x = 1\x00\n", .UnexpectedToken)
+    assert diag_token_type(nul) == "TYPE_HINT"
+    assert diag_token_value(nul) == "\x00"
+    assert nul.char.is_none()
+    assert nul.expected.len() == 50
+    assert nul.previous_tokens[0].token_type == "NUMBER"
+    assert nul.previous_tokens[0].value == "1"
+    assert nul.message.contains("Token('TYPE_HINT', '\\x00')")
+    assert nul.message.contains("Previous tokens: Token('NUMBER', '1').")
+
+    let dedent = assert_rejected("func f():\n\tpass\n  pass\n", .DedentError)
+    assert !dedent.has_location
+    assert dedent.message == "Unexpected dedent to column 2. Expected dedent to 0"
+}
+
+test "matches oracle exact strict diagnostics on corpus corners" {
+    let broken = assert_rejected("func ():\n\tpass\n", .UnexpectedToken)
+    assert broken.message == "Unexpected token Token('LPAR', '(') at line 1, column 6. Expected one of: NAME, _NL. Previous tokens: Token('FUNC', 'func')."
+    assert broken.location.line == 1 && broken.location.column == 6 && broken.location.offset == 5
+
+    let docstring = assert_rejected("\"\"\"doc\"\"\"\n# first\n# second\nxxx\n", .UnexpectedToken)
+    assert diag_token_type(docstring) == "TYPE_HINT"
+    assert diag_token_value(docstring) == "xxx"
+    assert docstring.expected.len() == 14
+    assert docstring.has_expected("EXTENDS")
+    assert docstring.previous_tokens[0].token_type == "_NL"
+    assert docstring.previous_tokens[0].value.contains("# first")
+
+    let onready = assert_rejected("onready var x\n", .UnexpectedToken)
+    assert diag_token_type(onready) == "TYPE_HINT"
+    assert onready.previous_tokens.len() == 1
+    assert onready.previous_tokens[0].token_type == ""
+    assert onready.previous_tokens[0].value == ""
+
+    let mixed = assert_rejected("var x = {x = 2, 'y': 1}\n", .UnexpectedToken)
+    assert diag_token_type(mixed) == "REGULAR_STRING"
+    assert diag_token_value(mixed) == "'y'"
+    assert mixed.message.contains(r##"Token('REGULAR_STRING', "'y'")"##)
+    assert mixed.expected.len() == 3
+
+    let chained = assert_rejected("func f():\n\t1 == 1 == 1\n", .UnexpectedToken)
+    assert diag_token_type(chained) == "__ANON_18"
+    assert diag_token_value(chained) == "=="
+    assert chained.expected.len() == 2
+    assert chained.has_expected("_DEDENT")
+    assert chained.previous_tokens.len() == 0
+
+    let dict_colon = assert_rejected("var x = {'y': 1, x = 2}\n", .UnexpectedToken)
+    assert diag_token_type(dict_colon) == "EQUAL"
+    assert dict_colon.expected.len() == 1
+    assert dict_colon.has_expected("COLON")
+    assert dict_colon.previous_tokens.len() == 0
+
+    let cast = assert_rejected("func foo(x):\n\tx as Node . name . size()\n", .UnexpectedToken)
+    assert cast.previous_tokens[0].token_type == "TYPE_HINT"
+    assert cast.previous_tokens[0].value == "Node . name . size"
+    assert cast.expected.len() == 49
+
+    let static_var = assert_rejected("func foo():\n\tstatic var x = 1\n", .UnexpectedToken)
+    assert diag_token_type(static_var) == "VAR"
+    assert static_var.previous_tokens[0].token_type == "NAME"
+    assert static_var.previous_tokens[0].value == "static"
+    assert static_var.expected.len() == 50
+
+    let annotation = assert_rejected("@onready;var y;pass\n", .UnexpectedToken)
+    assert diag_token_type(annotation) == "SEMICOLON"
+    assert annotation.previous_tokens.len() == 0
+    assert annotation.expected.len() == 16
+    assert annotation.has_expected("$$END")
+}
+
+test "accepts oracle parser acceptance corners losslessly" {
+    assert_parses("func foo():\n\t# comment-only body\n")
+    assert_parses("func foo():\n\tx.match(y)\n")
+    assert_parses("func foo():\n\tfor match: Variant in items:\n\t\tpass\n")
+}
+
+test "review fixes reject invalid assignment targets and annotation casts" {
+    let call_target = assert_rejected("func f():\n\tg() = 1\n", .UnexpectedToken)
+    assert diag_token_type(call_target) == "EQUAL"
+    assert diag_token_value(call_target) == "="
+    assert call_target.location.line == 2 && call_target.location.column == 6 && call_target.location.offset == 15
+    assert call_target.expected.len() == 2
+    assert call_target.has_expected("_DEDENT")
+    assert call_target.has_expected("_NL")
+    assert call_target.previous_tokens.len() == 0
+    assert call_target.message == "Unexpected token Token('EQUAL', '=') at line 2, column 6. Expected one of: _DEDENT, _NL."
+
+    let attr_call_target = assert_rejected("func f():\n\tx.y() = 1\n", .UnexpectedToken)
+    assert diag_token_type(attr_call_target) == "EQUAL"
+    assert attr_call_target.location.line == 2 && attr_call_target.location.column == 8 && attr_call_target.location.offset == 17
+    assert attr_call_target.expected.len() == 2
+    assert attr_call_target.previous_tokens.len() == 0
+
+    assert_parses("func f():\n\tg().x = 1\n\tg()[0] = 1\n\t(g()) = 1\n\t[1][0] = 1\n\tx = 1\n")
+
+    let annotation_cast = assert_rejected("@tool(1 as int)\n", .UnexpectedToken)
+    assert diag_token_type(annotation_cast) == "RPAR"
+    assert diag_token_value(annotation_cast) == ")"
+    assert annotation_cast.location.line == 1 && annotation_cast.location.column == 15 && annotation_cast.location.offset == 14
+    assert annotation_cast.expected.len() == 26
+    assert annotation_cast.previous_tokens.len() == 0
+    assert annotation_cast.message == "Unexpected token Token('RPAR', ')') at line 1, column 15. Expected one of: AMPERSAND, AND, CIRCUMFLEX, IF, IN, IS, LESSTHAN, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, SLASH, STAR, VBAR, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5."
+
+    let annotation_comma = assert_rejected("@tool(1 as int, 2)\n", .UnexpectedToken)
+    assert diag_token_type(annotation_comma) == "COMMA"
+    assert annotation_comma.location.column == 15
+    assert annotation_comma.expected.len() == 26
+
+    assert_parses("@tool(1 as int == 2)\n")
+    assert_parses("@tool((1 as int))\n")
+    assert_parses("@tool(1 as int + 2)\n")
+    assert_parses("@tool(1 as int if true else 2)\n")
+}
+
+test "review fixes accept contextual keyword names across name positions" {
+    assert_parses("var match = 1\n")
+    assert_parses("var static = 1\n")
+    assert_parses("func match():\n\tvar get = 2\n\tvar set = 3\n")
+    assert_parses("class match:\n\tpass\n")
+    assert_parses("class_name match\n")
+    assert_parses("signal match\n")
+    assert_parses("const match = 1\n")
+    assert_parses("enum match { match = 1 }\n")
+    assert_parses("extends match\n")
+    assert_parses("func f(match: match = 1) -> match:\n\tpass\n")
+    assert_parses("func f(static):\n\tpass\n")
+    assert_parses("func f():\n\tx.static = 1\n\tx.match(y)\n\t\x24match\n\t\x24Root/match\n")
+    assert_parses("var x: match = 1\nvar y: Array[match] = []\nvar z: get.Sub = 1\n")
+    assert_parses("func f():\n\tfor match in items:\n\t\tpass\n")
+    assert_parses("func f():\n\tmatch x:\n\t\tmatch:\n\t\t\tpass\n")
+    assert_parses("var d = {match = 1}\n")
+    assert_parses("@match\nfunc f():\n\tpass\n")
+
+    let broken_var = assert_rejected("func f(var u := 9):\n\tpass\n", .UnexpectedToken)
+    assert diag_token_type(broken_var) == "TYPE_HINT"
+    assert diag_token_value(broken_var) == "u"
+    assert broken_var.location.line == 1 && broken_var.location.column == 12 && broken_var.location.offset == 11
+    assert broken_var.expected.len() == 5
+    assert broken_var.has_expected("COLON")
+    assert broken_var.has_expected("COMMA")
+    assert broken_var.has_expected("EQUAL")
+    assert broken_var.has_expected("RPAR")
+    assert broken_var.has_expected("_NL")
+    assert broken_var.previous_tokens.len() == 1
+    assert broken_var.previous_tokens[0].token_type == "NAME"
+    assert broken_var.previous_tokens[0].value == "var"
+    assert broken_var.message == "Unexpected token Token('TYPE_HINT', 'u') at line 1, column 12. Expected one of: COLON, COMMA, EQUAL, RPAR, _NL. Previous tokens: Token('NAME', 'var')."
+}
+
+test "review fixes report exact oracle diagnostics for pattern atoms" {
+    let source = "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n"
+    let pattern = assert_rejected(source, .UnexpectedToken)
+    assert diag_token_type(pattern) == "COLON"
+    assert diag_token_value(pattern) == ":"
+    assert pattern.location.line == 3 && pattern.location.column == 3 && pattern.location.offset == 22
+    assert pattern.expected.len() == 20
+    assert pattern.has_expected("__ANON_6")
+    assert pattern.has_expected("_NL")
+    assert pattern.previous_tokens.len() == 1
+    assert pattern.previous_tokens[0].token_type == "_NL"
+    assert pattern.previous_tokens[0].value == "\n\t\t"
+    assert pattern.message == "Unexpected token Token('COLON', ':') at line 3, column 3. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('_NL', '\\n\\t\\t')."
+}
+
+test "review fixes accept generic property-name type hints at class scope" {
+    assert_parses("class Inner:\n\tvar z: get[match] = []\n")
+    assert_parses("class Inner:\n\tvar z: get.Sub[match] = []\n")
+    assert_parses("class Inner:\n\tvar z: set[match] = []\n")
+    assert_parses("var z: get[match] = []\n")
+    assert_parses("var z: get.Sub[match] = []\n")
+    assert_parses("class Inner:\n\tvar getter: get = __get\n\tvar setter: set = __set\n")
+}
+
+test "review fixes reject keyword atoms in return expressions" {
+    let keywords: Vec<str> = ["if", "and", "or", "in", "is", "as", "else"]
+    let token_types: Vec<str> = ["IF", "AND", "OR", "IN", "IS", "AS", "ELSE"]
+    for i in 0..keywords.len() {
+        let source = "func f():\n\treturn ${keywords[i]}\n"
+        let diag = assert_rejected(source, .UnexpectedToken)
+        assert diag_token_type(diag) == token_types[i]
+        assert diag_token_value(diag) == keywords[i]
+        assert diag.location.line == 2 && diag.location.column == 9 && diag.location.offset == 18
+        assert diag.expected.len() == 2
+        assert diag.has_expected("_DEDENT")
+        assert diag.has_expected("_NL")
+        assert diag.previous_tokens.len() == 0
+    }
+
+    let return_if = assert_rejected("func f():\n\treturn if\n", .UnexpectedToken)
+    assert return_if.message == "Unexpected token Token('IF', 'if') at line 2, column 9. Expected one of: _DEDENT, _NL."
+
+    let assigned_if = assert_rejected("func f():\n\treturn if = 1\n", .UnexpectedToken)
+    assert diag_token_type(assigned_if) == "IF"
+    assert diag_token_value(assigned_if) == "if"
+    assert assigned_if.location.line == 2 && assigned_if.location.column == 9 && assigned_if.location.offset == 18
+    assert assigned_if.expected.len() == 2
+    assert assigned_if.previous_tokens.len() == 0
+    assert assigned_if.message == "Unexpected token Token('IF', 'if') at line 2, column 9. Expected one of: _DEDENT, _NL."
+
+    assert_parses("var x = if\nvar y = and\n")
+    assert_parses("func f():\n\tif if:\n\t\tpass\n")
+    assert_parses("func f():\n\treturn when\n\treturn 1 + if\n")
+}
+
+test "review fixes report context-aware assignment target diagnostics" {
+    let condition = assert_rejected("func f():\n\tif g() = 1:\n\t\tpass\n", .UnexpectedToken)
+    assert diag_token_type(condition) == "EQUAL"
+    assert diag_token_value(condition) == "="
+    assert condition.location.line == 2 && condition.location.column == 9 && condition.location.offset == 18
+    assert condition.expected.len() == 1
+    assert condition.has_expected("COLON")
+    assert condition.previous_tokens.len() == 0
+    assert condition.message == "Unexpected token Token('EQUAL', '=') at line 2, column 9. Expected one of: COLON."
+
+    let parenthesized = assert_rejected("var x = (g() = 1)\n", .UnexpectedToken)
+    assert diag_token_type(parenthesized) == "EQUAL"
+    assert diag_token_value(parenthesized) == "="
+    assert parenthesized.location.line == 1 && parenthesized.location.column == 14 && parenthesized.location.offset == 13
+    assert parenthesized.expected.len() == 1
+    assert parenthesized.has_expected("RPAR")
+    assert parenthesized.previous_tokens.len() == 0
+    assert parenthesized.message == "Unexpected token Token('EQUAL', '=') at line 1, column 14. Expected one of: RPAR."
+
+    let while_condition = assert_rejected("func f():\n\twhile g() = 1:\n\t\tpass\n", .UnexpectedToken)
+    assert while_condition.expected.len() == 1
+    assert while_condition.has_expected("COLON")
+
+    assert_parses("func f():\n\tif g() == 1:\n\t\tpass\n")
+}
+
+test "review fixes report pattern atom diagnostics from context" {
+    let op_source = "func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n"
+    let op = assert_rejected(op_source, .UnexpectedToken)
+    assert diag_token_type(op) == "COLON"
+    assert diag_token_value(op) == ":"
+    assert op.location.line == 3 && op.location.column == 7 && op.location.offset == 26
+    assert op.expected.len() == 19
+    assert op.has_expected("MINUS")
+    assert !op.has_expected("BANG")
+    assert op.previous_tokens.len() == 1
+    assert op.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('PLUS', '+')."
+
+    let list_source = "func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n"
+    let list_diag = assert_rejected(list_source, .UnexpectedToken)
+    assert diag_token_type(list_diag) == "COLON"
+    assert list_diag.location.line == 3 && list_diag.location.column == 7 && list_diag.location.offset == 26
+    assert list_diag.expected.len() == 21
+    assert list_diag.has_expected("BANG")
+    assert list_diag.has_expected("RSQB")
+    assert !list_diag.has_expected("RBRACE")
+    assert list_diag.previous_tokens.len() == 1
+    assert list_diag.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, RSQB, TILDE, _NL, __ANON_6. Previous tokens: Token('COMMA', ',')."
+
+    let dict_source = "func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n"
+    let dict_diag = assert_rejected(dict_source, .UnexpectedToken)
+    assert diag_token_type(dict_diag) == "COLON"
+    assert dict_diag.location.line == 3 && dict_diag.location.column == 4 && dict_diag.location.offset == 23
+    assert dict_diag.expected.len() == 21
+    assert dict_diag.has_expected("BANG")
+    assert dict_diag.has_expected("RBRACE")
+    assert !dict_diag.has_expected("RSQB")
+    assert dict_diag.previous_tokens.len() == 1
+    assert dict_diag.message == "Unexpected token Token('COLON', ':') at line 3, column 4. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, RBRACE, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LBRACE', '{')."
+}
+
+test "review fixes preserve leading and trailing trivia source order" {
+    let location = Location { line: 1, column: 1, offset: 0, byte_offset: 0 }
+    let leaves: Vec<LexItem> = [
+        LexItem.Trivia(Trivia { kind: .Whitespace, span: Span { start: 0, end: 2 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Comment, span: Span { start: 2, end: 6 }, location: location }),
+        LexItem.Token(Token { kind: .Name, span: Span { start: 6, end: 7 }, location: location, synthetic: false }),
+        LexItem.Trivia(Trivia { kind: .Whitespace, span: Span { start: 7, end: 9 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Comment, span: Span { start: 9, end: 14 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Newline, span: Span { start: 14, end: 15 }, location: location })
+    ]
+    let children: Vec<CstChild> = [
+        CstChild.Leaf(0), CstChild.Leaf(1), CstChild.Leaf(2),
+        CstChild.Leaf(3), CstChild.Leaf(4), CstChild.Leaf(5)
+    ]
+    let nodes: Vec<CstNode> = [
+        CstNode { kind: .SourceFile, span: Span { start: 0, end: 15 }, children: children }
+    ]
+    let cst = Cst { nodes: nodes, leaves: leaves, root: 0, source_len: 15 }
+    let leading = cst.leading_trivia(0)
+    assert leading.len() == 2
+    assert leading[0].span.start == 0
+    assert leading[1].span.start == 2
+    let trailing = cst.trailing_trivia(0)
+    assert trailing.len() == 3
+    assert trailing[0].span.start == 7
+    assert trailing[1].span.start == 9
+    assert trailing[2].span.start == 14
+}

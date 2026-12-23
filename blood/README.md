@@ -1,33 +1,44 @@
 # Blood workspace
 
 This directory is the Blood workspace for the native `gd-tools` replacement.
-It contains three product packages (including `gdtools`, which implements the
-shared config/CLI contract), a dev-only runtime probe member, and pinned Linux
-CI. Remaining feature work (parser, linter, formatter, test runner, coverage)
-is tracked by later tracks. The authoritative shared CLI contract reference is
-[`../docs/cli-contract.md`](../docs/cli-contract.md).
+It contains three product packages (including `gdscript`, the implemented
+lossless GDScript parser, and `gdtools`, which implements the shared config/CLI
+contract), two dev-only members (`gdscriptprobe` and `runtimeprobes`), and
+pinned Linux CI. Remaining feature work (linter, formatter, test runner,
+coverage) is tracked by later tracks. Authoritative contracts:
+[`../docs/parser-contract.md`](../docs/parser-contract.md) for the parser
+API/CST/diagnostics/probe/comparator and
+[`../docs/cli-contract.md`](../docs/cli-contract.md) for the shared CLI.
 
 ## Layout and package boundaries
 
 `workspace.blood` declares three product members plus the dev-only
-`runtimeprobes` member:
+`gdscriptprobe` and `runtimeprobes` members:
 
 | Package | Path | Responsibility | Depends on |
 | --- | --- | --- | --- |
-| `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser and diagnostics | none |
+| `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser, CST/trivia, diagnostics, recovery | none |
 | `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
 | `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON | `gdscript`, `gdtoolkit`, `toml` |
+| `gdscriptprobe` | `packages/gdscriptprobe` | Dev-only parser observation probe for `compare-native-parser` | `gdscript` |
 | `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
 `gdtools`. `gdtools` is the only product package with an entry point
-(`entry: "gdtools.main"`); `runtimeprobes` has a dev-only entry point
-(`entry: "runtimeprobes.main"`). No product package depends on `runtimeprobes`.
-Each package exposes tested public surface (including the shared config/CLI
-contract in `gdtools`) so workspace test discovery covers all four members,
-including the cross-package edges.
+(`entry: "gdtools.main"`); `gdscriptprobe` (`entry: "gdscriptprobe.main"`) and
+`runtimeprobes` (`entry: "runtimeprobes.main"`) have dev-only entry points. No
+product package depends on `gdscriptprobe` or `runtimeprobes`. Each package
+exposes tested public surface (including the shared config/CLI contract in
+`gdtools`) so workspace test discovery covers all five members, including the
+cross-package edges.
 
 Capabilities are declared explicitly and kept minimal for the code present.
+The `gdscript` grammar/lexer library declares no capabilities (std-only), and
+its public API/diagnostic/CST contract is documented in
+[`../docs/parser-contract.md`](../docs/parser-contract.md). The dev-only
+`gdscriptprobe.main` entry point uses `std.sys.Env`, `std.sys.Stdio`, and
+`std.sys.Fs` to read UTF-8 files and emit deterministic JSON; its manifest
+declares `ffi: Ffi {}` and it depends only on `gdscript` (no Python/`compat`).
 The `gdtools.main` entry point uses only `std.sys.Env` (for `std.os.args()`),
 `std.sys.Stdio`, and `std.sys.Fs` (for project/config discovery and schema
 output), plus the locked pure-Blood `pkg/toml` dependency. The dev-only
@@ -52,12 +63,46 @@ cd blood
 blood check                                            # typecheck + ownership
 blood lint                                             # lint findings
 blood test                                             # package tests
+blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe  # dev-only parser probe
 blood build gdtools.main -o .blood/bin/gdtools         # standalone native binary
 .blood/bin/gdtools --smoke                             # prints gdtools-dev-smoke-ok, exits 0
 ```
 
-The build output path is `blood/.blood/bin/gdtools`. Build caches and binaries
-under `blood/.blood/` are disposable and gitignored.
+The build output path is `blood/.blood/bin/gdtools` (and
+`blood/.blood/bin/gdscriptprobe` for the dev-only probe). Build caches and
+binaries under `blood/.blood/` are disposable and gitignored.
+
+## Native parser (`gdscript`) and probe (`gdscriptprobe`)
+
+`packages/gdscript` implements the pure-Blood lossless GDScript lexer/parser
+with structured diagnostics, recovery/error nodes, configurable safety limits,
+and byte-exact reconstruction. Public entries (in `namespace gdscript`):
+`lex`, `parse_strict`, `parse_strict_with_options`,
+`parse_strict_parses_cleanly`, `parse_recover`, and
+`parse_recover_with_options`, with `ParseOptions` (`max_nesting_depth = 1024`,
+`max_diagnostics = 100`), `ParseResult`, `Cst`, and `ParseDiagnostic`.
+
+`gdscriptprobe` is dev-only (not a product artifact; no product package depends
+on it). It reads UTF-8 files and reports strict parse status, round-trip and
+lossless flags, and the first strict diagnostic as deterministic JSON:
+
+```bash
+cd blood
+.blood/bin/gdscriptprobe --batch path/to/file.gd
+```
+
+From the repository root, the pinned Python oracle compares the probe against
+the committed parser baseline (487 corpus files plus 12 declared edge inputs,
+499 checks total):
+
+```bash
+compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
+```
+
+The full contract — public API, grammar/trivia/CST model, spans/locations,
+diagnostic schema, recovery/limits, probe JSON schema/exit codes, comparator
+behavior, intentional divergences, and Linux/RM-18 limits — is in
+[`../docs/parser-contract.md`](../docs/parser-contract.md).
 
 ## Native CLI (`gdtools`)
 
@@ -145,13 +190,17 @@ releases.
 
 `.github/workflows/ci.yml` defines two independent `ubuntu-latest` jobs:
 
-- `linux` (unchanged): pinned to Blood 0.0.19 and Clang/LLD 18, it runs
-  `blood check`, `blood test`, the build command above, and the `--smoke` step,
-  without invoking Python.
-- `contract`: provisions Python 3.11, runs `bash compat/bootstrap.sh`, then
+- `linux` (unchanged, Python-free): pinned to Blood 0.0.19 and Clang/LLD 18, it
+  runs `blood check`, `blood test`, builds `gdtools.main`, and performs the
+  `--smoke` assertion.
+- `contract`: provisions Python 3.11, runs `bash compat/bootstrap.sh`, and then
   checks the oracle manifest, verifies committed goldens, and runs the oracle
-  unit tests. It never feeds Python or `compat/` into the `linux` job or the
-  shipped binary.
+  unit tests. It also uses pinned Blood 0.0.19 (with Clang/LLD 18 and
+  `blood pkg fetch`) to build `gdscriptprobe.main` and run
+  `compare-native-parser --binary blood/.blood/bin/gdscriptprobe`, so parser
+  parity is enforced with pinned tooling while the `linux` job remains
+  Python-free. It never feeds Python or `compat/` into the `linux` job or the
+  shipped binary; `compat/` is not present in either Blood package manifest.
 
 - The repository currently has no git remote, so live GitHub Actions execution
   is pending. Local Linux verification provides the current evidence.
@@ -172,16 +221,21 @@ releases.
 
 ## Limitations and repository hygiene
 
-Out of scope for the current native config/CLI implementation:
+Out of scope for the current native implementation (parser and shared
+config/CLI are implemented):
 
-- Parser, linter, formatter, test-runner, coverage, and watch behaviour, and
-  their gd-tools commands.
+- Linter, formatter, test-runner, coverage, and watch behaviour, and their
+  gd-tools commands. The parser is syntax-only (no semantic AST/binding/type
+  checking) and its intentional divergences are listed in
+  [`../docs/parser-contract.md`](../docs/parser-contract.md).
 - `version`/`doctor` contracts, release identity, and lifecycle/packaging
   commands (deferred under RM-12).
 - Network update/addon checks (intentionally never performed; equivalent to
   `GD_TOOLS_NO_UPDATE_CHECK=1`).
 - Release packaging and signing, and Windows/macOS validation. Linux is the
-  authoritative platform; Windows validation is deferred under RM-18.
+  authoritative platform; Windows validation is deferred under RM-18 (the
+  parser/probe are portable in principle but Windows runtime validation is
+  deferred, matching the parser contract).
 
 Repository hygiene:
 

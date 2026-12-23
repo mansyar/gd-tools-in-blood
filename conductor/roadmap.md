@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 22 -->
+<!-- next-rm-id: 26 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -17,7 +17,6 @@
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
 | RM-5 | Implement native test-runner vertical slice | feature | high | RM-2, RM-3, RM-4 | — | user |
-| RM-6 | Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery | feature | high | RM-1, RM-3 | — | user |
 
 ## Next
 
@@ -33,6 +32,10 @@
 | RM-19 | Escape non-printable Unicode in Python-style repr parity | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-21 | Decide raw directory traversal order support for discovery | chore | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
+| RM-22 | Fix semicolon statement expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 
 ## Later
 

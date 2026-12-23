@@ -1,5 +1,5 @@
 Workspace {
-    members: ["packages/gdscript", "packages/gdtoolkit", "packages/gdtools", "packages/runtimeprobes"]
+    members: ["packages/gdscript", "packages/gdtoolkit", "packages/gdtools", "packages/gdscriptprobe", "packages/runtimeprobes"]
     grants: [
         Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
     ]

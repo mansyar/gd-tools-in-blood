@@ -1,0 +1,7 @@
+Package {
+    name: "gdscriptprobe"
+    version: "0.1.0"
+    entry: "gdscriptprobe.main"
+    deps: [Dep { name: "gdscript" }]
+    ffi: Ffi {}
+}

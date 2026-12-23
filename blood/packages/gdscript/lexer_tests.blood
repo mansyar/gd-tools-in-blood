@@ -1,0 +1,421 @@
+namespace gdscript;
+
+priv fn real_token_kinds(result: LexResult) -> Vec<TokenKind> {
+    let out: Vec<TokenKind> = []
+    for i in 0..result.items.len() {
+        match result.items[i] {
+            LexItem.Token(token) => {
+                if !token.synthetic {
+                    out.push(token.kind)
+                }
+            }
+            LexItem.Trivia(_) => {}
+        }
+    }
+    out
+}
+
+priv fn synthetic_token_kinds(result: LexResult) -> Vec<TokenKind> {
+    let out: Vec<TokenKind> = []
+    for i in 0..result.items.len() {
+        match result.items[i] {
+            LexItem.Token(token) => {
+                if token.synthetic {
+                    out.push(token.kind)
+                }
+            }
+            LexItem.Trivia(_) => {}
+        }
+    }
+    out
+}
+
+priv fn count_token_kind(result: LexResult, kind: TokenKind) -> u64 {
+    let total: u64 = 0
+    for i in 0..result.items.len() {
+        match result.items[i] {
+            LexItem.Token(token) => {
+                if token.kind == kind {
+                    total += 1
+                }
+            }
+            LexItem.Trivia(_) => {}
+        }
+    }
+    total
+}
+
+priv fn count_trivia_kind(result: LexResult, kind: TriviaKind) -> u64 {
+    let total: u64 = 0
+    for i in 0..result.items.len() {
+        match result.items[i] {
+            LexItem.Trivia(trivia) => {
+                if trivia.kind == kind {
+                    total += 1
+                }
+            }
+            LexItem.Token(_) => {}
+        }
+    }
+    total
+}
+
+priv fn assert_lossless(source: str) {
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.reconstruct(source) == source
+    assert result.source_len == source.len()
+}
+
+priv fn assert_real_kinds(source: str, expected: Vec<TokenKind>) {
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    let actual = real_token_kinds(result)
+    assert actual.len() == expected.len()
+    for i in 0..expected.len() {
+        assert actual[i] == expected[i]
+    }
+}
+
+test "span and location primitives handle crlf and unicode" {
+    let span = Span { start: 2, end: 7 }
+    assert span.len() == 5
+    assert !span.is_empty()
+    assert span.contains(2)
+    assert span.contains(6)
+    assert !span.contains(7)
+    assert span.is_valid_for(7)
+    assert !span.is_valid_for(6)
+    let empty = Span { start: 3, end: 3 }
+    assert empty.is_empty()
+    assert empty.len() == 0
+
+    let source = "aé\r\nb"
+    let start = location_at(source, 0)
+    assert start.line == 1
+    assert start.column == 1
+    assert start.offset == 0
+    assert start.byte_offset == 0
+    let last = location_at(source, 5)
+    assert last.line == 2
+    assert last.column == 1
+    assert last.offset == 4
+    assert last.byte_offset == 5
+}
+
+test "lexer round-trips declared edge inputs" {
+    let nul = std.text.from_scalar(0)
+    let nul_source = "var x = 1${nul}\n"
+    let inputs: Vec<str> = [
+        "",
+        "   \n\t\n",
+        "extends Node",
+        "extends Node\r\nfunc _ready():\r\n\tpass\r\n",
+        "var greeting = \"héllo ✓\"\n",
+        "var x = \"abc\n",
+        "func f():\n\tvar x = (1 + 2\n",
+        "var x = `abc`\n",
+        "func f():\n\tpass\n  pass\n",
+        "func f(:\n\tpass\n",
+        "var x = $`weird`\n",
+        nul_source.clone()
+    ]
+    for i in 0..inputs.len() {
+        assert_lossless(inputs[i])
+    }
+}
+
+test "lexes keywords and unicode identifiers" {
+    let source = "func f(var x):\n\tpass\n"
+    let result = lex(source)
+    assert result.is_lossless(source)
+    let kinds = real_token_kinds(result)
+    assert kinds.len() == 8
+    assert kinds[0] == .KeywordFunc
+    assert kinds[1] == .Name
+    assert kinds[2] == .LParen
+    assert kinds[3] == .KeywordVar
+    assert kinds[4] == .Name
+    assert kinds[5] == .RParen
+    assert kinds[6] == .Colon
+    assert kinds[7] == .KeywordPass
+
+    let unicode_source = "var 变量 = 1\n"
+    let unicode_result = lex(unicode_source)
+    assert unicode_result.is_lossless(unicode_source)
+    let unicode_kinds = real_token_kinds(unicode_result)
+    assert unicode_kinds.len() == 4
+    assert unicode_kinds[0] == .KeywordVar
+    assert unicode_kinds[1] == .Name
+    assert unicode_kinds[2] == .Equal
+    assert unicode_kinds[3] == .Number
+}
+
+test "lexes numeric forms" {
+    let source = "0 123 1_000 0xFF 0b1010 1.5 .5 1. 1e10 2.5e-3\n"
+    let result = lex(source)
+    assert result.is_lossless(source)
+    let kinds = real_token_kinds(result)
+    assert kinds.len() == 10
+    assert kinds[0] == .Number
+    assert kinds[1] == .Number
+    assert kinds[2] == .Number
+    assert kinds[3] == .Hex
+    assert kinds[4] == .Bin
+    assert kinds[5] == .Number
+    assert kinds[6] == .Number
+    assert kinds[7] == .Number
+    assert kinds[8] == .Number
+    assert kinds[9] == .Number
+    assert result.diagnostics.len() == 0
+}
+
+test "lexes string and raw string forms" {
+    let source = r##"var a = "x" + 'y' + """long
+line""" + r"raw\n" + r'''raw long''' + &"name"
+"##
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    assert count_token_kind(result, .RegularString) == 3
+    assert count_token_kind(result, .LongString) == 1
+    assert count_token_kind(result, .RegularRString) == 1
+    assert count_token_kind(result, .LongRString) == 1
+    assert count_token_kind(result, .Ampersand) == 1
+
+    let escaped = r##"var s = "a\"b" + 'c\'d'
+"##
+    let escaped_result = lex(escaped)
+    assert escaped_result.is_lossless(escaped)
+    assert escaped_result.diagnostics.len() == 0
+    assert count_token_kind(escaped_result, .RegularString) == 2
+}
+
+test "lexes every operator and punctuation token" {
+    let source = "@x $ % ^ & * - + / ~ ! = < > : := , . .. ... ; ( ) [ ] { } != == <= >= -> += -= *= /= %= &= |= ^= <<= >>= **= ** | || && << >>\n"
+    let expected: Vec<TokenKind> = [
+        .At, .Name, .Dollar, .Percent, .Circumflex, .Ampersand, .Star, .Minus,
+        .Plus, .Slash, .Tilde, .Bang, .Equal, .LessThan, .GreaterThan, .Colon,
+        .ColonEqual, .Comma, .Dot, .DotDot, .DotDotDot, .Semicolon, .LParen,
+        .RParen, .LBracket, .RBracket, .LBrace, .RBrace, .BangEqual,
+        .EqualEqual, .LessEqual, .GreaterEqual, .Arrow, .PlusEqual,
+        .MinusEqual, .StarEqual, .SlashEqual, .PercentEqual, .AmpersandEqual,
+        .PipeEqual, .CircumflexEqual, .ShiftLeftEqual, .ShiftRightEqual,
+        .StarStarEqual, .StarStar, .Pipe, .PipePipe, .AmpAmp, .ShiftLeft,
+        .ShiftRight
+    ]
+    assert_real_kinds(source, expected)
+}
+
+test "lexes annotations and node paths" {
+    let annotations = "@export_range(1, 100, 1, \"or_greater\")\n"
+    let annotation_kinds: Vec<TokenKind> = [
+        .At, .Name, .LParen, .Number, .Comma, .Number, .Comma, .Number,
+        .Comma, .RegularString, .RParen
+    ]
+    assert_real_kinds(annotations, annotation_kinds)
+
+    let source = r##"var a = $Child/Sub
+var b = $"path"
+var c = $/root
+var d = %Unique
+var e = ^"path"
+var f = $%Unique
+"##
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    assert count_token_kind(result, .Dollar) == 4
+    assert count_token_kind(result, .Percent) == 2
+    assert count_token_kind(result, .Circumflex) == 1
+    assert count_token_kind(result, .Slash) == 2
+    assert count_token_kind(result, .RegularString) == 2
+}
+
+test "preserves comments and continuation trivia" {
+    let source = "# lead\nvar x = 1 + \\\n\t2 # tail\n"
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    assert count_trivia_kind(result, .Comment) == 2
+    assert count_trivia_kind(result, .LineContinuation) == 1
+    assert count_trivia_kind(result, .Newline) == 2
+    let kinds = real_token_kinds(result)
+    assert kinds.len() == 6
+    assert kinds[0] == .KeywordVar
+    assert kinds[1] == .Name
+    assert kinds[2] == .Equal
+    assert kinds[3] == .Number
+    assert kinds[4] == .Plus
+    assert kinds[5] == .Number
+}
+
+test "emits indentation and dedent synthetics" {
+    let source = "func f():\n\tpass\n\tpass\n"
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    let synthetics = synthetic_token_kinds(result)
+    assert synthetics.len() == 5
+    assert synthetics[0] == .Newline
+    assert synthetics[1] == .Indent
+    assert synthetics[2] == .Newline
+    assert synthetics[3] == .Dedent
+    assert synthetics[4] == .Newline
+
+    let bracketed = "var x = [\n\t1,\n\t2\n]\n"
+    let bracketed_result = lex(bracketed)
+    assert bracketed_result.is_lossless(bracketed)
+    assert bracketed_result.diagnostics.len() == 0
+    assert count_token_kind(bracketed_result, .Indent) == 0
+    assert count_token_kind(bracketed_result, .Dedent) == 0
+    assert count_token_kind(bracketed_result, .Newline) == 1
+}
+
+test "reports lexical diagnostics with oracle locations" {
+    let invalid = "var x = `abc`\n"
+    let invalid_result = lex(invalid)
+    assert invalid_result.is_lossless(invalid)
+    assert invalid_result.diagnostics.len() == 2
+    assert invalid_result.diagnostics[0].kind == .UnexpectedCharacter
+    assert invalid_result.diagnostics[0].location.line == 1
+    assert invalid_result.diagnostics[0].location.column == 9
+    assert invalid_result.diagnostics[0].location.offset == 8
+    assert invalid_result.diagnostics[0].location.byte_offset == 8
+    assert invalid_result.diagnostics[0].char.is_some()
+    assert count_token_kind(invalid_result, .Invalid) == 2
+
+    let unterminated = "var x = \"abc\n"
+    let unterminated_result = lex(unterminated)
+    assert unterminated_result.is_lossless(unterminated)
+    assert unterminated_result.diagnostics.len() == 1
+    assert unterminated_result.diagnostics[0].kind == .UnterminatedString
+    assert unterminated_result.diagnostics[0].location.line == 1
+    assert unterminated_result.diagnostics[0].location.column == 9
+    assert unterminated_result.diagnostics[0].location.offset == 8
+    assert count_token_kind(unterminated_result, .Invalid) == 1
+
+    let bad_path = "var x = $`weird`\n"
+    let bad_path_result = lex(bad_path)
+    assert bad_path_result.is_lossless(bad_path)
+    assert bad_path_result.diagnostics.len() == 2
+    assert bad_path_result.diagnostics[0].kind == .UnexpectedCharacter
+    assert bad_path_result.diagnostics[0].location.line == 1
+    assert bad_path_result.diagnostics[0].location.column == 10
+    assert bad_path_result.diagnostics[0].location.offset == 9
+
+    let nul = std.text.from_scalar(0)
+    let nul_source = "var x = 1${nul}\n"
+    let nul_result = lex(nul_source)
+    assert nul_result.is_lossless(nul_source)
+    assert nul_result.diagnostics.len() == 1
+    assert nul_result.diagnostics[0].kind == .NulByte
+    assert nul_result.diagnostics[0].location.line == 1
+    assert nul_result.diagnostics[0].location.column == 10
+    assert nul_result.diagnostics[0].location.offset == 9
+    assert nul_result.diagnostics[0].char.is_some()
+}
+
+test "reports invalid indentation without traps" {
+    let source = "func f():\n\tpass\n  pass\n"
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 1
+    assert result.diagnostics[0].kind == .InvalidIndentation
+    assert result.diagnostics[0].location.line == 3
+    assert result.diagnostics[0].location.column == 3
+    assert result.diagnostics[0].message == "Unexpected dedent to column 2. Expected dedent to 0"
+}
+
+test "tracks crlf and unicode token locations" {
+    let crlf = "extends Node\r\nfunc _ready():\r\n\tpass\r\n"
+    let result = lex(crlf)
+    assert result.is_lossless(crlf)
+    assert result.diagnostics.len() == 0
+    let found = false
+    for i in 0..result.items.len() {
+        match result.items[i] {
+            LexItem.Token(token) => {
+                if token.kind == .KeywordFunc {
+                    assert token.location.line == 2
+                    assert token.location.column == 1
+                    assert token.location.offset == 14
+                    assert token.location.byte_offset == 14
+                    found = true
+                }
+            }
+            LexItem.Trivia(_) => {}
+        }
+    }
+    assert found
+
+    let unicode = "var greeting = \"héllo ✓\"\n"
+    let unicode_result = lex(unicode)
+    assert unicode_result.is_lossless(unicode)
+    assert unicode_result.end_location.line == 2
+    assert unicode_result.end_location.column == 1
+    assert unicode_result.end_location.byte_offset == unicode.len()
+}
+
+test "lexer output is deterministic" {
+    let source = r##"@tool
+extends Node
+var xs := [1, 2, 3]
+func f(a: int) -> int:
+	return xs[a]  # comment
+"##
+    let first = lex(source)
+    let second = lex(source)
+    assert first.items.len() == second.items.len()
+    for i in 0..first.items.len() {
+        assert first.items[i] == second.items[i]
+    }
+    assert first.diagnostics.len() == second.diagnostics.len()
+    for i in 0..first.diagnostics.len() {
+        assert first.diagnostics[i].kind == second.diagnostics[i].kind
+        assert first.diagnostics[i].message == second.diagnostics[i].message
+        assert first.diagnostics[i].span == second.diagnostics[i].span
+        assert first.diagnostics[i].location == second.diagnostics[i].location
+    }
+}
+
+test "lexes representative corpus snippets losslessly" {
+    let source = r##"@tool
+extends Node
+class_name Example
+
+enum State { IDLE, RUN = 2 }
+
+signal changed(value: int)
+
+const DEFAULT := 0xFF
+var data := {"key": 1, "path": $"Child/Sub"}
+
+func _ready() -> void:
+	# leading comment
+	var xs := [1, 2, 3]
+	for x in xs:
+		if x > 1 and x != 3:
+			print("value: %d" % x)
+	match data:
+		{"key": var v}:
+			pass
+		_:
+			pass
+	var f := func(a: int) -> int:
+		return a + 1
+	call_deferred("later")
+"##
+    let result = lex(source)
+    assert result.is_lossless(source)
+    assert result.diagnostics.len() == 0
+    assert count_token_kind(result, .KeywordFunc) >= 2
+    assert count_token_kind(result, .KeywordClass) == 0
+    assert count_token_kind(result, .KeywordClassName) == 1
+    assert count_token_kind(result, .KeywordEnum) == 1
+    assert count_token_kind(result, .KeywordMatch) == 1
+    assert count_token_kind(result, .Dollar) == 1
+    assert count_token_kind(result, .Hex) == 1
+    assert count_trivia_kind(result, .Comment) == 1
+}

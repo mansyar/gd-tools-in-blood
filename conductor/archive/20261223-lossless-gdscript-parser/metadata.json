@@ -1,0 +1,34 @@
+{
+  "id": "20261223-lossless-gdscript-parser",
+  "title": "Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261223-foundation-workspace-smoke",
+    "20261223-gdtoolkit-compatibility-oracle-harness"
+  ],
+  "created_at": "2026-12-23T12:35:26Z",
+  "updated_at": "2026-12-24T00:30:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261223-lossless-gdscript-parser",
+  "base_branch": "main",
+  "base_sha": "ef802ab10cc1ba75def821b2ee7562d2fec1856d",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 5,
+    "tasks_total": 15,
+    "tasks_done": 15
+  },
+  "last_checkpoint": "37adced",
+  "review_verdict": "PASS WITH FINDINGS",
+  "review_rounds": 3,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/5",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-24T00:30:00Z",
+  "archive_path": "conductor/archive/20261223-lossless-gdscript-parser"
+}

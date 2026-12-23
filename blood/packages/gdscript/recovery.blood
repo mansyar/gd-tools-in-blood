@@ -1,0 +1,440 @@
+namespace gdscript;
+
+/// State saved before a recovering statement parse so a failure can be wrapped
+/// in an Error node and parsing can resume at the next boundary.
+@derive(Copy, Eq)
+priv struct RecoveryPoint {
+    stack_depth: u64,
+    children_mark: u64,
+    depth: u64,
+    after_inline_lambda: bool,
+    pos: u64
+}
+
+/// Parse GDScript with error recovery and default options.
+///
+/// Always returns a lossless CST. Invalid input adds Error nodes, emits ordered
+/// diagnostics, and synchronizes at newline, indentation, declaration, and
+/// statement boundaries so independent errors are reported together.
+pub fn parse_recover(source: str) -> ParseResult {
+    parse_recover_with_options(source, ParseOptions.default())
+}
+
+/// Parse GDScript with error recovery and explicit limits.
+pub fn parse_recover_with_options(source: str, options: ParseOptions) -> ParseResult {
+    let lexed = lex(source)
+    let base: Vec<LexItem> = []
+    for i in 0..lexed.items.len() {
+        match lexed.items[i] {
+            LexItem.Token(token) => {
+                if !token.synthetic {
+                    base.push(.Token(token))
+                }
+            }
+            LexItem.Trivia(trivia) => base.push(.Trivia(trivia))
+        }
+    }
+    if lexed.diagnostics.len() > 0 {
+        let diagnostics: Vec<ParseDiagnostic> = []
+        for i in 0..lexed.diagnostics.len() {
+            let d_kind = lexed.diagnostics[i].kind
+            let d_message = lexed.diagnostics[i].message.clone()
+            let d_span = lexed.diagnostics[i].span
+            let d_loc = lexed.diagnostics[i].location
+            let d_char = lexed.diagnostics[i].char
+            let converted = convert_lex_diagnostic(source, d_kind, d_message, d_span, d_loc, d_char)
+            let hit_limit = push_diagnostic_limited(mut diagnostics, move converted, options.max_diagnostics, d_span, d_loc)
+            if hit_limit {
+                break
+            }
+        }
+        let cst = recovery_trivial_cst(move base, source.len())
+        return ParseResult {
+            cst: cst,
+            diagnostics: diagnostics,
+            ok: false,
+            source_len: source.len(),
+            end_location: lexed.end_location
+        }
+    }
+    let built = build_parser_tokens(source, move base, lexed.end_location)
+    if built.error is .Some(failure) {
+        let diagnostics: Vec<ParseDiagnostic> = []
+        let failure_span = Span { start: failure.pos, end: failure.pos }
+        let failure_diag = ParseDiagnostic {
+            kind: .DedentError,
+            message: failure.message.clone(),
+            span: failure_span,
+            location: failure.location,
+            has_location: false,
+            token: .None,
+            expected: [],
+            allowed: [],
+            char: .None,
+            previous_tokens: []
+        }
+        let _ = push_diagnostic_limited(mut diagnostics, move failure_diag, options.max_diagnostics, failure_span, failure.location)
+        let base_error: Vec<LexItem> = std.mem.take(mut built.base_items)
+        let cst = recovery_trivial_cst(move base_error, source.len())
+        return ParseResult {
+            cst: cst,
+            diagnostics: diagnostics,
+            ok: false,
+            source_len: source.len(),
+            end_location: lexed.end_location
+        }
+    }
+    let tokens: Vec<ParseToken> = std.mem.take(mut built.tokens)
+    let base_items: Vec<LexItem> = std.mem.take(mut built.base_items)
+    let p = Parser {
+        tokens: tokens,
+        pos: 0,
+        base_items: base_items,
+        base_cursor: 0,
+        nodes: [],
+        node_stack: [],
+        leaves: [],
+        diagnostics: [],
+        source: source.clone(),
+        source_len: source.len(),
+        end_location: lexed.end_location,
+        depth: 0,
+        max_depth: options.max_nesting_depth,
+        max_diagnostics: options.max_diagnostics,
+        diagnostics_truncated: false,
+        recovering: true,
+        history: [],
+        after_inline_lambda: false
+    }
+    p_begin(mut p, .SourceFile)
+    let ok = try {
+        parse_file_body(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if ok {
+        p_flush_remaining_base(mut p)
+    } else {
+        p_salvage(mut p)
+    }
+    p_end(mut p)
+    if p.nodes.len() > 0 {
+        p.nodes[0].span = Span { start: 0, end: source.len() }
+    }
+    let valid = ok && p.diagnostics.len() == 0
+    let nodes: Vec<CstNode> = std.mem.take(mut p.nodes)
+    let leaves: Vec<LexItem> = std.mem.take(mut p.leaves)
+    let diagnostics: Vec<ParseDiagnostic> = std.mem.take(mut p.diagnostics)
+    let cst = Cst {
+        nodes: nodes,
+        leaves: leaves,
+        root: 0,
+        source_len: source.len()
+    }
+    ParseResult {
+        cst: cst,
+        diagnostics: diagnostics,
+        ok: valid,
+        source_len: source.len(),
+        end_location: lexed.end_location
+    }
+}
+
+/// Append a diagnostic while enforcing the configured diagnostic cap.
+/// Returns true after the LimitExceeded marker has been recorded so callers
+/// stop emitting further diagnostics.
+priv fn push_diagnostic_limited(
+    mut diagnostics: Vec<ParseDiagnostic>,
+    move diag: ParseDiagnostic,
+    max_diagnostics: u64,
+    span: Span,
+    location: Location
+) -> bool {
+    if diagnostics.len() >= max_diagnostics {
+        let expected: Vec<str> = []
+        diagnostics.push(ParseDiagnostic {
+            kind: .LimitExceeded,
+            message: "Maximum diagnostics ${max_diagnostics} exceeded; further diagnostics truncated.",
+            span: span,
+            location: location,
+            has_location: true,
+            token: .None,
+            expected: expected,
+            allowed: [],
+            char: .None,
+            previous_tokens: []
+        })
+        return true
+    }
+    diagnostics.push(move diag)
+    false
+}
+
+/// Record one diagnostic on the parser, truncating once the limit is reached.
+priv fn record_diagnostic(mut p: Parser, move diag: ParseDiagnostic) {
+    if p.diagnostics_truncated {
+        return
+    }
+    let span = diag.span
+    let loc = diag.location
+    let truncated = push_diagnostic_limited(mut p.diagnostics, move diag, p.max_diagnostics, span, loc)
+    p.diagnostics_truncated = truncated
+}
+
+/// Lossless CST used when lexing or indentation fails before grammar parsing:
+/// SourceFile(Error(all lossless leaves)).
+priv fn recovery_trivial_cst(move items: Vec<LexItem>, source_len: u64) -> Cst {
+    let leaf_children: Vec<CstChild> = []
+    for i in 0..items.len() {
+        leaf_children.push(.Leaf(i))
+    }
+    let nodes: Vec<CstNode> = []
+    let root_children: Vec<CstChild> = []
+    root_children.push(.Node(1))
+    let span = Span { start: 0, end: source_len }
+    nodes.push(CstNode {
+        kind: .SourceFile,
+        span: span,
+        children: root_children
+    })
+    nodes.push(CstNode {
+        kind: .Error,
+        span: span,
+        children: leaf_children
+    })
+    Cst {
+        nodes: nodes,
+        leaves: items,
+        root: 0,
+        source_len: source_len
+    }
+}
+
+/// Error nodes collected in traversal order for a recovered parse result.
+pub fn ParseResult.error_nodes(result: ParseResult) -> Vec<u64> {
+    result.cst.find_nodes(.Error)
+}
+
+/// Number of Error nodes attached to a recovered tree.
+pub fn ParseResult.error_node_count(result: ParseResult) -> u64 {
+    result.cst.find_nodes(.Error).len()
+}
+
+/// True when a recovered tree contains at least one Error node.
+pub fn ParseResult.has_error_nodes(result: ParseResult) -> bool {
+    result.cst.has_kind(.Error)
+}
+
+priv fn is_declaration_start(kind: TokenKind) -> bool {
+    kind == .At || kind == .KeywordClass || kind == .KeywordClassName
+        || kind == .KeywordConst || kind == .KeywordEnum || kind == .KeywordExtends
+        || kind == .KeywordFunc || kind == .KeywordSignal || kind == .KeywordStatic
+        || kind == .KeywordVar
+}
+
+priv fn is_statement_start(kind: TokenKind) -> bool {
+    kind == .At || kind == .KeywordBreak || kind == .KeywordBreakpoint
+        || kind == .KeywordConst || kind == .KeywordContinue || kind == .KeywordFor
+        || kind == .KeywordIf || kind == .KeywordMatch || kind == .KeywordPass
+        || kind == .KeywordReturn || kind == .KeywordVar || kind == .KeywordWhile
+}
+
+/// True for token kinds that always start a fresh recovery unit.
+priv fn is_recovery_boundary(kind: TokenKind) -> bool {
+    kind == .Newline || kind == .Indent || kind == .Dedent || kind == .Semicolon
+        || is_declaration_start(kind) || is_statement_start(kind)
+}
+
+/// After these tokens a declaration keyword is a plausible new statement
+/// rather than a continuation of a broken expression.
+priv fn can_restart_after(kind: TokenKind) -> bool {
+    kind == .Invalid || kind == .RParen || kind == .RBracket || kind == .RBrace
+        || kind == .Semicolon
+}
+
+priv fn recovery_point(p: Parser) -> RecoveryPoint {
+    let stack_depth = p.node_stack.len()
+    let children_mark: u64 = 0
+    if stack_depth > 0 {
+        let parent_id = p.node_stack[stack_depth - 1]
+        children_mark = p.nodes[parent_id].children.len()
+    }
+    RecoveryPoint {
+        stack_depth: stack_depth,
+        children_mark: children_mark,
+        depth: p.depth,
+        after_inline_lambda: p.after_inline_lambda,
+        pos: p.pos
+    }
+}
+
+/// Close partially built nodes, wrap the failed region in an Error node, and
+/// keep that Error node open for synchronized leaf attachment.
+priv fn recovery_begin_error(mut p: Parser, point: RecoveryPoint) {
+    while p.node_stack.len() > point.stack_depth {
+        p_end(mut p)
+    }
+    if p.node_stack.len() == 0 {
+        p_begin(mut p, .Error)
+        return
+    }
+    let _ = p_wrap_open(mut p, point.children_mark, .Error)
+}
+
+/// Consume an orphan Indent ... Dedent block into the current Error node.
+priv fn recovery_skip_indent_block(mut p: Parser) {
+    let depth: u64 = 0
+    while p.pos < p.tokens.len() {
+        let kind = p.tokens[p.pos].token.kind
+        if kind == .Indent {
+            depth += 1
+        } else if kind == .Dedent {
+            if depth > 0 {
+                depth -= 1
+            }
+        }
+        p_advance(mut p)
+        if depth == 0 {
+            return
+        }
+    }
+}
+
+/// True when the current token begins on a later source line than the previous
+/// token. Unbalanced brackets can suppress synthetic newline tokens, so line
+/// metadata provides a recovery boundary even without a Newline token.
+priv fn at_recovery_line_boundary(p: Parser) -> bool {
+    if p.pos >= p.tokens.len() {
+        return true
+    }
+    if p.pos == 0 {
+        return false
+    }
+    let current_line = p.tokens[p.pos].token.location.line
+    let previous_line = p.tokens[p.pos - 1].token.location.line
+    current_line > previous_line
+}
+
+/// Advance at least one token when possible and stop at the next newline,
+/// indentation boundary, or declaration restart point. Every token is attached
+/// as a leaf so reconstruction stays byte-exact.
+priv fn recovery_sync(mut p: Parser, stop_at_dedent: bool) {
+    if p.pos >= p.tokens.len() {
+        return
+    }
+    let first_kind = p.tokens[p.pos].token.kind
+    if first_kind == .Indent {
+        recovery_skip_indent_block(mut p)
+        return
+    }
+    if stop_at_dedent && first_kind == .Dedent {
+        return
+    }
+    let consumed: u64 = 0
+    let prev_kind: TokenKind = .Invalid
+    let prev_line = p.tokens[p.pos].token.location.line
+    while p.pos < p.tokens.len() {
+        let kind = p.tokens[p.pos].token.kind
+        let kind_line = p.tokens[p.pos].token.location.line
+        if stop_at_dedent && kind == .Dedent {
+            return
+        }
+        if consumed > 0 {
+            if kind == .Newline {
+                return
+            }
+            if kind == .Indent {
+                recovery_skip_indent_block(mut p)
+                return
+            }
+            let starts_unit = is_declaration_start(kind) || is_statement_start(kind)
+            if starts_unit && kind_line > prev_line {
+                return
+            }
+            if is_recovery_boundary(kind) && is_declaration_start(kind) && can_restart_after(prev_kind) {
+                return
+            }
+        }
+        if kind == .Indent {
+            recovery_skip_indent_block(mut p)
+            return
+        }
+        p_advance(mut p)
+        consumed += 1
+        prev_kind = kind
+        prev_line = kind_line
+        if kind == .Newline {
+            if p.pos < p.tokens.len() && p.tokens[p.pos].token.kind == .Indent {
+                recovery_skip_indent_block(mut p)
+            }
+            return
+        }
+    }
+}
+
+priv fn recovery_finish(mut p: Parser, point: RecoveryPoint, stop_at_dedent: bool) {
+    p.depth = point.depth
+    p.after_inline_lambda = point.after_inline_lambda
+    recovery_begin_error(mut p, point)
+    recovery_sync(mut p, stop_at_dedent)
+    if p.pos == point.pos && p.pos < p.tokens.len() {
+        let at_boundary_dedent = stop_at_dedent && p.tokens[p.pos].token.kind == .Dedent
+        if !at_boundary_dedent {
+            p_advance(mut p)
+        }
+    }
+    p_end(mut p)
+}
+
+priv fn recover_class_stmt(mut p: Parser, stop_at_dedent: bool) {
+    let point = recovery_point(p)
+    let succeeded = try {
+        parse_class_stmt(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if !succeeded {
+        recovery_finish(mut p, point, stop_at_dedent)
+    }
+}
+
+priv fn recover_func_stmt(mut p: Parser) {
+    let point = recovery_point(p)
+    let succeeded = try {
+        parse_func_stmt(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if !succeeded {
+        recovery_finish(mut p, point, true)
+    }
+}
+
+priv fn recover_match_branch(mut p: Parser) {
+    let point = recovery_point(p)
+    let succeeded = try {
+        parse_match_branch(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if !succeeded {
+        recovery_finish(mut p, point, true)
+    }
+}
+
+priv fn recover_property_accessor(mut p: Parser) {
+    let point = recovery_point(p)
+    let succeeded = try {
+        parse_property_accessor(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if !succeeded {
+        recovery_finish(mut p, point, true)
+    }
+}

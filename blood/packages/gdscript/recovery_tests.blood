@@ -1,0 +1,404 @@
+namespace gdscript;
+
+priv fn recovery_test_strings_match(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn recovery_test_tokens_match(a: Vec<DiagnosticToken>, b: Vec<DiagnosticToken>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i].token_type != b[i].token_type || a[i].value != b[i].value {
+            return false
+        }
+    }
+    true
+}
+
+priv fn recovery_test_opt_token_matches(a: Option<DiagnosticToken>, b: Option<DiagnosticToken>) -> bool {
+    match a {
+        .Some(left) => {
+            match b {
+                .Some(right) => left.token_type == right.token_type && left.value == right.value,
+                .None => false
+            }
+        }
+        .None => match b {
+            .Some(_) => false,
+            .None => true
+        }
+    }
+}
+
+priv fn recovery_test_opt_str_matches(a: Option<str>, b: Option<str>) -> bool {
+    match a {
+        .Some(left) => match b {
+            .Some(right) => left == right,
+            .None => false
+        },
+        .None => match b {
+            .Some(_) => false,
+            .None => true
+        }
+    }
+}
+
+priv fn recovery_test_diag_matches(a: ParseDiagnostic, b: ParseDiagnostic) -> bool {
+    a.kind == b.kind
+        && a.message == b.message
+        && a.span == b.span
+        && a.location == b.location
+        && a.has_location == b.has_location
+        && recovery_test_opt_token_matches(a.token, b.token)
+        && recovery_test_strings_match(a.expected, b.expected)
+        && recovery_test_strings_match(a.allowed, b.allowed)
+        && recovery_test_opt_str_matches(a.char, b.char)
+        && recovery_test_tokens_match(a.previous_tokens, b.previous_tokens)
+}
+
+priv fn recovery_test_token_digest(diag: ParseDiagnostic) -> str {
+    match diag.token {
+        .Some(tok) => "${tok.token_type}:${tok.value}"
+        .None => ""
+    }
+}
+
+priv fn recovery_test_diag_digest(diag: ParseDiagnostic) -> str {
+    let token = recovery_test_token_digest(diag)
+    "${diag.kind.name()}@${diag.span.start}-${diag.span.end}@${diag.location.line}:${diag.location.column}:${diag.has_location}:${diag.message}:${diag.expected.len()}:${diag.allowed.len()}:${token}:${diag.previous_tokens.len()}"
+}
+
+priv fn recovery_test_signature(result: ParseResult) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("nodes=${result.cst.node_count()} leaves=${result.cst.leaf_count()} errors=${result.error_node_count()} ok=${result.ok}")
+    for i in 0..result.diagnostics.len() {
+        out.push_str("|")
+        out.push_str(recovery_test_diag_digest(result.diagnostics[i]))
+    }
+    out.finish()
+}
+
+priv fn recovery_test_assert_lossless(source: str, result: ParseResult) {
+    assert result.is_lossless(source)
+    assert result.reconstruct(source) == source
+    assert result.cst.leaves_cover_source(result.source_len)
+    assert result.cst.node_spans_are_valid(result.source_len)
+}
+
+priv fn recovery_test_assert_consistent(source: str) {
+    let first = parse_recover(source)
+    let second = parse_recover(source)
+    recovery_test_assert_lossless(source, first)
+    recovery_test_assert_lossless(source, second)
+    assert recovery_test_signature(first) == recovery_test_signature(second)
+    if first.ok {
+        assert first.diagnostics.len() == 0
+        assert first.error_node_count() == 0
+        assert !first.has_error_nodes()
+    } else {
+        assert first.diagnostics.len() >= 1
+        assert first.has_error_nodes()
+        assert first.error_node_count() >= 1
+    }
+}
+
+test "recovery API parses valid inputs losslessly without error nodes" {
+    let source = "extends Node\n# comment\nfunc f(x: int) -> int:\n\treturn x + 1\n"
+    let strict = parse_strict(source)
+    let recovered = parse_recover(source)
+    assert strict.ok
+    assert recovered.ok
+    assert recovered.diagnostics.len() == 0
+    assert !recovered.has_error_nodes()
+    assert recovered.error_node_count() == 0
+    recovery_test_assert_lossless(source, recovered)
+    assert recovered.cst.node_count() == strict.cst.node_count()
+    assert recovered.cst.leaf_count() == strict.cst.leaf_count()
+}
+
+test "recovery first diagnostic matches strict on malformed and lexical fixtures" {
+    let cases: Vec<str> = [
+        "func f(:\n\tpass\n",
+        "var x = `abc`\n",
+        "var x = \"abc\n",
+        "var x = 1\x00\n",
+        "func f():\n\tpass\n  pass\n",
+        "func f():\n\tvar x = (1 + 2\n",
+        "var x = $`weird`\n",
+        "enum Foo { A B }\n",
+        "var x = {'a': 1, b = 2}\n",
+        "func foo(x):\n\t1 < 2 < 3\n"
+    ]
+    for i in 0..cases.len() {
+        let source = cases[i].clone()
+        let strict = parse_strict(source)
+        let recovered = parse_recover(source)
+        assert !strict.ok
+        assert !recovered.ok
+        recovery_test_assert_lossless(source, recovered)
+        assert recovered.diagnostics.len() >= 1
+        assert recovery_test_diag_matches(strict.diagnostics[0], recovered.diagnostics[0])
+        assert recovered.has_error_nodes()
+    }
+}
+
+test "recovery reports multiple separated grammar errors and keeps good declarations" {
+    let source = "# head\nvar ok = 1\nvar broken =\n# between\nfunc f(:\nconst good = 2\nvar another = 1 +\npass\n# tail\n"
+    let strict = parse_strict(source)
+    let result = parse_recover(source)
+    assert !strict.ok
+    assert !result.ok
+    recovery_test_assert_lossless(source, result)
+    assert recovery_test_diag_matches(strict.diagnostics[0], result.diagnostics[0])
+    assert result.cst.has_kind(.ConstDecl)
+    assert result.cst.has_kind(.PassStmt)
+    assert result.diagnostics.len() >= 3
+    assert result.error_node_count() >= 3
+    assert result.cst.trivia_count() > 0
+    for i in 1..result.diagnostics.len() {
+        assert result.diagnostics[i - 1].span.start <= result.diagnostics[i].span.start
+    }
+    recovery_test_assert_consistent(source)
+}
+
+test "recovery reports multiple ordered lexical errors and preserves trivia" {
+    let source = "var a = `x`\n# keep me\nvar b = \"unterminated\n"
+    let strict = parse_strict(source)
+    let result = parse_recover(source)
+    assert !strict.ok
+    assert !result.ok
+    recovery_test_assert_lossless(source, result)
+    assert recovery_test_diag_matches(strict.diagnostics[0], result.diagnostics[0])
+    assert result.diagnostics.len() >= 2
+    assert result.diagnostics[0].kind == .UnexpectedCharacters
+    assert result.diagnostics[1].kind == .UnexpectedCharacters
+    assert result.diagnostics[0].span.start <= result.diagnostics[1].span.start
+    assert result.error_node_count() == 1
+    assert result.cst.trivia_count() > 0
+    assert result.cst.subtree_trivia(result.cst.root).len() > 0
+    recovery_test_assert_consistent(source)
+}
+
+test "malformed and fuzz-like inputs recover deterministically without traps" {
+    let cases: Vec<str> = [
+        "",
+        "   \n\t\n",
+        "\n\n# only comment\n",
+        "\x00",
+        "var x = 1\x00\n",
+        "var x = \"unterminated\n",
+        "var x = 'single\n",
+        "var x = r\"raw\n",
+        "var x = `tick`\n",
+        "func f(:\n\tpass\n",
+        "func f():\n\tvar x = (1 + 2\n",
+        "func f():\n\tpass\n  pass\n",
+        "class X:\n\tfunc f(:\n\t\tpass\n",
+        "var x =\r\n\t1\r\n",
+        "func crlf():\r\n\tpass\r\n",
+        ")))))\n",
+        "  pass\n\tpass\n",
+        "var x = [1, 2\n",
+        "var x = {a = 1, 'b': 2}\n",
+        "var x = \"héllo ✓\"\n",
+        "var π = 3.14\n",
+        "var x = ✓\n",
+        "# λ comment\nvar = =\n",
+        "@\n@\n@\n",
+        "\t\t\t\n",
+        "var x = 1 \\\n",
+        "var x = 1#comment\n",
+        "func f():\n\tif true:\n\t\tvar y =\n\telse:\n\t\tpass\n",
+        "enum E { A B C }\nclass C:\n\tvar =\n"
+    ]
+    for i in 0..cases.len() {
+        let source = cases[i].clone()
+        recovery_test_assert_consistent(source)
+    }
+    let deep = std.text.Builder.new()
+    deep.push_str("var deep = ")
+    for i in 0..200 {
+        deep.push_str("(")
+    }
+    deep.push_str("1")
+    for i in 0..200 {
+        deep.push_str(")")
+    }
+    deep.push_str("\n")
+    let deep_source = deep.finish()
+    recovery_test_assert_consistent(deep_source)
+}
+
+test "recovery nesting depth limit emits structured diagnostic and continues" {
+    let builder = std.text.Builder.new()
+    builder.push_str("var deep = ")
+    for i in 0..80 {
+        builder.push_str("(")
+    }
+    builder.push_str("1")
+    for i in 0..80 {
+        builder.push_str(")")
+    }
+    builder.push_str("\nvar after = 2\n")
+    let source = builder.finish()
+    let opts = ParseOptions { max_nesting_depth: 12, max_diagnostics: 8 }
+    let result = parse_recover_with_options(source, opts)
+    assert !result.ok
+    assert result.diagnostics.len() == 1
+    assert result.diagnostics[0].kind == .LimitExceeded
+    assert result.diagnostics[0].message == "Maximum nesting depth 12 exceeded."
+    assert result.diagnostics[0].has_location
+    recovery_test_assert_lossless(source, result)
+    assert result.error_node_count() >= 1
+    assert result.cst.find_nodes(.VarDecl).len() >= 2
+    assert recovery_test_signature(result) == recovery_test_signature(parse_recover_with_options(source, opts))
+
+    let opts_zero = ParseOptions { max_nesting_depth: 0, max_diagnostics: 10 }
+    let zero_source = "var a = 1\nvar b = 2\n"
+    let zero = parse_recover_with_options(zero_source, opts_zero)
+    assert !zero.ok
+    assert zero.diagnostics.len() == 2
+    assert zero.diagnostics[0].kind == .LimitExceeded
+    assert zero.diagnostics[1].kind == .LimitExceeded
+    recovery_test_assert_lossless(zero_source, zero)
+    assert zero.error_node_count() == 2
+}
+
+test "recovery diagnostic limit truncates floods and preserves reconstructibility" {
+    let builder = std.text.Builder.new()
+    for i in 0..20 {
+        builder.push_str("var x =\n")
+    }
+    let source = builder.finish()
+    let opts3 = ParseOptions { max_nesting_depth: 1024, max_diagnostics: 3 }
+    let three = parse_recover_with_options(source, opts3)
+    assert !three.ok
+    assert three.diagnostics.len() == 4
+    assert three.diagnostics[3].kind == .LimitExceeded
+    assert three.diagnostics[3].message == "Maximum diagnostics 3 exceeded; further diagnostics truncated."
+    assert three.diagnostics[3].has_location
+    recovery_test_assert_lossless(source, three)
+    assert three.error_node_count() == 20
+
+    let opts5 = ParseOptions { max_nesting_depth: 1024, max_diagnostics: 5 }
+    let five = parse_recover_with_options(source, opts5)
+    assert five.diagnostics.len() == 6
+    assert five.diagnostics[5].kind == .LimitExceeded
+    assert recovery_test_diag_matches(three.diagnostics[0], five.diagnostics[0])
+    assert recovery_test_diag_matches(three.diagnostics[1], five.diagnostics[1])
+    assert three.diagnostics[0].span.start <= three.diagnostics[1].span.start
+    assert three.diagnostics[1].span.start <= three.diagnostics[2].span.start
+
+    let opts0 = ParseOptions { max_nesting_depth: 1024, max_diagnostics: 0 }
+    let zero = parse_recover_with_options(source, opts0)
+    assert zero.diagnostics.len() == 1
+    assert zero.diagnostics[0].kind == .LimitExceeded
+    assert zero.error_node_count() == 20
+    recovery_test_assert_lossless(source, zero)
+}
+
+test "recovery default diagnostic cap is generous and truncates larger floods" {
+    let builder = std.text.Builder.new()
+    for i in 0..105 {
+        builder.push_str("var x =\n")
+    }
+    let source = builder.finish()
+    let result = parse_recover(source)
+    assert !result.ok
+    assert result.diagnostics.len() == 101
+    assert result.diagnostics[100].kind == .LimitExceeded
+    assert result.diagnostics[100].message == "Maximum diagnostics 100 exceeded; further diagnostics truncated."
+    recovery_test_assert_lossless(source, result)
+    assert result.error_node_count() == 105
+}
+
+test "strict options honor diagnostic cap without changing default parity" {
+    let defaults = ParseOptions.default()
+    assert defaults.max_nesting_depth == 1024
+    assert defaults.max_diagnostics == 100
+    let opts_zero = ParseOptions { max_nesting_depth: 16, max_diagnostics: 0 }
+    let source = "func f(:\n\tpass\n"
+    let strict_zero = parse_strict_with_options(source, opts_zero)
+    assert !strict_zero.ok
+    assert strict_zero.diagnostics.len() == 1
+    assert strict_zero.diagnostics[0].kind == .LimitExceeded
+    recovery_test_assert_lossless(source, strict_zero)
+    let opts_one = ParseOptions { max_nesting_depth: 16, max_diagnostics: 1 }
+    let strict_default = parse_strict(source)
+    let strict_one = parse_strict_with_options(source, opts_one)
+    assert strict_one.diagnostics.len() == 1
+    assert recovery_test_diag_matches(strict_default.diagnostics[0], strict_one.diagnostics[0])
+}
+
+test "recovery preserves strict diagnostics for review regression cases" {
+    let cases: Vec<str> = [
+        "func f():\n\tg() = 1\n",
+        "func f():\n\tx.y() = 1\n",
+        "@tool(1 as int)\n",
+        "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n",
+        "func f(var u := 9):\n\tpass\n",
+        "func f():\n\treturn if\n",
+        "func f():\n\treturn if = 1\n",
+        "func f():\n\tif g() = 1:\n\t\tpass\n",
+        "var x = (g() = 1)\n",
+        "func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n",
+        "func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n",
+        "func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n"
+    ]
+    for i in 0..cases.len() {
+        let source = cases[i].clone()
+        let strict = parse_strict(source)
+        let recovered = parse_recover(source)
+        assert !strict.ok
+        assert !recovered.ok
+        recovery_test_assert_lossless(source, recovered)
+        assert recovered.diagnostics.len() >= 1
+        assert recovery_test_diag_matches(strict.diagnostics[0], recovered.diagnostics[0])
+        assert recovered.has_error_nodes()
+    }
+    let pattern_source = "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n"
+    let pattern = parse_recover(pattern_source)
+    assert pattern.diagnostics[0].expected.len() == 20
+    assert pattern.diagnostics[0].has_expected("__ANON_6")
+    let op_pattern = parse_recover("func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n")
+    assert op_pattern.diagnostics[0].expected.len() == 19
+    assert !op_pattern.diagnostics[0].has_expected("BANG")
+    let list_pattern = parse_recover("func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n")
+    assert list_pattern.diagnostics[0].expected.len() == 21
+    assert list_pattern.diagnostics[0].has_expected("RSQB")
+    let dict_pattern = parse_recover("func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n")
+    assert dict_pattern.diagnostics[0].expected.len() == 21
+    assert dict_pattern.diagnostics[0].has_expected("RBRACE")
+    let annotation_source = "@tool(1 as int)\n"
+    let annotation = parse_recover(annotation_source)
+    assert annotation.diagnostics[0].expected.len() == 26
+    assert annotation.diagnostics[0].has_expected("__ANON_23")
+}
+
+test "recovery accepts generic property type hints losslessly" {
+    let source = "class Inner:\n\tvar z: get[match] = []\n\tvar y: set.Sub[match] = []\n"
+    let recovered = parse_recover(source)
+    assert recovered.ok
+    assert recovered.diagnostics.len() == 0
+    assert !recovered.has_error_nodes()
+    recovery_test_assert_lossless(source, recovered)
+}
+
+test "recovery accepts contextual keyword names losslessly" {
+    let source = "var match = 1\nfunc match():\n\tx.static = 1\n\t\x24match\n"
+    let recovered = parse_recover(source)
+    assert recovered.ok
+    assert recovered.diagnostics.len() == 0
+    assert !recovered.has_error_nodes()
+    recovery_test_assert_lossless(source, recovered)
+}
+

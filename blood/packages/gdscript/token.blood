@@ -1,0 +1,225 @@
+namespace gdscript;
+
+/// Lexical token kinds covering the pinned gdtoolkit 4.8.0 lexer plus
+/// synthetic indentation/newline tokens consumed by the parser.
+@derive(Copy, Eq)
+pub enum TokenKind {
+    // Synthetic structure tokens (zero-width spans).
+    Newline,
+    Indent,
+    Dedent,
+    // Identifiers and literals.
+    Name,
+    Number,
+    Hex,
+    Bin,
+    RegularString,
+    LongString,
+    RegularRString,
+    LongRString,
+    // Keywords present as terminals in the gdtoolkit 4.8.0 grammar.
+    KeywordAnd,
+    KeywordAs,
+    KeywordAwait,
+    KeywordBreak,
+    KeywordBreakpoint,
+    KeywordClass,
+    KeywordClassName,
+    KeywordConst,
+    KeywordContinue,
+    KeywordElif,
+    KeywordElse,
+    KeywordEnum,
+    KeywordExtends,
+    KeywordFor,
+    KeywordFunc,
+    KeywordGet,
+    KeywordIf,
+    KeywordIn,
+    KeywordIs,
+    KeywordMatch,
+    KeywordNot,
+    KeywordOr,
+    KeywordPass,
+    KeywordReturn,
+    KeywordSet,
+    KeywordSignal,
+    KeywordStatic,
+    KeywordVar,
+    KeywordWhen,
+    KeywordWhile,
+    // Operators and punctuation.
+    At,
+    Dollar,
+    Percent,
+    Circumflex,
+    Ampersand,
+    Star,
+    Minus,
+    Plus,
+    Slash,
+    Tilde,
+    Bang,
+    Equal,
+    LessThan,
+    GreaterThan,
+    Colon,
+    ColonEqual,
+    Comma,
+    Dot,
+    DotDot,
+    DotDotDot,
+    Semicolon,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    BangEqual,
+    EqualEqual,
+    LessEqual,
+    GreaterEqual,
+    Arrow,
+    PlusEqual,
+    MinusEqual,
+    StarEqual,
+    SlashEqual,
+    PercentEqual,
+    AmpersandEqual,
+    PipeEqual,
+    CircumflexEqual,
+    ShiftLeftEqual,
+    ShiftRightEqual,
+    StarStarEqual,
+    StarStar,
+    Pipe,
+    PipePipe,
+    AmpAmp,
+    ShiftLeft,
+    ShiftRight,
+    // Invalid source unit carrying a diagnostic.
+    Invalid
+}
+
+pub fn TokenKind.is_synthetic(kind: TokenKind) -> bool {
+    match kind {
+        .Newline => true,
+        .Indent => true,
+        .Dedent => true,
+        _ => false
+    }
+}
+
+/// A lexical token with its lossless span and oracle-compatible start location.
+@derive(Copy, Eq)
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Span,
+    pub location: Location,
+    pub synthetic: bool
+}
+
+/// Lossless trivia kinds. Newline covers CRLF, LF, and lone CR; line
+/// continuation covers a trailing backslash, inline whitespace, and its line
+/// break.
+@derive(Copy, Eq)
+pub enum TriviaKind {
+    Whitespace,
+    Newline,
+    Comment,
+    LineContinuation
+}
+
+/// A trivia item consuming source bytes between tokens.
+@derive(Copy, Eq)
+pub struct Trivia {
+    pub kind: TriviaKind,
+    pub span: Span,
+    pub location: Location
+}
+
+/// One entry of the ordered lossless token/trivia stream.
+@derive(Copy, Eq)
+pub enum LexItem {
+    Token(Token),
+    Trivia(Trivia)
+}
+
+pub fn LexItem.span(item: LexItem) -> Span {
+    match item {
+        LexItem.Token(token) => token.span,
+        LexItem.Trivia(trivia) => trivia.span
+    }
+}
+
+pub fn LexItem.is_token(item: LexItem) -> bool {
+    match item {
+        LexItem.Token(_) => true,
+        _ => false
+    }
+}
+
+/// Lexical diagnostic classes. Grammar diagnostics are added by the parser.
+@derive(Copy, Eq)
+pub enum DiagnosticKind {
+    UnexpectedCharacter,
+    NulByte,
+    UnterminatedString,
+    InvalidIndentation
+}
+
+/// Structured lexical diagnostic with both byte and oracle-compatible location
+/// metadata.
+pub struct Diagnostic {
+    pub kind: DiagnosticKind,
+    pub message: str,
+    pub span: Span,
+    pub location: Location,
+    pub char: Option<std.text.Char>
+}
+
+/// Result of lexing one source string.
+pub struct LexResult {
+    pub items: Vec<LexItem>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub source_len: u64,
+    pub end_location: Location
+}
+
+/// Reconstruct the exact source bytes represented by a lex result.
+pub fn LexResult.reconstruct(result: LexResult, source: str) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..result.items.len() {
+        let span = LexItem.span(result.items[i])
+        if span.end > span.start {
+            out.push_str_range(source, span.start, span.end - span.start)
+        }
+    }
+    out.finish()
+}
+
+/// True when spans are in bounds, ordered, contiguous, and cover every source
+/// byte exactly once. Zero-width synthetic spans may sit on a boundary.
+pub fn LexResult.spans_are_valid(result: LexResult, source_len: u64) -> bool {
+    let covered: u64 = 0
+    for i in 0..result.items.len() {
+        let span = LexItem.span(result.items[i])
+        if !span.is_valid_for(source_len) {
+            return false
+        }
+        if span.start != covered {
+            return false
+        }
+        covered = span.end
+    }
+    covered == source_len
+}
+
+/// True when spans are valid and byte reconstruction exactly matches `source`.
+pub fn LexResult.is_lossless(result: LexResult, source: str) -> bool {
+    if !result.spans_are_valid(source.len()) {
+        return false
+    }
+    result.reconstruct(source) == source
+}
