@@ -1,0 +1,398 @@
+namespace gdtools;
+
+/// A classified set of exclude entries for discovery.
+priv struct ExcludeSpec {
+    bare: Vec<str>,
+    prefixes: Vec<str>,
+    prefix_segments: Vec<Vec<str>>
+}
+
+/// True when `name` ends with `.gd`, ignoring ASCII case.
+priv fn has_gd_extension(name: str) -> bool {
+    let lowered = std.text.ascii_lower_str(name)
+    lowered.ends_with(".gd")
+}
+
+/// Split `excludes` into bare directory names and normalized path prefixes.
+priv fn split_excludes(excludes: Option<Vec<str>>) -> ExcludeSpec {
+    let entries: Vec<str> = match excludes {
+        Option.Some(list) => list.clone(),
+        Option.None => default_excludes()
+    }
+    let bare: Vec<str> = []
+    let prefixes: Vec<str> = []
+    let prefix_segments: Vec<Vec<str>> = []
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        if entry.contains("/") || entry.contains("\\") {
+            let normalized = std.text.replace(entry, "\\", "/")
+            prefixes.push(normalized.clone())
+            prefix_segments.push(path_segments(normalized))
+        } else {
+            bare.push(entry)
+        }
+    }
+    ExcludeSpec { bare: bare, prefixes: prefixes, prefix_segments: prefix_segments }
+}
+
+/// Normalize `path` like `posixpath.normpath(path.replace("\\", "/"))` and
+/// return its non-empty, non-`.` path segments.
+priv fn path_segments(path: str) -> Vec<str> {
+    let slashed = std.text.replace(path, "\\", "/")
+    let initial_slashes = slashed.starts_with("/")
+    let parts = slashed.split("/")
+    let out: Vec<str> = []
+    for i in 0..parts.len() {
+        let part = parts[i].clone()
+        if part.is_empty() || part == "." {
+            continue
+        }
+        if part == ".." {
+            if out.len() == 0 {
+                if !initial_slashes {
+                    out.push(part)
+                }
+            } else if out[out.len() - 1] == ".." {
+                out.push(part)
+            } else {
+                out.truncate(out.len() - 1)
+            }
+        } else {
+            out.push(part)
+        }
+    }
+    out
+}
+
+/// True for POSIX `/...` or Windows drive `C:/...` / `C:\...` paths.
+priv fn is_absolute_path(path: str) -> bool {
+    let slashed = std.text.replace(path, "\\", "/")
+    if slashed.starts_with("/") {
+        return true
+    }
+    if slashed.len() >= 3 {
+        let first = slashed.byte(0)
+        if std.text.is_ascii_alpha(first) && slashed.byte(1) == ':' && slashed.byte(2) == '/' {
+            return true
+        }
+    }
+    false
+}
+
+/// The ASCII-lowercased drive letter of `path`, when it has one.
+priv fn drive_letter(path: str) -> Option<u8> {
+    let slashed = std.text.replace(path, "\\", "/")
+    if slashed.len() >= 2 {
+        let first = slashed.byte(0)
+        if std.text.is_ascii_alpha(first) && slashed.byte(1) == ':' {
+            return Option.Some(std.text.ascii_lower(first))
+        }
+    }
+    Option.None
+}
+
+/// Join `path` onto `cwd` unless `path` is already absolute.
+priv fn absolute_display_path(path: str, cwd: str) -> str {
+    if is_absolute_path(path.clone()) {
+        return path.clone()
+    }
+    std.path.join(cwd, path)
+}
+
+/// Segments of the relative path from `base_abs` to `target_abs`.
+/// Returns an empty list across different drives, mirroring `os.path.relpath`.
+priv fn relative_segments(target_abs: str, base_abs: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let target_drive = drive_letter(target_abs.clone())
+    let base_drive = drive_letter(base_abs.clone())
+    let same_drive = match target_drive {
+        Option.Some(t) => match base_drive {
+            Option.Some(b) => t == b,
+            Option.None => false
+        },
+        Option.None => match base_drive {
+            Option.Some(_) => false,
+            Option.None => true
+        }
+    }
+    if !same_drive {
+        return out
+    }
+    let target = path_segments(target_abs)
+    let base = path_segments(base_abs)
+    let limit = if target.len() < base.len() { target.len() } else { base.len() }
+    let common: u64 = 0
+    while common < limit && target[common] == base[common] {
+        common += 1
+    }
+    for _ in common..base.len() {
+        out.push("..")
+    }
+    for i in common..target.len() {
+        out.push(target[i].clone())
+    }
+    out
+}
+
+/// All segments except the final one.
+priv fn parent_segments(segments: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if segments.len() == 0 {
+        return out
+    }
+    for i in 0..segments.len() - 1 {
+        out.push(segments[i].clone())
+    }
+    out
+}
+
+/// True when `segments` starts with every segment in `prefix`.
+priv fn starts_with_segments(segments: Vec<str>, prefix: Vec<str>) -> bool {
+    if segments.len() < prefix.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        if segments[i] != prefix[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// True when `segments` contains `sequence` as a contiguous run.
+priv fn contains_segment_sequence(segments: Vec<str>, sequence: Vec<str>) -> bool {
+    if sequence.len() == 0 {
+        return true
+    }
+    if segments.len() < sequence.len() {
+        return false
+    }
+    let last_start = segments.len() - sequence.len()
+    for start in 0..(last_start + 1) {
+        let matched = true
+        for j in 0..sequence.len() {
+            if segments[start + j] != sequence[j] {
+                matched = false
+                break
+            }
+        }
+        if matched {
+            return true
+        }
+    }
+    false
+}
+
+/// True when a bare exclude names any parent segment of `path`.
+priv fn bare_parent_excluded(path: str, spec: ExcludeSpec) -> bool {
+    let parents = parent_segments(path_segments(path))
+    for i in 0..parents.len() {
+        if spec.bare.contains(parents[i].clone()) {
+            return true
+        }
+    }
+    false
+}
+
+/// The single-file exclusion rules from the Python oracle.
+priv fn is_excluded_single_file(path: str, spec: ExcludeSpec, cwd: str) -> bool {
+    if bare_parent_excluded(path.clone(), spec.clone()) {
+        return true
+    }
+    if spec.prefix_segments.len() == 0 {
+        return false
+    }
+    let abs_path = absolute_display_path(path.clone(), cwd.clone())
+    let cwd_relative = relative_segments(abs_path, cwd.clone())
+    let outside_cwd = cwd_relative.len() == 0 || cwd_relative[0] == ".."
+    let dir_segments = parent_segments(path_segments(path))
+    let path_is_absolute = is_absolute_path(path)
+    for i in 0..spec.prefix_segments.len() {
+        let prefix = spec.prefix_segments[i].clone()
+        if prefix.len() == 0 {
+            continue
+        }
+        if starts_with_segments(cwd_relative, prefix) {
+            return true
+        }
+        if path_is_absolute && outside_cwd && contains_segment_sequence(dir_segments, prefix) {
+            return true
+        }
+    }
+    false
+}
+
+/// True when `path` names a regular file after following symlinks.
+priv fn path_is_file_follow(path: str) -> bool needs { std.sys.Fs } {
+    let result = try {
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        stat.kind == std.sys.FileKind.File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    result
+}
+
+/// True when any path-prefix exclude matches the file relative to its search root.
+priv fn walk_prefix_excluded(rel_path: str, spec: ExcludeSpec) -> bool {
+    if spec.prefixes.len() == 0 {
+        return false
+    }
+    let normalized = std.text.replace(rel_path, "\\", "/")
+    for i in 0..spec.prefixes.len() {
+        let prefix = spec.prefixes[i].clone()
+        let boundary = "${prefix}/"
+        if normalized == prefix || normalized.starts_with(boundary) {
+            return true
+        }
+    }
+    false
+}
+
+/// True when a directory entry is a directory after following a symlink for
+/// classification only (never for recursion).
+priv fn entry_is_dir_follow(entry: std.sys.DirEntry, full_path: str) -> bool needs { std.sys.Fs } {
+    if entry.kind == std.sys.FileKind.Dir {
+        return true
+    }
+    if entry.kind == std.sys.FileKind.Symlink {
+        return path_is_dir_follow(full_path)
+    }
+    false
+}
+
+/// True when `path` names a directory after following symlinks.
+priv fn path_is_dir_follow(path: str) -> bool needs { std.sys.Fs } {
+    let result = try {
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        stat.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    result
+}
+
+/// List one directory through the filesystem service, returning empty on error.
+priv fn fs_list_entries(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    entries
+}
+
+/// Top-down walk mirroring Python `os.walk` with directory pruning, taking its
+/// directory listing callback from the caller.
+priv fn walk_discovery_with(
+    list_fn: str -> Vec<std.sys.DirEntry> from { list_fn },
+    display_dir: str,
+    fs_dir: str,
+    rel_dir: str,
+    spec: ExcludeSpec,
+    mut out: Vec<str>
+) needs { std.sys.Fs } {
+    let entries = list_fn(fs_dir.clone())
+
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        let full_fs = std.path.join(fs_dir, entry.name)
+        if entry_is_dir_follow(entry, full_fs) {
+            continue
+        }
+        if has_gd_extension(entry.name) {
+            let file_path = std.path.join(display_dir, entry.name)
+            let rel_path = if rel_dir.is_empty() {
+                entry.name.clone()
+            } else {
+                std.path.join(rel_dir, entry.name)
+            }
+            if !walk_prefix_excluded(rel_path, spec) {
+                out.push(file_path)
+            }
+        }
+    }
+
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        if entry.kind != std.sys.FileKind.Dir {
+            continue
+        }
+        if spec.bare.contains(entry.name) {
+            continue
+        }
+        let child_display = std.path.join(display_dir, entry.name)
+        let child_fs = std.path.join(fs_dir, entry.name)
+        let child_rel = if rel_dir.is_empty() {
+            entry.name.clone()
+        } else {
+            std.path.join(rel_dir, entry.name)
+        }
+        walk_discovery_with(list_fn, child_display, child_fs, child_rel, spec, mut out)
+    }
+}
+
+/// Discover `.gd` files for one path using an explicit working directory and
+/// listing callback.
+priv fn discover_gd_files_in_with(
+    list_fn: str -> Vec<std.sys.DirEntry> from { list_fn },
+    path: str,
+    excludes: Option<Vec<str>>,
+    cwd: str
+) -> Vec<str> needs { std.sys.Fs } {
+    let spec = split_excludes(excludes)
+    let full_path = absolute_display_path(path.clone(), cwd.clone())
+    if path_is_file_follow(full_path) {
+        if !has_gd_extension(path.clone()) {
+            return []
+        }
+        if is_excluded_single_file(path.clone(), spec, cwd) {
+            return []
+        }
+        return [path.clone()]
+    }
+    let out: Vec<str> = []
+    walk_discovery_with(list_fn, path.clone(), full_path, "", spec, mut out)
+    out
+}
+
+/// Discover `.gd` files for one path using an explicit working directory.
+priv fn discover_gd_files_in(path: str, excludes: Option<Vec<str>>, cwd: str) -> Vec<str> needs { std.sys.Fs } {
+    discover_gd_files_in_with({ d => fs_list_entries(d) }, path, excludes, cwd)
+}
+
+/// Discover `.gd` files for several paths using an explicit working directory.
+priv fn discover_gd_files_many_in(paths: Vec<str>, excludes: Option<Vec<str>>, cwd: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for i in 0..paths.len() {
+        let found = discover_gd_files_in(paths[i], excludes, cwd)
+        for j in 0..found.len() {
+            let candidate = found[j].clone()
+            if !out.contains(candidate.clone()) {
+                out.push(candidate)
+            }
+        }
+    }
+    out
+}
+
+/// The current working directory, normalized without following symlinks.
+priv fn discovery_cwd() -> str needs { std.sys.Fs } {
+    let cwd = try {
+        std.path.resolve(".")?
+    } catch {
+        std.sys.IoError { .. } => "."
+    }
+    cwd
+}
+
+/// Discover `.gd` files below a file or directory path.
+priv fn discover_gd_files(path: str, excludes: Option<Vec<str>>) -> Vec<str> needs { std.sys.Fs } {
+    discover_gd_files_in(path, excludes, discovery_cwd())
+}
+
+/// Discover `.gd` files below several paths, deduplicating by exact path string
+/// while preserving first occurrence.
+priv fn discover_gd_files_many(paths: Vec<str>, excludes: Option<Vec<str>>) -> Vec<str> needs { std.sys.Fs } {
+    discover_gd_files_many_in(paths, excludes, discovery_cwd())
+}

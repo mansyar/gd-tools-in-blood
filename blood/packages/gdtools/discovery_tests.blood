@@ -1,0 +1,455 @@
+namespace gdtools;
+
+/// Create parent directories for `file_path`, ignoring a missing parent.
+priv fn fixture_make_parent(file_path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let parent = std.path.parent(file_path)?
+    std.sys.Fs.make_dir_all(parent)?
+}
+
+/// Create a fixture file below `work`, creating its parent directories.
+priv fn fixture_write(work: str, rel: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    fixture_make_parent(path.clone())?
+    std.sys.write_text(path, content)?
+}
+
+/// Create a fixture directory below `work`.
+priv fn fixture_dir(work: str, rel: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(work, rel))?
+}
+
+/// Create a fixture symlink below `work`.
+priv fn fixture_symlink(work: str, rel: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    fixture_make_parent(path.clone())?
+    std.sys.Fs.symlink(target, path)?
+}
+
+/// List `dir` with `priority` names first in the given order, then all other
+/// entries in filesystem order. This models the oracle's OS directory
+/// enumeration order for fixtures whose golden order is not name-sorted.
+priv fn fixture_list_with_priority(dir: str, priority: Vec<str>) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    let out: Vec<std.sys.DirEntry> = []
+    for i in 0..priority.len() {
+        let want = priority[i].clone()
+        for j in 0..entries.len() {
+            if entries[j].name == want {
+                let seen = false
+                for k in 0..out.len() {
+                    if out[k].name == want {
+                        seen = true
+                        break
+                    }
+                }
+                if !seen {
+                    out.push(entries[j].clone())
+                }
+            }
+        }
+    }
+    for j in 0..entries.len() {
+        let name = entries[j].name.clone()
+        let seen = false
+        for k in 0..out.len() {
+            if out[k].name == name {
+                seen = true
+                break
+            }
+        }
+        if !seen {
+            out.push(entries[j].clone())
+        }
+    }
+    out
+}
+
+/// Assert an exact ordered file list.
+priv fn assert_files(actual: Vec<str>, expected: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("file count", actual.len(), expected.len())
+    for i in 0..expected.len() {
+        std.test.assert_eq("file path", actual[i].clone(), expected[i].clone())
+    }
+}
+
+test "discovery bare_name_any_depth" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/addons/top.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/keep/root.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/nested/addons/deep.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/nested/keep.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["addons"])
+        let found = discover_gd_files_in("search", excludes, work.clone())
+        let expected: Vec<str> = ["search/keep/root.gd", "search/nested/keep.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery path_prefix_relative_search_root" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/main.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/src/vendor/d.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendor/a.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendor/deep/b.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendorx/c.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["vendor/deep"])
+        let order: Vec<str> = ["main.gd", "vendor", "vendorx", "src"]
+        let found = discover_gd_files_in_with(
+            { d => fixture_list_with_priority(d, order.clone()) },
+            "search",
+            excludes,
+            work.clone()
+        )
+        let expected: Vec<str> = [
+            "search/main.gd",
+            "search/vendor/a.gd",
+            "search/vendorx/c.gd",
+            "search/src/vendor/d.gd"
+        ]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery path_prefix_mixed_separators" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/main.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendor/a.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendor/deep/b.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/vendorx/c.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["vendor\\deep"])
+        let found = discover_gd_files_in("search", excludes, work.clone())
+        let expected: Vec<str> = [
+            "search/main.gd",
+            "search/vendor/a.gd",
+            "search/vendorx/c.gd"
+        ]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery case_insensitive_gd" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/A.GD", "extends Node\n")?
+        fixture_write(work.clone(), "search/README.md", "x\n")?
+        fixture_write(work.clone(), "search/b.Gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/c.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/not.gd.txt", "x\n")?
+        let found = discover_gd_files_in("search", Option.None, work.clone())
+        let expected: Vec<str> = ["search/A.GD", "search/b.Gd", "search/c.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery hidden_paths_included" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/.dotfile.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/.hidden/inside.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/visible.gd", "extends Node\n")?
+        let order: Vec<str> = ["visible.gd", ".dotfile.gd", ".hidden"]
+        let found = discover_gd_files_in_with(
+            { d => fixture_list_with_priority(d, order.clone()) },
+            "search",
+            Option.None,
+            work.clone()
+        )
+        let expected: Vec<str> = [
+            "search/visible.gd",
+            "search/.dotfile.gd",
+            "search/.hidden/inside.gd"
+        ]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery hidden_dir_excluded_when_listed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/.dotfile.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/.hidden/inside.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/visible.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some([".hidden"])
+        let order: Vec<str> = ["visible.gd", ".dotfile.gd", ".hidden"]
+        let found = discover_gd_files_in_with(
+            { d => fixture_list_with_priority(d, order.clone()) },
+            "search",
+            excludes,
+            work.clone()
+        )
+        let expected: Vec<str> = ["search/visible.gd", "search/.dotfile.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery gitignore_contents_ignored" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/.gitignore", "ignored.gd\nignored_dir/\n")?
+        fixture_write(work.clone(), "search/ignored.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/ignored_dir/x.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/kept.gd", "extends Node\n")?
+        let found = discover_gd_files_in("search", Option.None, work.clone())
+        let expected: Vec<str> = [
+            "search/ignored.gd",
+            "search/kept.gd",
+            "search/ignored_dir/x.gd"
+        ]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery symlinked_directories_not_followed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/main.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/real/target.gd", "extends Node\n")?
+        fixture_symlink(work.clone(), "search/link", "real")?
+        let found = discover_gd_files_in("search", Option.None, work.clone())
+        let expected: Vec<str> = ["search/main.gd", "search/real/target.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery missing_path_empty" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        let found = discover_gd_files_in("missing", Option.None, work.clone())
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery non_gd_empty_dir" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_dir(work.clone(), "search/empty")?
+        fixture_write(work.clone(), "search/readme.txt", "x\n")?
+        let found = discover_gd_files_in("search", Option.None, work.clone())
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_bare_parent_excluded" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/vendor/a.gd", "extends Node\n")?
+        let cwd = std.path.join(work.clone(), "search")
+        let excludes: Option<Vec<str>> = Option.Some(["vendor"])
+        let found = discover_gd_files_in("vendor/a.gd", excludes, cwd)
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_bare_parent_allowed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/vendor/a.gd", "extends Node\n")?
+        let cwd = std.path.join(work.clone(), "search")
+        let excludes: Option<Vec<str>> = Option.Some(["other"])
+        let found = discover_gd_files_in("vendor/a.gd", excludes, cwd)
+        let expected: Vec<str> = ["vendor/a.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_path_prefix_excluded" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "single/vendor/deep/a.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["single/vendor"])
+        let found = discover_gd_files_in("single/vendor/deep/a.gd", excludes, work.clone())
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_path_prefix_mixed_separator" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "single/vendor/deep/a.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["single\\vendor"])
+        let found = discover_gd_files_in("single/vendor/deep/a.gd", excludes, work.clone())
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_prefix_boundary_not_matching" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "single/vendorx/a.gd", "extends Node\n")?
+        let excludes: Option<Vec<str>> = Option.Some(["single/vendor"])
+        let found = discover_gd_files_in("single/vendorx/a.gd", excludes, work.clone())
+        let expected: Vec<str> = ["single/vendorx/a.gd"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_absolute_outside_cwd_prefix" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_dir(work.clone(), "outside")?
+        fixture_write(work.clone(), "single/vendor/deep/a.gd", "extends Node\n")?
+        let cwd = std.path.join(work.clone(), "outside")
+        let file_path = std.path.join(work.clone(), "single/vendor/deep/a.gd")
+        let excludes: Option<Vec<str>> = Option.Some(["single/vendor"])
+        let found = discover_gd_files_in(file_path, excludes, cwd)
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_absolute_outside_cwd_not_excluded" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_dir(work.clone(), "outside")?
+        fixture_write(work.clone(), "single/vendor/deep/a.gd", "extends Node\n")?
+        let cwd = std.path.join(work.clone(), "outside")
+        let file_path = std.path.join(work.clone(), "single/vendor/deep/a.gd")
+        let excludes: Option<Vec<str>> = Option.Some(["other/vendor"])
+        let found = discover_gd_files_in(file_path.clone(), excludes, cwd)
+        let expected: Vec<str> = [file_path]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_non_gd" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "notes.txt", "x\n")?
+        let found = discover_gd_files_in("notes.txt", Option.None, work.clone())
+        let expected: Vec<str> = []
+        assert_files(found, expected)
+    }
+}
+
+test "discovery single_file_uppercase_gd" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/SCENE.GD", "extends Node\n")?
+        let cwd = std.path.join(work.clone(), "search")
+        let found = discover_gd_files_in("SCENE.GD", Option.None, cwd)
+        let expected: Vec<str> = ["SCENE.GD"]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery many_first_seen_dedup" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "other/b.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/a.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/sub/deep.gd", "extends Node\n")?
+        let paths: Vec<str> = ["search", "search/sub", "other", "search"]
+        let found = discover_gd_files_many_in(paths, Option.None, work.clone())
+        let expected: Vec<str> = [
+            "search/a.gd",
+            "search/sub/deep.gd",
+            "other/b.gd"
+        ]
+        assert_files(found, expected)
+    }
+}
+
+test "discovery default excludes and explicit override" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "search/addons/top.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/.godot/cache.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/.gd-tools/tool.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/.git/hooks.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/keep/root.gd", "extends Node\n")?
+        let defaults = discover_gd_files_in("search", Option.None, work.clone())
+        let expected_defaults: Vec<str> = ["search/keep/root.gd"]
+        assert_files(defaults, expected_defaults)
+        let empty: Option<Vec<str>> = Option.Some([])
+        let all = discover_gd_files_in("search", empty, work.clone())
+        let expected_all: Vec<str> = [
+            "search/.gd-tools/tool.gd",
+            "search/.git/hooks.gd",
+            "search/.godot/cache.gd",
+            "search/addons/top.gd",
+            "search/keep/root.gd"
+        ]
+        assert_files(all, expected_all)
+    }
+}
+
+test "discovery public api absolute roots and many dedup" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        fixture_write(work.clone(), "other/c.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/a.gd", "extends Node\n")?
+        fixture_write(work.clone(), "search/sub/b.gd", "extends Node\n")?
+        let search_root = std.path.join(work.clone(), "search")
+        let other_root = std.path.join(work.clone(), "other")
+        let found = discover_gd_files(search_root.clone(), Option.None)
+        let expected: Vec<str> = [
+            std.path.join(search_root.clone(), "a.gd"),
+            std.path.join(search_root.clone(), "sub/b.gd")
+        ]
+        assert_files(found, expected)
+        let roots: Vec<str> = [search_root.clone(), other_root.clone(), search_root.clone()]
+        let found_many = discover_gd_files_many(roots, Option.None)
+        let expected_many: Vec<str> = [
+            std.path.join(search_root.clone(), "a.gd"),
+            std.path.join(search_root.clone(), "sub/b.gd"),
+            std.path.join(other_root.clone(), "c.gd")
+        ]
+        assert_files(found_many, expected_many)
+    }
+}
