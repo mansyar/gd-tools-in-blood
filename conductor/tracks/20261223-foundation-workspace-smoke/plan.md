@@ -1,4 +1,4 @@
-# Foundation Workspace, Standalone Build, and Linux + Windows CI Smoke — Implementation Plan
+# Foundation Workspace, Standalone Build, and Linux CI Smoke — Implementation Plan
 
 > **Branch:** `chore/20261223-foundation-workspace-smoke`
 > **Base:** `main` @ `7858a5f15ccc71a51d85032aa9e85c27fcf5dbfc`
@@ -50,25 +50,21 @@
 **Checkpoint:** b0ff8be
 **Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-2.md
 
-## Phase 3: Linux + Windows CI workflow
+## Phase 3: Linux CI workflow
 
-- **Goal:** A committed GitHub Actions workflow pins Blood 0.0.19 and defines Linux and Windows check/test/build/smoke jobs.
+- **Goal:** A committed GitHub Actions workflow pins Blood 0.0.19 and defines a Linux check/test/build/smoke job.
 - **Depends on:** Phase 2
 - **Covers:** FR-6, NFR-1, NFR-5, AC-3
 - **Touches:** `.github/workflows/ci.yml`
 - **Verification:** `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check`
-- **Status:** verified
+- **Status:** pending
 
-- [x] **P3.T1: Author the pinned cross-platform CI workflow** — covers: FR-6
-  - Pin Blood 0.0.19 and a compatible Clang/LLD toolchain on both `ubuntu-latest` and `windows-latest`.
-  - Run check, test, build, and the development-binary smoke step on both platforms without invoking Python.
-- [x] **P3.T2: Validate workflow structure and document the no-remote limitation** — covers: FR-6, AC-3
-  - Validate YAML syntax and confirm both OS entries and all four command stages are present.
-  - Record that live GitHub execution is pending until a remote exists.
-
-**Result:** verified
-**Checkpoint:** 0feec33
-**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-3.md
+- [ ] **P3.T1: Author the pinned Linux CI workflow** — covers: FR-6
+  - Pin Blood 0.0.19 and a compatible Clang/LLD toolchain on `ubuntu-latest`.
+  - Run check, test, build, and the development-binary smoke step without invoking Python.
+- [ ] **P3.T2: Validate workflow structure and document the no-remote limitation** — covers: FR-6, AC-3
+  - Validate YAML syntax and confirm the Linux entry and all four command stages are present.
+  - Record that live GitHub execution is pending until a remote exists and that Windows validation is deferred until Blood publishes a Windows archive.
 
 ## Phase 4: Workspace documentation
 
@@ -81,21 +77,6 @@
 
 - [ ] **P4.T1: Document workspace layout and development workflow** — covers: FR-9
   - Explain package boundaries, dependency direction, minimal capabilities, local commands, build output path, and toolchain version.
-  - Document that the development binary is temporary, CI is not live without a remote, and Windows validation is performed on the linked MSI environment.
+  - Document that the development binary is temporary, CI is not live without a remote, and Windows validation is deferred until Blood publishes a Windows archive.
 - [ ] **P4.T2: Document limitations and repository hygiene** — covers: FR-9, NFR-4
   - Note that parser/linter/formatter/test-runner behaviour are out of scope for this track, and confirm generated artifacts stay ignored and `gd-tools/` is unchanged.
-
-## Phase 5: MSI Windows smoke validation
-
-- **Goal:** The same check, test, build, and development-binary smoke pass on the linked MSI Windows machine with recorded evidence.
-- **Depends on:** Phase 1, Phase 2
-- **Covers:** FR-7, FR-8, NFR-1, NFR-5, AC-4, AC-5
-- **Touches:** `conductor/tracks/20261223-foundation-workspace-smoke/verification/**`
-- **Verification:** On the linked MSI Windows environment: `cd blood && blood check && blood test && blood build gdtools.main -o .blood/bin/gdtools.exe && .blood/bin/gdtools.exe --smoke`
-- **Status:** pending
-
-- [ ] **P5.T1: Verify the MSI toolchain and run the Windows smoke** — covers: FR-7, AC-4
-  - Confirm Blood 0.0.19 and Clang/LLD availability on MSI; record OS/toolchain details, exact commands, exit codes, and smoke output.
-  - If the environment cannot be prepared, record the phase as blocked with the precise blocker rather than weakening the gate.
-- [ ] **P5.T2: Record Windows binary measurements and final cross-platform summary** — covers: FR-8, AC-5
-  - Record Windows binary size and cold/warm timings alongside Linux results in the phase evidence.
