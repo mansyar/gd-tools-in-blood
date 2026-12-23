@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 from typing import Any
 
 from gdtools_oracle import paths
@@ -57,6 +58,20 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "verify",
         help="verify committed golden baselines",
+    )
+    compare_parser = subparsers.add_parser(
+        "compare-native",
+        help="compare committed contract vectors against a native binary",
+    )
+    compare_parser.add_argument(
+        "--binary",
+        required=True,
+        help="path to the native executable to compare",
+    )
+    compare_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="accepted for symmetry; report output is always JSON",
     )
     return parser
 
@@ -129,6 +144,13 @@ def _dispatch(args: argparse.Namespace) -> int:
             }
         )
         return 0
+
+    if args.command == "compare-native":
+        from gdtools_oracle.compare_native import compare_native
+
+        result = compare_native(Path(args.binary), root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
 
     if args.command == "generate":
         from gdtools_oracle.pipeline import generate_goldens

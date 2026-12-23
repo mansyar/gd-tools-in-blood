@@ -46,6 +46,7 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `manifest --check` | Verify manifest files, hashes, and provenance | 0 ok, 1 drift/corruption/missing |
 | `generate` | Generate deterministic golden baselines | 0 ok, 1 error |
 | `verify` | Verify committed golden baselines offline | 0 ok, 1 mismatch/error |
+| `compare-native --binary PATH` | Dev-only comparison of contract vectors against a native executable | 0 ok, 1 mismatch/error/missing binary |
 
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes `manifest_missing`, `manifest_invalid`,
@@ -53,9 +54,13 @@ Output is deterministic JSON. The `manifest --check` command reports
 `license_missing`, `notice_missing`, and `corpus_missing`. Entries outside a
 source root are rejected as `manifest_invalid`, and unexpected entries are
 rejected as `manifest_drift`. `generate` writes deterministic formatter, parser,
-linter, and coverage goldens; `verify` rebuilds expected goldens in memory and
-checks committed bytes, reporting `golden_missing`, `golden_altered`, and
-`golden_unexpected` mismatches with a nonzero exit.
+linter, coverage, and contract goldens; `verify` rebuilds expected goldens in
+memory and checks committed bytes, reporting `golden_missing`,
+`golden_altered`, and `golden_unexpected` mismatches with a nonzero exit.
+`compare-native --binary PATH` is dev-only: it runs the committed CLI contract
+vectors against a supplied native executable and reports deterministic JSON
+with `checked` and `mismatches`; it exits nonzero on mismatches or a
+missing/non-executable binary.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -125,7 +130,7 @@ regenerate against a different gdtoolkit version or Python interpreter. If a
 regeneration produces an unexpected diff, treat it as drift and investigate
 rather than committing it.
 
-## Formatter, parser, linter, and coverage goldens
+## Formatter, parser, linter, coverage, and contract goldens
 
 Generated goldens live under `compat/goldens/`:
 
@@ -141,6 +146,9 @@ compat/goldens/
   coverage/
     baseline.json               # planner fixtures, cross-checks, failures
     plans/*.json                # exact compact write_plan_json bytes
+  contract/
+    baseline.json               # config, discovery, CLI, envelope, and exit vectors
+    schema.json                 # exact generate_schema_text() bytes
 ```
 
 - `compat/goldens/formatter/baseline.json` records every corpus manifest
@@ -225,11 +233,33 @@ compat/goldens/
   This phase covers plan generation/serialization only: runtime instrumentation,
   playtest coverage, cache behavior, project exclusion/autoload discovery outside
   the isolated fixture projects, and CLI coverage subcommands are not captured.
+- `compat/goldens/contract/baseline.json` records deterministic contract
+  vectors captured from the pinned `gd-tools` snapshot: 23 config loading,
+  validation, and path-warning cases; 4 project-root resolution cases; 20
+  file-discovery/exclusion cases; and 56 CLI vectors across `config show`,
+  `config validate`, `config schema`, and root global-flag/error handling.
+  Those CLI vectors include fixture setup, argv, exit code, normalized
+  stdout/stderr bytes, and expected output-file effects. `schema.json` stores
+  the exact bytes from `generate_schema_text()`.
+  Each CLI vector declares a `compare` strictness per surface: `exact` for
+  JSON/TOML/schema/envelope/error bytes, `exit_only` for permitted simpler
+  human output, or `ignore` where a surface is intentionally not compared.
+  `compare-native --binary PATH` materializes each vector fixture in an
+  isolated temporary directory, executes the supplied executable with
+  `GD_TOOLS_NO_UPDATE_CHECK=1`, `PYTHONDONTWRITEBYTECODE=1`, `NO_COLOR=1`, and
+  a pinned 10000-column console, normalizes only temporary paths to
+  `<TEMP_DIR>`, and reports `{command, status, binary, checked, mismatches}`
+  with mismatch records `{id, surface, expected, actual}`. Exit codes are
+  always compared; stdout/stderr are compared byte-for-byte for `exact`
+  surfaces and only exit code is compared for `exit_only` surfaces. Comparison
+  is dev-only and does not invoke the Python snapshot in place of the supplied
+  binary.
 
 `generate` is deterministic and idempotent: it writes only changed golden
-files, prunes stale files under the formatter/parser/linter/coverage golden
-roots, and is safe to rerun. `verify` works offline against the committed
-golden bytes and fails on missing, altered, or unexpected golden files.
+files, prunes stale files under the formatter/parser/linter/coverage/contract
+golden roots, and is safe to rerun. `verify` works offline against the
+committed golden bytes and fails on missing, altered, or unexpected golden
+files.
 
 ## Output normalization
 
@@ -249,7 +279,13 @@ runner temp-path fields and structured Lark expected/allowed sorting; corpus
 issue order, messages, and contents are unchanged. Coverage baseline
 normalization applies only to temporary paths in captured planner warnings and
 error messages; plan JSON bytes, fixture ordering, and non-path message text
-are unchanged.
+are unchanged. Contract baseline normalization applies only to temporary
+fixture paths (replaced with `<TEMP_DIR>`) in captured CLI stdout/stderr and
+file-effect records; all other envelope bytes, key order, spacing, UTF-8
+content, exit codes, and schema bytes are preserved exactly. `compare-native`
+applies the same `<TEMP_DIR>` replacement to actual and expected contract
+output; native binaries must therefore remain deterministic outside temporary
+paths.
 
 ## Tests
 
@@ -309,6 +345,13 @@ Blood implementation or runtime dependency.
   project-root/config discovery, persistent caches, parallel worker scheduling,
   CLI terminal/JSON rendering, and external terminal styling are recorded as
   limitations rather than goldens (see each baseline description above).
+- **Contract comparison limits:** `compare-native --binary PATH` is a dev-only
+  helper for committed contract vectors. It requires a standalone executable
+  that accepts the same argv and environment contract as the snapshot; it does
+  not build Blood, infer alternate flags, normalize terminal styling, CRLF, or
+  rich human rendering, and honors `exit_only` vectors by comparing the exit
+  code without comparing human stdout/stderr bytes. Missing or non-executable
+  binaries fail with structured errors rather than skipped vectors.
 - **No live CI yet:** no git remote exists, so GitHub Actions has not run;
   evidence is local Linux execution plus YAML validation.
 - **Linux only:** Linux is the authoritative platform. Windows is unverified

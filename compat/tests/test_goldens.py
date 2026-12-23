@@ -397,6 +397,14 @@ class GoldenGenerationTests(unittest.TestCase):
                 (paths.COVERAGE_GOLDEN_DIR / "baseline.json").as_posix(),
                 files,
             )
+            self.assertIn(
+                (paths.CONTRACT_GOLDEN_DIR / "baseline.json").as_posix(),
+                files,
+            )
+            self.assertIn(
+                (paths.CONTRACT_GOLDEN_DIR / "schema.json").as_posix(),
+                files,
+            )
             self.assertEqual(len(files), len(set(files)))
 
 

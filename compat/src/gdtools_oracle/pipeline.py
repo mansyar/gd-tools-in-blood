@@ -18,6 +18,7 @@ GENERATORS: tuple[str, ...] = (
     "parser",
     "linter",
     "coverage",
+    "contract",
 )
 
 

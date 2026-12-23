@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from gdtools_oracle import paths
+from gdtools_oracle.contract_baselines import (
+    build_contract_golden_files,
+)
 from gdtools_oracle.coverage_baselines import (
     build_coverage_golden_files,
 )
@@ -26,6 +29,7 @@ GOLDEN_ROOTS: tuple[Path, ...] = (
     paths.PARSER_GOLDEN_DIR,
     paths.LINTER_GOLDEN_DIR,
     paths.COVERAGE_GOLDEN_DIR,
+    paths.CONTRACT_GOLDEN_DIR,
 )
 
 
@@ -49,6 +53,7 @@ def build_golden_files(root: Path) -> dict[str, bytes]:
     files.update(build_parser_golden_files(root, manifest))
     files.update(build_linter_golden_files(root, manifest))
     files.update(build_coverage_golden_files(root, manifest))
+    files.update(build_contract_golden_files(root, manifest))
     return files
 
 

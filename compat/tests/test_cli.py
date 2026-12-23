@@ -178,7 +178,13 @@ class CliTests(unittest.TestCase):
             self.assertEqual(generate_payload["status"], "ok")
             self.assertEqual(
                 generate_payload["generators"],
-                ["formatter", "parser", "linter", "coverage"],
+                [
+                    "formatter",
+                    "parser",
+                    "linter",
+                    "coverage",
+                    "contract",
+                ],
             )
             self.assertGreater(generate_payload["written"], 0)
             self.assertEqual(
