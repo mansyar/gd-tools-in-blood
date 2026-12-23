@@ -1,0 +1,14 @@
+# Blood build caches
+.blood/
+
+# Python /
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# OS / editor
+.DS_Store
+*.swp

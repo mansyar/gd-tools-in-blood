@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ file_summary.path }} - Coverage</title>
+  <style>
+    body { font-family: sans-serif; margin: 2em; color: #333; }
+    h1 { margin-bottom: 0.5em; }
+    h2 { margin-top: 1.5em; }
+    .file-info { margin-bottom: 1em; color: #666; }
+    .summary-bar {
+      display: flex; gap: 2em; margin-bottom: 2em;
+      padding: 1em; background: #f5f5f5; border-radius: 4px;
+    }
+    .summary-item { text-align: center; }
+    .summary-item .value { font-size: 1.5em; font-weight: bold; }
+    .summary-item .label { font-size: 0.9em; color: #666; }
+    .rate-good { color: #2e7d32; }
+    .rate-medium { color: #f57f17; }
+    .rate-low { color: #c62828; }
+    .uncovered-panel {
+      border: 1px solid #ffcdd2; background: #fff5f5;
+      border-radius: 4px; padding: 1em 1.5em; margin-bottom: 2em;
+    }
+    .uncovered-panel ul { margin: 0.5em 0 0 0; padding-left: 1.5em; }
+    .uncovered-panel li { margin: 0.2em 0; font-family: monospace; }
+    .source-listing {
+      font-family: monospace; font-size: 0.9em;
+      border: 1px solid #ddd; border-radius: 4px; overflow: hidden;
+    }
+    .source-line {
+      display: flex; padding: 0.2em 0;
+      border-bottom: 1px solid #eee;
+      scroll-margin-top: 2em;
+    }
+    .source-line:last-child { border-bottom: none; }
+    .line-number {
+      min-width: 3em; text-align: right;
+      padding: 0 1em; color: #999; user-select: none;
+      border-right: 1px solid #ddd;
+    }
+    .line-content { padding: 0 1em; flex-grow: 1; white-space: pre-wrap; }
+    .line-hits {
+      min-width: 5em; text-align: right;
+      padding: 0 1em; color: #666; font-size: 0.85em;
+    }
+    .covered { background-color: #c8e6c9; }
+    .uncovered { background-color: #ffcdd2; }
+    .partial { background-color: #fff9c4; }
+    .context { background-color: #ffffff; color: #333; }
+    .view-controls { margin-bottom: 1em; }
+    .view-controls button {
+      font-size: 0.9em; padding: 0.4em 0.8em; margin-right: 0.5em;
+      border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5;
+      cursor: pointer;
+    }
+    .view-controls button.active { background: #1565c0; color: #fff; border-color: #1565c0; }
+    .line-number a { color: inherit; text-decoration: none; }
+    .line-number a:hover { text-decoration: underline; }
+    .excluded {
+      background-color: #eceff1; color: #90a4ae;
+      text-decoration: line-through;
+    }
+    .not-tracked { color: #ccc; }
+    .branch-badge {
+      display: inline-block; margin-left: 0.5em; padding: 0 0.5em;
+      border-radius: 3px; font-size: 0.8em; font-weight: bold;
+      vertical-align: middle;
+    }
+    .badge-covered { background: #2e7d32; color: #fff; }
+    .badge-uncovered { background: #c62828; color: #fff; }
+    .exclusion-chip {
+      display: inline-block; margin-left: 0.5em; padding: 0 0.5em;
+      border-radius: 3px; font-size: 0.75em;
+      background: #eceff1; color: #90a4ae; border: 1px solid #cfd8dc;
+      text-decoration: none; vertical-align: middle; cursor: help;
+    }
+    a { color: #1565c0; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <p><a href="index.html">&larr; Back to summary</a></p>
+  <h1>{{ file_summary.path }}</h1>
+  <div class="file-info">File ID: {{ file_summary.file_id }}</div>
+  <div class="summary-bar">
+    <div class="summary-item">
+      <div class="value rate-{{ 'good' if file_summary.line_rate >= 0.8 else ('medium' if file_summary.line_rate >= 0.5 else 'low') }}">{{ (file_summary.line_rate * 100) | round(1) }}%</div>
+      <div class="label">Line Coverage ({{ file_summary.covered_lines }}/{{ file_summary.total_lines }})</div>
+    </div>
+    <div class="summary-item">
+      <div class="value rate-{{ 'good' if file_summary.branch_rate >= 0.8 else ('medium' if file_summary.branch_rate >= 0.5 else 'low') }}">{{ (file_summary.branch_rate * 100) | round(1) }}%</div>
+      <div class="label">Branch Coverage ({{ file_summary.covered_branches }}/{{ file_summary.total_branches }})</div>
+    </div>
+  </div>
+  {% if uncovered_line_ranges or uncovered_branches %}
+  <div class="uncovered-panel">
+    <h2>Uncovered in this file</h2>
+    {% if uncovered_line_ranges %}
+    <p>Uncovered lines: {{ uncovered_line_ranges }}{% if uncovered_lines %}{% for n in uncovered_lines %} <a href="#line-{{ n }}">#L{{ n }}</a>{% endfor %}{% endif %}</p>
+    {% endif %}
+    {% if uncovered_branches %}
+    <p>Uncovered branches:</p>
+    <ul>
+      {% for branch in uncovered_branches %}
+      <li><a href="#line-{{ branch.line }}">{{ branch.line }}</a> ({{ branch.label }})</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="view-controls" role="group" aria-label="Coverage view">
+    <button type="button" class="view-btn active" data-view="full">Full source</button>
+    <button type="button" class="view-btn" data-view="tracked">Tracked only</button>
+    <button type="button" class="view-btn" data-view="uncovered">Uncovered / partial</button>
+  </div>
+  <div class="source-listing" id="source-listing">
+    {% for line in lines %}
+    <div class="source-line {{ line.css_class }}" id="line-{{ line.number }}">
+      <span class="line-number"><a id="L{{ line.number }}" href="#L{{ line.number }}">{{ line.number }}</a></span>
+      <span class="line-content">{{ line.source }}{% for arm in line.branches %}<span class="branch-badge badge-{{ 'covered' if arm.covered else 'uncovered' }}" title="{{ arm.label }}{% if arm.hits is not none %} ({{ arm.hits }} hits){% endif %}">{{ arm.label }}</span>{% endfor %}{% if line.excluded %}<span class="exclusion-chip" title="{{ line.annotation }}">no cover</span>{% endif %}</span>
+      <span class="line-hits">{% if line.hits is none %}&ndash;{% else %}{{ line.hits }}x{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll(".view-btn");
+      function setView(view) {
+        buttons.forEach(function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-view") === view);
+        });
+        document.querySelectorAll(".source-line").forEach(function (row) {
+          var show = true;
+          if (view === "tracked" && row.classList.contains("context")) {
+            show = false;
+          }
+          if (view === "uncovered" && !(row.classList.contains("uncovered") || row.classList.contains("partial"))) {
+            show = false;
+          }
+          row.style.display = show ? "" : "none";
+        });
+      }
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setView(btn.getAttribute("data-view"));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

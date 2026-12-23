@@ -1,0 +1,117 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gd-tools-cli"
+version = "1.0.0"
+description = "A modern development workflow CLI for GDScript projects in Godot 4.5+"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "mansyar", email = "m.ansyarafi@gmail.com"}
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+    "gdtoolkit",
+    "click",
+    "jinja2",
+    "rich",
+    "pyyaml",
+    "tomli; python_version < '3.11'",
+    "tomli_w",
+    "pydantic >= 2.0",
+    "packaging",
+    "watchdog",
+]
+
+[project.urls]
+Homepage = "https://github.com/mansyar/gd-tools"
+Repository = "https://github.com/mansyar/gd-tools"
+Documentation = "https://github.com/mansyar/gd-tools#readme"
+"Bug Tracker" = "https://github.com/mansyar/gd-tools/issues"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    "ruff==0.15.21",
+    "black",
+    "commitizen",
+]
+
+[project.scripts]
+gd-tools = "gd_tools.cli:cli"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"gd_tools.addons" = [
+    "gd-tools-coverage/*.gd",
+    "gd-tools-test/*.gd",
+    "gd-tools-editor/*.gd",
+    "gd-tools-editor/plugin.cfg",
+]
+"gd_tools.coverage" = ["templates/*.html"]
+"gd_tools.assets" = ["agent_skill/SKILL.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Import gd_tools from this checkout's src/ rather than any globally
+# installed (editable) copy, so worktrees and CI checkouts always test
+# their own tree.
+pythonpath = ["src"]
+markers = [
+    "unit: Unit tests for individual modules.",
+    "integration: Integration tests for command flows.",
+    "e2e: End-to-end tests for full workflows.",
+    "e2e_smoke: Fast critical-path E2E subset for PR CI.",
+    "slow: Tests that take a long time to run.",
+]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "--cov=gd_tools",
+    "--cov-branch",
+    "--cov-report=term-missing",
+]
+
+[tool.coverage.run]
+source = ["gd_tools"]
+omit = ["*/tests/*", "*/addons/*"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
+[tool.ruff]
+line-length = 80
+target-version = "py310"
+
+[tool.black]
+line-length = 80
+target-version = ["py310"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "1.0.0"
+version_files = ["pyproject.toml:version", "src/gd_tools/_version.py:__version__"]
+changelog_file = "CHANGELOG.md"
+tag_format = "v$version"
+update_changelog_on_bump = true
+allowed_prefixes = ["Merge", "Revert", "Pull request", "fixup!", "squash!", "conductor:", "conductor("]

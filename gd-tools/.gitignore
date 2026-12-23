@@ -1,0 +1,30 @@
+# CodeGraph index
+.codegraph/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+.coverage
+.venv/
+
+# gd-tools runtime
+.gd-tools/
+.godot/
+out.json
+
+# Local environment
+.env
+
+# Spike generated artifacts
+spike/coverage.json
+spike/spike_output.log
+
+# demo script
+demo.ps1
+
+# Conductor runtime state
+.conductor/

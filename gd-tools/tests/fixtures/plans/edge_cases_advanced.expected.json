@@ -1,0 +1,150 @@
+{
+  "version": 10,
+  "generated_by": "gd-tools",
+  "files": [
+    {
+      "file_id": 0,
+      "path": "res://edge_cases_advanced.gd",
+      "source_hash": "sha256:bb75dcb0285b3df710827c0aae9dbe473781928cae14b30840ef0fcad398b3bb",
+      "excluded_lines": [],
+      "lines": [
+        {
+          "line": 26,
+          "id": 0,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 19,
+          "id": 1,
+          "type": "branch",
+          "branch_type": "ternary_true",
+          "operand_span": [
+            19,
+            10,
+            19,
+            12
+          ]
+        },
+        {
+          "line": 19,
+          "id": 2,
+          "type": "branch",
+          "branch_type": "ternary_false",
+          "operand_span": [
+            19,
+            27,
+            19,
+            28
+          ]
+        },
+        {
+          "line": 33,
+          "id": 3,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 35,
+          "id": 4,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 37,
+          "id": 5,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 10,
+          "id": 6,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 12,
+          "id": 7,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 18,
+          "id": 8,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 19,
+          "id": 9,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 21,
+          "id": 10,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 25,
+          "id": 11,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 27,
+          "id": 12,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 32,
+          "id": 13,
+          "type": "branch",
+          "branch_type": "match_case",
+          "operand_span": null
+        },
+        {
+          "line": 34,
+          "id": 14,
+          "type": "branch",
+          "branch_type": "match_case",
+          "operand_span": null
+        },
+        {
+          "line": 36,
+          "id": 15,
+          "type": "branch",
+          "branch_type": "match_case",
+          "operand_span": null
+        },
+        {
+          "line": 16,
+          "id": 16,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        },
+        {
+          "line": 23,
+          "id": 17,
+          "type": "statement",
+          "branch_type": null,
+          "operand_span": null
+        }
+      ]
+    }
+  ]
+}
