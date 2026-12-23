@@ -1,6 +1,7 @@
 namespace gdscript;
 
 /// Incremental byte/code-point cursor used by the lexer.
+@derive(Copy)
 priv struct LexState {
     pos: u64,
     line: u64,
@@ -464,9 +465,6 @@ priv fn scan_string(
         advance_ascii_n(mut st, 1)
         while st.pos < n {
             let b = source.byte(st.pos)
-            if b == 10 || b == 13 {
-                break
-            }
             if b == 92 {
                 advance_unit(mut st, source)
                 if st.pos < n {

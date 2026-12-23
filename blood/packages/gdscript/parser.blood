@@ -1,0 +1,2306 @@
+namespace gdscript;
+
+/// Internal failure marker used to unwind recursive-descent parse functions
+/// after a structured diagnostic has been recorded.
+@derive(Copy)
+priv struct SyntaxAbort {}
+
+/// Syntactic token with an anchor into the filtered lossless base item stream.
+@derive(Copy, Eq)
+priv struct ParseToken {
+    token: Token,
+    anchor: u64
+}
+
+/// Indentation failure captured during the pre-pass.
+priv struct IndentFailure {
+    message: str,
+    pos: u64,
+    location: Location
+}
+
+/// Mutable state for the GDScript indenter pre-pass.
+priv struct IndenterState {
+    out: Vec<ParseToken>,
+    history: Vec<TokenKind>,
+    indent_levels: Vec<u64>,
+    undedented: Vec<u64>,
+    paren_level: u64,
+    last_was_newline: bool,
+    error: Option<IndentFailure>
+}
+
+/// Result of building the syntactic token stream.
+priv struct StreamBuild {
+    tokens: Vec<ParseToken>,
+    base_items: Vec<LexItem>,
+    error: Option<IndentFailure>
+}
+
+/// Recursive-descent parser state.
+priv struct Parser {
+    tokens: Vec<ParseToken>,
+    pos: u64,
+    base_items: Vec<LexItem>,
+    base_cursor: u64,
+    nodes: Vec<CstNode>,
+    node_stack: Vec<u64>,
+    leaves: Vec<LexItem>,
+    diagnostics: Vec<ParseDiagnostic>,
+    source: str,
+    source_len: u64,
+    end_location: Location,
+    depth: u64,
+    max_depth: u64,
+    history: Vec<u64>
+}
+
+// ---------------------------------------------------------------------------
+// Public entry points
+// ---------------------------------------------------------------------------
+
+/// Parse GDScript source strictly with default options.
+///
+/// Accepted input yields a lossless typed CST and zero diagnostics. Invalid
+/// input yields structured diagnostics and a lossless CST instead of trapping.
+pub fn parse_strict(source: str) -> ParseResult {
+    parse_strict_with_options(source, ParseOptions.default())
+}
+
+/// Parse GDScript source strictly with explicit options.
+pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseResult {
+    let lexed = lex(source)
+    let base: Vec<LexItem> = []
+    for i in 0..lexed.items.len() {
+        match lexed.items[i] {
+            LexItem.Token(token) => {
+                if !token.synthetic {
+                    base.push(.Token(token))
+                }
+            }
+            LexItem.Trivia(trivia) => base.push(.Trivia(trivia))
+        }
+    }
+    if lexed.diagnostics.len() > 0 {
+        let diagnostics: Vec<ParseDiagnostic> = []
+        let diag_kind = lexed.diagnostics[0].kind
+        let diag_message = lexed.diagnostics[0].message.clone()
+        let diag_span = lexed.diagnostics[0].span
+        let diag_loc = lexed.diagnostics[0].location
+        let diag_char = lexed.diagnostics[0].char
+        diagnostics.push(convert_lex_diagnostic(source, diag_kind, diag_message, diag_span, diag_loc, diag_char))
+        let cst = trivial_cst_from_items(move base, source.len())
+        return ParseResult {
+            cst: cst,
+            diagnostics: diagnostics,
+            ok: false,
+            source_len: source.len(),
+            end_location: lexed.end_location
+        }
+    }
+    let built = build_parser_tokens(source, move base, lexed.end_location)
+    if built.error is .Some(failure) {
+        let diagnostics: Vec<ParseDiagnostic> = []
+        diagnostics.push(ParseDiagnostic {
+            kind: .DedentError,
+            message: failure.message.clone(),
+            span: Span { start: failure.pos, end: failure.pos },
+            location: failure.location,
+            has_location: false,
+            token: .None,
+            expected: [],
+            allowed: [],
+            char: .None,
+            previous_tokens: []
+        })
+        let base_error: Vec<LexItem> = std.mem.take(mut built.base_items)
+        let cst = trivial_cst_from_items(move base_error, source.len())
+        return ParseResult {
+            cst: cst,
+            diagnostics: diagnostics,
+            ok: false,
+            source_len: source.len(),
+            end_location: lexed.end_location
+        }
+    }
+    let tokens: Vec<ParseToken> = std.mem.take(mut built.tokens)
+    let base_items: Vec<LexItem> = std.mem.take(mut built.base_items)
+    let p = Parser {
+        tokens: tokens,
+        pos: 0,
+        base_items: base_items,
+        base_cursor: 0,
+        nodes: [],
+        node_stack: [],
+        leaves: [],
+        diagnostics: [],
+        source: source.clone(),
+        source_len: source.len(),
+        end_location: lexed.end_location,
+        depth: 0,
+        max_depth: options.max_nesting_depth,
+        history: []
+    }
+    p_begin(mut p, .SourceFile)
+    let ok = try {
+        parse_file_body(mut p)?
+        true
+    } catch {
+        SyntaxAbort { .. } => false,
+    }
+    if ok {
+        p_flush_remaining_base(mut p)
+    } else {
+        p_salvage(mut p)
+    }
+    p_end(mut p)
+    if p.nodes.len() > 0 {
+        p.nodes[0].span = Span { start: 0, end: source.len() }
+    }
+    let nodes: Vec<CstNode> = std.mem.take(mut p.nodes)
+    let leaves: Vec<LexItem> = std.mem.take(mut p.leaves)
+    let diagnostics: Vec<ParseDiagnostic> = std.mem.take(mut p.diagnostics)
+    let cst = Cst {
+        nodes: nodes,
+        leaves: leaves,
+        root: 0,
+        source_len: source.len()
+    }
+    ParseResult {
+        cst: cst,
+        diagnostics: diagnostics,
+        ok: ok,
+        source_len: source.len(),
+        end_location: lexed.end_location
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lexical diagnostics and trivial CST
+// ---------------------------------------------------------------------------
+
+priv fn trivial_cst_from_items(move items: Vec<LexItem>, source_len: u64) -> Cst {
+    let children: Vec<CstChild> = []
+    for i in 0..items.len() {
+        children.push(.Leaf(i))
+    }
+    let nodes: Vec<CstNode> = []
+    nodes.push(CstNode {
+        kind: .SourceFile,
+        span: Span { start: 0, end: source_len },
+        children: children
+    })
+    Cst {
+        nodes: nodes,
+        leaves: items,
+        root: 0,
+        source_len: source_len
+    }
+}
+
+priv fn convert_lex_diagnostic(
+    source: str,
+    lex_kind: DiagnosticKind,
+    lex_message: str,
+    span: Span,
+    location: Location,
+    lex_char: Option<std.text.Char>
+) -> ParseDiagnostic {
+    if lex_kind == .InvalidIndentation {
+        let expected: Vec<str> = []
+        return ParseDiagnostic {
+            kind: .DedentError,
+            message: lex_message.clone(),
+            span: span,
+            location: location,
+            has_location: false,
+            token: .None,
+            expected: expected,
+            allowed: [],
+            char: .None,
+            previous_tokens: []
+        }
+    }
+    let ch: str = "?"
+    if lex_char is .Some(scalar) {
+        ch = std.text.from_scalar(scalar)
+    } else if span.start < source.len() && span.start < span.end {
+        let decoded = std.text.decode_char(source, span.start)
+        ch = std.text.from_scalar(decoded.c)
+    }
+    if lex_kind == .NulByte {
+        let token = DiagnosticToken { token_type: "INVALID", value: ch.clone() }
+        let nul_message = "Unexpected token Token('INVALID', '${ch}') at line ${location.line}, column ${location.column}."
+        let no_expected: Vec<str> = []
+        return ParseDiagnostic {
+            kind: .UnexpectedToken,
+            message: nul_message,
+            span: span,
+            location: location,
+            has_location: false,
+            token: .Some(token),
+            expected: no_expected,
+            allowed: [],
+            char: .Some(ch),
+            previous_tokens: []
+        }
+    }
+    let message = "No terminal matches '${ch}' in the current parser context, at line ${location.line}, column ${location.column}."
+    let expected: Vec<str> = []
+    let allowed: Vec<str> = []
+    ParseDiagnostic {
+        kind: .UnexpectedCharacters,
+        message: message,
+        span: span,
+        location: location,
+        has_location: true,
+        token: .None,
+        expected: expected,
+        allowed: allowed,
+        char: .Some(ch),
+        previous_tokens: []
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Indenter pre-pass
+// ---------------------------------------------------------------------------
+
+priv fn is_plain_string(kind: TokenKind) -> bool {
+    kind == .RegularString || kind == .LongString
+}
+
+priv fn is_raw_string(kind: TokenKind) -> bool {
+    kind == .RegularRString || kind == .LongRString
+}
+
+priv fn is_any_string(kind: TokenKind) -> bool {
+    is_plain_string(kind) || is_raw_string(kind)
+}
+
+priv fn is_close_or_comma(kind: TokenKind) -> bool {
+    kind == .RParen || kind == .RBracket || kind == .RBrace || kind == .Comma
+}
+
+priv fn is_open_bracket(kind: TokenKind) -> bool {
+    kind == .LParen || kind == .LBracket || kind == .LBrace
+}
+
+priv fn is_close_bracket(kind: TokenKind) -> bool {
+    kind == .RParen || kind == .RBracket || kind == .RBrace
+}
+
+priv fn indent_width(source: str, span: Span) -> u64 {
+    let width: u64 = 0
+    let n = source.len()
+    let j = span.start
+    while j < span.end && j < n {
+        let b = source.byte(j)
+        if b == 9 {
+            width += 4
+        } else if b == 32 {
+            width += 1
+        }
+        j += 1
+    }
+    width
+}
+
+priv fn ind_emit(
+    mut ind: IndenterState,
+    kind: TokenKind,
+    anchor: u64,
+    pos: u64,
+    loc: Location
+) {
+    ind.out.push(ParseToken {
+        token: Token {
+            kind: kind,
+            span: Span { start: pos, end: pos },
+            location: loc,
+            synthetic: true
+        },
+        anchor: anchor
+    })
+    ind.last_was_newline = kind == .Newline
+}
+
+priv fn history_is_return_type(kind: TokenKind) -> bool {
+    kind == .Arrow || kind == .Name || kind == .Dot || kind == .LBracket || kind == .RBracket || kind == .Comma
+}
+
+/// Direct equivalent of GDScriptIndenter._current_token_is_just_after_lambda_header.
+priv fn just_after_lambda_header(history: Vec<TokenKind>) -> bool {
+    if history.len() == 0 {
+        return false
+    }
+    let len = history.len()
+    if history[len - 1] != .Colon {
+        return false
+    }
+    if len < 2 {
+        return false
+    }
+    let j = len - 2
+    while history_is_return_type(history[j]) {
+        if j == 0 {
+            return false
+        }
+        j -= 1
+    }
+    if history[j] != .RParen {
+        return false
+    }
+    if j == 0 {
+        return false
+    }
+    j -= 1
+    let balance: u64 = 0
+    let found_lparen = false
+    let lparen_index: u64 = 0
+    while true {
+        let kind = history[j]
+        if kind == .RParen {
+            balance += 1
+        } else if kind == .LParen {
+            if balance == 0 {
+                found_lparen = true
+                lparen_index = j
+                break
+            }
+            balance -= 1
+        }
+        if j == 0 {
+            break
+        }
+        j -= 1
+    }
+    if !found_lparen {
+        return false
+    }
+    if lparen_index == 0 {
+        return false
+    }
+    let q = lparen_index - 1
+    if history[q] == .Name {
+        if q == 0 {
+            return false
+        }
+        q -= 1
+    }
+    history[q] == .KeywordFunc
+}
+
+priv fn ind_flush_boundary(
+    mut ind: IndenterState,
+    anchor: u64,
+    pos: u64,
+    loc: Location,
+    indent: u64
+) -> bool {
+    if ind.paren_level == 0 {
+        ind_emit(mut ind, .Newline, anchor, pos, loc)
+        let top = ind.indent_levels[ind.indent_levels.len() - 1]
+        if indent > top {
+            ind.indent_levels.push(indent)
+            ind_emit(mut ind, .Indent, anchor, pos, loc)
+        } else if indent < top {
+            while ind.indent_levels.len() > 1 && indent < ind.indent_levels[ind.indent_levels.len() - 1] {
+                ind.indent_levels.truncate(ind.indent_levels.len() - 1)
+                ind_emit(mut ind, .Dedent, anchor, pos, loc)
+                ind_emit(mut ind, .Newline, anchor, pos, loc)
+            }
+            let after = ind.indent_levels[ind.indent_levels.len() - 1]
+            if indent != after {
+                let message = "Unexpected dedent to column ${indent}. Expected dedent to ${after}"
+                ind.error = .Some(IndentFailure { message: message, pos: pos, location: loc })
+                return false
+            }
+        }
+    } else {
+        let top = ind.indent_levels[ind.indent_levels.len() - 1]
+        let in_lambda = false
+        if ind.paren_level < ind.undedented.len() {
+            in_lambda = ind.undedented[ind.paren_level] > 0
+        }
+        if indent > top && (just_after_lambda_header(ind.history) || in_lambda) {
+            ind.indent_levels.push(indent)
+            let need = ind.paren_level + 1
+            if ind.undedented.len() < need {
+                ind.undedented.reserve(need - ind.undedented.len())
+                while ind.undedented.len() < need {
+                    ind.undedented.push(0)
+                }
+            }
+            ind.undedented[ind.paren_level] += 1
+            ind_emit(mut ind, .Newline, anchor, pos, loc)
+            ind_emit(mut ind, .Indent, anchor, pos, loc)
+        } else if indent <= top && in_lambda {
+            ind_emit(mut ind, .Newline, anchor, pos, loc)
+            let still_in = ind.undedented[ind.paren_level] > 0
+            while indent < ind.indent_levels[ind.indent_levels.len() - 1] && still_in {
+                ind.indent_levels.truncate(ind.indent_levels.len() - 1)
+                ind.undedented[ind.paren_level] -= 1
+                ind_emit(mut ind, .Dedent, anchor, pos, loc)
+                still_in = ind.undedented[ind.paren_level] > 0
+                if still_in {
+                    ind_emit(mut ind, .Newline, anchor, pos, loc)
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn ind_dedent_lambdas_at_token(
+    mut ind: IndenterState,
+    anchor: u64,
+    pos: u64,
+    loc: Location
+) {
+    if ind.paren_level >= ind.undedented.len() {
+        return
+    }
+    while ind.undedented[ind.paren_level] > 0 {
+        if !ind.last_was_newline {
+            ind_emit(mut ind, .Newline, anchor, pos, loc)
+        }
+        ind.indent_levels.truncate(ind.indent_levels.len() - 1)
+        ind.undedented[ind.paren_level] -= 1
+        ind_emit(mut ind, .Dedent, anchor, pos, loc)
+        ind.last_was_newline = false
+    }
+}
+
+priv fn build_parser_tokens(
+    source: str,
+    move base_items: Vec<LexItem>,
+    end_location: Location
+) -> StreamBuild {
+    let source_len = source.len()
+    let indents: Vec<u64> = []
+    indents.push(0)
+    let undedented: Vec<u64> = []
+    undedented.push(0)
+    let ind = IndenterState {
+        out: [],
+        history: [],
+        indent_levels: indents,
+        undedented: undedented,
+        paren_level: 0,
+        last_was_newline: false,
+        error: .None
+    }
+    let pending_nl: bool = false
+    let at_line_start: bool = true
+    let line_indent: u64 = 0
+    for i in 0..base_items.len() {
+        match base_items[i] {
+            LexItem.Trivia(trivia) => {
+                match trivia.kind {
+                    .Whitespace => {
+                        if at_line_start {
+                            line_indent += indent_width(source, trivia.span)
+                        }
+                    }
+                    .Newline => {
+                        pending_nl = true
+                        line_indent = 0
+                        at_line_start = true
+                    }
+                    .Comment => {
+                        at_line_start = false
+                    }
+                    .LineContinuation => {
+                        at_line_start = false
+                    }
+                }
+            }
+            LexItem.Token(token) => {
+                if pending_nl {
+                    let ok = ind_flush_boundary(mut ind, i, token.span.start, token.location, line_indent)
+                    pending_nl = false
+                    if !ok {
+                        break
+                    }
+                }
+                if is_close_or_comma(token.kind) {
+                    ind_dedent_lambdas_at_token(mut ind, i, token.span.start, token.location)
+                }
+                ind.out.push(ParseToken { token: token, anchor: i })
+                ind.history.push(token.kind)
+                ind.last_was_newline = false
+                if is_open_bracket(token.kind) {
+                    ind.paren_level += 1
+                    let need = ind.paren_level + 1
+                    if ind.undedented.len() < need {
+                        ind.undedented.reserve(need - ind.undedented.len())
+                        while ind.undedented.len() < need {
+                            ind.undedented.push(0)
+                        }
+                    }
+                } else if is_close_bracket(token.kind) {
+                    if ind.paren_level > 0 {
+                        ind.paren_level -= 1
+                    }
+                }
+            }
+        }
+    }
+    if ind.error is .None {
+        let eof_anchor = base_items.len()
+        let ok = ind_flush_boundary(mut ind, eof_anchor, source_len, end_location, 0)
+        if ok {
+            while ind.indent_levels.len() > 1 {
+                ind.indent_levels.truncate(ind.indent_levels.len() - 1)
+                ind_emit(mut ind, .Dedent, eof_anchor, source_len, end_location)
+            }
+        }
+    }
+    if ind.error is .Some(failure) {
+        let tokens: Vec<ParseToken> = []
+        return StreamBuild { tokens: tokens, base_items: base_items, error: .Some(failure) }
+    }
+    StreamBuild { tokens: ind.out, base_items: base_items, error: .None }
+}
+
+// ---------------------------------------------------------------------------
+// Parser primitives
+// ---------------------------------------------------------------------------
+
+priv fn p_begin(mut p: Parser, kind: CstNodeKind) -> u64 {
+    let id = p.nodes.len()
+    p.nodes.push(CstNode { kind: kind, span: Span { start: 0, end: 0 }, children: [] })
+    p.node_stack.push(id)
+    id
+}
+
+priv fn p_current_pos(p: Parser) -> u64 {
+    if p.pos < p.tokens.len() {
+        return p.tokens[p.pos].token.span.start
+    }
+    p.source_len
+}
+
+priv fn p_child_start(p: Parser, child: CstChild) -> u64 {
+    match child {
+        CstChild.Node(id) => p.nodes[id].span.start,
+        CstChild.Leaf(index) => LexItem.span(p.leaves[index]).start
+    }
+}
+
+priv fn p_child_end(p: Parser, child: CstChild) -> u64 {
+    match child {
+        CstChild.Node(id) => p.nodes[id].span.end,
+        CstChild.Leaf(index) => LexItem.span(p.leaves[index]).end
+    }
+}
+
+priv fn p_current_children_len(p: Parser) -> u64 {
+    if p.node_stack.len() == 0 {
+        return 0
+    }
+    let id = p.node_stack[p.node_stack.len() - 1]
+    p.nodes[id].children.len()
+}
+
+priv fn p_append_leaf_child(mut p: Parser, leaf_index: u64) {
+    if p.node_stack.len() == 0 {
+        return
+    }
+    let id = p.node_stack[p.node_stack.len() - 1]
+    p.nodes[id].children.push(.Leaf(leaf_index))
+}
+
+priv fn p_end(mut p: Parser) {
+    if p.node_stack.len() == 0 {
+        return
+    }
+    let id = p.node_stack[p.node_stack.len() - 1]
+    p.node_stack.truncate(p.node_stack.len() - 1)
+    let span = Span { start: p_current_pos(p), end: p_current_pos(p) }
+    let child_count = p.nodes[id].children.len()
+    if child_count > 0 {
+        let first = p.nodes[id].children[0]
+        let last = p.nodes[id].children[child_count - 1]
+        span = Span { start: p_child_start(p, first), end: p_child_end(p, last) }
+    }
+    p.nodes[id].span = span
+    if p.node_stack.len() > 0 {
+        let parent = p.node_stack[p.node_stack.len() - 1]
+        p.nodes[parent].children.push(.Node(id))
+    }
+}
+
+/// Move the trailing children from `mark` in the current node into a new open
+/// node of `kind`. The caller must close it with p_end.
+priv fn p_wrap_open(mut p: Parser, mark: u64, kind: CstNodeKind) -> u64 {
+    if p.node_stack.len() == 0 {
+        return p_begin(mut p, kind)
+    }
+    let parent = p.node_stack[p.node_stack.len() - 1]
+    let total = p.nodes[parent].children.len()
+    let moved: Vec<CstChild> = []
+    let i = mark
+    while i < total {
+        moved.push(p.nodes[parent].children[i])
+        i += 1
+    }
+    p.nodes[parent].children.truncate(mark)
+    let start = p_current_pos(p)
+    let end = start
+    if moved.len() > 0 {
+        start = p_child_start(p, moved[0])
+        end = p_child_end(p, moved[moved.len() - 1])
+    }
+    let nid = p.nodes.len()
+    p.nodes.push(CstNode {
+        kind: kind,
+        span: Span { start: start, end: end },
+        children: moved
+    })
+    p.node_stack.push(nid)
+    nid
+}
+
+priv fn p_advance(mut p: Parser) {
+    if p.pos >= p.tokens.len() {
+        return
+    }
+    let token_index = p.pos
+    let item = p.tokens[token_index]
+    while p.base_cursor < item.anchor && p.base_cursor < p.base_items.len() {
+        let base_item = p.base_items[p.base_cursor]
+        p.leaves.push(base_item)
+        let leaf_index = p.leaves.len() - 1
+        p_append_leaf_child(mut p, leaf_index)
+        p.base_cursor += 1
+    }
+    p.pos += 1
+    p.history.push(token_index)
+    if item.token.synthetic {
+        p.leaves.push(.Token(item.token))
+        let leaf_index = p.leaves.len() - 1
+        p_append_leaf_child(mut p, leaf_index)
+    } else if p.base_cursor < p.base_items.len() {
+        let base_item = p.base_items[p.base_cursor]
+        p.leaves.push(base_item)
+        let leaf_index = p.leaves.len() - 1
+        p_append_leaf_child(mut p, leaf_index)
+        p.base_cursor += 1
+    }
+}
+
+priv fn p_flush_remaining_base(mut p: Parser) {
+    while p.base_cursor < p.base_items.len() {
+        let base_item = p.base_items[p.base_cursor]
+        p.leaves.push(base_item)
+        let leaf_index = p.leaves.len() - 1
+        p_append_leaf_child(mut p, leaf_index)
+        p.base_cursor += 1
+    }
+}
+
+priv fn p_salvage(mut p: Parser) {
+    while p.node_stack.len() > 1 {
+        p_end(mut p)
+    }
+    p_flush_remaining_base(mut p)
+}
+
+priv fn peek(p: Parser) -> Option<TokenKind> {
+    if p.pos >= p.tokens.len() {
+        return .None
+    }
+    .Some(p.tokens[p.pos].token.kind)
+}
+
+priv fn peek_at(p: Parser, offset: u64) -> Option<TokenKind> {
+    let index = p.pos + offset
+    if index >= p.tokens.len() {
+        return .None
+    }
+    .Some(p.tokens[index].token.kind)
+}
+
+priv fn at(p: Parser, kind: TokenKind) -> bool {
+    if p.pos >= p.tokens.len() {
+        return false
+    }
+    p.tokens[p.pos].token.kind == kind
+}
+
+priv fn at_eof(p: Parser) -> bool {
+    p.pos >= p.tokens.len()
+}
+
+priv fn p_span_text(p: Parser, span: Span) -> str {
+    let out = std.text.Builder.new()
+    if span.is_valid_for(p.source.len()) && span.end > span.start {
+        out.push_str_range(p.source, span.start, span.end - span.start)
+    }
+    out.finish()
+}
+
+priv fn p_join_names(names: [str]) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..names.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(names[i])
+    }
+    out.finish()
+}
+
+priv fn p_previous_tokens(p: Parser) -> Vec<DiagnosticToken> {
+    let out: Vec<DiagnosticToken> = []
+    if p.history.len() > 0 {
+        let idx = p.history[p.history.len() - 1]
+        if idx < p.tokens.len() {
+            let tok = p.tokens[idx].token
+            out.push(DiagnosticToken {
+                token_type: token_kind_name(tok.kind),
+                value: p_span_text(p, tok.span)
+            })
+        }
+    }
+    out
+}
+
+priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
+    let sorted = sort_names(expected_names)
+    let kind: ParseErrorKind = .UnexpectedToken
+    let span = Span { start: p.source_len, end: p.source_len }
+    let loc = p.end_location
+    let has_location = true
+    let message = ""
+    let failure_kind = kind
+    let token_value: Option<DiagnosticToken> = .None
+    if p.pos >= p.tokens.len() {
+        failure_kind = .UnexpectedEof
+        message = "Unexpected end of input."
+        if sorted.len() > 0 {
+            message = "Unexpected end of input. Expected one of: ${p_join_names(sorted.view_of())} ."
+        }
+    } else {
+        let tok = p.tokens[p.pos].token
+        span = tok.span
+        loc = tok.location
+        let value = p_span_text(p, tok.span)
+        let type_name = token_kind_name(tok.kind)
+        token_value = .Some(DiagnosticToken { token_type: type_name.clone(), value: value.clone() })
+        if tok.synthetic && tok.kind == .Dedent && tok.span.start == p.source_len {
+            has_location = false
+        }
+        message = "Unexpected token Token('${type_name}', '${value}') at line ${loc.line}, column ${loc.column}."
+        if sorted.len() > 0 {
+            message = "Unexpected token Token('${type_name}', '${value}') at line ${loc.line}, column ${loc.column}. Expected one of: ${p_join_names(sorted.view_of())} ."
+        }
+    }
+    let previous = p_previous_tokens(p)
+    p.diagnostics.push(ParseDiagnostic {
+        kind: failure_kind,
+        message: message,
+        span: span,
+        location: loc,
+        has_location: has_location,
+        token: token_value,
+        expected: sorted,
+        allowed: [],
+        char: .None,
+        previous_tokens: previous
+    })
+    fail SyntaxAbort {}
+}
+
+priv fn p_fail_unexpected(mut p: Parser) fails { SyntaxAbort } {
+    let expected: Vec<str> = []
+    p_fail_expected(mut p, expected)?
+}
+
+priv fn p_fail_expected_one(mut p: Parser, name: str) fails { SyntaxAbort } {
+    let expected: Vec<str> = []
+    expected.push(name.clone())
+    p_fail_expected(mut p, expected)?
+}
+
+priv fn p_expect(mut p: Parser, kind: TokenKind, expected: Vec<TokenKind>) fails { SyntaxAbort } {
+    if at(p, kind) {
+        p_advance(mut p)
+        return
+    }
+    p_fail_expected(mut p, names_from_kinds(expected))?
+}
+
+priv fn p_expect_name(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Name) {
+        p_advance(mut p)
+        return
+    }
+    p_fail_expected_one(mut p, "NAME")?
+}
+
+priv fn p_expect_newline(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Newline) {
+        p_advance(mut p)
+        return
+    }
+    p_fail_expected_one(mut p, "_NL")?
+}
+
+priv fn p_enter(mut p: Parser) fails { SyntaxAbort } {
+    p.depth += 1
+    if p.depth > p.max_depth {
+        let expected: Vec<str> = []
+        let span = Span { start: p_current_pos(p), end: p_current_pos(p) }
+        let loc = p.end_location
+        if p.pos < p.tokens.len() {
+            loc = p.tokens[p.pos].token.location
+        }
+        p.diagnostics.push(ParseDiagnostic {
+            kind: .LimitExceeded,
+            message: "Maximum nesting depth ${p.max_depth} exceeded.",
+            span: span,
+            location: loc,
+            has_location: true,
+            token: .None,
+            expected: expected,
+            allowed: [],
+            char: .None,
+            previous_tokens: []
+        })
+        fail SyntaxAbort {}
+    }
+}
+
+priv fn p_leave(mut p: Parser) {
+    if p.depth > 0 {
+        p.depth -= 1
+    }
+}
+
+// ---------------------------------------------------------------------------
+// File and class/declaration level grammar
+// ---------------------------------------------------------------------------
+
+priv fn parse_file_body(mut p: Parser) fails { SyntaxAbort } {
+    while p.pos < p.tokens.len() {
+        parse_class_stmt(mut p)?
+    }
+}
+
+priv fn is_compound_class_start(p: Parser) -> bool {
+    if at(p, .KeywordClass) || at(p, .KeywordFunc) || at(p, .Indent) {
+        return true
+    }
+    if at(p, .KeywordStatic) && peek_at(p, 1) is .Some(.KeywordFunc) {
+        return true
+    }
+    false
+}
+
+priv fn parse_class_stmt(mut p: Parser) fails { SyntaxAbort } {
+    parse_leading_annotations(mut p)?
+    if at(p, .Newline) {
+        p_advance(mut p)
+        return
+    }
+    if is_compound_class_start(p) {
+        parse_compound_class_stmt(mut p)?
+        return
+    }
+    parse_simple_class_stmt(mut p)?
+    p_expect_newline(mut p)?
+}
+
+priv fn parse_leading_annotations(mut p: Parser) -> u64 fails { SyntaxAbort } {
+    let count: u64 = 0
+    while at(p, .At) {
+        parse_annotation(mut p)?
+        count += 1
+    }
+    count
+}
+
+priv fn parse_annotation(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .Annotation)
+    p_expect(mut p, .At, [.At])?
+    p_expect_name(mut p)?
+    if at(p, .LParen) {
+        p_begin(mut p, .AnnotationArgs)
+        p_advance(mut p)
+        if !at(p, .RParen) {
+            parse_type_cast(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RParen) {
+                    break
+                }
+                parse_type_cast(mut p)?
+            }
+        }
+        p_expect(mut p, .RParen, [.RParen])?
+        p_end(mut p)
+    }
+    p_end(mut p)
+}
+
+priv fn parse_compound_class_stmt(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Indent) {
+        parse_property_body_def(mut p)?
+    } else if at(p, .KeywordClass) {
+        parse_class_def(mut p)?
+    } else if at(p, .KeywordFunc) {
+        parse_func_def(mut p, false)?
+    } else if at(p, .KeywordStatic) {
+        parse_func_def(mut p, true)?
+    } else {
+        let expected: Vec<str> = []
+        p_fail_expected(mut p, expected)?
+    }
+}
+
+priv fn parse_simple_class_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .SimpleStmt)
+    parse_single_class_stmt(mut p)?
+    while at(p, .Semicolon) {
+        p_advance(mut p)
+        if at(p, .Newline) || at(p, .Dedent) || at_eof(p) {
+            break
+        }
+        parse_leading_annotations(mut p)?
+        parse_single_class_stmt(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_single_class_stmt(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .KeywordPass) {
+        parse_pass_stmt(mut p)?
+    } else if at(p, .KeywordEnum) {
+        parse_enum_stmt(mut p)?
+    } else if at(p, .KeywordSignal) {
+        parse_signal_stmt(mut p)?
+    } else if at(p, .KeywordExtends) {
+        parse_extends_stmt(mut p)?
+    } else if at(p, .KeywordClassName) {
+        parse_classname_stmt(mut p)?
+    } else if at(p, .KeywordVar) {
+        parse_var_stmt(mut p, true, false)?
+    } else if at(p, .KeywordStatic) {
+        parse_var_stmt(mut p, true, true)?
+    } else if at(p, .KeywordConst) {
+        parse_const_stmt(mut p)?
+    } else if is_plain_string(p.peek_kind()) {
+        p_begin(mut p, .DocstringStmt)
+        p_advance(mut p)
+        p_end(mut p)
+    } else {
+        let expected: Vec<str> = ["PASS", "ENUM", "SIGNAL", "EXTENDS", "CLASS_NAME", "VAR", "STATIC", "CONST", "REGULAR_STRING", "LONG_STRING"]
+        p_fail_expected(mut p, expected)?
+    }
+}
+
+// Helper methods on Parser for peeking to keep parser code compact.
+priv fn Parser.peek_kind(p: Parser) -> TokenKind {
+    if p.pos >= p.tokens.len() {
+        .Invalid
+    } else {
+        p.tokens[p.pos].token.kind
+    }
+}
+
+priv fn parse_pass_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .PassStmt)
+    p_expect(mut p, .KeywordPass, [.KeywordPass])?
+    p_end(mut p)
+}
+
+priv fn parse_extends_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ExtendsDecl)
+    p_expect(mut p, .KeywordExtends, [.KeywordExtends])?
+    parse_extends_target(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_extends_target(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ExtendsTarget)
+    if at(p, .Name) || is_plain_string(p.peek_kind()) {
+        p_advance(mut p)
+    } else {
+        let expected: Vec<str> = ["NAME", "REGULAR_STRING", "LONG_STRING"]
+        p_fail_expected(mut p, expected)?
+    }
+    while at(p, .Dot) {
+        p_advance(mut p)
+        p_expect_name(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_classname_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ClassNameDecl)
+    p_expect(mut p, .KeywordClassName, [.KeywordClassName])?
+    p_expect_name(mut p)?
+    if at(p, .KeywordExtends) {
+        p_advance(mut p)
+        parse_extends_target(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_enum_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .EnumDecl)
+    p_expect(mut p, .KeywordEnum, [.KeywordEnum])?
+    if at(p, .Name) {
+        p_advance(mut p)
+        if at(p, .Newline) {
+            p_advance(mut p)
+        }
+    }
+    parse_enum_body(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_enum_body(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .EnumBody)
+    p_expect(mut p, .LBrace, [.LBrace])?
+    if !at(p, .RBrace) {
+        parse_enum_element(mut p)?
+        while at(p, .Comma) {
+            p_advance(mut p)
+            if at(p, .RBrace) {
+                break
+            }
+            parse_enum_element(mut p)?
+        }
+    }
+    p_expect(mut p, .RBrace, [.RBrace])?
+    p_end(mut p)
+}
+
+priv fn parse_enum_element(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .EnumElement)
+    p_expect_name(mut p)?
+    if at(p, .Equal) {
+        p_advance(mut p)
+        parse_type_cast(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_signal_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .SignalDecl)
+    p_expect(mut p, .KeywordSignal, [.KeywordSignal])?
+    p_expect_name(mut p)?
+    if at(p, .LParen) {
+        p_advance(mut p)
+        if !at(p, .RParen) {
+            parse_signal_arg(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RParen) {
+                    break
+                }
+                parse_signal_arg(mut p)?
+            }
+        }
+        p_expect(mut p, .RParen, [.RParen])?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_signal_arg(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .SignalArg)
+    p_expect_name(mut p)?
+    if at(p, .Colon) {
+        p_advance(mut p)
+        parse_type_hint(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_const_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ConstDecl)
+    p_expect(mut p, .KeywordConst, [.KeywordConst])?
+    p_expect_name(mut p)?
+    if at(p, .Equal) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+    } else if at(p, .ColonEqual) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+    } else if at(p, .Colon) {
+        p_advance(mut p)
+        if at(p, .Equal) {
+            p_advance(mut p)
+            parse_expr(mut p)?
+        } else {
+            parse_type_hint(mut p)?
+            p_expect(mut p, .Equal, [.Equal])?
+            parse_expr(mut p)?
+        }
+    } else {
+        let expected: Vec<TokenKind> = [.Equal, .Colon, .ColonEqual]
+        p_fail_expected(mut p, names_from_kinds(expected))?
+    }
+    p_end(mut p)
+}
+
+priv fn is_inline_property_start(kind: TokenKind) -> bool {
+    kind == .KeywordGet || kind == .KeywordSet || kind == .Newline || kind == .Dedent || kind == .Semicolon || kind == .Invalid
+}
+
+priv fn parse_var_stmt(mut p: Parser, allow_property: bool, static_prefix: bool) fails { SyntaxAbort } {
+    p_begin(mut p, .VarDecl)
+    if static_prefix {
+        p_expect(mut p, .KeywordStatic, [.KeywordStatic])?
+    }
+    p_expect(mut p, .KeywordVar, [.KeywordVar])?
+    p_expect_name(mut p)?
+    if at(p, .Equal) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+        if allow_property && at(p, .Colon) {
+            parse_inline_property_body(mut p)?
+        }
+    } else if at(p, .ColonEqual) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+        if allow_property && at(p, .Colon) {
+            parse_inline_property_body(mut p)?
+        }
+    } else if at(p, .Colon) {
+        let after = peek_at(p, 1)
+        let after_kind: TokenKind = match after {
+            .Some(kind) => kind,
+            .None => .Invalid
+        }
+        if after_kind == .Equal {
+            p_advance(mut p)
+            p_advance(mut p)
+            parse_expr(mut p)?
+            if allow_property && at(p, .Colon) {
+                parse_inline_property_body(mut p)?
+            }
+        } else if allow_property && is_inline_property_start(after_kind) {
+            parse_inline_property_body(mut p)?
+        } else {
+            p_advance(mut p)
+            parse_type_hint(mut p)?
+            if at(p, .Equal) {
+                p_advance(mut p)
+                parse_expr(mut p)?
+            }
+            if allow_property && at(p, .Colon) {
+                parse_inline_property_body(mut p)?
+            }
+        }
+    }
+    p_end(mut p)
+}
+
+priv fn parse_inline_property_body(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .PropertyBody)
+    p_expect(mut p, .Colon, [.Colon])?
+    if at(p, .KeywordSet) {
+        parse_property_delegate(mut p)?
+        if at(p, .Comma) {
+            p_advance(mut p)
+            if at(p, .KeywordGet) {
+                parse_property_delegate(mut p)?
+            } else {
+                p_fail_expected_one(mut p, "GET")?
+            }
+        }
+    } else if at(p, .KeywordGet) {
+        parse_property_delegate(mut p)?
+        if at(p, .Comma) {
+            p_advance(mut p)
+            if at(p, .KeywordSet) {
+                parse_property_delegate(mut p)?
+            } else {
+                p_fail_expected_one(mut p, "SET")?
+            }
+        }
+    }
+    p_end(mut p)
+}
+
+priv fn parse_property_delegate(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .PropertyDelegate)
+    if at(p, .KeywordSet) || at(p, .KeywordGet) {
+        p_advance(mut p)
+    } else {
+        let expected: Vec<str> = ["GET", "SET"]
+        p_fail_expected(mut p, expected)?
+    }
+    p_expect(mut p, .Equal, [.Equal])?
+    p_expect_name(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_property_body_def(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .PropertyBody)
+    p_expect(mut p, .Indent, [.Indent])?
+    if at(p, .KeywordGet) || at(p, .KeywordSet) {
+        let next = peek_at(p, 1)
+        let is_delegate = next is .Some(.Equal)
+        if is_delegate {
+            let first_is_set = at(p, .KeywordSet)
+            parse_property_delegate(mut p)?
+            if at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .Newline) {
+                    p_advance(mut p)
+                }
+                if first_is_set {
+                    if at(p, .KeywordGet) {
+                        parse_property_delegate(mut p)?
+                    } else {
+                        p_fail_expected_one(mut p, "GET")?
+                    }
+                } else {
+                    if at(p, .KeywordSet) {
+                        parse_property_delegate(mut p)?
+                    } else {
+                        p_fail_expected_one(mut p, "SET")?
+                    }
+                }
+            }
+            p_expect_newline(mut p)?
+            p_expect(mut p, .Dedent, [.Dedent])?
+        } else {
+            let count: u64 = 0
+            while at(p, .KeywordGet) || at(p, .KeywordSet) {
+                parse_property_accessor(mut p)?
+                count += 1
+            }
+            if count == 0 {
+                p_fail_expected_one(mut p, "GET")?
+            }
+            p_expect(mut p, .Dedent, [.Dedent])?
+        }
+    } else {
+        let expected: Vec<str> = ["GET", "SET"]
+        p_fail_expected(mut p, expected)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_property_accessor(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .PropertyAccessor)
+    if at(p, .KeywordSet) {
+        p_advance(mut p)
+        p_expect(mut p, .LParen, [.LParen])?
+        p_expect_name(mut p)?
+        p_expect(mut p, .RParen, [.RParen])?
+    } else if at(p, .KeywordGet) {
+        p_advance(mut p)
+        if at(p, .LParen) {
+            p_advance(mut p)
+            p_expect(mut p, .RParen, [.RParen])?
+        }
+    } else {
+        let expected: Vec<str> = ["GET", "SET"]
+        p_fail_expected(mut p, expected)?
+    }
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_type_hint(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .TypeHint)
+    parse_type_ref(mut p)?
+    if at(p, .LBracket) {
+        p_advance(mut p)
+        parse_type_ref(mut p)?
+        if at(p, .Comma) {
+            p_advance(mut p)
+            parse_type_ref(mut p)?
+        }
+        p_expect(mut p, .RBracket, [.RBracket])?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_type_ref(mut p: Parser) fails { SyntaxAbort } {
+    p_expect_name(mut p)?
+    while at(p, .Dot) {
+        p_advance(mut p)
+        p_expect_name(mut p)?
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Classes and functions
+// ---------------------------------------------------------------------------
+
+priv fn parse_class_def(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ClassDef)
+    p_expect(mut p, .KeywordClass, [.KeywordClass])?
+    p_expect_name(mut p)?
+    if at(p, .KeywordExtends) {
+        parse_extends_stmt(mut p)?
+    }
+    p_expect(mut p, .Colon, [.Colon])?
+    if at(p, .Newline) {
+        parse_class_body(mut p)?
+    } else {
+        parse_class_stmt(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_class_body(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .Suite)
+    p_expect(mut p, .Newline, [.Newline])?
+    p_expect(mut p, .Indent, [.Indent])?
+    let count: u64 = 0
+    while !at(p, .Dedent) && !at_eof(p) {
+        parse_class_stmt(mut p)?
+        count += 1
+    }
+    if count == 0 {
+        p_fail_expected_one(mut p, "_DEDENT")?
+    }
+    p_expect(mut p, .Dedent, [.Dedent])?
+    p_end(mut p)
+}
+
+priv fn parse_func_def(mut p: Parser, static_prefix: bool) fails { SyntaxAbort } {
+    p_begin(mut p, .FuncDef)
+    if static_prefix {
+        p_expect(mut p, .KeywordStatic, [.KeywordStatic])?
+    }
+    p_expect(mut p, .KeywordFunc, [.KeywordFunc])?
+    p_expect_name(mut p)?
+    parse_func_args(mut p)?
+    if at(p, .Arrow) {
+        p_advance(mut p)
+        parse_type_hint(mut p)?
+    }
+    if at(p, .Colon) {
+        p_advance(mut p)
+        parse_func_suite(mut p)?
+    } else if at(p, .Semicolon) {
+        p_advance(mut p)
+    }
+    p_end(mut p)
+}
+
+priv fn parse_func_args(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .FuncArgs)
+    p_expect(mut p, .LParen, [.LParen])?
+    if !at(p, .RParen) {
+        parse_func_arg(mut p)?
+        while at(p, .Comma) {
+            p_advance(mut p)
+            if at(p, .RParen) {
+                break
+            }
+            parse_func_arg(mut p)?
+        }
+    }
+    p_expect(mut p, .RParen, [.RParen])?
+    p_end(mut p)
+}
+
+priv fn parse_func_arg(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .FuncArg)
+    if at(p, .DotDotDot) {
+        p_advance(mut p)
+    }
+    p_expect_name(mut p)?
+    if at(p, .ColonEqual) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+    } else if at(p, .Colon) {
+        p_advance(mut p)
+        if at(p, .Equal) {
+            p_advance(mut p)
+            parse_expr(mut p)?
+        } else {
+            parse_type_hint(mut p)?
+            if at(p, .Equal) {
+                p_advance(mut p)
+                parse_expr(mut p)?
+            }
+        }
+    } else if at(p, .Equal) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .Suite)
+    if at(p, .Newline) {
+        p_advance(mut p)
+        p_expect(mut p, .Indent, [.Indent])?
+        let count: u64 = 0
+        while !at(p, .Dedent) && !at_eof(p) {
+            parse_func_stmt(mut p)?
+            count += 1
+        }
+        if count == 0 {
+            p_fail_expected_one(mut p, "_DEDENT")?
+        }
+        p_expect(mut p, .Dedent, [.Dedent])?
+        p_expect_newline(mut p)?
+    } else {
+        parse_func_stmt(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn is_compound_func_start(p: Parser) -> bool {
+    at(p, .KeywordIf) || at(p, .KeywordWhile) || at(p, .KeywordFor) || at(p, .KeywordMatch)
+}
+
+priv fn parse_func_stmt(mut p: Parser) fails { SyntaxAbort } {
+    let annotations = parse_leading_annotations(mut p)?
+    if at(p, .Newline) {
+        p_advance(mut p)
+        return
+    }
+    if is_compound_func_start(p) {
+        parse_compound_func_stmt(mut p)?
+        return
+    }
+    if annotations > 0 && (at(p, .Dedent) || at_eof(p) || at(p, .KeywordElif) || at(p, .KeywordElse) || at(p, .KeywordWhen)) {
+        return
+    }
+    parse_simple_func_stmt(mut p)?
+    p_expect_newline(mut p)?
+}
+
+priv fn parse_simple_func_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .SimpleStmt)
+    parse_single_func_stmt(mut p)?
+    while at(p, .Semicolon) {
+        p_advance(mut p)
+        if at(p, .Newline) || at(p, .Dedent) || at_eof(p) {
+            break
+        }
+        parse_leading_annotations(mut p)?
+        parse_single_func_stmt(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn is_stmt_end(p: Parser) -> bool {
+    at_eof(p) || at(p, .Newline) || at(p, .Semicolon) || at(p, .Dedent)
+        || at(p, .Comma) || at(p, .RParen) || at(p, .RBracket) || at(p, .RBrace)
+}
+
+priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .KeywordPass) {
+        parse_pass_stmt(mut p)?
+    } else if at(p, .KeywordReturn) {
+        p_begin(mut p, .ReturnStmt)
+        p_advance(mut p)
+        if !is_stmt_end(p) {
+            parse_expr(mut p)?
+        }
+        p_end(mut p)
+    } else if at(p, .KeywordVar) {
+        parse_var_stmt(mut p, false, false)?
+    } else if at(p, .KeywordConst) {
+        parse_const_stmt(mut p)?
+    } else if at(p, .KeywordBreak) {
+        p_begin(mut p, .BreakStmt)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .KeywordBreakpoint) {
+        p_begin(mut p, .BreakpointStmt)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .KeywordContinue) {
+        p_begin(mut p, .ContinueStmt)
+        p_advance(mut p)
+        p_end(mut p)
+    } else {
+        p_begin(mut p, .ExprStmt)
+        parse_expr(mut p)?
+        p_end(mut p)
+    }
+}
+
+priv fn parse_compound_func_stmt(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .KeywordIf) {
+        parse_if_stmt(mut p)?
+    } else if at(p, .KeywordWhile) {
+        parse_while_stmt(mut p)?
+    } else if at(p, .KeywordFor) {
+        parse_for_stmt(mut p)?
+    } else if at(p, .KeywordMatch) {
+        parse_match_stmt(mut p)?
+    } else {
+        let expected: Vec<str> = ["IF", "WHILE", "FOR", "MATCH"]
+        p_fail_expected(mut p, expected)?
+    }
+}
+
+priv fn parse_if_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .IfStmt)
+    parse_if_branch(mut p)?
+    while true {
+        if at(p, .Newline) && peek_at(p, 1) is .Some(.KeywordElif) {
+            p_advance(mut p)
+        }
+        if at(p, .KeywordElif) {
+            parse_elif_branch(mut p)?
+            continue
+        }
+        break
+    }
+    if at(p, .Newline) && peek_at(p, 1) is .Some(.KeywordElse) {
+        p_advance(mut p)
+    }
+    if at(p, .KeywordElse) {
+        parse_else_branch(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_if_branch(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .IfBranch)
+    p_expect(mut p, .KeywordIf, [.KeywordIf])?
+    parse_expr(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_elif_branch(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ElifBranch)
+    p_expect(mut p, .KeywordElif, [.KeywordElif])?
+    parse_expr(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_else_branch(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ElseBranch)
+    p_expect(mut p, .KeywordElse, [.KeywordElse])?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_while_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .WhileStmt)
+    p_expect(mut p, .KeywordWhile, [.KeywordWhile])?
+    parse_expr(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_for_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ForStmt)
+    p_expect(mut p, .KeywordFor, [.KeywordFor])?
+    p_expect_name(mut p)?
+    if at(p, .Colon) {
+        p_advance(mut p)
+        parse_type_hint(mut p)?
+    }
+    p_expect(mut p, .KeywordIn, [.KeywordIn])?
+    parse_expr(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_match_stmt(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .MatchStmt)
+    p_expect(mut p, .KeywordMatch, [.KeywordMatch])?
+    parse_expr(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    p_begin(mut p, .Suite)
+    p_expect(mut p, .Newline, [.Newline])?
+    p_expect(mut p, .Indent, [.Indent])?
+    let count: u64 = 0
+    while !at(p, .Dedent) && !at_eof(p) {
+        parse_match_branch(mut p)?
+        count += 1
+    }
+    if count == 0 {
+        p_fail_expected_one(mut p, "_DEDENT")?
+    }
+    p_expect(mut p, .Dedent, [.Dedent])?
+    p_end(mut p)
+    p_end(mut p)
+}
+
+priv fn parse_match_branch(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .MatchBranch)
+    parse_pattern_sequence(mut p, .Pattern)?
+    if at(p, .KeywordWhen) {
+        p_advance(mut p)
+        parse_expr(mut p)?
+    }
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_func_suite(mut p)?
+    p_end(mut p)
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+// ---------------------------------------------------------------------------
+
+priv fn has_top_level_assign_op(p: Parser) -> bool {
+    let i = p.pos
+    let depth: u64 = 0
+    while i < p.tokens.len() {
+        let kind = p.tokens[i].token.kind
+        if is_open_bracket(kind) {
+            depth += 1
+        } else if is_close_bracket(kind) {
+            if depth == 0 {
+                return false
+            }
+            depth -= 1
+        } else if depth == 0 {
+            if kind == .Colon || kind == .Comma || kind == .Newline || kind == .Semicolon || kind == .Dedent {
+                return false
+            }
+            if is_assignment_token(kind) {
+                return true
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn parse_expr(mut p: Parser) fails { SyntaxAbort } {
+    if has_top_level_assign_op(p) {
+        p_begin(mut p, .AssignmentExpr)
+        parse_postfix(mut p)?
+        let kind = p.peek_kind()
+        if !is_assignment_token(kind) {
+            let expected: Vec<str> = ["="]
+            p_fail_expected(mut p, expected)?
+        }
+        p_advance(mut p)
+        parse_type_cast(mut p)?
+        p_end(mut p)
+    } else {
+        parse_type_cast(mut p)?
+    }
+}
+
+priv fn parse_type_cast(mut p: Parser) fails { SyntaxAbort } {
+    parse_pratt(mut p, 0)?
+}
+
+priv fn expr_binary_prec(p: Parser) -> u64 {
+    let kind = p.peek_kind()
+    if kind == .KeywordOr || kind == .PipePipe {
+        return 2
+    }
+    if kind == .KeywordAnd || kind == .AmpAmp {
+        return 3
+    }
+    if kind == .KeywordIn {
+        return 4
+    }
+    if kind == .KeywordNot && peek_at(p, 1) is .Some(.KeywordIn) {
+        return 4
+    }
+    if kind == .GreaterThan || kind == .LessThan || kind == .EqualEqual || kind == .BangEqual || kind == .LessEqual || kind == .GreaterEqual {
+        return 5
+    }
+    if kind == .Pipe {
+        return 6
+    }
+    if kind == .Circumflex {
+        return 7
+    }
+    if kind == .Ampersand {
+        return 8
+    }
+    if kind == .ShiftLeft || kind == .ShiftRight {
+        return 9
+    }
+    if kind == .Plus || kind == .Minus {
+        return 10
+    }
+    if kind == .Star || kind == .Slash || kind == .Percent {
+        return 11
+    }
+    if kind == .StarStar {
+        return 13
+    }
+    0
+}
+
+priv fn is_comparison_kind(kind: TokenKind) -> bool {
+    kind == .GreaterThan || kind == .LessThan || kind == .EqualEqual || kind == .BangEqual || kind == .LessEqual || kind == .GreaterEqual
+}
+
+priv fn parse_expr_prefix(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Minus) || at(p, .Plus) || at(p, .Tilde) {
+        p_begin(mut p, .UnaryExpr)
+        p_advance(mut p)
+        parse_pratt(mut p, 12)?
+        p_end(mut p)
+    } else if at(p, .KeywordNot) || at(p, .Bang) {
+        p_begin(mut p, .UnaryExpr)
+        p_advance(mut p)
+        parse_pratt(mut p, 4)?
+        p_end(mut p)
+    } else if at(p, .KeywordAwait) {
+        p_begin(mut p, .AwaitExpr)
+        while at(p, .KeywordAwait) {
+            p_advance(mut p)
+        }
+        parse_postfix(mut p)?
+        p_end(mut p)
+    } else {
+        parse_postfix(mut p)?
+    }
+}
+
+priv fn parse_pratt(mut p: Parser, min_prec: u64) fails { SyntaxAbort } {
+    p_enter(mut p)?
+    let mark = p_current_children_len(p)
+    parse_expr_prefix(mut p)?
+    let seen_comparison: bool = false
+    while true {
+        if min_prec == 0 && at(p, .KeywordAs) {
+            p_wrap_open(mut p, mark, .TypeCastExpr)
+            p_advance(mut p)
+            parse_type_hint(mut p)?
+            p_end(mut p)
+            continue
+        }
+        if at(p, .KeywordIf) && 1 >= min_prec {
+            p_wrap_open(mut p, mark, .TernaryExpr)
+            p_advance(mut p)
+            parse_pratt(mut p, 2)?
+            p_expect(mut p, .KeywordElse, [.KeywordElse])?
+            parse_pratt(mut p, 1)?
+            p_end(mut p)
+            continue
+        }
+        if at(p, .KeywordIs) && 14 >= min_prec {
+            p_wrap_open(mut p, mark, .TypeTestExpr)
+            p_advance(mut p)
+            if at(p, .KeywordNot) {
+                p_advance(mut p)
+            }
+            parse_type_hint(mut p)?
+            p_end(mut p)
+            continue
+        }
+        let prec = expr_binary_prec(p)
+        if prec == 0 || prec < min_prec {
+            break
+        }
+        let kind = p.peek_kind()
+        if is_comparison_kind(kind) {
+            if seen_comparison {
+                p_fail_unexpected(mut p)?
+            }
+            seen_comparison = true
+        }
+        p_wrap_open(mut p, mark, .BinaryExpr)
+        let is_not_in = at(p, .KeywordNot)
+        p_advance(mut p)
+        if is_not_in {
+            p_expect(mut p, .KeywordIn, [.KeywordIn])?
+        }
+        parse_pratt(mut p, prec + 1)?
+        p_end(mut p)
+    }
+    p_leave(mut p)
+}
+
+priv fn parse_postfix(mut p: Parser) fails { SyntaxAbort } {
+    let mark = p_current_children_len(p)
+    parse_atom(mut p)?
+    while true {
+        if at(p, .LParen) {
+            p_wrap_open(mut p, mark, .CallExpr)
+            p_advance(mut p)
+            parse_call_args_inner(mut p)?
+            p_expect(mut p, .RParen, [.RParen])?
+            p_end(mut p)
+        } else if at(p, .Dot) {
+            p_wrap_open(mut p, mark, .AttrExpr)
+            p_advance(mut p)
+            if at(p, .Name) || at(p, .KeywordGet) || at(p, .KeywordSet) {
+                p_advance(mut p)
+            } else {
+                let expected: Vec<str> = ["NAME", "GET", "SET"]
+                p_fail_expected(mut p, expected)?
+            }
+            p_end(mut p)
+        } else if at(p, .LBracket) {
+            p_wrap_open(mut p, mark, .SubscriptExpr)
+            p_advance(mut p)
+            parse_type_cast(mut p)?
+            p_expect(mut p, .RBracket, [.RBracket])?
+            p_end(mut p)
+        } else {
+            break
+        }
+    }
+}
+
+priv fn parse_call_args_inner(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .RParen) {
+        return
+    }
+    parse_type_cast(mut p)?
+    while at(p, .Comma) {
+        p_advance(mut p)
+        if at(p, .RParen) {
+            break
+        }
+        parse_type_cast(mut p)?
+    }
+}
+
+priv fn parse_atom(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .LParen) {
+        p_begin(mut p, .ParenExpr)
+        p_advance(mut p)
+        parse_type_cast(mut p)?
+        p_expect(mut p, .RParen, [.RParen])?
+        p_end(mut p)
+    } else if at(p, .LBracket) {
+        parse_array_expr(mut p)?
+    } else if at(p, .LBrace) {
+        parse_dict_expr(mut p)?
+    } else if at(p, .KeywordFunc) {
+        parse_lambda(mut p)?
+    } else if at(p, .Name) {
+        p_begin(mut p, .NameExpr)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .KeywordGet) || at(p, .KeywordSet) {
+        if peek_at(p, 1) is .Some(.LParen) {
+            p_begin(mut p, .NameExpr)
+            p_advance(mut p)
+            p_end(mut p)
+        } else {
+            p_fail_unexpected(mut p)?
+        }
+    } else if at(p, .Number) || at(p, .Hex) || at(p, .Bin) || is_any_string(p.peek_kind()) {
+        p_begin(mut p, .LiteralExpr)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .Dollar) || at(p, .Percent) || at(p, .Circumflex) || at(p, .Ampersand) {
+        parse_node_literal_expr(mut p)?
+    } else {
+        shallow_msg_fail(mut p)?
+    }
+}
+
+priv fn shallow_msg_fail(mut p: Parser) fails { SyntaxAbort } {
+    let expected: Vec<str> = ["atom"]
+    p_fail_expected(mut p, expected)?
+}
+
+priv fn parse_node_literal_expr(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Dollar) {
+        p_begin(mut p, .NodePathExpr)
+        p_advance(mut p)
+        if at(p, .Percent) {
+            p_advance(mut p)
+            if at(p, .RegularString) {
+                p_advance(mut p)
+            } else {
+                parse_node_path_body(mut p)?
+            }
+        } else if is_plain_string(p.peek_kind()) {
+            p_advance(mut p)
+        } else {
+            parse_node_path_body(mut p)?
+        }
+        p_end(mut p)
+    } else if at(p, .Percent) {
+        p_begin(mut p, .NodePathExpr)
+        p_advance(mut p)
+        if at(p, .RegularString) {
+            p_advance(mut p)
+        } else {
+            parse_node_path_body(mut p)?
+        }
+        p_end(mut p)
+    } else if at(p, .Circumflex) {
+        p_begin(mut p, .NodePathExpr)
+        p_advance(mut p)
+        if is_plain_string(p.peek_kind()) {
+            p_advance(mut p)
+        } else {
+            let expected: Vec<str> = ["REGULAR_STRING", "LONG_STRING"]
+            p_fail_expected(mut p, expected)?
+        }
+        p_end(mut p)
+    } else if at(p, .Ampersand) {
+        p_begin(mut p, .StringNameExpr)
+        p_advance(mut p)
+        if is_plain_string(p.peek_kind()) {
+            p_advance(mut p)
+        } else {
+            let expected: Vec<str> = ["REGULAR_STRING", "LONG_STRING"]
+            p_fail_expected(mut p, expected)?
+        }
+        p_end(mut p)
+    } else {
+        p_fail_unexpected(mut p)?
+    }
+}
+
+priv fn parse_node_path_body(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Slash) {
+        p_advance(mut p)
+    }
+    p_expect_name(mut p)?
+    while at(p, .Slash) {
+        p_advance(mut p)
+        if at(p, .Percent) {
+            p_advance(mut p)
+        }
+        p_expect_name(mut p)?
+    }
+}
+
+priv fn parse_array_expr(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .ArrayExpr)
+    p_expect(mut p, .LBracket, [.LBracket])?
+    if !at(p, .RBracket) {
+        parse_type_cast(mut p)?
+        while at(p, .Comma) {
+            p_advance(mut p)
+            if at(p, .RBracket) {
+                break
+            }
+            parse_type_cast(mut p)?
+        }
+    }
+    p_expect(mut p, .RBracket, [.RBracket])?
+    p_end(mut p)
+}
+
+priv fn parse_dict_expr(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .DictExpr)
+    p_expect(mut p, .LBrace, [.LBrace])?
+    if !at(p, .RBrace) {
+        let eq_style = at(p, .Name) && peek_at(p, 1) is .Some(.Equal)
+        if eq_style {
+            parse_dict_eq_entry(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RBrace) {
+                    break
+                }
+                parse_dict_eq_entry(mut p)?
+            }
+        } else {
+            parse_dict_colon_entry(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RBrace) {
+                    break
+                }
+                parse_dict_colon_entry(mut p)?
+            }
+        }
+    }
+    p_expect(mut p, .RBrace, [.RBrace])?
+    p_end(mut p)
+}
+
+priv fn parse_dict_eq_entry(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .DictEntry)
+    p_expect_name(mut p)?
+    p_expect(mut p, .Equal, [.Equal])?
+    parse_type_cast(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_dict_colon_entry(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .DictEntry)
+    parse_type_cast(mut p)?
+    p_expect(mut p, .Colon, [.Colon])?
+    parse_type_cast(mut p)?
+    p_end(mut p)
+}
+
+priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
+    p_begin(mut p, .Lambda)
+    p_expect(mut p, .KeywordFunc, [.KeywordFunc])?
+    if at(p, .Name) {
+        p_advance(mut p)
+    }
+    parse_func_args(mut p)?
+    if at(p, .Arrow) {
+        p_advance(mut p)
+        parse_type_hint(mut p)?
+    }
+    p_expect(mut p, .Colon, [.Colon])?
+    if at(p, .Newline) {
+        p_advance(mut p)
+        p_expect(mut p, .Indent, [.Indent])?
+        let count: u64 = 0
+        while !at(p, .Dedent) && !at_eof(p) {
+            parse_func_stmt(mut p)?
+            count += 1
+        }
+        if count == 0 {
+            p_fail_expected_one(mut p, "_DEDENT")?
+        }
+        p_expect(mut p, .Dedent, [.Dedent])?
+    } else {
+        let annotations = parse_leading_annotations(mut p)?
+        if is_compound_func_start(p) {
+            parse_compound_func_stmt(mut p)?
+        } else if annotations > 0 && !at(p, .Newline) && !at(p, .Dedent) && !at_eof(p) {
+            parse_simple_func_stmt(mut p)?
+        } else if annotations == 0 {
+            parse_simple_func_stmt(mut p)?
+        }
+    }
+    p_end(mut p)
+}
+
+// ---------------------------------------------------------------------------
+// Patterns
+// ---------------------------------------------------------------------------
+
+priv fn parse_pattern_sequence(mut p: Parser, kind: CstNodeKind) fails { SyntaxAbort } {
+    p_begin(mut p, kind)
+    parse_pattern_test(mut p)?
+    while at(p, .Comma) {
+        p_advance(mut p)
+        parse_pattern_test(mut p)?
+    }
+    p_end(mut p)
+}
+
+priv fn parse_pattern_test(mut p: Parser) fails { SyntaxAbort } {
+    parse_pattern_pratt(mut p, 0)?
+}
+
+priv fn pattern_binary_prec(p: Parser) -> u64 {
+    let kind = p.peek_kind()
+    if kind == .KeywordOr || kind == .PipePipe {
+        return 2
+    }
+    if kind == .KeywordAnd || kind == .AmpAmp {
+        return 3
+    }
+    if is_comparison_kind(kind) {
+        return 5
+    }
+    if kind == .Pipe {
+        return 6
+    }
+    if kind == .Circumflex {
+        return 7
+    }
+    if kind == .Ampersand {
+        return 8
+    }
+    if kind == .ShiftLeft || kind == .ShiftRight {
+        return 9
+    }
+    if kind == .Minus || kind == .Plus {
+        return 10
+    }
+    if kind == .Star || kind == .Slash || kind == .Percent {
+        return 11
+    }
+    0
+}
+
+priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64) fails { SyntaxAbort } {
+    p_enter(mut p)?
+    let mark = p_current_children_len(p)
+    if at(p, .KeywordNot) || at(p, .Bang) {
+        p_begin(mut p, .UnaryExpr)
+        p_advance(mut p)
+        parse_pattern_pratt(mut p, 4)?
+        p_end(mut p)
+    } else if at(p, .Minus) || at(p, .Plus) {
+        p_begin(mut p, .UnaryExpr)
+        p_advance(mut p)
+        parse_pattern_pratt(mut p, 12)?
+        p_end(mut p)
+    } else if at(p, .Tilde) {
+        p_begin(mut p, .UnaryExpr)
+        p_advance(mut p)
+        parse_pattern_pratt(mut p, 12)?
+        p_end(mut p)
+    } else {
+        parse_pattern_postfix(mut p)?
+    }
+    let seen_comparison: bool = false
+    while true {
+        if at(p, .KeywordIf) && 1 >= min_prec {
+            p_wrap_open(mut p, mark, .TernaryExpr)
+            p_advance(mut p)
+            parse_pattern_pratt(mut p, 2)?
+            p_expect(mut p, .KeywordElse, [.KeywordElse])?
+            parse_pattern_pratt(mut p, 1)?
+            p_end(mut p)
+            continue
+        }
+        let prec = pattern_binary_prec(p)
+        if prec == 0 || prec < min_prec {
+            break
+        }
+        let kind = p.peek_kind()
+        if is_comparison_kind(kind) {
+            if seen_comparison {
+                p_fail_unexpected(mut p)?
+            }
+            seen_comparison = true
+        }
+        p_wrap_open(mut p, mark, .BinaryExpr)
+        p_advance(mut p)
+        parse_pattern_pratt(mut p, prec + 1)?
+        p_end(mut p)
+    }
+    p_leave(mut p)
+}
+
+priv fn parse_pattern_postfix(mut p: Parser) fails { SyntaxAbort } {
+    let mark = p_current_children_len(p)
+    parse_pattern_call(mut p)?
+    while at(p, .Dot) {
+        p_wrap_open(mut p, mark, .PatternElement)
+        p_advance(mut p)
+        parse_pattern_call(mut p)?
+        p_end(mut p)
+    }
+}
+
+priv fn parse_pattern_call(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .Name) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        if at(p, .LParen) {
+            p_advance(mut p)
+            parse_pattern_sequence(mut p, .PatternList)?
+            p_expect(mut p, .RParen, [.RParen])?
+        }
+        p_end(mut p)
+    } else {
+        parse_pattern_atom(mut p)?
+    }
+}
+
+priv fn pattern_dict_element_is_kv(p: Parser) -> bool {
+    let i = p.pos
+    let depth: u64 = 0
+    while i < p.tokens.len() {
+        let kind = p.tokens[i].token.kind
+        if is_open_bracket(kind) {
+            depth += 1
+        } else if is_close_bracket(kind) {
+            if depth == 0 {
+                return false
+            }
+            depth -= 1
+        } else if depth == 0 {
+            if kind == .Colon {
+                return true
+            }
+            if kind == .Comma {
+                return false
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn parse_pattern_atom(mut p: Parser) fails { SyntaxAbort } {
+    if at(p, .LParen) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        parse_pattern_test(mut p)?
+        p_expect(mut p, .RParen, [.RParen])?
+        p_end(mut p)
+    } else if at(p, .KeywordVar) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        p_expect_name(mut p)?
+        p_end(mut p)
+    } else if at(p, .DotDot) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .Name) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .Hex) || at(p, .Bin) || at(p, .Number) || is_any_string(p.peek_kind()) {
+        p_begin(mut p, .PatternElement)
+        p_advance(mut p)
+        p_end(mut p)
+    } else if at(p, .Dollar) || at(p, .Percent) || at(p, .Circumflex) || at(p, .Ampersand) {
+        parse_node_literal_expr(mut p)?
+    } else if at(p, .LBracket) {
+        p_begin(mut p, .ArrayPattern)
+        p_advance(mut p)
+        if !at(p, .RBracket) {
+            parse_pattern_test(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RBracket) {
+                    break
+                }
+                parse_pattern_test(mut p)?
+            }
+        }
+        p_expect(mut p, .RBracket, [.RBracket])?
+        p_end(mut p)
+    } else if at(p, .LBrace) {
+        p_begin(mut p, .DictPattern)
+        p_advance(mut p)
+        if !at(p, .RBrace) {
+            parse_pattern_dict_element(mut p)?
+            while at(p, .Comma) {
+                p_advance(mut p)
+                if at(p, .RBrace) {
+                    break
+                }
+                parse_pattern_dict_element(mut p)?
+            }
+        }
+        p_expect(mut p, .RBrace, [.RBrace])?
+        p_end(mut p)
+    } else {
+        let expected: Vec<str> = ["pattern"]
+        p_fail_expected(mut p, expected)?
+    }
+}
+
+priv fn parse_pattern_dict_element(mut p: Parser) fails { SyntaxAbort } {
+    if pattern_dict_element_is_kv(p) {
+        p_begin(mut p, .PatternElement)
+        parse_pattern_test(mut p)?
+        p_expect(mut p, .Colon, [.Colon])?
+        parse_pattern_test(mut p)?
+        p_end(mut p)
+    } else {
+        parse_pattern_atom(mut p)?
+    }
+}
+
+// Pattern sequence name helper avoids an unused warning for kinds if traits grow.
+pub fn parse_strict_parses_cleanly(source: str) -> bool {
+    parse_strict(source).is_ok()
+}

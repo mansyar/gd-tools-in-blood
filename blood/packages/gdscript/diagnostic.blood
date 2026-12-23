@@ -1,0 +1,230 @@
+namespace gdscript;
+
+/// Structured parser/lexer diagnostic classes matching the oracle schema.
+@derive(Copy, Eq)
+pub enum ParseErrorKind {
+    UnexpectedToken,
+    UnexpectedCharacters,
+    UnexpectedEof,
+    DedentError,
+    LimitExceeded
+}
+
+pub fn ParseErrorKind.name(kind: ParseErrorKind) -> str {
+    match kind {
+        .UnexpectedToken => "UnexpectedToken",
+        .UnexpectedCharacters => "UnexpectedCharacters",
+        .UnexpectedEof => "UnexpectedEOF",
+        .DedentError => "DedentError",
+        .LimitExceeded => "LimitExceeded"
+    }
+}
+
+/// One token entry in structured diagnostic metadata.
+pub struct DiagnosticToken {
+    pub token_type: str,
+    pub value: str
+}
+
+/// Structured diagnostic record with byte span, oracle-compatible location, and
+/// optional token/expected/allowed/previous-token metadata.
+pub struct ParseDiagnostic {
+    pub kind: ParseErrorKind,
+    pub message: str,
+    pub span: Span,
+    pub location: Location,
+    pub has_location: bool,
+    pub token: Option<DiagnosticToken>,
+    pub expected: Vec<str>,
+    pub allowed: Vec<str>,
+    pub char: Option<str>,
+    pub previous_tokens: Vec<DiagnosticToken>
+}
+
+pub fn ParseDiagnostic.error_kind(diag: ParseDiagnostic) -> str {
+    diag.kind.name()
+}
+
+pub fn ParseDiagnostic.is_lexical(diag: ParseDiagnostic) -> bool {
+    diag.kind == .UnexpectedCharacters || diag.kind == .DedentError
+}
+
+pub fn ParseDiagnostic.has_token(diag: ParseDiagnostic) -> bool {
+    diag.token.is_some()
+}
+
+pub fn ParseDiagnostic.has_expected(diag: ParseDiagnostic, name: str) -> bool {
+    diag.expected.contains(name)
+}
+
+pub fn ParseDiagnostic.has_allowed(diag: ParseDiagnostic, name: str) -> bool {
+    diag.allowed.contains(name)
+}
+
+pub fn ParseDiagnostic.previous_count(diag: ParseDiagnostic) -> u64 {
+    diag.previous_tokens.len()
+}
+
+/// Canonical Lark-style terminal name for a token kind.
+pub fn token_kind_name(kind: TokenKind) -> str {
+    match kind {
+        .Newline => "_NL",
+        .Indent => "_INDENT",
+        .Dedent => "_DEDENT",
+        .Name => "NAME",
+        .Number => "NUMBER",
+        .Hex => "HEX",
+        .Bin => "BIN",
+        .RegularString => "REGULAR_STRING",
+        .LongString => "LONG_STRING",
+        .RegularRString => "REGULAR_RSTRING",
+        .LongRString => "LONG_RSTRING",
+        .KeywordAnd => "AND",
+        .KeywordAs => "AS",
+        .KeywordAwait => "AWAIT",
+        .KeywordBreak => "BREAK",
+        .KeywordBreakpoint => "BREAKPOINT",
+        .KeywordClass => "CLASS",
+        .KeywordClassName => "CLASS_NAME",
+        .KeywordConst => "CONST",
+        .KeywordContinue => "CONTINUE",
+        .KeywordElif => "ELIF",
+        .KeywordElse => "ELSE",
+        .KeywordEnum => "ENUM",
+        .KeywordExtends => "EXTENDS",
+        .KeywordFor => "FOR",
+        .KeywordFunc => "FUNC",
+        .KeywordGet => "GET",
+        .KeywordIf => "IF",
+        .KeywordIn => "IN",
+        .KeywordIs => "IS",
+        .KeywordMatch => "MATCH",
+        .KeywordNot => "NOT",
+        .KeywordOr => "OR",
+        .KeywordPass => "PASS",
+        .KeywordReturn => "RETURN",
+        .KeywordSet => "SET",
+        .KeywordSignal => "SIGNAL",
+        .KeywordStatic => "STATIC",
+        .KeywordVar => "VAR",
+        .KeywordWhen => "WHEN",
+        .KeywordWhile => "WHILE",
+        .At => "AT",
+        .Dollar => "DOLLAR",
+        .Percent => "PERCENT",
+        .Circumflex => "CIRCUMFLEX",
+        .Ampersand => "AMPERSAND",
+        .Star => "STAR",
+        .Minus => "MINUS",
+        .Plus => "PLUS",
+        .Slash => "SLASH",
+        .Tilde => "TILDE",
+        .Bang => "BANG",
+        .Equal => "EQUAL",
+        .LessThan => "LESSTHAN",
+        .GreaterThan => "MORETHAN",
+        .Colon => "COLON",
+        .ColonEqual => "COLON_EQUAL",
+        .Comma => "COMMA",
+        .Dot => "DOT",
+        .DotDot => "DOTDOT",
+        .DotDotDot => "DOTDOTDOT",
+        .Semicolon => "SEMICOLON",
+        .LParen => "LPAR",
+        .RParen => "RPAR",
+        .LBracket => "LSQB",
+        .RBracket => "RSQB",
+        .LBrace => "LBRACE",
+        .RBrace => "RBRACE",
+        .BangEqual => "BANG_EQUAL",
+        .EqualEqual => "EQUAL_EQUAL",
+        .LessEqual => "LESS_EQUAL",
+        .GreaterEqual => "GREATER_EQUAL",
+        .Arrow => "ARROW",
+        .PlusEqual => "PLUS_EQUAL",
+        .MinusEqual => "MINUS_EQUAL",
+        .StarEqual => "STAR_EQUAL",
+        .SlashEqual => "SLASH_EQUAL",
+        .PercentEqual => "PERCENT_EQUAL",
+        .AmpersandEqual => "AMPERSAND_EQUAL",
+        .PipeEqual => "PIPE_EQUAL",
+        .CircumflexEqual => "CIRCUMFLEX_EQUAL",
+        .ShiftLeftEqual => "SHIFT_LEFT_EQUAL",
+        .ShiftRightEqual => "SHIFT_RIGHT_EQUAL",
+        .StarStarEqual => "STAR_STAR_EQUAL",
+        .StarStar => "STAR_STAR",
+        .Pipe => "VBAR",
+        .PipePipe => "OR_OR",
+        .AmpAmp => "AND_AND",
+        .ShiftLeft => "SHIFT_LEFT",
+        .ShiftRight => "SHIFT_RIGHT",
+        .Invalid => "INVALID"
+    }
+}
+
+/// True when a token kind is one of GDScript's assignment operators.
+pub fn is_assignment_token(kind: TokenKind) -> bool {
+    match kind {
+        .Equal => true,
+        .PlusEqual => true,
+        .MinusEqual => true,
+        .StarEqual => true,
+        .SlashEqual => true,
+        .PercentEqual => true,
+        .AmpersandEqual => true,
+        .PipeEqual => true,
+        .CircumflexEqual => true,
+        .ShiftLeftEqual => true,
+        .ShiftRightEqual => true,
+        .StarStarEqual => true,
+        _ => false
+    }
+}
+
+/// Insertion-sort expected/allowed terminal names into canonical order while
+/// removing duplicates. Small lists, so quadratic fine.
+pub fn sort_names(names: Vec<str>) -> Vec<str> {
+    let unique: Vec<str> = []
+    for i in 0..names.len() {
+        let value = names[i].clone()
+        let duplicate = false
+        for j in 0..unique.len() {
+            if unique[j] == value {
+                duplicate = true
+            }
+        }
+        if !duplicate {
+            unique.push(value)
+        }
+    }
+    let used: Vec<bool> = []
+    for i in 0..unique.len() {
+        used.push(false)
+    }
+    let sorted: Vec<str> = []
+    for step in 0..unique.len() {
+        let best: u64 = 0
+        let have = false
+        for j in 0..unique.len() {
+            if !used[j] {
+                if !have || unique[j] < unique[best] {
+                    best = j
+                    have = true
+                }
+            }
+        }
+        if have {
+            used[best] = true
+            sorted.push(unique[best].clone())
+        }
+    }
+    sorted
+}
+
+pub fn names_from_kinds(kinds: Vec<TokenKind>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..kinds.len() {
+        out.push(token_kind_name(kinds[i]))
+    }
+    sort_names(out)
+}
