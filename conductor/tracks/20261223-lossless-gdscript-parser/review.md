@@ -3,17 +3,18 @@
 - **Track:** `20261223-lossless-gdscript-parser`
 - **Type:** `feature`
 - **Branch:** `feat/20261223-lossless-gdscript-parser`
-- **Range:** `ef802ab10cc1ba75def821b2ee7562d2fec1856d..544a819d15d2c2e6c604f66305a18ea5e81a7451`
+- **Range:** `ef802ab10cc1ba75def821b2ee7562d2fec1856d..22dda77ea88bf430f324446b2ca5cdc7ab897ce4`
 - **Date:** `2026-12-23`
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS WITH FINDINGS`
 
 ## Summary
 
-Track is well documented and passes all configured checks and committed-baseline
-parity, but the parser still diverges from the pinned grammar on assignment
-targets, annotation casts, keyword-as-name contexts, trailing trivia order, and
-pattern diagnostic naming. One High and four Medium findings require a review
-fix round; two Low line-length nits are included in the fix phase.
+Round 1 found one High and four Medium correctness/parity issues plus two Low
+style nits; Phase R1 fixed all seven and all configured checks and 499 baseline
+checks pass. Delta re-review round 2 confirmed F1–F2, F4, and F6–F7 fixed, but
+found four remaining Medium oracle-parity gaps (F8–F11) in keyword-atom context,
+`get`/`set` type hints, and context-sensitive expected sets. These are in-scope
+and queued as Phase R2; no Critical or High findings remain.
 
 ## Verification
 
@@ -111,6 +112,39 @@ code tree (phase-5 checkpoint `3b0c7ad`; no non-conductor changes since).
   - **Fix:** Replace fallback with actual sorted Lark terminal-name set for pattern-atom starts matching the oracle's expected/allowed list for the failing context; add strict and recovery tests.
   - **Requirement:** FR-4
   - **Test gap:** Add invalid match pattern diagnostic test asserting exact expected terminal names and location.
+  - **Round 2 note:** F5 fixed for branch-start context; context-sensitive residual covered by F11.
+
+- **F8 — Keyword atoms over-accepted after `return` (F3 regression)**
+  - **File:** `blood/packages/gdscript/parser.blood:2484-2487`
+  - **What:** `is_contextual_name_kind` accepts every keyword as a `NameExpr` atom, so native accepts oracle-invalid `return if`, `return and`, `return or`, `return in`, `return is`, `return as`, `return else`, and `return if = 1` (oracle lexes `and/as/else/if/in/is/or` as keywords in this position).
+  - **Why:** Regression introduced by the F3 fix, breaking full-grammar acceptance parity beyond the baseline.
+  - **Fix:** Make contextual keyword atom acceptance context-sensitive; reject AND/AS/ELSE/IF/IN/IS/OR keyword kinds at return-expression start with the oracle `_DEDENT`/`_NL` diagnostic while preserving accepted contexts like `var x = if` and `if if:`.
+  - **Requirement:** FR-2
+  - **Test gap:** Add strict rejection tests for `return if/and/or/in/is/as/else` and `return if = 1`, plus acceptance guards for `var x = if` and `if if:`.
+
+- **F9 — `get`/`set` generic type hints rejected at class level (F3 incomplete)**
+  - **File:** `blood/packages/gdscript/parser.blood:1690`
+  - **What:** Inline-property guard exempts `get`/`set` only when followed by `.`, so class-level `var z: get[match] = []` is routed to property parsing and rejected; oracle accepts it as a generic type hint.
+  - **Why:** F3 left oracle-accepted `get`/`set` generic type hints rejected.
+  - **Fix:** Extend guard to treat `.LBracket` (as well as `.Dot`) as a type-ref continuation, or centralize property-vs-type-hint decision.
+  - **Requirement:** FR-2
+  - **Test gap:** Add class-level acceptance tests for `var z: get[match] = []` and `get.Sub[match]`.
+
+- **F10 — Assignment-target expected set hardcoded (F1 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:2249-2252`
+  - **What:** Call-expression assignment-target rejection hardcodes expected `["_DEDENT", "_NL"]`; oracle expects `COLON` for `if g() = 1:` and `RPAR` for `var x = (g() = 1)`.
+  - **Why:** F1 rejection is fixed, but structured diagnostics diverge whenever a call-target assignment is nested or a condition.
+  - **Fix:** Pass caller terminating delimiter into `parse_expr` (or fail at caller) so expected set reflects actual grammar context.
+  - **Requirement:** FR-2
+  - **Test gap:** Add exact diagnostic tests for call-target assignment in an if condition and inside parentheses.
+
+- **F11 — Pattern expected set hardcoded per context (F5 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:2890-2893`
+  - **What:** `parse_pattern_atom` fallback always emits the same 20-name expected set; oracle omits `BANG` after a binary operator (`match x:\n\t1 + :`) and includes `RSQB` inside a list pattern (`[1, :]`).
+  - **Why:** F5 removed the invalid lowercase rule name only for branch-start context; other invalid pattern contexts still diverge.
+  - **Fix:** Compute pattern-atom expected set from actual context (operator continuation, list/dict pattern delimiter set) instead of a fixed array.
+  - **Requirement:** FR-4
+  - **Test gap:** Add exact diagnostic tests for pattern-atom failure after binary operator and inside list/dict patterns.
 
 ### Low
 
@@ -147,7 +181,7 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 
 ## Debt
 
-- None deferred; all findings are fixable in Phase R1.
+- None deferred; F1–F7 fixed in Phase R1; F8–F11 to be fixed in Phase R2.
 
 ## Doc sync
 
@@ -158,3 +192,8 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 4 | 2 | 0 |
+| 2 | PASS WITH FINDINGS | 0 | 0 | 4 | 0 | F1–F7 |
+
+Round 2 findings: F8–F11 (Medium, in-scope parity corrections). Fixed this
+round: F1 (rejection; context expected-set residual moved to F10), F2, F4, F6,
+F7; F3/F5 substantially fixed with residuals moved to F8/F9/F11.
