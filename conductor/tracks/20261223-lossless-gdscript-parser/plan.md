@@ -67,11 +67,14 @@
   `compat/src/gdtools_oracle/parser_compare.py`,
   `compat/tests/test_parser_compare.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 35ebeb6
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-3.md
 
-- [ ] **P3.T1: Add the dev-only `gdscriptprobe` workspace member with deterministic observation JSON** for parse status, strict diagnostic records, and lossless round-trip output — covers: FR-8
-- [ ] **P3.T2: Extend `compat` with `compare-native-parser --binary PATH`** over all 487 corpus entries and 12 edge inputs against `compat/goldens/parser/baseline.json`, with missing/invalid binary and mismatch failures plus unit tests — covers: FR-8, AC-6
-- [ ] **P3.T3: Reconcile parser/diagnostic behavior to exact oracle parity** for acceptance (461/26 and 5/7), all diagnostic fields/messages/locations/token history, and corpus round-trip; add targeted tests for fixed parity gaps — covers: FR-5, AC-1, AC-2, AC-3, NFR-2
+- [x] **P3.T1: Add the dev-only `gdscriptprobe` workspace member with deterministic observation JSON** for parse status, strict diagnostic records, and lossless round-trip output — covers: FR-8
+- [x] **P3.T2: Extend `compat` with `compare-native-parser --binary PATH`** over all 487 corpus entries and 12 edge inputs against `compat/goldens/parser/baseline.json`, with missing/invalid binary and mismatch failures plus unit tests — covers: FR-8, AC-6
+- [x] **P3.T3: Reconcile parser/diagnostic behavior to exact oracle parity** for acceptance (461/26 and 5/7), all diagnostic fields/messages/locations/token history, and corpus round-trip; add targeted tests for fixed parity gaps — covers: FR-5, AC-1, AC-2, AC-3, NFR-2
 
 ## Phase 4: Error Recovery, Error Nodes, and Configurable Safety Limits
 
