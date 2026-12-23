@@ -16,7 +16,7 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-1 | Set up foundation workspace, standalone build, and Linux + Windows CI smoke | chore | high | — | — | user |
+| RM-1 | Set up foundation workspace, standalone build, and Linux + Windows CI smoke | chore | high | — | 20261223-foundation-workspace-smoke | user |
 | RM-2 | Spike platform runtime capabilities and record go/no-go findings | chore | high | RM-1 | — | user |
 | RM-3 | Build pinned gdtoolkit compatibility oracle harness and baseline corpus | feature | high | RM-1 | — | user |
 | RM-4 | Implement shared CLI contract for config, discovery, exclusions, JSON envelopes, and exit codes | feature | high | RM-1, RM-2, RM-3 | — | user |
