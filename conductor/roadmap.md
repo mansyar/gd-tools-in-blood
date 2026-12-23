@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 23 -->
+<!-- next-rm-id: 24 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -34,6 +34,7 @@
 | RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-21 | Decide raw directory traversal order support for discovery | chore | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-22 | Fix semicolon statement expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 
 ## Later
 
