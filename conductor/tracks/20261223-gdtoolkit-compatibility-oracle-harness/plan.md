@@ -37,15 +37,18 @@
 - **Covers:** FR-4, FR-7, FR-8, AC-4, partial AC-5
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/formatter/**`, `compat/goldens/parser/**`, `compat/README.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 006acaa
+- **Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-2.md
 
-- [ ] **P2.T1: Formatter baselines** — covers: FR-4
-  - [ ] **P2.T1.1:** Capture exact formatted bytes for every parseable corpus input through pinned gdtoolkit formatter, and structured failure observations for unparseable inputs.
-  - [ ] **P2.T1.2:** Capture runner-level format/check/diff observations where gd-tools snapshot runners are callable without Godot; record unavailable surfaces explicitly.
-- [ ] **P2.T2: Parser diagnostic baselines** — covers: FR-7
-  - [ ] **P2.T2.1:** Capture structured parser failure records (error kind/message, line, column/offset) for invalid corpus inputs and edge inputs; define stable ordering and normalization.
-- [ ] **P2.T3: Deterministic golden comparison and tests** — covers: FR-3, FR-8, AC-3, AC-4
-  - [ ] **P2.T3.1:** Implement golden comparison so `verify` detects missing/altered goldens, and add unit tests for drift, repeat-generation determinism, invalid-input coverage, and normalization behavior.
+- [x] **P2.T1: Formatter baselines** — covers: FR-4
+  - [x] **P2.T1.1:** Capture exact formatted bytes for every parseable corpus input through pinned gdtoolkit formatter, and structured failure observations for unparseable inputs.
+  - [x] **P2.T1.2:** Capture runner-level format/check/diff observations where gd-tools snapshot runners are callable without Godot; record unavailable surfaces explicitly.
+- [x] **P2.T2: Parser diagnostic baselines** — covers: FR-7
+  - [x] **P2.T2.1:** Capture structured parser failure records (error kind/message, line, column/offset) for invalid corpus inputs and edge inputs; define stable ordering and normalization.
+- [x] **P2.T3: Deterministic golden comparison and tests** — covers: FR-3, FR-8, AC-3, AC-4
+  - [x] **P2.T3.1:** Implement golden comparison so `verify` detects missing/altered goldens, and add unit tests for drift, repeat-generation determinism, invalid-input coverage, and normalization behavior.
 
 ## Phase 3: Linter Baselines
 
