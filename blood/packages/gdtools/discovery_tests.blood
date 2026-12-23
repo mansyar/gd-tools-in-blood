@@ -25,49 +25,6 @@ priv fn fixture_symlink(work: str, rel: str, target: str) needs { std.sys.Fs } f
     std.sys.Fs.symlink(target, path)?
 }
 
-/// List `dir` with `priority` names first in the given order, then all other
-/// entries in filesystem order. This models the oracle's OS directory
-/// enumeration order for fixtures whose golden order is not name-sorted.
-priv fn fixture_list_with_priority(dir: str, priority: Vec<str>) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
-    let entries = try {
-        std.sys.Fs.list(dir)?
-    } catch {
-        std.sys.IoError { .. } => []
-    }
-    let out: Vec<std.sys.DirEntry> = []
-    for i in 0..priority.len() {
-        let want = priority[i].clone()
-        for j in 0..entries.len() {
-            if entries[j].name == want {
-                let seen = false
-                for k in 0..out.len() {
-                    if out[k].name == want {
-                        seen = true
-                        break
-                    }
-                }
-                if !seen {
-                    out.push(entries[j].clone())
-                }
-            }
-        }
-    }
-    for j in 0..entries.len() {
-        let name = entries[j].name.clone()
-        let seen = false
-        for k in 0..out.len() {
-            if out[k].name == name {
-                seen = true
-                break
-            }
-        }
-        if !seen {
-            out.push(entries[j].clone())
-        }
-    }
-    out
-}
-
 /// Assert an exact ordered file list.
 priv fn assert_files(actual: Vec<str>, expected: Vec<str>) needs { std.test.Asserts } {
     std.test.assert_eq("file count", actual.len(), expected.len())
@@ -103,18 +60,12 @@ test "discovery path_prefix_relative_search_root" {
         fixture_write(work.clone(), "search/vendor/deep/b.gd", "extends Node\n")?
         fixture_write(work.clone(), "search/vendorx/c.gd", "extends Node\n")?
         let excludes: Option<Vec<str>> = Option.Some(["vendor/deep"])
-        let order: Vec<str> = ["main.gd", "vendor", "vendorx", "src"]
-        let found = discover_gd_files_in_with(
-            { d => fixture_list_with_priority(d, order.clone()) },
-            "search",
-            excludes,
-            work.clone()
-        )
+        let found = discover_gd_files_in("search", excludes, work.clone())
         let expected: Vec<str> = [
             "search/main.gd",
+            "search/src/vendor/d.gd",
             "search/vendor/a.gd",
-            "search/vendorx/c.gd",
-            "search/src/vendor/d.gd"
+            "search/vendorx/c.gd"
         ]
         assert_files(found, expected)
     }
@@ -164,16 +115,10 @@ test "discovery hidden_paths_included" {
         fixture_write(work.clone(), "search/.dotfile.gd", "extends Node\n")?
         fixture_write(work.clone(), "search/.hidden/inside.gd", "extends Node\n")?
         fixture_write(work.clone(), "search/visible.gd", "extends Node\n")?
-        let order: Vec<str> = ["visible.gd", ".dotfile.gd", ".hidden"]
-        let found = discover_gd_files_in_with(
-            { d => fixture_list_with_priority(d, order.clone()) },
-            "search",
-            Option.None,
-            work.clone()
-        )
+        let found = discover_gd_files_in("search", Option.None, work.clone())
         let expected: Vec<str> = [
-            "search/visible.gd",
             "search/.dotfile.gd",
+            "search/visible.gd",
             "search/.hidden/inside.gd"
         ]
         assert_files(found, expected)
@@ -189,14 +134,8 @@ test "discovery hidden_dir_excluded_when_listed" {
         fixture_write(work.clone(), "search/.hidden/inside.gd", "extends Node\n")?
         fixture_write(work.clone(), "search/visible.gd", "extends Node\n")?
         let excludes: Option<Vec<str>> = Option.Some([".hidden"])
-        let order: Vec<str> = ["visible.gd", ".dotfile.gd", ".hidden"]
-        let found = discover_gd_files_in_with(
-            { d => fixture_list_with_priority(d, order.clone()) },
-            "search",
-            excludes,
-            work.clone()
-        )
-        let expected: Vec<str> = ["search/visible.gd", "search/.dotfile.gd"]
+        let found = discover_gd_files_in("search", excludes, work.clone())
+        let expected: Vec<str> = ["search/.dotfile.gd", "search/visible.gd"]
         assert_files(found, expected)
     }
 }

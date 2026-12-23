@@ -243,7 +243,10 @@ compat/goldens/
   validation, formatting, and path-warning cases; 6 project-root resolution
   cases; 20 file-discovery/exclusion cases; and 98 CLI vectors across
   `config show`, `config validate`, `config schema`, and root
-  global-flag/error handling.
+  global-flag/error handling. Discovery baseline capture sorts `os.walk`
+  directory and file entries per directory for host-independent determinism,
+  matching the native `std.sys.Fs.list` sorted order; raw runtime source order
+  remains a documented divergence tracked as RM-21.
   Those CLI vectors include fixture setup, argv, exit code, normalized
   stdout/stderr bytes, and expected output-file effects. `schema.json` stores
   the exact bytes from `generate_schema_text()`.

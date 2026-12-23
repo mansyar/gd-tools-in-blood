@@ -3484,9 +3484,9 @@
       ],
       "files": [
         "search/main.gd",
+        "search/src/vendor/d.gd",
         "search/vendor/a.gd",
-        "search/vendorx/c.gd",
-        "search/src/vendor/d.gd"
+        "search/vendorx/c.gd"
       ],
       "fixture": {
         "files": {
@@ -3554,8 +3554,8 @@
       "description": "Hidden paths are included unless explicitly excluded.",
       "excludes": null,
       "files": [
-        "search/visible.gd",
         "search/.dotfile.gd",
+        "search/visible.gd",
         "search/.hidden/inside.gd"
       ],
       "fixture": {
@@ -3577,8 +3577,8 @@
         ".hidden"
       ],
       "files": [
-        "search/visible.gd",
-        "search/.dotfile.gd"
+        "search/.dotfile.gd",
+        "search/visible.gd"
       ],
       "fixture": {
         "files": {
@@ -3886,7 +3886,7 @@
     "project_root_api": "gd_tools.project_root:find_project_root",
     "schema_api": "gd_tools.schema:generate_schema_text"
   },
-  "ordering": "CLI vectors: declared order in cli_vector_specs(); config cases: defaults_model, declared config load specs, format cases, validate_paths specs; project-root and discovery cases: declared order; discovery files preserve os.walk order and first-seen dedup exactly.",
+  "ordering": "CLI vectors: declared order in cli_vector_specs(); config cases: defaults_model, declared config load specs, format cases, validate_paths specs; project-root and discovery cases: declared order; discovery files preserve first-seen dedup and deterministic per-directory sorted os.walk order (dirs and files sorted by name to avoid host filesystem enumeration variance).",
   "project_root": [
     {
       "cwd": "project/a/b",

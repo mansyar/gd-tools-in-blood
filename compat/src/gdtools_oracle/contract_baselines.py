@@ -1444,6 +1444,15 @@ def _capture_discovery_case(spec: dict[str, Any]) -> dict[str, Any]:
         absolute = bool(spec.get("absolute", False))
         excludes = spec.get("excludes")
         previous_cwd = Path.cwd()
+        original_walk = os.walk
+
+        def sorted_walk(top: Any, *args: Any, **kwargs: Any):
+            for root, dirs, files in original_walk(top, *args, **kwargs):
+                dirs.sort()
+                files.sort()
+                yield root, dirs, files
+
+        os.walk = sorted_walk
         try:
             os.chdir(cwd)
 
@@ -1471,6 +1480,7 @@ def _capture_discovery_case(spec: dict[str, Any]) -> dict[str, Any]:
                     raw_path, temp_dirs=(temp_base,)
                 )
         finally:
+            os.walk = original_walk
             os.chdir(previous_cwd)
         return {
             "id": spec["id"],
@@ -2162,7 +2172,9 @@ def build_contract_golden_files(
             "config cases: defaults_model, declared config load specs, "
             "format cases, validate_paths specs; project-root and "
             "discovery cases: declared order; discovery files preserve "
-            "os.walk order and first-seen dedup exactly."
+            "first-seen dedup and deterministic per-directory sorted "
+            "os.walk order (dirs and files sorted by name to avoid "
+            "host filesystem enumeration variance)."
         ),
         "capture_settings": {
             "console_columns": CONSOLE_COLUMNS,

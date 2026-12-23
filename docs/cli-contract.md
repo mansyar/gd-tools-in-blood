@@ -281,16 +281,14 @@ algorithm:
 
 Note on traversal order: production discovery uses `std.sys.Fs.list`, which on
 Linux returns entries name-sorted, so the public `discover_gd_files` API
-produces deterministic sorted-order traversal. The Python source preserves raw
-`os.walk`/`os.scandir` listing order. The algorithm and pure-Blood tests accept
-an injected listing order (including public-API tests that assert the sorted
-production order); three raw-order oracle discovery goldens
-(`path_prefix_relative_search_root`, `hidden_paths_included`,
-`hidden_dir_excluded_when_listed`) capture the source's raw order using
-injected listing order. Native output therefore has a documented deterministic
-sorted-order divergence for directory entries (tracked as Medium debt; FR-6/
-AC-4 partial), while contents, exclusions, and dedup match all 20 oracle
-discovery cases.
+produces deterministic per-directory sorted-order traversal. The oracle
+baseline capture applies the same deterministic per-directory sort to `os.walk`
+directory and file entries, so committed goldens do not depend on host
+filesystem enumeration order. The unmodified Python source at runtime preserves
+raw `os.walk`/`os.scandir` listing order, so native output may still differ from
+the source on hosts whose enumeration is not name-sorted; this deterministic
+sorted-order divergence is tracked as Medium debt (FR-6/AC-4 partial, RM-21).
+Contents, exclusions, and dedup match all 20 oracle discovery cases.
 
 ## Hidden `--smoke`
 
@@ -317,8 +315,9 @@ deferred (see divergences below).
   is what is verified. Windows path behavior is written with portable
   primitives in mind, but Windows runtime validation is deferred under RM-18.
 - **Discovery traversal order.** As described above, native lists entries in
-  sorted name order on Linux versus raw `os.walk`/`os.scandir` order in the
-  source for three goldens; all 20 discovery cases' contents/exclusions match.
+  sorted name order on Linux, matching the deterministic sorted-order oracle
+  baseline, versus raw `os.walk`/`os.scandir` order in the unmodified source at
+  runtime (RM-21); all 20 discovery cases' contents, exclusions, and dedup match.
 - **Simplified human output.** Help text and human tables may be simpler where
   contract vectors use `exit_only`/`ignore`. All exact JSON, TOML, schema,
   envelope, error, and data payload surfaces are byte-compatible.
