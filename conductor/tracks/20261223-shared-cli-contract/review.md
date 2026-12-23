@@ -122,7 +122,7 @@ All five planned phases are `verified` with checkpoints and evidence; Phase R1 (
 
 ## Doc sync
 
-`pending` — post-review sync will finalize `docs/cli-contract.md`/README sync and record `updated|none`.
+`updated` — post-review sync updated `conductor/tracks/20261223-shared-cli-contract/spec.md` with the accepted sorted discovery traversal-order note (RM-21) and `conductor/tech-stack.md` with 98 CLI vectors, 32 config cases, 6 project-root cases, R1 parity fixes, and residual Medium debt (RM-19..RM-21). Product/product-guidelines unchanged; no product behavior changed after R1 verification.
 
 ## History
 

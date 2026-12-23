@@ -104,7 +104,7 @@ Later tracks (RM-5, RM-7, RM-8, RM-12) all need the same config model, project d
 - **Assumption:** Exact schema JSON from Pydantic is deterministic and can be committed as a golden; any genuinely volatile field will be normalized and documented.
 - **Assumption:** Human help/table output may be simpler than gd-tools; strict parity applies to JSON envelopes, config acceptance, exit codes, TOML/JSON/schema bytes, discovery results, and command data payloads.
 - **Assumption:** Root `--version`/`version --json`/`doctor` exact contract remains RM-12; RM-4 only establishes root framing.
-- **Assumption:** Discovery preserves source traversal order; fixture tests use deterministic directory creation/order and document OS-enumeration caveat.
+- **Assumption:** Discovery preserves source traversal grouping, exclusion, and dedup semantics; fixture tests use deterministic directory creation/order and document OS-enumeration caveat. **Implementation note (2026-12-23):** production discovery uses name-sorted `std.sys.Fs.list`, so raw OS traversal order is a documented deterministic sorted-order divergence tracked as Medium debt/RM-21 (FR-6 and AC-4 partial); no capability/FFI expansion was taken.
 - **Assumption:** `gd-tools.toml` config is read from the resolved project root; config/discovery operations do not rewrite project config files except explicit `config schema --output`.
 
 ## References
