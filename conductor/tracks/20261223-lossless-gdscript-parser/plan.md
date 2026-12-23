@@ -20,11 +20,14 @@
   `blood/packages/gdscript/lexer_tests.blood`,
   `blood/packages/gdscript/package.blood`, `blood/packages/gdscript/gdscript.blood`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e3a460d
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-1.md
 
-- [ ] **P1.T1: Define span, location, token, trivia, and diagnostic record types** — covers: FR-1, FR-3
-- [ ] **P1.T2: Implement the lossless GDScript lexer** covering keywords/identifiers, numbers, strings (single/double/triple/raw/string-name), node paths, operators/punctuation, comments, whitespace/newlines, indentation/dedent synthetics, continuation lines, and CRLF/NUL/edge inputs — covers: FR-1, FR-3, NFR-4
-- [ ] **P1.T3: Add lossless reconstruction, ordered non-overlapping span invariants, and lexer tests** over declared edge inputs and representative corpus snippets — covers: FR-1, FR-3, NFR-2
+- [x] **P1.T1: Define span, location, token, trivia, and diagnostic record types** — covers: FR-1, FR-3
+- [x] **P1.T2: Implement the lossless GDScript lexer** covering keywords/identifiers, numbers, strings (single/double/triple/raw/string-name), node paths, operators/punctuation, comments, whitespace/newlines, indentation/dedent synthetics, continuation lines, and CRLF/NUL/edge inputs — covers: FR-1, FR-3, NFR-4
+- [x] **P1.T3: Add lossless reconstruction, ordered non-overlapping span invariants, and lexer tests** over declared edge inputs and representative corpus snippets — covers: FR-1, FR-3, NFR-2
 
 ## Phase 2: Typed Lossless CST and Full GDScript Grammar Parser
 
