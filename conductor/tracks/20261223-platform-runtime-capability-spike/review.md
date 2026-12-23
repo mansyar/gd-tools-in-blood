@@ -3,130 +3,130 @@
 - **Track:** `20261223-platform-runtime-capability-spike`
 - **Type:** `chore`
 - **Branch:** `chore/20261223-platform-runtime-capability-spike`
-- **Range:** `c77fd48d226dc14bc081b8cec1fb448e8315bc7d..a8a05c6856b673f5b92f10acd33ee45204213258`
-- **Date:** `2026-12-23T12:20:56+07:00`
-- **Verdict:** `BLOCK`
+- **Range:** `c77fd48d226dc14bc081b8cec1fb448e8315bc7d..986551cc0bffb48dbf0a59d8f4e6391af0dbc102`
+- **Date:** `2026-12-23T12:57:00+07:00`
+- **Verdict:** `PASS WITH FINDINGS`
 
 ## Summary
 
-The process, filesystem, JSON/TOML, CLI, assets, and measurements work is solid, but two required
-acceptance criteria are not met: `AC-5`/`FR-5` (watch behaviour) and `AC-4`/`FR-4` (YAML
-round-trip/invalid-input behaviour). The probe harness also hides failed assertions behind
-exit-0 `GAP` output, weakening future revalidation evidence. Live GitHub Actions and Windows
-remain deferred for previously approved reasons.
+Round 1 findings F1-F6 are resolved. Real YAML and watch probes execute, the
+probe harness separates assertion failures from expected gaps and returns
+nonzero on failures, dotfile fixture gating is fixed, and the report/evidence
+wording and commands are corrected.
+
+Three Low findings remain: a hardcoded `child_processes=0` detail in watch
+shutdown output (L1), a test-count mismatch between the durable report and
+Phase R1 evidence (L2), and a test gap around the failure-to-exit mapping (L3).
 
 ## Verification
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
-| test | `cd blood && blood test` | pass | 16 passed (2 executed, 14 cached), reused from `fc6aa8d` |
+| test | `cd blood && blood test` | pass | 20 passed (3 executed, 17 cached) at `3e5494c` |
 | coverage | `echo 'coverage gate disabled until Blood tooling exists'` | disabled | `conductor/workflow.md` |
-| lint | `cd blood && blood lint` | pass | 0 findings, reused from `fc6aa8d` |
-| typecheck | `cd blood && blood check` | pass | ok, reused from `fc6aa8d` |
-| build | `cd blood && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke` | pass | reused; `gdtools-dev-smoke-ok` |
+| lint | `cd blood && blood lint` | pass | exit 0; advice only (third-party walk/watch and ProbeHarness unmarked_copy), at `3e5494c` |
+| typecheck | `cd blood && blood check` | pass | `ok: check`, at `3e5494c` |
+| build | `cd blood && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke` | pass | built; `gdtools-dev-smoke-ok`, at `3e5494c` |
+| probes | `.blood/bin/runtimeprobes process && ... fs && ... data && ... cli && ... assets && ... watch` | pass | process 20 PASS; fs 25 PASS/3 GAP; data 21 PASS; cli 21 PASS; assets 1 PASS/1 GAP; watch 4 PASS; 0 FAIL |
 
-Freshness checks confirmed only `conductor/` changed after `fc6aa8d` and `6d32937`. Contract-layer
-verification remains partial until `compat/` exists; live CI is pending because no git remote is
-configured; `git diff --exit-code main -- gd-tools .github/workflows/ci.yml` exited 0.
+Primary verification command at checkpoint `3e5494c`:
+
+```sh
+(cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes process && .blood/bin/runtimeprobes fs && .blood/bin/runtimeprobes data && .blood/bin/runtimeprobes cli && .blood/bin/runtimeprobes assets && .blood/bin/runtimeprobes watch && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && git diff --exit-code main -- gd-tools .github/workflows/ci.yml
+```
+
+Exit 0. Only `conductor/` changed after `3e5494c`, so the product verification
+remains fresh. Contract-layer verification remains partial until `compat/`
+exists; live CI is pending because no git remote is configured; Windows remains
+`Unverified` deferred to RM-18.
+
+## Round 1 findings resolution
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| F1 — watch probe hardcoded GAP stubs | Resolved | Real TempDir `pkg/watch` probe covering recursive events, coalescing, ignored paths, clean shutdown; `main.blood:1250-1414`; deps/grant/lock in `package.blood`, `workspace.blood`, `package.lock`; tests at `main.blood:3898-3929` |
+| F2 — YAML round-trip/invalid input not probed | Resolved | Real `pkg/yaml` parse/emit/Unicode/empty/partial/invalid-input/duplicate-key probes (`data` 5 YAML PASS); `main.blood:875-1166`, `main.blood:3848-3879` |
+| F3 — false assertions mapped to GAP, always exit 0 | Resolved in behavior (test gap L3) | `ProbeHarness`/`probe_observe`/`probe_fail`/`probe_gap`; suites return 1 when failures > 0; test at `main.blood:3881-3896` |
+| F4 — non-existent Blood 0.0.25 cited | Resolved | Report uses Blood 0.0.19 throughout; historical corrections at `verification/phase-3.md:157-159`, `verification/phase-4.md:115-117` |
+| F5 — dotfile hidden-flag PASS without fixtures | Resolved | Fixture-gated checks emit FAIL when `.env`/`.hidden` are missing; `main.blood:3029-3074` |
+| F6 — ellipsized commands / abbreviated paths | Resolved | Full exact commands and paths in `docs/runtime-capabilities.md` |
 
 ## Requirements
 
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
-| FR-1 | P1.T1, P1.T2 | workspace check/lint/test, dependency test, `verification/phase-1.md` | covered |
-| FR-2 | P2.T1 | `runtimeprobes process` 20 PASS, `verification/phase-2.md` | covered |
-| FR-3 | P2.T2 | `runtimeprobes fs` 25 PASS / 3 GAP, `verification/phase-2.md` | partial |
-| FR-4 | P3.T1 | `runtimeprobes data` JSON/TOML PASS; YAML GAP only | partial |
-| FR-5 | P4.T1 | `runtimeprobes watch` 0 PASS / 5 GAP | missing |
-| FR-6 | P3.T2 | `runtimeprobes cli` 21 PASS / 0 GAP; `assets` 1 PASS / 1 GAP | covered |
-| FR-7 | P3.T2, P4.T2 | diagnostics and measurements in `docs/runtime-capabilities.md` | covered |
-| FR-8 | P4.T1 | `docs/runtime-capabilities.md` | covered |
-| FR-9 | P4.T2 | smoke output, scope guard, unit tests | covered |
-| NFR-1 | P1.T2, P3.T1 | pure Blood source, package dependency | covered |
-| NFR-2 | P4.T1 | report Windows deferral/RM-18 | covered |
-| NFR-3 | P2.T1, P2.T2, P4.T1 | marker scans, TempDir cleanup | covered |
-| NFR-4 | P1-P4 | probe harness assertions always exit 0 | partial |
-| NFR-5 | P1.T1, P4.T2 | changed-file/scope checks | covered |
-| NFR-6 | P1.T1, P1.T2 | explicit capabilities, ignored `.blood/` | covered |
-| AC-1 | P1.T1-P1.T2 | check/lint/test | covered |
-| AC-2 | P2.T1 | process suite | covered |
-| AC-3 | P2.T2 | fs suite | covered |
-| AC-4 | P3.T1 | YAML evidence missing | partial |
-| AC-5 | P4.T1 | watch scenarios not exercised | missing |
-| AC-6 | P3.T2 | CLI/assets probes | covered |
-| AC-7 | P3.T2, P4.T2 | diagnostics and measurements | covered |
-| AC-8 | P4.T1 | capability report | covered |
-| AC-9 | P4.T2 | smoke and scope guard | covered |
+| FR-1 | P1.T1, P1.T2 | workspace check/lint/test, dependency test `main.blood:3727-3745` | covered |
+| FR-2 | P2.T1 | `runtimeprobes process` 20 PASS | covered |
+| FR-3 | P2.T2, R1.T3 | `runtimeprobes fs` 25 PASS / 3 documented GAP; dotfile gating `main.blood:3029-3074` | covered |
+| FR-4 | P3.T1, R1.T1 | `runtimeprobes data` 21 PASS (JSON 6, TOML 10, YAML 5) | covered |
+| FR-5 | P4.T1, R1.T2 | `runtimeprobes watch` 4 PASS; L1 wording issue | covered |
+| FR-6 | P3.T2 | `cli` 21 PASS; `assets` 1 PASS / 1 GAP | covered |
+| FR-7 | P3.T2, P4.T2 | diagnostics probes + measurements report | covered |
+| FR-8 | P4.T1, R1.T3 | report matrix/commands/workarounds/gate; L2 count mismatch | covered |
+| FR-9 | P4.T2 | `gdtools --smoke`, scope guard, product packages unchanged | covered |
+| NFR-1 | P1.T2, P3.T1, R1.T1 | pure Blood sources/deps, no Python/sidecar | covered |
+| NFR-2 | P4.T1 | Windows `Unverified`/RM-18 in report and historical correction | covered |
+| NFR-3 | P2.T1, P2.T2, R1.T2 | bounded waits, TempDir cleanup, temp-gone check; L1 child count wording | covered |
+| NFR-4 | P1-P4, R1.T3 | PASS/GAP/FAIL separation, nonzero exit; L3 test gap | covered |
+| NFR-5 | P1.T1, P4.T2, R1 | scope guard, dev-only member, no CI/gd-tools edits | covered |
+| NFR-6 | P1.T1, P1.T2, R1 | explicit capabilities/grants, ignored artifacts | covered |
+| AC-1 | P1.T1-P1.T2 | check/lint/test, dependency test | covered |
+| AC-2 | P2.T1 | process suite 20 PASS | covered |
+| AC-3 | P2.T2, R1.T3 | fs suite + fixture-gated dotfile check | covered |
+| AC-4 | P3.T1, R1.T1 | data suite YAML/JSON/TOML probes | covered |
+| AC-5 | P4.T1, R1.T2 | watch suite 4 PASS | covered |
+| AC-6 | P3.T2 | cli/assets suites | covered |
+| AC-7 | P3.T2, P4.T2 | diagnostics, measurements, Phase R1 sizes | covered |
+| AC-8 | P4.T1, R1.T3 | capability report (L2 consistency nit) | covered |
+| AC-9 | P4.T2 | smoke marker, unchanged CI/gd-tools | covered |
 
 ## Findings
 
 ### Critical
 
-- <none>
+- none
 
 ### High
 
-- **F1 — Watch probe is only hardcoded GAP stubs; no watch behaviour is exercised (AC-5 / FR-5)**
-  - **File:** `blood/packages/runtimeprobes/main.blood:888-920`
-  - **What:** `run_watch_probe()` emits five hardcoded `GAP` lines and does not create a watcher or generate events, measure coalescing, test ignored paths, or verify shutdown.
-  - **Why:** AC-5 requires watch probe evidence covering recursive events, coalescing/debounce observations, and clean shutdown.
-  - **Fix:** Add `pkg/watch` dependency/grant/lock entry and replace `run_watch_probe()` with a bounded TempDir probe covering recursive create/modify/delete/rename, coalescing/debounce, ignored paths, and clean close.
-  - **Requirement:** FR-5, AC-5
-  - **Test gap:** Add watch probe assertions/outputs for those behaviours.
-
-- **F2 — YAML round-trip and invalid-input behaviour was not probed (AC-4 / FR-4)**
-  - **File:** `blood/packages/runtimeprobes/main.blood:866-880`
-  - **What:** `run_data_probe()` hardcodes two YAML `GAP` observations; no YAML parse/emit or invalid-input evidence exists.
-  - **Why:** AC-4 requires JSON/TOML/YAML round-trip and invalid-input behaviour.
-  - **Fix:** Add `pkg/yaml` dependency/lock entry and implement YAML round-trip, Unicode/empty/partial, and invalid-input observations.
-  - **Requirement:** FR-4, AC-4
-  - **Test gap:** Add YAML parse/emit and invalid-input probe assertions.
+- none
 
 ### Medium
 
-- **F3 — Probe harness treats failed assertions like expected GAPs and always exits 0**
-  - **File:** `blood/packages/runtimeprobes/main.blood:1493-1500`
-  - **What:** `probe_observe()` maps any false check to `GAP`, and every probe suite returns 0 regardless of failed checks.
-  - **Why:** A regression in process/fs/JSON/TOML/CLI checks would still look like successful evidence.
-  - **Fix:** Separate expected-gap emission (`probe_gap`) from assertion checks (`probe_fail`), track failure counts per suite, and return nonzero when an assertion fails while allowing exit 0 for documented expected gaps; add a test that injects a failure and expects nonzero status.
-  - **Requirement:** NFR-4
-  - **Test gap:** Add a probe-harness test proving a failed assertion produces nonzero exit.
+- none
 
 ### Low
 
-- **F4 — Report/evidence cite non-existent Blood version `0.0.25`**
-  - **File:** `docs/runtime-capabilities.md:70` (also `verification/phase-4.md:40,103`)
-  - **What:** Windows row says `Blood 0.0.25/0.0.19`; all evidence is Blood `0.0.19`.
-  - **Why:** Factually inaccurate durable report.
-  - **Fix:** Replace with `Blood 0.0.19 (Linux-only evidence)` and correct phase-4 evidence wording.
-  - **Requirement:** FR-8, NFR-2
-  - **Test gap:** none
+- **L1 — Watch clean-shutdown output claims `child_processes=0` without measuring it**
+  - **File:** `blood/packages/runtimeprobes/main.blood:1406-1412` (also `docs/runtime-capabilities.md:71,101`, `verification/phase-R1.md:14,72`)
+  - **What:** The boolean only checks `watcher_closed && temp_closed && temp_gone`; no child-process census exists and `pkg/watch` is in-process.
+  - **Why:** Presents an unverified claim as observed evidence and partially covers `R1.T2.2`/NFR-3 by assertion.
+  - **Fix:** Remove `child_processes=0`, or replace with an accurate invariant (e.g. `no_child_processes_spawned=true` because the probe never spawns children), or implement a real count; update docs/evidence to match.
+  - **Requirement:** FR-5, NFR-3
 
-- **F5 — Dotfile hidden-flag observation can pass when fixture files are absent**
-  - **File:** `blood/packages/runtimeprobes/main.blood:2516-2529`
-  - **What:** `dot_hidden_flag` starts `true` and only flips if the files are seen; missing fixtures can still yield PASS.
-  - **Why:** Fixture failure could produce misleading PASS evidence.
-  - **Fix:** Track `seen_env`/`seen_hidden` and require both entries before evaluating; otherwise emit a failed observation.
-  - **Requirement:** FR-3, AC-3
-  - **Test gap:** none
+- **L2 — Report and Phase R1 evidence disagree on test summary**
+  - **File:** `docs/runtime-capabilities.md:72,119`
+  - **What:** Report says Phase R1 `blood test` ran `executed=4 ... cached=16`; `verification/phase-R1.md:33,105` records `executed=3 ... cached=17`.
+  - **Why:** Durable report and evidence disagree on a recorded summary, weakening FR-8/NFR-4 reproducibility.
+  - **Fix:** Align the report to the captured evidence run, or record a separately labelled fresh run with command/output.
+  - **Requirement:** FR-8, NFR-4
 
-- **F6 — Watch row evidence command uses ellipses instead of an exact command**
-  - **File:** `docs/runtime-capabilities.md:68`
-  - **What:** Watch matrix row cites `cd blood && ... && ... watch ...` and abbreviated evidence paths.
-  - **Why:** FR-8 requires exact reproducible evidence commands.
-  - **Fix:** Inline the exact Phase 4 command or explicitly reference the full command below; use full relative evidence paths.
-  - **Requirement:** FR-8
-  - **Test gap:** none
+- **L3 — Harness failure test does not assert nonzero-exit mapping**
+  - **File:** `blood/packages/runtimeprobes/main.blood:3881-3896`
+  - **What:** Test verifies failure counts but not that a suite maps failures to a nonzero exit; the inline `if h.failures > 0 { 1 } else { 0 }` branch is repeated in each suite.
+  - **Why:** Regression in failure-to-exit mapping could pass current tests.
+  - **Fix:** Extract `probe_exit_code(h) -> u8` used by all suites and assert it returns 1 with failures and 0 with GAP-only observations.
+  - **Requirement:** NFR-4
+  - **Test gap:** Add test for `probe_exit_code` failure and gap-only cases.
 
 ## Overrides
 
-- <none>
+- none
 
 ## Plan compliance
 
-Checkpoints and touches match the plan, but Phases 3 and 4 and tasks `P3.T1.2`/`P4.T1.1` were marked
-verified/done while required YAML and watch behaviour probes were not executed. Those omissions must
-be resolved through a review-fix phase.
+Phase R1 is verified at `3e5494c` with matching touches and evidence. All phases
+and tasks claimed in the plan have evidence. Completion/archive waits on
+Phase R2 resolving L1-L3 and the normal post-review doc sync.
 
 ## Out of scope
 
@@ -135,7 +135,7 @@ be resolved through a review-fix phase.
 
 ## Debt
 
-- None yet; if any YAML/watch capability remains unavailable after rework, a tracked follow-up is required.
+- None yet; if any capability remains limited after Phase R2, track it separately.
 
 ## Doc sync
 
@@ -146,3 +146,4 @@ be resolved through a review-fix phase.
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 2 | 1 | 3 | 0 |
+| 2 | PASS WITH FINDINGS | 0 | 0 | 0 | 3 | 6 |
