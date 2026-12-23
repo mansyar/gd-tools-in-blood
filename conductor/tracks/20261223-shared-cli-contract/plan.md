@@ -66,12 +66,15 @@
 - **Covers:** FR-7, FR-8, AC-5, AC-6, AC-7, NFR-1, NFR-2
 - **Touches:** `blood/packages/gdtools/envelope*.blood`, `blood/packages/gdtools/cli*.blood`, `blood/packages/gdtools/main.blood`, `blood/packages/gdtools/config_command*.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 1f78baf
+- **Evidence:** conductor/tracks/20261223-shared-cli-contract/verification/phase-4.md
 
-- [ ] **P4.T1: Implement envelope, error records, and exit mapping** — covers: FR-7
-  - [ ] **P4.T1.1: Implement envelope v1 builder/serializer, exception-class error entries/hints, source exit mapping, stderr routing, root-position `--json` detection, parse-error envelopes, command-local `--json` separation, and fallback `CommandError`; add pure Blood tests matching oracle envelope vectors.**
-- [ ] **P4.T2: Implement root CLI framing and config integration** — covers: FR-7, FR-8, AC-5, AC-6, AC-7
-  - [ ] **P4.T2.1: Implement global flags/help/conflict/unknown behavior, `config` command dispatch, explicit project root wiring, hidden internal `--smoke`, minimal capabilities (`Env`, `Stdio`, `Fs`), and update `main.blood`; verify native binary parity with `compare-native` and preserve existing smoke/build/CI behavior.**
+- [x] **P4.T1: Implement envelope, error records, and exit mapping** — covers: FR-7
+  - [x] **P4.T1.1: Implement envelope v1 builder/serializer, exception-class error entries/hints, source exit mapping, stderr routing, root-position `--json` detection, parse-error envelopes, command-local `--json` separation, and fallback `CommandError`; add pure Blood tests matching oracle envelope vectors.**
+- [x] **P4.T2: Implement root CLI framing and config integration** — covers: FR-7, FR-8, AC-5, AC-6, AC-7
+  - [x] **P4.T2.1: Implement global flags/help/conflict/unknown behavior, `config` command dispatch, explicit project root wiring, hidden internal `--smoke`, minimal capabilities (`Env`, `Stdio`, `Fs`), and update `main.blood`; verify native binary parity with `compare-native` and preserve existing smoke/build/CI behavior.**
 
 ## Phase 5: Contract Documentation, Divergence Notes, and Scope Audit
 
