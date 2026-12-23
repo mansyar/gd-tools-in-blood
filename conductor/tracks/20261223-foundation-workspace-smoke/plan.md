@@ -96,10 +96,14 @@
 - **Covers:** FR-2, FR-3, NFR-1, AC-1
 - **Touches:** `blood/packages/gdtools/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P5.T1: Wire marker helpers into the smoke path** — covers: FR-2, FR-3
+- [x] **P5.T1: Wire marker helpers into the smoke path** — covers: FR-2, FR-3
   - Use the `gdtools` cross-package marker functions from production smoke code so they are no longer unwired exports.
   - Keep the existing cross-package tests and smoke marker contract intact.
-- [ ] **P5.T2: Verify the workspace passes lint** — covers: NFR-1, AC-1
+- [x] **P5.T2: Verify the workspace passes lint** — covers: NFR-1, AC-1
   - Run the phase verification command and record the clean result.
+
+**Result:** verified
+**Checkpoint:** 984acf3
+**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-5.md

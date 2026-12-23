@@ -6,7 +6,7 @@
   "priority": "high",
   "depends_on": [],
   "created_at": "2026-12-23T10:24:41+07:00",
-  "updated_at": "2026-12-23T10:55:00+07:00",
+  "updated_at": "2026-12-23T11:05:00+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "chore/20261223-foundation-workspace-smoke",
@@ -14,11 +14,11 @@
   "base_sha": "7858a5f15ccc71a51d85032aa9e85c27fcf5dbfc",
   "progress": {
     "phases_total": 5,
-    "phases_verified": 4,
+    "phases_verified": 5,
     "tasks_total": 12,
-    "tasks_done": 10
+    "tasks_done": 12
   },
-  "last_checkpoint": "d6c0a0c",
+  "last_checkpoint": "984acf3",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
