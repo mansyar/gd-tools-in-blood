@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 19 -->
+<!-- next-rm-id: 20 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -31,6 +31,7 @@
 | RM-11 | Implement watch mode and combined check workflow | feature | high | RM-4, RM-7, RM-8, RM-9, RM-10 | — | user |
 | RM-12 | Implement project lifecycle commands and version/doctor contract | feature | high | RM-2, RM-3, RM-4 | — | user |
 | RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | chore | high | RM-7, RM-8, RM-11, RM-12 | — | user |
+| RM-19 | Escape non-printable Unicode in Python-style repr parity | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 
 ## Later
 
