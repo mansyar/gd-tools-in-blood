@@ -2,7 +2,7 @@ namespace gdtools
 
 /// Temporary internal smoke marker proving startup and workspace linkage.
 pub fn smoke_message() -> str {
-    if gdscript.marker() == "gdscript" && gdtoolkit.marker() == "gdscript" {
+    if gdscript_marker() == "gdscript" && gdtoolkit_marker() == "gdscript" {
         "gdtools-dev-smoke-ok\n"
     } else {
         "gdtools-dev-smoke-mismatch\n"
