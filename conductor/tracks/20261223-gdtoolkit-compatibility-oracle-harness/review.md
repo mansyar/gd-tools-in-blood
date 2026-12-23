@@ -3,13 +3,15 @@
 - **Track:** `20261223-gdtoolkit-compatibility-oracle-harness`
 - **Type:** `feature`
 - **Branch:** `feat/20261223-gdtoolkit-compatibility-oracle-harness`
-- **Range:** `474eeb9469fd2675474a7d95ad0769e9f5920e00..cadca98`
-- **Date:** 2026-12-23T14:12:41+07:00
+- **Range:** `474eeb9469fd2675474a7d95ad0769e9f5920e00..c9e271c`
+- **Date:** 2026-12-23T14:40:00+07:00
 - **Verdict:** `PASS WITH FINDINGS`
 
 ## Summary
 
-The pinned oracle environment, corpus manifest, deterministic formatter/parser/linter/coverage goldens, contract CI job, provenance documentation, and scope boundaries match the approved spec and plan on the main paths. No Critical or High findings were identified. Three Medium findings remain: eager pipeline imports mask structured environment failures, manifest validation accepts unexpected entries, and path-prefix normalization lacks path boundaries. Three Low findings cover stale README error-code documentation, an unrecorded subagent allowlist change outside plan Touches, and non-atomic golden writes. All six are localized and will be resolved in Phase R1.
+Round 1 found three Medium and three Low issues (F1–F6). Phase R1 resolved all six substantively with regression tests and unchanged goldens: lazy oracle imports with structured `import_failed` behavior, strict manifest outside-root/unexpected-entry rejection, path-component-aware normalization boundaries, README manifest code alignment, allowlist narrowing with recorded deviation, and staged atomic golden writes with failure coverage.
+
+Round 2 confirms F1–F6 are resolved and scope remains clean. Two Low residual findings remain: the phase-subagent allowlist still permits a broad `compat/.venv/bin/python *` wildcard (F7), and staged golden replacement via `mkstemp` changes replaced/new golden modes from the previous umask-derived behavior (F8). Both are localized mechanical fixes and will be resolved in Phase R2.
 
 ## Verification
 
@@ -17,10 +19,10 @@ The pinned oracle environment, corpus manifest, deterministic formatter/parser/l
 | --- | --- | --- | --- |
 | static | `cd blood && blood check && blood lint` | pass | `verification/integrated.md` at `eb6a3bd`; reused (only `conductor/` changed since) |
 | unit | `cd blood && blood test` | pass (20 passed) | `verification/integrated.md` at `eb6a3bd`; reused |
-| contract | `compat/.venv/bin/python -m gdtools_oracle verify` and `compat/.venv/bin/python -m unittest discover -s compat/tests` | pass (476 goldens, 53 tests) | Phase 5 primary verification at `3a3d58f`; reused per freshness rule |
-| workflow YAML | `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"` | pass | Phase 5 primary verification at `3a3d58f`; reused |
-| scope | `git diff --exit-code main -- gd-tools blood`; `git diff --check` | pass | Phase 5 primary verification at `3a3d58f`; reused |
-| freshness | `git diff --name-only eb6a3bd..HEAD -- . ':!conductor'` | pass (empty) | review round 1 |
+| contract | `compat/.venv/bin/python -m gdtools_oracle verify`; `compat/.venv/bin/python -m unittest discover -s compat/tests` | pass (476 goldens, 59 tests) | Phase R1 primary verification at `5f6151f`; reviewer reran in round 2 |
+| contract manifest | `compat/.venv/bin/python -m gdtools_oracle manifest --check` | pass (487 entries) | review round 2 |
+| workflow YAML | `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"` | pass | Phase R1 primary verification at `5f6151f`; reviewer reran in round 2 |
+| scope | `git diff --exit-code main -- gd-tools blood`; `git diff --check`; golden/CI/corpus diff checks | pass | Phase R1 primary verification and review round 2 |
 
 Note: live GitHub Actions has not run because the repository has no git remote; Windows remains deferred to RM-18. Coverage gate is disabled by project workflow config.
 
@@ -29,30 +31,41 @@ Note: live GitHub Actions has not run because the repository has no git remote; 
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
 | FR-1 | P1.T1 | `compat/bootstrap.sh`; `compat/tests/test_environment.py` | covered |
-| FR-2 | P1.T2 | `compat/corpus/manifest.json`; `compat/tests/test_manifest.py` | covered |
-| FR-3 | P1.T3, P2.T3, P3.T3, P4.T2 | `compat/tests/test_cli.py`; golden drift tests | covered |
+| FR-2 | P1.T2, R1.T1 | `compat/corpus/manifest.json`; `compat/tests/test_manifest.py` | covered |
+| FR-3 | P1.T3, P2.T3, P3.T3, P4.T2, R1.T1 | `compat/tests/test_cli.py`; `compat/tests/test_goldens.py`; golden drift tests | covered |
 | FR-4 | P2.T1 | `formatter_baselines.py`; `compat/goldens/formatter/**`; `test_goldens.py` | covered |
 | FR-5 | P3.T1, P3.T2 | `linter_baselines.py`; `compat/goldens/linter/baseline.json`; `test_linter_baselines.py` | covered |
 | FR-6 | P4.T1 | `coverage_baselines.py`; `compat/goldens/coverage/**`; `test_coverage_baselines.py` | covered |
 | FR-7 | P2.T2 | `parser_baselines.py`; `compat/goldens/parser/baseline.json`; `test_goldens.py` | covered |
-| FR-8 | P1.T3, P2–P4 baselines | `normalization.py`; `test_normalization.py` | partial (F3) |
+| FR-8 | P1.T3, P2–P4 baselines, R1.T1 | `normalization.py`; boundary tests in `test_normalization.py` | covered |
 | FR-9 | P5.T1 | `.github/workflows/ci.yml`; Phase 5 evidence | covered |
-| FR-10 | P5.T2, P5.T3 | `compat/README.md`; `compat/NOTICE`; scope audit | covered |
+| FR-10 | P5.T2, P5.T3, R1.T2, R1.T3 | `compat/README.md`; `compat/NOTICE`; plan deviation; Phase R1 evidence | covered |
 | NFR-1 | P5.T3 | `git diff --exit-code main -- gd-tools blood`; Blood grep audit | covered |
-| NFR-2 | P1.T3, P2.T3, P3.T3, P4.T2 | idempotence/cross-root tests; offline verify | covered |
+| NFR-2 | P1.T3, P2.T3, P3.T3, P4.T2, R1.T3 | idempotence/cross-root tests; `generate written: 0`; offline verify | covered |
 | NFR-3 | P1.T2, P5.T3 | manifest/LICENSE/PROVENANCE/NOTICE; `.gitignore`; scope audit | covered |
-| NFR-4 | P1–P5 | 487-file corpus, 476 goldens; bounded evidence | covered |
+| NFR-4 | P1–P5, R1 | 487-file corpus, 476 goldens; bounded evidence | covered |
 | NFR-5 | P5.T2, P5.T3 | README/tech-stack/evidence document Linux-only/RM-18 deferral | covered |
-| NFR-6 | P1.T1, P1.T3, P5.T3 | `test_environment.py`, CLI error tests, Phase 5 evidence | partial (F1, F2) |
+| NFR-6 | P1.T1, P1.T3, P5.T3, R1.T1, R1.T2 | `test_environment.py`, CLI import-failure tests, manifest/golden failure tests | covered |
 | AC-1 | P1.T1 | `bootstrap.sh`; `test_environment.py` | covered |
-| AC-2 | P1.T2 | `test_manifest.py`; `test_cli.py` manifest tests | partial (F2) |
-| AC-3 | P1.T3, P2.T3, P3.T3, P4.T2 | `test_cli.py`; `test_goldens.py`; drift tests | covered |
+| AC-2 | P1.T2, R1.T1 | `test_manifest.py`; `manifest --check` | covered |
+| AC-3 | P1.T3, P2.T3, P3.T3, P4.T2, R1.T1 | `test_cli.py`; `test_goldens.py`; drift tests | covered |
 | AC-4 | P2.T1, P2.T3 | `test_goldens.py`; formatter baselines | covered |
 | AC-5 | P2.T2, P3.T1–T3 | `test_goldens.py`; `test_linter_baselines.py` | covered |
 | AC-6 | P4.T1, P4.T2 | `test_coverage_baselines.py`; coverage goldens | covered |
-| AC-7 | P1.T3, P2–P4 | `test_normalization.py`; baseline normalization sections | partial (F3) |
-| AC-8 | P5.T1 | workflow YAML parse; Phase 5 evidence | covered |
-| AC-9 | P5.T3 | scope audit; `.gitignore`; `NOTICE`; README | covered |
+| AC-7 | P1.T3, P2–P4, R1.T1 | `test_normalization.py`; baseline normalization sections | covered |
+| AC-8 | P5.T1 | workflow YAML parse; Phase 5 evidence; Phase R1 evidence | covered |
+| AC-9 | P5.T3, R1.T2 | scope audit; `.gitignore`; `NOTICE`; README | covered |
+
+## Resolved in round 1 / Phase R1
+
+| Finding | Round 2 confirmation |
+| --- | --- |
+| F1 Medium — eager pipeline import masked structured failures | Resolved: lazy imports in `cli.py`; import-blocker regression test covers `env --check`, `generate`, `verify` with structured `import_failed` and no traceback. |
+| F2 Medium — manifest accepted unexpected/out-of-root entries | Resolved: `_entry_within_source_root()` + `manifest_drift` check; tests cover unexpected existing entry with recomputed counts, cross-source, and `../`. |
+| F3 Medium — path-prefix normalization over-replaced | Resolved: boundary-aware longest-first regex; tests preserve `/repository` and `/work/repo` while normalizing valid prefixes. |
+| F4 Low — README documented nonexistent error code | Resolved: documented manifest codes match emitted codes; `unlisted_file` removed. |
+| F5 Low — allowlist change outside Touches/undocumented | Mostly resolved: deviation recorded and one-time wildcards removed; residual F7 below. |
+| F6 Low — golden writes not atomic | Resolved for write failures: staged temp files + `os.replace()`, cleanup, delayed pruning, failure-injection test; residual F8 below. |
 
 ## Findings
 
@@ -66,55 +79,25 @@ Note: live GitHub Actions has not run because the repository has no git remote; 
 
 ### Medium
 
-- **F1 — Eager pipeline import masks structured environment failures**
-  - **File:** `compat/src/gdtools_oracle/cli.py:9-18`
-  - **What:** `cli.py` eagerly imports `pipeline.py`, which transitively imports `gdtoolkit`/`gd_tools`/`lark` through the baseline modules. When an oracle dependency is missing or broken, the CLI raises an unhandled `ModuleNotFoundError` instead of emitting the documented structured JSON `import_failed` error from `check_environment()`.
-  - **Why:** Violates NFR-6 and the README/P1.T3.1 failure contract; the structured `import_failed` handling is unreachable for import failures.
-  - **Fix:** Lazy-import pipeline/baseline modules inside `_dispatch` or generate/verify functions so `cli.py` and `environment.py` import cleanly without the oracle stack, and add a test that blocks `gdtoolkit`/`gd_tools`/`lark` and asserts nonzero exit + structured `import_failed` JSON without traceback.
-  - **Requirement:** NFR-6
-  - **Test gap:** Missing test for structured `env --check` failure when oracle imports are unavailable.
-
-- **F2 — Manifest validation accepts unexpected entries**
-  - **File:** `compat/src/gdtools_oracle/manifest.py:341-391`
-  - **What:** `_validate_manifest_files()` verifies expected files are present and listed files exist with matching hashes, but never rejects listed paths absent from `expected_files` (including paths outside the source root). A tampered manifest with an extra existing-file entry and adjusted counts/totals passes `manifest --check`.
-  - **Why:** Weakens AC-2/NFR-6 manifest integrity; added non-corpus paths are never reported as drift.
-  - **Fix:** Compare `set(listed) - set(expected_files)`, report a structured drift/invalid error for unexpected entries, reject paths outside the source root, and add tests for extra existing-file and cross-source entries.
-  - **Requirement:** AC-2, NFR-6
-  - **Test gap:** Missing unexpected-entry and outside-source manifest tests.
-
-- **F3 — Path-prefix normalization over-replaces without path boundaries**
-  - **File:** `compat/src/gdtools_oracle/normalization.py:81-94`
-  - **What:** `_replace_paths()` uses raw `str.replace` for path variants. A checkout root `/repo` rewrites `/repository` to `<CHECKOUT_ROOT>sitory`.
-  - **Why:** Violates FR-8's guarantee that only documented volatile fields are replaced and all other bytes are preserved.
-  - **Fix:** Use boundary-aware regex replacement that requires a path separator or non-path character after the candidate (escaped, longest-first), while preserving `/repo`, `/repo/file`, and prefix followed by quote/separator behavior; add regression tests for `/repository`.
-  - **Requirement:** FR-8, AC-7
-  - **Test gap:** Missing prefix-boundary normalization tests.
+- none
 
 ### Low
 
-- **F4 — README documents nonexistent manifest error code**
-  - **File:** `compat/README.md:50-53`
-  - **What:** README lists `unlisted_file`, but `manifest.py` emits `manifest_missing_entry` for files on disk absent from the manifest; `unlisted_file` is never produced.
-  - **Why:** Documents a nonexistent CLI contract.
-  - **Fix:** Replace `unlisted_file` with `manifest_missing_entry` or regenerate the documented code list from `manifest.py`.
-  - **Requirement:** FR-10
-  - **Test gap:** none
-
-- **F5 — Subagent allowlist change is outside plan Touches and undocumented**
-  - **File:** `.opencode/agents/conductor-phase.md:120-131`
-  - **What:** Commit `a68c87d` added broad phase-subagent shell allowlist entries (`bash compat/bootstrap.sh *`, `compat/.venv/bin/python *`, `mkdir ...`, `tar -xzf ... *`) outside every phase's Touches list, with no recorded deviation. `python` and `tar` patterns are broad wildcards.
-  - **Why:** Breaks Touches/deviation discipline and broadens phase-subagent execution permissions without plan review.
-  - **Fix:** Record an explicit deviation in plan/phase evidence and narrow/remove one-time wildcard entries no longer needed; retain only the minimal permissions required for ongoing oracle verification.
+- **F7 — Retained broad oracle Python allowlist wildcard**
+  - **File:** `.opencode/agents/conductor-phase.md:123-125`
+  - **What:** `compat/.venv/bin/python *` still permits arbitrary Python (`-c`, any script/module) rather than only the actual verification commands.
+  - **Why:** Phase-subagent shell allowlist remains broader than the ongoing oracle verification need.
+  - **Fix:** Replace with enumerated verification patterns such as `compat/.venv/bin/python -m gdtools_oracle *` and `compat/.venv/bin/python -m unittest discover -s compat/tests *`, and update F5 deviation/evidence wording accordingly.
   - **Requirement:** none
   - **Test gap:** none
 
-- **F6 — Golden writes are not actually atomic per file**
-  - **File:** `compat/src/gdtools_oracle/goldens.py:72-95`
-  - **What:** `write_golden_files()` claims "atomically per file" but calls `path.write_bytes(data)` directly; interruption mid-loop leaves a partially updated golden tree, and pruning then compounds drift.
-  - **Why:** Conflicts with the spec edge-case requirement for no partial/misleading golden updates.
-  - **Fix:** Write each changed golden to a temporary file in the same directory and `os.replace()` it; prune only after all writes succeed; update docstring and add a failure-injection test asserting existing goldens stay byte-for-byte unchanged.
+- **F8 — Staged golden temp files change target permissions**
+  - **File:** `compat/src/gdtools_oracle/goldens.py:105-117`
+  - **What:** `tempfile.mkstemp()` creates mode `0600` files, which `os.replace()` applies to golden targets; existing goldens are `0644`, and new goldens no longer respect umask.
+  - **Why:** Regenerated goldens become owner-only, potentially breaking shared checkouts/group tooling.
+  - **Fix:** Before replacement, preserve an existing target's mode or apply a umask-derived `0o666 & ~umask` mode for new files; add tests for replaced target mode and new-file umask behavior.
   - **Requirement:** none (spec edge cases / FR-3)
-  - **Test gap:** Missing partial-write failure test.
+  - **Test gap:** Missing mode-preservation/new-file-mode test.
 
 ## Overrides
 
@@ -122,7 +105,7 @@ Note: live GitHub Actions has not run because the repository has no git remote; 
 
 ## Plan compliance
 
-All five planned phases report verified results, checkpoints, and evidence; all 32 checkbox tasks are marked complete and implemented. The only out-of-touches change is `.opencode/agents/conductor-phase.md` at `a68c87d` (finding F5); it will be documented as a deviation and narrowed in Phase R1. Read-only `gd-tools/` and product `blood/` files remain untouched relative to `main`.
+Planned phases P1–P5 and review-fix phase R1 report verified checkpoints and evidence. Phase R2 will resolve F7/F8 before completion. Read-only `gd-tools/` and product `blood/` files remain untouched relative to `main`; goldens, corpus, and CI workflow are unchanged by Phase R1.
 
 ## Out of scope
 
@@ -131,14 +114,15 @@ All five planned phases report verified results, checkpoints, and evidence; all 
 
 ## Debt
 
-- none; all six findings are accepted for Phase R1 resolution.
+- none; F7 and F8 are accepted for Phase R2 resolution.
 
 ## Doc sync
 
-`pending` — post-review sync will update README/docs and tech-stack if needed after Phase R1.
+`pending` — post-review sync after Phase R2 will confirm docs/tech-stack alignment.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PASS WITH FINDINGS | 0 | 0 | 3 | 3 | 0 |
+| 2 | PASS WITH FINDINGS | 0 | 0 | 0 | 2 | 6 (F1–F6) |
