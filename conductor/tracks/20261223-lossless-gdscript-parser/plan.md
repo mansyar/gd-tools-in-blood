@@ -42,11 +42,14 @@
   `blood/packages/gdscript/parser_tests.blood`,
   `blood/packages/gdscript/gdscript.blood`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a417c3a
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-2.md
 
-- [ ] **P2.T1: Implement the typed CST node model, tree storage, traversal/query helpers, trivia accessors, source reconstruction, and public `lex`/`parse_strict` API/options types** — covers: FR-2, FR-4, NFR-6
-- [ ] **P2.T2: Implement full grammar structure parsing** for declarations, annotations, classes/inner classes, functions/lambdas, properties/accessors, signals, enums, constants/variables, statements, expressions/precedence, match patterns, type hints, node paths, and indentation/continuation rules — covers: FR-2, FR-3, NFR-3
-- [ ] **P2.T3: Implement strict diagnostic construction and unit tests** for grammar families, rejection paths, accepted-input byte round-trip, span/node coverage, and deterministic output — covers: FR-2, FR-3, FR-4, NFR-2
+- [x] **P2.T1: Implement the typed CST node model, tree storage, traversal/query helpers, trivia accessors, source reconstruction, and public `lex`/`parse_strict` API/options types** — covers: FR-2, FR-4, NFR-6
+- [x] **P2.T2: Implement full grammar structure parsing** for declarations, annotations, classes/inner classes, functions/lambdas, properties/accessors, signals, enums, constants/variables, statements, expressions/precedence, match patterns, type hints, node paths, and indentation/continuation rules — covers: FR-2, FR-3, NFR-3
+- [x] **P2.T3: Implement strict diagnostic construction and unit tests** for grammar families, rejection paths, accepted-input byte round-trip, span/node coverage, and deterministic output — covers: FR-2, FR-3, FR-4, NFR-2
 
 ## Phase 3: Oracle Diagnostic Parity and Native Parser Comparator
 
