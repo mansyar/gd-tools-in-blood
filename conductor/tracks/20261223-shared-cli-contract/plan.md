@@ -92,3 +92,16 @@
   - [x] **P5.T1.1: Write `docs/cli-contract.md` and update `blood/README.md`/`compat/README.md`** covering config/discovery/envelope/exit contract, no-network update-check divergence, deferred version/doctor surface, hidden temporary `--smoke`, oracle generation/compare workflow, and intentional Linux-first/RM-18 limits.
 - [x] **P5.T2: Perform scope and parity audit** — covers: FR-10, NFR-5, NFR-6, AC-8
   - [x] **P5.T2.1: Verify full Blood/oracle/native parity commands, workflow YAML, git hygiene, unchanged `gd-tools/`, `gdscript`, `gdtoolkit`, `linux` CI job, and package/capability/notice boundaries; record evidence.**
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F6 and F8–F10, and record the production-API ordering contract for F7, without expanding product capabilities.
+- **Depends on:** Phase 5
+- **Covers:** F1, F2, F3, F4, F5, F6, F7, F8, F9, F10
+- **Touches:** `blood/packages/gdtools/config*.blood`, `blood/packages/gdtools/project_root*.blood`, `blood/packages/gdtools/envelope*.blood`, `blood/packages/gdtools/cli*.blood`, `blood/packages/gdtools/discovery*.blood`, `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/contract/**`, `docs/cli-contract.md`, `blood/README.md`, `compat/README.md`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood/packages/gdscript blood/packages/gdtoolkit .github/workflows/ci.yml`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1–F5 and F8 config/root parity findings** — covers: F1, F2, F3, F4, F5, F8
+- [ ] **R1.T2: Resolve F6 CLI option-syntax parity finding** — covers: F6
+- [ ] **R1.T3: Resolve F7 ordering contract/test and F9/F10 documentation findings** — covers: F7, F9, F10
