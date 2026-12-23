@@ -1,0 +1,403 @@
+{
+  "capture_settings": {
+    "console_columns": "10000",
+    "rationale": "generate_plan creates Rich Console() instances internally; COLUMNS is pinned during capture to prevent terminal-width line wrapping from making warning text environment-dependent.",
+    "stdout_stderr": "Captured with redirect_stdout/redirect_stderr and normalized for documented volatile temp paths only."
+  },
+  "fixtures": [
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/simple.expected.json",
+      "expected_sha256": "a54e2ba851f58ee893a53d6202c3f858fdd1f69e3a49d3f285d30f8527c46821",
+      "expected_size": 742,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "simple",
+      "generated_by": "gd-tools",
+      "id": "simple",
+      "plan_file": "plans/simple.json",
+      "plan_sha256": "9c6918224aff6bf1aea095450fd107075d5ce54016e12a14e09e80ac49a9a320",
+      "plan_size": 435,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/simple.gd",
+      "source_sha256": "bf4d46eb73c162ba3fe1cf4f7eb8d56256086088822b48c1022674be7c90c796",
+      "source_size": 128,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/branches.expected.json",
+      "expected_sha256": "d37929b3b7a73c3c902f88710f7f7c4f541cf1a0e9caedb1a4fe62f84fa2b086",
+      "expected_size": 3098,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "branches",
+      "generated_by": "gd-tools",
+      "id": "branches",
+      "plan_file": "plans/branches.json",
+      "plan_sha256": "830e0c2730a59d5099cd98faa734b77125aedd232aac4b36c0631b789ac06035",
+      "plan_size": 1621,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/branches.gd",
+      "source_sha256": "038fefe5f2b9634f19708c78a7743a62880a0ffe5dd4a84570becf6d593d26a9",
+      "source_size": 297,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/loops.expected.json",
+      "expected_sha256": "efac3d0d261d5c96badfdb9b80081c898f52efe4f1d970fe6c87caf39288a43e",
+      "expected_size": 1992,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "loops",
+      "generated_by": "gd-tools",
+      "id": "loops",
+      "plan_file": "plans/loops.json",
+      "plan_sha256": "6a95cf8609b9bf04b9562f46f347411789adcb02d9ca3b2af2fcdeb1a615745e",
+      "plan_size": 1061,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/loops.gd",
+      "source_sha256": "998a0611c2fca51f2ee535529f8e1a9ec071bc0eb84ede39f0b94fd634d89aee",
+      "source_size": 253,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/match_stmt.expected.json",
+      "expected_sha256": "d759216b705a69caeedffd150d5cafa3ea36c51e7c3859c7c9449e38f4509ed1",
+      "expected_size": 1694,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "match_stmt",
+      "generated_by": "gd-tools",
+      "id": "match_stmt",
+      "plan_file": "plans/match_stmt.json",
+      "plan_sha256": "3a088de46f9cbd87846069027b51cc07d3982a633dcca2653328b197064492af",
+      "plan_size": 919,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/match_stmt.gd",
+      "source_sha256": "fc93938b46f479a2b18f777a86ff10896a5ba9d62f67810d4ffcd3fcb651cdc5",
+      "source_size": 171,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/nested.expected.json",
+      "expected_sha256": "de8de8aa4680a25ed380ad23858950745a7747a543284c19e81f4ea43dfcda15",
+      "expected_size": 1846,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "nested",
+      "generated_by": "gd-tools",
+      "id": "nested",
+      "plan_file": "plans/nested.json",
+      "plan_sha256": "2b38df179cd59515ff5828b638f9c8407795febaccea418f3e6bf6f2aab69d5c",
+      "plan_size": 993,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/nested.gd",
+      "source_sha256": "48ef8fb3b9cf48af7aa75521c21d26a735bafdaa4324f03fb27381faec76ceb3",
+      "source_size": 225,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/edge_cases.expected.json",
+      "expected_sha256": "b33056a112d43370b2ae99302fca6021144b653d5e31e7fcc1bceb8f1fdc3056",
+      "expected_size": 3571,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "edge_cases",
+      "generated_by": "gd-tools",
+      "id": "edge_cases",
+      "plan_file": "plans/edge_cases.json",
+      "plan_sha256": "6213e94ce234b0e61ebb57b9245e55dcf604505d140d9156e16620d0e3657f68",
+      "plan_size": 1812,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/edge_cases.gd",
+      "source_sha256": "a28c1d71d96292cea8f5ea8a92aaac9f201cbabe1cbf2cfe76aee969f4485ef4",
+      "source_size": 534,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/edge_cases_advanced.expected.json",
+      "expected_sha256": "f37146f1b3efdcc4847a0c969fc2f81e7274d7470dda42dd871fac2e2ade2a42",
+      "expected_size": 3265,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "edge_cases_advanced",
+      "generated_by": "gd-tools",
+      "id": "edge_cases_advanced",
+      "plan_file": "plans/edge_cases_advanced.json",
+      "plan_sha256": "61ae7e90e47df4b25cb9fcf8410dc4597a94b2ead945e390c884a86a70a0e8b9",
+      "plan_size": 1662,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/edge_cases_advanced.gd",
+      "source_sha256": "bb75dcb0285b3df710827c0aae9dbe473781928cae14b30840ef0fcad398b3bb",
+      "source_size": 828,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "cross_check": {
+        "bytes_equal": false,
+        "expected_format": "pretty-printed committed snapshot JSON",
+        "generated_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+        "method": "json_semantic_equality",
+        "semantic_equal": true,
+        "status": "compared"
+      },
+      "expected_plan_path": "gd-tools/tests/fixtures/plans/ternary_anchors.expected.json",
+      "expected_sha256": "044ea76380e7326d95edda756554a8a3699bf9ddcf32d4882cfad27a545da3b8",
+      "expected_size": 3570,
+      "expected_status": "present",
+      "files": 1,
+      "fixture_name": "ternary_anchors",
+      "generated_by": "gd-tools",
+      "id": "ternary_anchors",
+      "plan_file": "plans/ternary_anchors.json",
+      "plan_sha256": "489c15aebf7707eb671454b50ba89986f7ae4efefcd0aba8d86cde3a79b0de5e",
+      "plan_size": 1667,
+      "plan_version": 10,
+      "source_path": "gd-tools/tests/fixtures/gdscript/ternary_anchors.gd",
+      "source_sha256": "f6f99523e514227e7016113343c3de4e35a0736cce18924f16a8eefcedad895b",
+      "source_size": 402,
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    }
+  ],
+  "isolation": "Each fixture and synthetic project observation runs the planner in an isolated temporary project directory containing only the declared input files, matching gd-tools/tools/generate_expected_plans.py; snapshot fixtures are read without writing into gd-tools/.",
+  "normalization": {
+    "applied_to": [
+      "fixtures[].stdout",
+      "fixtures[].stderr",
+      "observations[].stdout",
+      "observations[].stderr",
+      "observations[].error.message"
+    ],
+    "other_fields": "Plan JSON bytes, source/expected hashes, point and file order, warnings (other than temp paths), and error messages (other than temp paths) are preserved exactly.",
+    "placeholders": {
+      "checkout_root": "<CHECKOUT_ROOT>",
+      "temp_dir": "<TEMP_DIR>"
+    },
+    "rules": [
+      "checkout-root",
+      "temp-paths"
+    ],
+    "volatile_fields": [
+      "temporary project/output paths in planner warnings and errors (normalized to <TEMP_DIR>)"
+    ]
+  },
+  "observations": [
+    {
+      "description": "Malformed GDScript syntax is skipped by the planner with a warning and produces an empty plan.",
+      "files": 0,
+      "generated_by": "gd-tools",
+      "id": "malformed_gdscript",
+      "input_files": [
+        "broken.gd"
+      ],
+      "input_sha256": "d1022e907a313eeea7d216f6b7be161ab3592ad8d598e3d942742a52b16af2a9",
+      "plan_file": "plans/malformed_gdscript.json",
+      "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "plan_size": 51,
+      "plan_version": 10,
+      "project_kind": "isolated_temp_project",
+      "status": "ok",
+      "stderr": "",
+      "stdout": "Warning: Skipping '<TEMP_DIR>/work/malformed_project/broken.gd' — syntax error prevents coverage parsing.\n"
+    },
+    {
+      "description": "A valid file with no trackable points is skipped by the planner with a warning and produces an empty plan.",
+      "files": 0,
+      "generated_by": "gd-tools",
+      "id": "no_trackable_points",
+      "input_files": [
+        "declarations.gd"
+      ],
+      "input_sha256": "006c373933f8e49903c974a70b81864df932f34b72076a11916696e4577e804a",
+      "plan_file": "plans/no_trackable_points.json",
+      "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "plan_size": 51,
+      "plan_version": 10,
+      "project_kind": "isolated_temp_project",
+      "status": "ok",
+      "stderr": "",
+      "stdout": "Warning: Skipping '<TEMP_DIR>/work/no_points_project/declarations.gd' — no trackable coverage points.\n"
+    },
+    {
+      "description": "An empty project directory yields an empty plan with no warnings or errors.",
+      "files": 0,
+      "generated_by": "gd-tools",
+      "id": "empty_project",
+      "input_files": [],
+      "plan_file": "plans/empty_project.json",
+      "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "plan_size": 51,
+      "plan_version": 10,
+      "project_kind": "isolated_empty_temp_directory",
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "description": "A non-existent project directory yields an empty plan with no warnings or errors because discovery returns no files.",
+      "files": 0,
+      "generated_by": "gd-tools",
+      "id": "missing_project",
+      "input_files": [],
+      "plan_file": "plans/missing_project.json",
+      "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "plan_size": 51,
+      "plan_version": 10,
+      "project_kind": "nonexistent_temp_path",
+      "status": "ok",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "description": "generate_plan rejects jobs < 1 with ValueError before discovering or parsing files.",
+      "error": {
+        "error_kind": "ValueError",
+        "message": "jobs must be at least 1"
+      },
+      "id": "invalid_jobs",
+      "input_files": [
+        "main.gd"
+      ],
+      "project_kind": "isolated_temp_project",
+      "status": "error",
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "description": "read_plan_json raises CoveragePlanError when the plan file is missing.",
+      "error": {
+        "error_kind": "CoveragePlanError",
+        "exit_code": 2,
+        "message": "Plan file not found: <TEMP_DIR>/work/missing_plan.json"
+      },
+      "id": "read_plan_missing_file",
+      "status": "error"
+    },
+    {
+      "description": "read_plan_json raises CoveragePlanError when the plan file contains malformed JSON.",
+      "error": {
+        "error_kind": "CoveragePlanError",
+        "exit_code": 2,
+        "message": "Invalid JSON in plan file: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+      },
+      "id": "read_plan_invalid_json",
+      "input_files": [
+        "invalid_plan.json"
+      ],
+      "status": "error"
+    },
+    {
+      "description": "read_plan_json raises CoveragePlanError with a regeneration hint for an outdated plan version.",
+      "error": {
+        "error_kind": "CoveragePlanError",
+        "exit_code": 2,
+        "message": "Unsupported plan version: 1 (expected 10). Delete this plan file or re-run gd-tools to regenerate it."
+      },
+      "id": "read_plan_outdated_version",
+      "input_files": [
+        "outdated_plan.json"
+      ],
+      "status": "error"
+    }
+  ],
+  "oracle": {
+    "gd_tools_commit": "1d8cbac3a9b11d8de90f8b698a460575f3c0800d",
+    "gdtoolkit": "4.8.0",
+    "gdtoolkit_commit": "79bd258d3c048e842403088708f82365e8fefd8f",
+    "plan_json_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+    "plan_reader": "gd_tools.coverage.plan_generator.read_plan_json",
+    "plan_version": 10,
+    "plan_writer": "gd_tools.coverage.plan_generator.write_plan_json",
+    "planner_api": "gd_tools.coverage.plan_generator.generate_plan"
+  },
+  "ordering": "fixtures: declared order in COVERAGE_FIXTURE_NAMES; observations: declared order in capture_failure_observations; plan files: planner output file and point order preserved exactly",
+  "schema_version": 1,
+  "summary": {
+    "fixtures": {
+      "cross_check_compared": 8,
+      "cross_check_semantic_matches": 8,
+      "cross_check_semantic_mismatches": 0,
+      "errors": 0,
+      "missing_source": 0,
+      "ok": 8,
+      "total": 8
+    },
+    "observations": {
+      "errors": 4,
+      "ok": 4,
+      "total": 8
+    },
+    "plan_files": 12
+  }
+}

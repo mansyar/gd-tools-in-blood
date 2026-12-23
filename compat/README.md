@@ -46,9 +46,9 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes such as `hash_mismatch`, `missing_file`,
 `unlisted_file`, `manifest_missing_entry`, `manifest_drift`, and
-`manifest_invalid`. `generate` writes deterministic formatter, parser, and
-linter goldens; `verify` rebuilds expected goldens in memory and checks
-committed bytes, reporting `golden_missing`, `golden_altered`, and
+`manifest_invalid`. `generate` writes deterministic formatter, parser,
+linter, and coverage goldens; `verify` rebuilds expected goldens in memory and
+checks committed bytes, reporting `golden_missing`, `golden_altered`, and
 `golden_unexpected` mismatches with a nonzero exit.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
@@ -73,7 +73,7 @@ installed repository environment.
 The upstream fixtures are never edited; `gd-tools/` remains an untouched
 read-only snapshot.
 
-## Formatter, parser, and linter goldens
+## Formatter, parser, linter, and coverage goldens
 
 Generated goldens live under `compat/goldens/`:
 
@@ -132,11 +132,38 @@ Generated goldens live under `compat/goldens/`:
   pure-Python surface. Project-root/gdlintrc discovery, persistent cache
   hits, parallel worker scheduling, CLI exit codes, and external terminal
   styling are documented limitations rather than captured output.
+- `compat/goldens/coverage/baseline.json` and
+  `compat/goldens/coverage/plans/*.json` capture the gd-tools coverage planner
+  (`gd_tools.coverage.plan_generator.generate_plan`, `read_plan_json`, and
+  `write_plan_json`) under the pinned oracle. The eight declared snapshot plan
+  fixtures (`simple`, `branches`, `loops`, `match_stmt`, `nested`,
+  `edge_cases`, `edge_cases_advanced`, `ternary_anchors`) are copied one at a
+  time into an isolated temporary project directory, matching
+  `gd-tools/tools/generate_expected_plans.py`; plan files store the exact
+  compact `write_plan_json` bytes (`separators=(',', ':')`, no trailing
+  newline) with file and point order preserved. Each fixture record includes
+  source and committed-expected hashes plus a cross-check against
+  `gd-tools/tests/fixtures/plans/<name>.expected.json`: JSON semantic equality
+  is recorded in `semantic_equal` and formatting equality in `bytes_equal`
+  (the snapshot expected JSON is pretty-printed). Missing snapshot sources or
+  expected plans are recorded explicitly with structured statuses rather than
+  silently skipped. The baseline also records eight ordered failure-mode
+  observations: malformed GDScript (skipped with a warning and empty plan),
+  no trackable points (skipped with a warning and empty plan), empty project
+  directory (empty plan), missing project directory (empty plan because
+  discovery returns no files), `jobs < 1` (`ValueError`), and `read_plan_json`
+  failures for a missing file, malformed JSON, and an outdated plan version
+  (`CoveragePlanError` with exit code 2). Warning and error stdout/stderr are
+  captured with `COLUMNS=10000` pinned so Rich terminal-width wrapping cannot
+  vary by environment; only temporary paths are normalized to `<TEMP_DIR>`.
+  This phase covers plan generation/serialization only: runtime instrumentation,
+  playtest coverage, cache behavior, project exclusion/autoload discovery outside
+  the isolated fixture projects, and CLI coverage subcommands are not captured.
 
 `generate` is deterministic and idempotent: it writes only changed golden
-files, prunes stale files under the formatter/parser/linter golden roots,
-and is safe to rerun. `verify` works offline against the committed golden
-bytes and fails on missing, altered, or unexpected golden files.
+files, prunes stale files under the formatter/parser/linter/coverage golden
+roots, and is safe to rerun. `verify` works offline against the committed
+golden bytes and fails on missing, altered, or unexpected golden files.
 
 ## Output normalization
 
@@ -153,7 +180,10 @@ Golden comparisons normalize only documented volatile fields, implemented in
 All other bytes, including line endings, whitespace, and ordering, are
 preserved exactly. Linter baseline normalization applies only to documented
 runner temp-path fields and structured Lark expected/allowed sorting; corpus
-issue order, messages, and contents are unchanged.
+issue order, messages, and contents are unchanged. Coverage baseline
+normalization applies only to temporary paths in captured planner warnings and
+error messages; plan JSON bytes, fixture ordering, and non-path message text
+are unchanged.
 
 ## Tests
 
