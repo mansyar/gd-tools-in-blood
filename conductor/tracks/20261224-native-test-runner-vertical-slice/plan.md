@@ -94,15 +94,18 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, NFR-8
 - **Touches:** `blood/packages/gdtools/cli*.blood`, `blood/packages/gdtools/main.blood`, `blood/packages/gdtools/test_command*.blood`, `blood/packages/gdtools/test_*.blood`, `compat/goldens/contract/**`, `compat/tests/**`, `compat/src/gdtools_oracle/**`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 8cdccc5
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-5.md
 
-- [ ] **P5.T1: Wire test command into the root CLI and output/exit framing** — covers: FR-1, FR-2, FR-15, FR-16, FR-18
-  - [ ] **P5.T1.1: Register `test` in root help/dispatch and implement root `--json` envelope/human stderr routing**, option/config/root error behavior, `--no-exit-code`, and exit mapping 0/1/2/130, preserving existing config commands and updating committed contract goldens for the new root command line intentionally.
-  - [ ] **P5.T1.2: Wire the complete command pipeline** (addon sync → Godot resolution → import → discovery/filter → preflight → sequential execution → aggregation → JUnit write → human/JSON report) and confirm deferred config fields/flags remain inert or rejected per spec.
-- [ ] **P5.T2: Add end-to-end contract and real-Godot integration verification** — covers: FR-3, FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, NFR-8
-  - [ ] **P5.T2.1: Add/extend fake-Godot contract vectors and oracle comparison** for every CLI/JSON/JUnit/addon-sync/exit/code path, including interrupted/timeout cases and root envelope byte equality; eliminate mismatches.
-  - [ ] **P5.T2.2: Add real Godot 4.8 integration tests using `GODOT_BIN`** over temp copies of `compat/fixtures/native_test_project/`: pass/fail/skip, filters/tags/parameterized selector, retry/flaky, timeout, lifecycle/order, addon deployment bytes, JUnit/JSON outputs, no surviving child processes; gate tests to skip clearly only when `GODOT_BIN` is absent, and run them in verification with the pinned 4.8 binary.
-  - [ ] **P5.T2.3: Verify build/smoke and full oracle/unit/integration suite**, fix failures within the configured retry policy, and record evidence.
+- [x] **P5.T1: Wire test command into the root CLI and output/exit framing** — covers: FR-1, FR-2, FR-15, FR-16, FR-18
+  - [x] **P5.T1.1: Register `test` in root help/dispatch and implement root `--json` envelope/human stderr routing**, option/config/root error behavior, `--no-exit-code`, and exit mapping 0/1/2/130, preserving existing config commands and updating committed contract goldens for the new root command line intentionally.
+  - [x] **P5.T1.2: Wire the complete command pipeline** (addon sync → Godot resolution → import → discovery/filter → preflight → sequential execution → aggregation → JUnit write → human/JSON report) and confirm deferred config fields/flags remain inert or rejected per spec.
+- [x] **P5.T2: Add end-to-end contract and real-Godot integration verification** — covers: FR-3, FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, FR-10, FR-11, FR-12, FR-13, FR-14, FR-15, FR-16, FR-17, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, NFR-8
+  - [x] **P5.T2.1: Add/extend fake-Godot contract vectors and oracle comparison** for every CLI/JSON/JUnit/addon-sync/exit/code path, including interrupted/timeout cases and root envelope byte equality; eliminate mismatches.
+  - [x] **P5.T2.2: Add real Godot 4.8 integration tests using `GODOT_BIN`** over temp copies of `compat/fixtures/native_test_project/`: pass/fail/skip, filters/tags/parameterized selector, retry/flaky, timeout, lifecycle/order, addon deployment bytes, JUnit/JSON outputs, no surviving child processes; gate tests to skip clearly only when `GODOT_BIN` is absent, and run them in verification with the pinned 4.8 binary.
+  - [x] **P5.T2.3: Verify build/smoke and full oracle/unit/integration suite**, fix failures within the configured retry policy, and record evidence.
 
 ## Phase 6: Documentation, Divergence Notes, and Final Scope Audit
 
