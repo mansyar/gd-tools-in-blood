@@ -1,0 +1,62 @@
+Compat Oracle Harness — Third-Party Attribution and Provenance
+==============================================================
+
+`compat/` is a development/CI-only Python compatibility oracle harness. It is
+not part of the Blood product code, is not linked into or invoked by shipped
+Blood binaries, and imports no Python at runtime.
+
+Upstream gdtoolkit 4.8.0
+------------------------
+
+- Project: gdtoolkit (`Scony/godot-gdscript-toolkit`)
+  <https://github.com/Scony/godot-gdscript-toolkit>
+- Version/tag: `4.8.0`
+- Commit: `79bd258d3c048e842403088708f82365e8fefd8f`
+- Source archive SHA-256:
+  `576937381e2b08113717321541678f72820fee0d4bc2d82a66d6eae09c71ac7e`
+- License: MIT, Copyright (c) 2019 Pawel Lampe
+- Full license text: `compat/corpus/upstream-gdtoolkit-4.8.0/LICENSE`
+- Vendored fixtures: all 380 `*.gd` files from the pinned release archive are
+  stored unmodified under `compat/corpus/upstream-gdtoolkit-4.8.0/`, with
+  source/commit/license provenance documented in
+  `compat/corpus/upstream-gdtoolkit-4.8.0/PROVENANCE.md` and hashes recorded in
+  `compat/corpus/manifest.json`.
+- Runtime use: gdtoolkit 4.8.0 is installed into the gitignored
+  `compat/.venv` from the hash-pinned `compat/requirements.lock`; it is not
+  vendored into this repository.
+
+gd-tools snapshot
+-----------------
+
+- Project: gd-tools (`mansyar/gd-tools`)
+  <https://github.com/mansyar/gd-tools>
+- Snapshot commit: `1d8cbac3a9b11d8de90f8b698a460575f3c0800d`
+- License: MIT, as declared in `gd-tools/pyproject.toml`
+  (`license = {text = "MIT"}`) and `gd-tools/README.md` (License section).
+  The upstream snapshot contains no standalone `LICENSE` file, so no full
+  license text is reproduced here.
+- Contents: the snapshot is referenced in place and never copied, edited, or
+  installed into; all 107 `*.gd` files it contains are hashed in
+  `compat/corpus/manifest.json` and used read-only by the oracle runner
+  observations.
+
+Python dependencies
+-------------------
+
+- Python packages other than gdtoolkit (for example `lark`, `pydantic`,
+  `click`, `rich`, `pyyaml`, `radon`, `watchdog`, and their transitive
+  dependencies) are listed with exact SHA-256 hashes in
+  `compat/requirements.lock`.
+- They are installed from `requirements.lock` into the gitignored
+  `compat/.venv` during `bash compat/bootstrap.sh`; their source is not
+  vendored into this repository. Their own license metadata is available from
+  the installed distributions once bootstrapped.
+
+Harness and product boundary
+----------------------------
+
+- The harness code in `compat/` is declared `MIT` in `compat/pyproject.toml`.
+- Blood product code under `blood/` is not part of `compat/`, has no Python or
+  `compat/` dependency, and does not read `compat/` at build or runtime. The
+  committed goldens are a development/CI reference for native Blood parity
+  tracks only.

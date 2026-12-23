@@ -5,6 +5,10 @@
 compares it against the read-only `gd-tools/` snapshot and a pinned fixture
 corpus.
 
+It is a reference oracle for future native Blood parity tracks only. No Blood
+package depends on `compat/` or Python, and no shipped Blood binary invokes
+Python or reads `compat/` at build or runtime.
+
 ## Requirements and isolation
 
 - Python 3.11 must be available as `python3.11` (for example
@@ -73,9 +77,69 @@ installed repository environment.
 The upstream fixtures are never edited; `gd-tools/` remains an untouched
 read-only snapshot.
 
+## Provenance and licensing
+
+- `compat/NOTICE` is the attribution/provenance summary for the harness:
+  gdtoolkit 4.8.0 (MIT, Copyright (c) 2019 Pawel Lampe, commit
+  `79bd258d3c048e842403088708f82365e8fefd8f`), the read-only gd-tools snapshot
+  (MIT as declared in `gd-tools/pyproject.toml` and `gd-tools/README.md`,
+  commit `1d8cbac3a9b11d8de90f8b698a460575f3c0800d`; the snapshot has no
+  standalone `LICENSE` file), and the fact that Python dependencies are
+  installed from `compat/requirements.lock` during bootstrap rather than
+  vendored.
+- `compat/corpus/upstream-gdtoolkit-4.8.0/LICENSE` carries the full upstream
+  MIT license text for the vendored fixtures, and
+  `compat/corpus/upstream-gdtoolkit-4.8.0/PROVENANCE.md` records repository,
+  release, commit, archive SHA-256, vendored contents, and never-edit rules.
+- The harness code itself is declared `MIT` in `compat/pyproject.toml`.
+- `compat/corpus/manifest.json` records the provenance and SHA-256 of both
+  corpus sources and of the vendored `LICENSE` and `PROVENANCE.md`.
+
+## Regeneration workflow
+
+Goldens are generated and verified only through the pinned venv:
+
+```sh
+# 1. Bootstrap once (network needed only here).
+bash compat/bootstrap.sh
+
+# 2. Regenerate goldens deterministically (idempotent; writes only changes).
+compat/.venv/bin/python -m gdtools_oracle generate
+
+# 3. Check corpus/manifest integrity offline.
+compat/.venv/bin/python -m gdtools_oracle manifest --check
+
+# 4. Verify committed goldens offline.
+compat/.venv/bin/python -m gdtools_oracle verify
+
+# 5. Review the regeneration diff and unit tests.
+git diff -- compat/goldens
+compat/.venv/bin/python -m unittest discover -s compat/tests
+```
+
+A legitimate behavioral change in the pinned oracle or corpus is committed as
+the resulting golden diff after review. Do not hand-edit golden files; never
+regenerate against a different gdtoolkit version or Python interpreter. If a
+regeneration produces an unexpected diff, treat it as drift and investigate
+rather than committing it.
+
 ## Formatter, parser, linter, and coverage goldens
 
 Generated goldens live under `compat/goldens/`:
+
+```text
+compat/goldens/
+  formatter/
+    baseline.json               # ordered corpus + runner observations
+    outputs/<source>/.../*.gd   # exact formatted bytes per parseable input
+  parser/
+    baseline.json               # invalid corpus + declared edge diagnostics
+  linter/
+    baseline.json               # default/configured issues + runner renderers
+  coverage/
+    baseline.json               # planner fixtures, cross-checks, failures
+    plans/*.json                # exact compact write_plan_json bytes
+```
 
 - `compat/goldens/formatter/baseline.json` records every corpus manifest
   entry in manifest source and file order. Parseable inputs record an exact
@@ -192,3 +256,60 @@ compat/.venv/bin/python -m unittest discover -s compat/tests
 ```
 
 Unit tests use the standard library `unittest` module and run offline.
+
+## CI contract job
+
+`.github/workflows/ci.yml` has two independent Linux jobs:
+
+- `linux` — the existing Blood job (Clang/LLD 18, pinned Blood 0.0.19,
+  `blood check`, `blood test`, `blood build gdtools.main`, and the `--smoke`
+  assertion). It is unchanged and runs without Python.
+- `contract` — a separate `ubuntu-latest` job that provisions Python 3.11 with
+  `actions/setup-python@v5`, runs `bash compat/bootstrap.sh`, and then runs
+  `compat/.venv/bin/python -m gdtools_oracle manifest --check`,
+  `compat/.venv/bin/python -m gdtools_oracle verify`, and
+  `compat/.venv/bin/python -m unittest discover -s compat/tests`.
+
+The `contract` job never feeds Python or `compat/` into the Blood job, build,
+or binary.
+
+**Live-CI limitation:** this repository currently has no git remote, so the
+workflow has not executed on GitHub-hosted runners. The workflow file is
+validated locally by YAML parsing and all harness commands it runs are
+verified locally on Linux with Python 3.11 and the pinned oracle environment.
+
+## Downstream native-parity usage
+
+Future native Blood parser, linter, formatter, coverage, and diagnostic tracks
+use `compat/goldens/` as the parity oracle:
+
+- Match structured JSON fields (ordering, issue records, diagnostics, hashes)
+  and CLI/library exit codes exactly as committed.
+- Match formatter output bytes and coverage plan bytes exactly, including line
+  endings, trailing newlines, and compact JSON separators.
+- Match config semantics for the captured default and representative
+  configured settings.
+- Normalize only the documented volatile fields (`NORMALIZATION_RULES`), not
+  golden content.
+- Treat any divergence as a defect unless it is explicitly documented as an
+  intended divergence for a clear oracle/product defect.
+
+This repository contains only the Python oracle and its goldens; it adds no
+Blood implementation or runtime dependency.
+
+## Limitations
+
+- **Coverage planner only:** coverage goldens cover `generate_plan`,
+  `write_plan_json`, and `read_plan_json` over declared fixtures and failure
+  modes. Runtime instrumentation, playtest coverage, cache behavior, and
+  coverage CLI subcommands are not captured.
+- **Uncaptured runner surfaces:** Godot-dependent behavior, default
+  project-root/config discovery, persistent caches, parallel worker scheduling,
+  CLI terminal/JSON rendering, and external terminal styling are recorded as
+  limitations rather than goldens (see each baseline description above).
+- **No live CI yet:** no git remote exists, so GitHub Actions has not run;
+  evidence is local Linux execution plus YAML validation.
+- **Linux only:** Linux is the authoritative platform. Windows is unverified
+  and deferred under roadmap item RM-18.
+- **Product boundary:** `compat/` and Python are development/CI-only; Blood
+  packages and shipped binaries have no Python or `compat/` dependency.
