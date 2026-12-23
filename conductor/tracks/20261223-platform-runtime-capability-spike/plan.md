@@ -14,21 +14,18 @@
 - **Covers:** FR-1, NFR-1, NFR-6, AC-1
 - **Touches:** `blood/workspace.blood`, `blood/packages/runtimeprobes/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Add runtimeprobes workspace member and dispatcher** — covers: FR-1
-  - [ ] **P1.T1.1:** Create `packages/runtimeprobes/package.blood` and `main.blood` with a dispatcher for probe suites and helper modes; add the member to `workspace.blood`.
-  - [ ] **P1.T1.2:** Add package tests that exercise the dispatcher and ensure no product package depends on `runtimeprobes`.
-- [ ] **P1.T2: Implement deterministic self-child fixture modes** — covers: FR-1
-  - [ ] **P1.T2.1:** Implement helper modes for stdout/stderr emission, sleep, exit code, and grandchild spawning in the same binary.
-  - [ ] **P1.T2.2:** Add tests for deterministic fixture dispatch and verify the probe binary builds.
+- [x] **P1.T1: Add runtimeprobes workspace member and dispatcher** — covers: FR-1
+  - [x] **P1.T1.1:** Create `packages/runtimeprobes/package.blood` and `main.blood` with a dispatcher for probe suites and helper modes; add the member to `workspace.blood`.
+  - [x] **P1.T1.2:** Add package tests that exercise the dispatcher and ensure no product package depends on `runtimeprobes`.
+- [x] **P1.T2: Implement deterministic self-child fixture modes** — covers: FR-1
+  - [x] **P1.T2.1:** Implement helper modes for stdout/stderr emission, sleep, exit code, and grandchild spawning in the same binary.
+  - [x] **P1.T2.2:** Add tests for deterministic fixture dispatch and verify the probe binary builds.
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 2950d18
 **Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-1.md
--->
 
 ## Phase 2: Process and filesystem probes
 
