@@ -127,11 +127,14 @@
   `compat/src/gdtools_oracle/parser_compare.py`,
   `compat/tests/test_parser_compare.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 1c28b72
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-R1.md
 
-- [ ] **R1.T1: Resolve F1 assignment target accepts top-level call expression** — covers: F1
-- [ ] **R1.T2: Resolve F2 annotation argument accepts bare `as` cast** — covers: F2
-- [ ] **R1.T3: Resolve F3 keyword-as-name handling** — covers: F3
-- [ ] **R1.T4: Resolve F4 trailing trivia ordering** — covers: F4
-- [ ] **R1.T5: Resolve F5 pattern expected terminal names** — covers: F5
-- [ ] **R1.T6: Resolve F6/F7 Python line-length style findings** — covers: F6, F7
+- [x] **R1.T1: Resolve F1 assignment target accepts top-level call expression** — covers: F1
+- [x] **R1.T2: Resolve F2 annotation argument accepts bare `as` cast** — covers: F2
+- [x] **R1.T3: Resolve F3 keyword-as-name handling** — covers: F3
+- [x] **R1.T4: Resolve F4 trailing trivia ordering** — covers: F4
+- [x] **R1.T5: Resolve F5 pattern expected terminal names** — covers: F5
+- [x] **R1.T6: Resolve F6/F7 Python line-length style findings** — covers: F6, F7
