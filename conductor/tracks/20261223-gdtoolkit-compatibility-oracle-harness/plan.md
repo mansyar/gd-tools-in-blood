@@ -129,14 +129,18 @@
 - **Covers:** F7, F8
 - **Touches:** `.opencode/agents/conductor-phase.md`, `compat/src/gdtools_oracle/goldens.py`, `compat/tests/test_goldens.py`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R2.T1: Narrow oracle Python shell allowlist** — covers: F7
-- [ ] **R2.T2: Preserve golden file permissions on staged writes** — covers: F8
+- [x] **R2.T1: Narrow oracle Python shell allowlist** — covers: F7
+- [x] **R2.T2: Preserve golden file permissions on staged writes** — covers: F8
+
+**Result:** verified
+**Checkpoint:** 650279c
+**Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-R2.md
 
 ## Deviations
 
-- **Track-wide (F5):** commit `a68c87d` extended `.opencode/agents/conductor-phase.md` shell allowlist outside phase Touches to let phase subagents run `compat` bootstrap/python/mkdir/tar commands; retained only in narrowed form for oracle verification and recorded here after review finding F5.
+- **Track-wide (F5):** commit `a68c87d` extended `.opencode/agents/conductor-phase.md` shell allowlist outside phase Touches to let phase subagents run `compat` bootstrap/python/mkdir/tar commands; Phase R1 removed the one-time mkdir/tar wildcards and narrowed bootstrap, and Phase R2 (`650279c`) replaced the broad `compat/.venv/bin/python *` wildcard with enumerated oracle verification and unittest patterns. Recorded here after review finding F5 and refined after F7.
 
 <!--
 The primary appends after acceptance:
