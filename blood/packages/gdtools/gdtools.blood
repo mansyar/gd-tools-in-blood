@@ -1,0 +1,14 @@
+namespace gdtools
+
+pub fn gdscript_marker() -> str {
+    gdscript.marker()
+}
+
+pub fn gdtoolkit_marker() -> str {
+    gdtoolkit.marker()
+}
+
+test "reports both library markers" {
+    assert gdscript_marker() == "gdscript"
+    assert gdtoolkit_marker() == "gdscript"
+}

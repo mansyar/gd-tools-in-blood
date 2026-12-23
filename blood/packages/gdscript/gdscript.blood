@@ -1,0 +1,9 @@
+namespace gdscript
+
+pub fn marker() -> str {
+    "gdscript"
+}
+
+test "reports marker" {
+    assert marker() == "gdscript"
+}
