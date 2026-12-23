@@ -93,14 +93,17 @@
 - **Covers:** FR-9, FR-10, NFR-1..6, AC-8, AC-9
 - **Touches:** `.github/workflows/ci.yml`, `compat/README.md`, `compat/NOTICE`, `compat/corpus/**`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3a3d58f
+- **Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-5.md
 
-- [ ] **P5.T1: Linux contract CI job** — covers: FR-9
-  - [ ] **P5.T1.1:** Add a separate `contract` job in `.github/workflows/ci.yml` using Python 3.11 setup, pinned bootstrap, and oracle verification; keep the existing Blood job and its no-Python behavior unchanged.
-- [ ] **P5.T2: Harness documentation and provenance** — covers: FR-10
-  - [ ] **P5.T2.1:** Complete `compat/README.md` covering Python 3.11 prerequisite, bootstrap, offline verify, regeneration, golden layout, normalization rules, provenance/MIT notices, downstream native-parity usage, and limitations.
-- [ ] **P5.T3: Final scope, license, and artifact audit** — covers: NFR-1..6, AC-9
-  - [ ] **P5.T3.1:** Confirm venv/download artifacts are ignored, no Python/`compat` dependency exists in Blood packages, `gd-tools/` and product files are untouched, and workflow/docs are accurate; record live-CI no-remote limitation.
+- [x] **P5.T1: Linux contract CI job** — covers: FR-9
+  - [x] **P5.T1.1:** Add a separate `contract` job in `.github/workflows/ci.yml` using Python 3.11 setup, pinned bootstrap, and oracle verification; keep the existing Blood job and its no-Python behavior unchanged.
+- [x] **P5.T2: Harness documentation and provenance** — covers: FR-10
+  - [x] **P5.T2.1:** Complete `compat/README.md` covering Python 3.11 prerequisite, bootstrap, offline verify, regeneration, golden layout, normalization rules, provenance/MIT notices, downstream native-parity usage, and limitations.
+- [x] **P5.T3: Final scope, license, and artifact audit** — covers: NFR-1..6, AC-9
+  - [x] **P5.T3.1:** Confirm venv/download artifacts are ignored, no Python/`compat` dependency exists in Blood packages, `gd-tools/` and product files are untouched, and workflow/docs are accurate; record live-CI no-remote limitation.
 
 <!--
 The primary appends after acceptance:
