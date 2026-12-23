@@ -5,7 +5,8 @@ namespace runtimeprobes
 /// Probe-suite modes:
 ///   process  fs  data  cli  assets  watch
 ///
-/// `watch` is implemented by a later phase.
+/// The `watch` suite records explicit GAP observations when the offline
+/// `pkg/watch` dependency is unavailable.
 ///
 /// Deterministic self-child fixture modes run in this same binary:
 ///   --helper-stdout <text>      write "<text>\n" to stdout, exit 0
@@ -181,7 +182,10 @@ priv fn run_probe_suite(name: str) -> u8 needs {
     if name == "assets" {
         return run_assets_probe()
     }
-    std.sys.Stdio.eprintln("runtimeprobes: probe suite '$name' is implemented in a later phase")
+    if name == "watch" {
+        return run_watch_probe()
+    }
+    std.sys.Stdio.eprintln("runtimeprobes: unknown probe suite '$name'")
     1
 }
 
@@ -873,6 +877,44 @@ priv fn run_data_probe() -> u8 needs { std.sys.Stdio } {
         "yaml parse round-trip and invalid input",
         false,
         "not executed because yaml dependency is unavailable offline; workaround: populate offline mirror or allow fetch, add yaml Dep, then run parse/emit/invalid-input probes",
+    )
+    0
+}
+
+/// Records watch capability findings. The `watch` package is available in the
+/// bundled signature index but its blobs are missing from the local offline
+/// mirror, so the dependency cannot be added without network access. Every
+/// required scenario is recorded as an explicit GAP rather than invented.
+priv fn run_watch_probe() -> u8 needs { std.sys.Stdio } {
+    let _ = probe_observe(
+        "watch",
+        "watch package availability",
+        false,
+        "pkg/watch public API (watch.Watch.open/attach/next_batch/close, Config.ignore/coalesce_ms) is declared in bundled pkg.sig, but the local offline mirror lacks watch blobs and blood pkg add watch --offline failed with unable-to-read-sha1-file errors; dependency not added and no network fetch attempted",
+    )
+    let _ = probe_observe(
+        "watch",
+        "recursive create/modify/delete/rename events",
+        false,
+        "not executed because the watch dependency is unavailable offline; workaround: populate the offline mirror or allow a fetch, add Dep { name: \"watch\", source: .Blood }, then probe recursive create/modify/delete/rename events; design implication: gd-tools watch mode cannot be built or validated offline yet",
+    )
+    let _ = probe_observe(
+        "watch",
+        "debounce and coalescing observations",
+        false,
+        "not executed because the watch dependency is unavailable offline; bundled API exposes watch.Config.coalesce_ms and watch.Coalescer, but batching/storm behavior is unverified; workaround: add the dependency once available and measure events within a bounded debounce window",
+    )
+    let _ = probe_observe(
+        "watch",
+        "ignored path handling",
+        false,
+        "not executed because the watch dependency is unavailable offline; bundled API exposes watch.Config.ignore and watch.Config.gitignore, but matching semantics are unverified; workaround: add the dependency once available and assert ignored paths emit no events",
+    )
+    let _ = probe_observe(
+        "watch",
+        "clean shutdown",
+        false,
+        "not executed because the watch dependency is unavailable offline; watch.Watch is linear and exposes close(move w), but open/close lifecycle and pending-event cleanup are unverified; workaround: add the dependency once available and assert close returns cleanly with no pending events or leftover work",
     )
     0
 }

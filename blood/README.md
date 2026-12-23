@@ -1,29 +1,37 @@
 # Blood workspace
 
 This directory is the Blood workspace for the native `gd-tools` replacement.
-It currently contains a minimal, verified foundation: three packages, a
-temporary development binary, and a pinned Linux CI workflow. Feature work
-(parser, linter, formatter, test runner) is tracked by later tracks.
+It currently contains a minimal, verified foundation: three product packages,
+a dev-only runtime probe member, a temporary development binary, and a pinned
+Linux CI workflow. Feature work (parser, linter, formatter, test runner) is
+tracked by later tracks.
 
 ## Layout and package boundaries
 
-`workspace.blood` declares three members:
+`workspace.blood` declares three product members plus the dev-only
+`runtimeprobes` member:
 
 | Package | Path | Responsibility | Depends on |
 | --- | --- | --- | --- |
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser and diagnostics | none |
 | `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
 | `gdtools` | `packages/gdtools` | CLI, config/discovery, filesystem, process, JSON, watch | `gdscript`, `gdtoolkit` |
+| `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml` (`pkg/toml`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
-`gdtools`. `gdtools` is the only package with an entry point
-(`entry: "gdtools.main"`). Each package currently exposes a minimal public
-marker and at least one runnable test so workspace test discovery covers all
-three members, including the cross-package edges.
+`gdtools`. `gdtools` is the only product package with an entry point
+(`entry: "gdtools.main"`); `runtimeprobes` has a dev-only entry point
+(`entry: "runtimeprobes.main"`). No product package depends on `runtimeprobes`.
+Each package currently exposes a minimal public marker and at least one
+runnable test so workspace test discovery covers all four members, including
+the cross-package edges.
 
 Capabilities are declared explicitly and kept minimal for the code present.
-Only the temporary `gdtools.main` entry point needs capabilities, and it uses
-just `std.sys.Env` (for `std.os.args()`) and `std.sys.Stdio`. The library
+The temporary `gdtools.main` entry point uses just `std.sys.Env` (for
+`std.os.args()`) and `std.sys.Stdio`. The dev-only `runtimeprobes.main` harness
+declares only the capabilities its probes use (`std.sys.Env`,
+`std.sys.Stdio`, `std.sys.Clock`, `std.sys.Process`, `std.sys.Fs`,
+`std.sys.Signals`), and its tests use explicit `std.sys.SystemFs`. The library
 packages currently declare none.
 
 ## Development workflow
@@ -50,6 +58,46 @@ release artifact. Its only behaviour is the internal `--smoke` path, which
 proves startup and workspace linkage and prints the marker
 `gdtools-dev-smoke-ok` with exit status 0. It exposes no gd-tools compatibility
 command or CLI contract and will be replaced by the real CLI in later tracks.
+
+## Dev-only runtime probes (`runtimeprobes`)
+
+`packages/runtimeprobes` is a Linux-only, dev-only capability spike for the
+Blood 0.0.19 APIs needed by `gd-tools`. It is not a release artifact and no
+product package depends on it (enforced by the `product packages do not depend
+on runtimeprobes` test). The single binary dispatches probe suites and runs
+deterministic self-child fixtures in the same binary, without Python or an
+external sidecar.
+
+Run from `blood/`:
+
+```bash
+cd blood
+
+blood check
+blood lint
+blood test
+blood build runtimeprobes.main -o .blood/bin/runtimeprobes
+
+.blood/bin/runtimeprobes process
+.blood/bin/runtimeprobes fs
+.blood/bin/runtimeprobes data
+.blood/bin/runtimeprobes cli
+.blood/bin/runtimeprobes assets
+.blood/bin/runtimeprobes watch
+```
+
+Probe suites print `PASS`/`GAP` observations and exit 0 when the suite completes
+(even when gaps are recorded); they exit nonzero only on a harness crash. The
+`watch` suite currently records explicit GAPs and exits 0 because the local
+offline package mirror lacks `pkg/watch` blobs, so the dependency is not added.
+The measured capability matrix, Linux-only evidence, workarounds, go/no-go
+gate, and Windows deferral are in
+[docs/runtime-capabilities.md](../docs/runtime-capabilities.md).
+
+`runtimeprobes` is retained as a dev-only revalidation asset, especially for
+RM-18's future Windows validation once a Blood Windows release archive exists.
+It is not part of the product CLI contract, and `gdtools --smoke` remains the
+only development binary contract.
 
 ## Toolchain pin
 
