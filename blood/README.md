@@ -16,7 +16,7 @@ tracked by later tracks.
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser and diagnostics | none |
 | `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
 | `gdtools` | `packages/gdtools` | CLI, config/discovery, filesystem, process, JSON, watch | `gdscript`, `gdtoolkit` |
-| `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml` (`pkg/toml`) |
+| `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
 `gdtools`. `gdtools` is the only product package with an entry point
@@ -31,7 +31,12 @@ The temporary `gdtools.main` entry point uses just `std.sys.Env` (for
 `std.os.args()`) and `std.sys.Stdio`. The dev-only `runtimeprobes.main` harness
 declares only the capabilities its probes use (`std.sys.Env`,
 `std.sys.Stdio`, `std.sys.Clock`, `std.sys.Process`, `std.sys.Fs`,
-`std.sys.Signals`), and its tests use explicit `std.sys.SystemFs`. The library
+`std.sys.Signals`, `std.os.Libc` for watch), and its tests use explicit
+`std.sys.SystemFs`/`std.sys.SystemEnv` (and `std.sys.Stdio.Null` for harness
+checks). Its manifest declares `ffi: Ffi {}` for `std.os.Libc`. The dev-only
+`watch` dependency declares `caps: [.Clock, .Env, .Fs], allow_ffi: true`, and
+`workspace.blood` grants `Grant { via: ["watch", "walk"], caps: [.Env, .Fs],
+allow_ffi: true }` for the transitive `walk` package. The product library
 packages currently declare none.
 
 ## Development workflow
@@ -86,12 +91,17 @@ blood build runtimeprobes.main -o .blood/bin/runtimeprobes
 .blood/bin/runtimeprobes watch
 ```
 
-Probe suites print `PASS`/`GAP` observations and exit 0 when the suite completes
-(even when gaps are recorded); they exit nonzero only on a harness crash. The
-`watch` suite currently records explicit GAPs and exits 0 because the local
-offline package mirror lacks `pkg/watch` blobs, so the dependency is not added.
-The measured capability matrix, Linux-only evidence, workarounds, go/no-go
-gate, and Windows deferral are in
+Probe suites print `PASS`/`GAP`/`FAIL` observations:
+`PASS` is an asserted observation, `GAP` is an expected platform/library limit
+that does not fail the suite, and `FAIL` is an assertion failure. A suite exits
+nonzero when it records any `FAIL` observation (missing fixtures or property
+failures also count as `FAIL`); expected GAPs alone still exit 0. The `data`
+suite now executes real `pkg/yaml` parse/emit round-trip, Unicode,
+empty/partial, invalid-input, and duplicate-key probes (5 PASS). The `watch`
+suite now executes a bounded TempDir `pkg/watch` probe covering recursive
+create/modify/delete/rename, coalescing/debounce, ignored paths, and clean
+shutdown with TempDir cleanup (4 PASS). The measured capability matrix,
+Linux-only evidence, workarounds, go/no-go gate, and Windows deferral are in
 [docs/runtime-capabilities.md](../docs/runtime-capabilities.md).
 
 `runtimeprobes` is retained as a dev-only revalidation asset, especially for

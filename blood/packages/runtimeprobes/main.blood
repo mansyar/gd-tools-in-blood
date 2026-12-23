@@ -5,8 +5,7 @@ namespace runtimeprobes
 /// Probe-suite modes:
 ///   process  fs  data  cli  assets  watch
 ///
-/// The `watch` suite records explicit GAP observations when the offline
-/// `pkg/watch` dependency is unavailable.
+/// The `watch` suite exercises `pkg/watch` against a bounded TempDir root.
 ///
 /// Deterministic self-child fixture modes run in this same binary:
 ///   --helper-stdout <text>      write "<text>\n" to stdout, exit 0
@@ -166,6 +165,7 @@ priv fn run_probe_suite(name: str) -> u8 needs {
     std.sys.Process,
     std.sys.Fs,
     std.sys.Env,
+    std.os.Libc,
 } {
     if name == "process" {
         return run_process_probe()
@@ -484,20 +484,20 @@ priv fn json_duplicate_policy() -> str {
     }
 }
 
-priv fn probe_data_json() -> () needs { std.sys.Stdio } {
+priv fn probe_data_json(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
     let source = r#"{"name":"gd-tools","enabled":true,"min_percent":80,"items":["test","tests"],"unicode":"caf\u00e9 \u4e16\u754c","nested":{"timeout_seconds":5.5}}"#
     let parsed = try {
         Option.Some(std.json.Value.parse(source)?)
     } catch {
         bad => {
-            let _ = probe_observe("data", "json parse object and unicode escapes", false, "parse failed: ${bad.format()}")
+            let _ = probe_observe(mut h, "data", "json parse object and unicode escapes", false, "parse failed: ${bad.format()}")
             return
         }
     }
     let doc = match parsed {
         .Some(v) => v,
         .None => {
-            let _ = probe_observe("data", "json parse object and unicode escapes", false, "parse returned none")
+            let _ = probe_observe(mut h, "data", "json parse object and unicode escapes", false, "parse returned none")
             return
         }
     }
@@ -533,7 +533,7 @@ priv fn probe_data_json() -> () needs { std.sys.Stdio } {
         },
         .None => false,
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "data",
         "json parse object, array, and unicode escapes",
         name_ok && bool_ok && number_ok && array_ok && unicode_ok,
@@ -552,18 +552,18 @@ priv fn probe_data_json() -> () needs { std.sys.Stdio } {
     } catch {
         std.json.Bad { .. } => false,
     }
-    let _ = probe_observe("data", "json typed decode/encode round-trip", typed_ok, "decoded JsonConfigProbe and re-decoded encoded JSON")
+    let _ = probe_observe(mut h, "data", "json typed decode/encode round-trip", typed_ok, "decoded JsonConfigProbe and re-decoded encoded JSON")
     let encoded = json_roundtrip(source) ?? ""
     let roundtrip_ok = encoded.len() > 0 && encoded.contains("\"name\":\"gd-tools\"") && encoded.contains("\"min_percent\":80")
-    let _ = probe_observe("data", "json parse/encode round-trip", roundtrip_ok, "encoded-length=${encoded.len()}")
+    let _ = probe_observe(mut h, "data", "json parse/encode round-trip", roundtrip_ok, "encoded-length=${encoded.len()}")
     let bad1 = json_reject_detail("{bad") ?? "UNREJECTED"
     let bad2 = json_reject_detail("{\"a\":1,}") ?? "UNREJECTED"
     let bad3 = json_reject_detail("[1, 2") ?? "UNREJECTED"
     let bad4 = json_reject_detail("{\"a\":\"unterminated}") ?? "UNREJECTED"
     let bad_ok = bad1 != "UNREJECTED" && bad2 != "UNREJECTED" && bad3 != "UNREJECTED" && bad4 != "UNREJECTED"
-    let _ = probe_observe("data", "json invalid input rejected with diagnostics", bad_ok, "truncated($bad1) trailing-comma($bad2) unclosed-array($bad3) unterminated-string($bad4)")
+    let _ = probe_observe(mut h, "data", "json invalid input rejected with diagnostics", bad_ok, "truncated($bad1) trailing-comma($bad2) unclosed-array($bad3) unterminated-string($bad4)")
     let policy = json_duplicate_policy()
-    let _ = probe_observe("data", "json duplicate keys observed policy", policy.len() > 0, policy)
+    let _ = probe_observe(mut h, "data", "json duplicate keys observed policy", policy.len() > 0, policy)
     let empty_ok = try {
         let doc = std.json.Value.parse("{}")?
         doc.is_object() && doc.len() == 0
@@ -576,7 +576,7 @@ priv fn probe_data_json() -> () needs { std.sys.Stdio } {
     } catch {
         std.json.Bad { .. } => false,
     }
-    let _ = probe_observe("data", "json empty and partial objects", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
+    let _ = probe_observe(mut h, "data", "json empty and partial objects", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
 }
 
 priv fn toml_string_array_matches(items: Vec<toml.Value>, expected: Vec<str>) -> bool {
@@ -676,31 +676,31 @@ priv fn toml_int_is(text: str, table: str, key: str, expected: i64) -> bool {
     }
 }
 
-priv fn probe_toml_invalid(label: str, text: str) -> () needs { std.sys.Stdio } {
+priv fn probe_toml_invalid(mut h: ProbeHarness, label: str, text: str) -> () needs { std.sys.Stdio } {
     try {
         let _ = toml.parse(text)?
-        let _ = probe_observe("data", label, false, "unexpectedly accepted")
+        let _ = probe_observe(mut h, "data", label, false, "unexpectedly accepted")
     } catch {
         toml.Error { line, col, offset, msg } => {
             let ok = line >= 1 && col >= 1 && msg.len() > 0
-            let _ = probe_observe("data", label, ok, "line=$line col=$col offset=$offset msg='$msg'")
+            let _ = probe_observe(mut h, "data", label, ok, "line=$line col=$col offset=$offset msg='$msg'")
         }
     }
 }
 
-priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
+priv fn probe_data_toml(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
     let parsed = try {
         Option.Some(toml.parse(GD_TOOLS_TOML_FIXTURE)?)
     } catch {
         toml.Error { line, col, msg, .. } => {
-            let _ = probe_observe("data", "toml parse gd-tools.toml shapes", false, "line=$line col=$col msg='$msg'")
+            let _ = probe_observe(mut h, "data", "toml parse gd-tools.toml shapes", false, "line=$line col=$col msg='$msg'")
             return
         }
     }
     let doc = match parsed {
         .Some(v) => v,
         .None => {
-            let _ = probe_observe("data", "toml parse gd-tools.toml shapes", false, "parse returned none")
+            let _ = probe_observe(mut h, "data", "toml parse gd-tools.toml shapes", false, "parse returned none")
             return
         }
     }
@@ -767,7 +767,7 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
         }
         .None => false,
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "data",
         "toml parse gd-tools.toml tables/arrays/comments",
         test_ok && lint_ok && coverage_ok,
@@ -813,7 +813,7 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
         },
         .None => false,
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "data",
         "toml parse empty table, array-of-tables, unicode values",
         reserved_ok && aot_ok && unicode_ok,
@@ -827,7 +827,7 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
     let formatted_again = toml_format_option(formatted) ?? ""
     let idempotent = formatted.len() > 0 && formatted == formatted_again
     let semantic = formatted.len() > 0 && toml_semantics_equal(GD_TOOLS_TOML_FIXTURE, formatted)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "data",
         "toml format preserves comments, semantics, and idempotence",
         format_comments_ok && idempotent && semantic,
@@ -836,7 +836,7 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
     let edited = toml_set_value_option(GD_TOOLS_TOML_FIXTURE, "coverage.min_percent", "90") ?? ""
     let edit_comments_ok = edited.len() > 0 && edited.contains("# keep threshold") && edited.contains("# keep excluded dirs")
     let edit_value_ok = toml_int_is(edited, "coverage", "min_percent", 90)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "data",
         "toml set_value edits value and preserves comments",
         edit_comments_ok && edit_value_ok,
@@ -847,7 +847,7 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
         .Some(v) => v == "/opt/gdö/世界",
         .None => false,
     }
-    let _ = probe_observe("data", "toml set_string_with encodes unicode value", string_edit_ok, "value=$string_edit_ok")
+    let _ = probe_observe(mut h, "data", "toml set_string_with encodes unicode value", string_edit_ok, "value=$string_edit_ok")
     let empty_ok = match toml_parse_option("") {
         .Some(empty_doc) => match empty_doc {
             .Table { entries } => entries.len() == 0,
@@ -856,67 +856,561 @@ priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
         .None => false,
     }
     let partial_ok = toml_int_is("[coverage]\nmin_percent = 42\n", "coverage", "min_percent", 42)
-    let _ = probe_observe("data", "toml empty and partial documents", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
-    probe_toml_invalid("toml invalid duplicate key rejected", "[lint]\nexclude = []\nexclude = []\n")
-    probe_toml_invalid("toml invalid missing value rejected", "[coverage]\nmin_percent =\n")
-    probe_toml_invalid("toml invalid unclosed array rejected", "test_dirs = [\"test\", \"tests\"\n")
-    probe_toml_invalid("toml invalid unterminated string rejected", "prefix = \"test_\n")
+    let _ = probe_observe(mut h, "data", "toml empty and partial documents", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
+    probe_toml_invalid(mut h, "toml invalid duplicate key rejected", "[lint]\nexclude = []\nexclude = []\n")
+    probe_toml_invalid(mut h, "toml invalid missing value rejected", "[coverage]\nmin_percent =\n")
+    probe_toml_invalid(mut h, "toml invalid unclosed array rejected", "test_dirs = [\"test\", \"tests\"\n")
+    probe_toml_invalid(mut h, "toml invalid unterminated string rejected", "prefix = \"test_\n")
+}
+
+priv const GD_TOOLS_YAML_FIXTURE: str = r#"name: gd-tools
+enabled: true
+min_percent: 80
+items:
+  - test
+  - tests
+unicode: "café 世界"
+nested:
+  timeout_seconds: 5.5
+"#
+
+priv fn yaml_error_kind_text(kind: yaml.ErrorKind) -> str {
+    match kind {
+        .Syntax => "Syntax",
+        .UnexpectedEof => "UnexpectedEof",
+        .InvalidUtf8 => "InvalidUtf8",
+        .InvalidEscape => "InvalidEscape",
+        .InvalidIndent => "InvalidIndent",
+        .InvalidTab => "InvalidTab",
+        .InvalidDirective => "InvalidDirective",
+        .DuplicateKey => "DuplicateKey",
+        .UndefinedAlias => "UndefinedAlias",
+        .MultipleDocuments => "MultipleDocuments",
+        .ImplicitKeyTooLong => "ImplicitKeyTooLong",
+        .DepthLimit => "DepthLimit",
+        .NodeLimit => "NodeLimit",
+        .AliasLimit => "AliasLimit",
+        .DecodedLimit => "DecodedLimit",
+        .InputTooLarge => "InputTooLarge",
+    }
+}
+
+priv fn yaml_get_str(doc: yaml.Doc, parent: yaml.NodeId, key: str) -> Option<str> {
+    match yaml.Doc.get(doc, parent, key) {
+        .Some(id) => yaml.Doc.as_str(doc, id),
+        .None => Option.None,
+    }
+}
+
+priv fn yaml_at_str(doc: yaml.Doc, parent: yaml.NodeId, index: u64) -> Option<str> {
+    match yaml.Doc.at(doc, parent, index) {
+        .Some(id) => yaml.Doc.as_str(doc, id),
+        .None => Option.None,
+    }
+}
+
+priv fn yaml_fixture_ok(doc: yaml.Doc) -> bool {
+    let root = match yaml.Doc.root_id(doc) {
+        .Some(value) => value,
+        .None => return false,
+    }
+    let name_ok = match yaml_get_str(doc, root, "name") {
+        .Some(v) => v == "gd-tools",
+        .None => false,
+    }
+    let enabled_ok = match yaml.Doc.get(doc, root, "enabled") {
+        .Some(id) => match yaml.Doc.as_bool(doc, id) {
+            .Some(v) => v,
+            .None => false,
+        },
+        .None => false,
+    }
+    let min_ok = match yaml.Doc.get(doc, root, "min_percent") {
+        .Some(id) => match yaml.Doc.as_u64(doc, id) {
+            .Some(v) => v == 80u64,
+            .None => false,
+        },
+        .None => false,
+    }
+    let unicode_ok = match yaml_get_str(doc, root, "unicode") {
+        .Some(v) => v == "café 世界",
+        .None => false,
+    }
+    let item0_ok = match yaml.Doc.get(doc, root, "items") {
+        .Some(items) => match yaml_at_str(doc, items, 0u64) {
+            .Some(v) => v == "test",
+            .None => false,
+        },
+        .None => false,
+    }
+    let item1_ok = match yaml.Doc.get(doc, root, "items") {
+        .Some(items) => match yaml_at_str(doc, items, 1u64) {
+            .Some(v) => v == "tests",
+            .None => false,
+        },
+        .None => false,
+    }
+    let items_ok = match yaml.Doc.get(doc, root, "items") {
+        .Some(items) => yaml.Doc.kind(doc, items) == yaml.NodeKind.Seq
+            && yaml.Doc.child_count(doc, items) == 2u64
+            && item0_ok
+            && item1_ok,
+        .None => false,
+    }
+    let nested_ok = match yaml.Doc.get(doc, root, "nested") {
+        .Some(nested) => match yaml.Doc.get(doc, nested, "timeout_seconds") {
+            .Some(id) => match yaml.Doc.as_f64(doc, id) {
+                .Some(v) => v == 5.5,
+                .None => false,
+            },
+            .None => false,
+        },
+        .None => false,
+    }
+    name_ok && enabled_ok && min_ok && unicode_ok && items_ok && nested_ok
+}
+
+priv fn yaml_roundtrip(source: str) -> Option<str> {
+    let parsed = try {
+        yaml.parse(source)?
+    } catch {
+        yaml.Error { .. } => return Option.None,
+    }
+    let emitted = yaml.emit(parsed)
+    let reparsed = try {
+        yaml.parse(emitted)?
+    } catch {
+        yaml.Error { .. } => return Option.None,
+    }
+    let reemitted = yaml.emit(reparsed)
+    if emitted.len() > 0u64 && emitted == reemitted {
+        Option.Some(emitted)
+    } else {
+        Option.None
+    }
+}
+
+priv fn yaml_reject_detail(sample: str) -> Option<str> {
+    try {
+        let _ = yaml.parse(sample)?
+        Option.None
+    } catch {
+        yaml.Error { kind, line, col, offset, msg } => Option.Some(
+            "kind=${yaml_error_kind_text(kind)} line=$line col=$col offset=$offset msg='$msg'",
+        ),
+    }
+}
+
+priv fn yaml_duplicate_policy() -> str {
+    let doc = try {
+        yaml.parse("a: 1\na: 2\n")?
+    } catch {
+        yaml.Error { kind, line, col, msg } => return "rejected ${yaml_error_kind_text(kind)} line=$line col=$col msg='$msg'",
+    }
+    let root = match yaml.Doc.root_id(doc) {
+        .Some(value) => value,
+        .None => return "accepted root-missing",
+    }
+    let value = match yaml.Doc.get(doc, root, "a") {
+        .Some(id) => match yaml.Doc.as_u64(doc, id) {
+            .Some(n) => n,
+            .None => 0u64,
+        },
+        .None => 0u64,
+    }
+    "accepted last-wins a=$value"
+}
+
+priv fn yaml_strict_duplicate_detail() -> Option<str> {
+    let options = yaml.Options.default()
+    options.allow_duplicate_keys = false
+    try {
+        let _ = yaml.parse_with("a: 1\na: 2\n", options)?
+        Option.None
+    } catch {
+        yaml.Error { kind, line, col, offset, msg } => Option.Some(
+            "kind=${yaml_error_kind_text(kind)} line=$line col=$col offset=$offset msg='$msg'",
+        ),
+    }
+}
+
+priv fn yaml_nested_int(text: str, table: str, key: str) -> Option<u64> {
+    let doc = try {
+        yaml.parse(text)?
+    } catch {
+        yaml.Error { .. } => return Option.None,
+    }
+    let root = match yaml.Doc.root_id(doc) {
+        .Some(value) => value,
+        .None => return Option.None,
+    }
+    let parent = match yaml.Doc.get(doc, root, table) {
+        .Some(value) => value,
+        .None => return Option.None,
+    }
+    match yaml.Doc.get(doc, parent, key) {
+        .Some(id) => yaml.Doc.as_u64(doc, id),
+        .None => Option.None,
+    }
+}
+
+priv fn probe_data_yaml(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
+    let parsed = try {
+        Option.Some(yaml.parse(GD_TOOLS_YAML_FIXTURE)?)
+    } catch {
+        yaml.Error { kind, line, col, msg } => {
+            let _ = probe_observe(
+                mut h,
+                "data",
+                "yaml parse map, sequence, and unicode values",
+                false,
+                "parse failed: kind=${yaml_error_kind_text(kind)} line=$line col=$col msg='$msg'",
+            )
+            return
+        }
+    }
+    let doc = match parsed {
+        .Some(value) => value,
+        .None => {
+            let _ = probe_observe(mut h, "data", "yaml parse map, sequence, and unicode values", false, "parse returned none")
+            return
+        }
+    }
+    let parse_ok = yaml_fixture_ok(doc)
+    let root_ok = match yaml.Doc.root_id(doc) {
+        .Some(_) => true,
+        .None => false,
+    }
+    let _ = probe_observe(
+        mut h,
+        "data",
+        "yaml parse map, sequence, and unicode values",
+        parse_ok,
+        "root=$root_ok name=gdtools/expected bool/u64/float/seq/unicode checked",
+    )
+    let emitted = yaml_roundtrip(GD_TOOLS_YAML_FIXTURE) ?? ""
+    let reparsed_ok = if emitted.len() > 0u64 {
+        try {
+            let reparsed = yaml.parse(emitted)?
+            yaml_fixture_ok(reparsed)
+        } catch {
+            yaml.Error { .. } => false,
+        }
+    } else {
+        false
+    }
+    let emit_unicode = emitted.contains("café") && emitted.contains("世界")
+    let _ = probe_observe(
+        mut h,
+        "data",
+        "yaml parse/emit round-trip is stable and preserves semantics",
+        emitted.len() > 0u64 && reparsed_ok && emit_unicode,
+        "emitted-length=${emitted.len()} reparsed=$reparsed_ok unicode=$emit_unicode",
+    )
+    let empty_ok = try {
+        let empty = yaml.parse("")?
+        let root_none = match yaml.Doc.root_id(empty) {
+            .None => true,
+            .Some(_) => false,
+        }
+        yaml.Doc.doc_count(empty) == 0u64 && root_none
+    } catch {
+        yaml.Error { .. } => false,
+    }
+    let partial_ok = match yaml_nested_int("coverage:\n  min_percent: 42\n", "coverage", "min_percent") {
+        .Some(v) => v == 42u64,
+        .None => false,
+    }
+    let _ = probe_observe(
+        mut h,
+        "data",
+        "yaml empty and partial documents",
+        empty_ok && partial_ok,
+        "empty=$empty_ok partial=$partial_ok",
+    )
+    let bad1 = yaml_reject_detail("items: [test, tests\n") ?? "UNREJECTED"
+    let bad2 = yaml_reject_detail("name: \"unterminated\n") ?? "UNREJECTED"
+    let bad3 = yaml_reject_detail("a:\n\t- tab\n") ?? "UNREJECTED"
+    let bad4 = yaml_reject_detail("name: \"bad \\q\"\n") ?? "UNREJECTED"
+    let bad5 = yaml_reject_detail("a: 1\n---\nb: 2\n") ?? "UNREJECTED"
+    let bad_ok = bad1 != "UNREJECTED"
+        && bad2 != "UNREJECTED"
+        && bad3 != "UNREJECTED"
+        && bad4 != "UNREJECTED"
+        && bad5 != "UNREJECTED"
+    let _ = probe_observe(
+        mut h,
+        "data",
+        "yaml invalid input rejected with diagnostics",
+        bad_ok,
+        "unclosed-flow($bad1) unterminated-string($bad2) tab-indent($bad3) invalid-escape($bad4) multiple-documents($bad5)",
+    )
+    let policy = yaml_duplicate_policy()
+    let strict = yaml_strict_duplicate_detail() ?? "UNREJECTED"
+    let strict_ok = strict != "UNREJECTED" && strict.contains("DuplicateKey")
+    let _ = probe_observe(
+        mut h,
+        "data",
+        "yaml duplicate keys observed policy and strict option",
+        policy.len() > 0u64 && strict_ok,
+        "default=$policy strict=$strict",
+    )
 }
 
 priv fn run_data_probe() -> u8 needs { std.sys.Stdio } {
-    probe_data_json()
-    probe_data_toml()
-    let _ = probe_observe(
-        "data",
-        "yaml package availability",
-        false,
-        "pkg/yaml API is declared in bundled pkg.sig, but the local offline mirror lacks yaml blobs and blood pkg add yaml --offline failed; dependency not added",
-    )
-    let _ = probe_observe(
-        "data",
-        "yaml parse round-trip and invalid input",
-        false,
-        "not executed because yaml dependency is unavailable offline; workaround: populate offline mirror or allow fetch, add yaml Dep, then run parse/emit/invalid-input probes",
-    )
-    0
+    let h = ProbeHarness.new()
+    probe_data_json(mut h)
+    probe_data_toml(mut h)
+    probe_data_yaml(mut h)
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
-/// Records watch capability findings. The `watch` package is available in the
-/// bundled signature index but its blobs are missing from the local offline
-/// mirror, so the dependency cannot be added without network access. Every
-/// required scenario is recorded as an explicit GAP rather than invented.
-priv fn run_watch_probe() -> u8 needs { std.sys.Stdio } {
+priv fn watch_event_has(out: Vec<watch.Event>, path: str, kind: watch.Kind) -> bool {
+    let i: u64 = 0u64
+    while i < out.len() {
+        if out[i].path == path && out[i].kind == kind {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn watch_count_path(out: Vec<watch.Event>, path: str) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < out.len() {
+        if out[i].path == path {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    count
+}
+
+priv fn watch_any_contains(out: Vec<watch.Event>, needle: str) -> bool {
+    let i: u64 = 0u64
+    while i < out.len() {
+        if out[i].path.contains(needle) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn watch_drain(
+    mut w: watch.Watch,
+    mut out: Vec<watch.Event>,
+    ms: u64,
+) -> u64 needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let spent: u64 = 0u64
+    while spent < ms {
+        let wait = if ms - spent < 25u64 { ms - spent } else { 25u64 }
+        let _ = w.next_batch(mut out, wait) ?? 0u64
+        spent += wait
+    }
+    out.len()
+}
+
+priv fn watch_remove_ok(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn watch_rename_ok(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.rename(from, to)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn watch_append_ok(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let fd = try {
+        std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    let written = try {
+        std.sys.Fs.write_all(fd, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = std.sys.Fs.close(move fd) ?? ()
+    written
+}
+
+priv fn probe_watch_in_temp(base: str, mut h: ProbeHarness) -> bool needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Fs,
+    std.os.Libc,
+} {
+    let root = std.path.join(base, "root")
+    let dirs_ok = make_dir_ok(std.path.join(root, "sub/a"))
+        && make_dir_ok(std.path.join(root, "sub/b"))
+        && make_dir_ok(std.path.join(root, "ignored-dir"))
+    let coalesce_path = std.path.join(root, "coalesce.txt")
+    let src_path = std.path.join(root, "sub/a/src.txt")
+    let seed_ok = write_text_checked(coalesce_path, "seed\n") && write_text_checked(src_path, "rename-me\n")
+    if !(dirs_ok && seed_ok) {
+        probe_fail(
+            mut h,
+            "watch",
+            "bounded TempDir setup",
+            "dirs=$dirs_ok seed=$seed_ok base=$base",
+        )
+        return false
+    }
+    let cfg: watch.Config = watch.Config.new()
+    cfg.coalesce_ms = 60u64
+    cfg.ignore.push("ignored-dir")
+    cfg.ignore.push("*.tmp")
+    let w: watch.Watch = try {
+        watch.Watch.open(move cfg)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            probe_fail(
+                mut h,
+                "watch",
+                "watch open",
+                "Watch.open failed: ${io_kind_text(kind)}",
+            )
+            return false
+        }
+    }
+    let attached = match w.attach(root) {
+        .Some(_) => true,
+        .None => false,
+    }
+    if !attached {
+        watch.Watch.close(move w)
+        probe_fail(
+            mut h,
+            "watch",
+            "recursive create/modify/delete/rename events",
+            "Watch.attach returned none for root=$root",
+        )
+        return false
+    }
+    let out: Vec<watch.Event> = Vec.with_capacity(32u64)
+    let created_path = std.path.join(root, "sub/created.txt")
+    let create_write = write_text_checked(created_path, "one\n")
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let create_ok = create_write && watch_event_has(out, created_path, watch.Kind.Create)
+    out.clear()
+    let modify_write = watch_append_ok(created_path, "two\n")
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let modify_ok = modify_write && watch_event_has(out, created_path, watch.Kind.Update)
+    out.clear()
+    let remove_call = watch_remove_ok(created_path)
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let delete_ok = remove_call && watch_event_has(out, created_path, watch.Kind.Delete)
+    out.clear()
+    let dst_path = std.path.join(root, "sub/b/dst.txt")
+    let rename_call = watch_rename_ok(src_path, dst_path)
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let rename_ok = rename_call
+        && watch_event_has(out, src_path, watch.Kind.Delete)
+        && watch_event_has(out, dst_path, watch.Kind.Create)
+        && path_exists(dst_path)
     let _ = probe_observe(
-        "watch",
-        "watch package availability",
-        false,
-        "pkg/watch public API (watch.Watch.open/attach/next_batch/close, Config.ignore/coalesce_ms) is declared in bundled pkg.sig, but the local offline mirror lacks watch blobs and blood pkg add watch --offline failed with unable-to-read-sha1-file errors; dependency not added and no network fetch attempted",
-    )
-    let _ = probe_observe(
+        mut h,
         "watch",
         "recursive create/modify/delete/rename events",
-        false,
-        "not executed because the watch dependency is unavailable offline; workaround: populate the offline mirror or allow a fetch, add Dep { name: \"watch\", source: .Blood }, then probe recursive create/modify/delete/rename events; design implication: gd-tools watch mode cannot be built or validated offline yet",
+        create_ok && modify_ok && delete_ok && rename_ok,
+        "create=$create_ok modify=$modify_ok delete=$delete_ok rename=$rename_ok count=${w.count()} root=$root",
     )
+    out.clear()
+    let write_index: u64 = 0u64
+    let coalesce_writes: bool = true
+    while write_index < 5u64 {
+        if !watch_append_ok(coalesce_path, "x$write_index\n") {
+            coalesce_writes = false
+        }
+        write_index += 1u64
+    }
+    let _ = watch_drain(mut w, mut out, 350u64)
+    let coalesce_count = watch_count_path(out, coalesce_path)
+    let coalesce_update = watch_event_has(out, coalesce_path, watch.Kind.Update)
+    let coalesce_ok = coalesce_writes && coalesce_count == 1u64 && coalesce_update
     let _ = probe_observe(
+        mut h,
         "watch",
         "debounce and coalescing observations",
-        false,
-        "not executed because the watch dependency is unavailable offline; bundled API exposes watch.Config.coalesce_ms and watch.Coalescer, but batching/storm behavior is unverified; workaround: add the dependency once available and measure events within a bounded debounce window",
+        coalesce_ok,
+        "coalesce_ms=60 writes=5 events=$coalesce_count update=$coalesce_update window_ms=350",
     )
+    out.clear()
+    let ignored_path = std.path.join(root, "ignored-dir/x.txt")
+    let tmp_path = std.path.join(root, "scratch.tmp")
+    let ignored_write = write_text_checked(ignored_path, "ignored\n") && write_text_checked(tmp_path, "ignored\n")
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let filtered = !watch_any_contains(out, "ignored-dir")
+        && !watch_event_has(out, tmp_path, watch.Kind.Create)
+        && !watch_event_has(out, tmp_path, watch.Kind.Update)
+    out.clear()
+    let real_path = std.path.join(root, "real.txt")
+    let real_write = write_text_checked(real_path, "real\n")
+    let _ = watch_drain(mut w, mut out, 200u64)
+    let positive = watch_event_has(out, real_path, watch.Kind.Create)
+    let observational_ok = ignored_write && filtered && real_write && positive
     let _ = probe_observe(
+        mut h,
         "watch",
         "ignored path handling",
-        false,
-        "not executed because the watch dependency is unavailable offline; bundled API exposes watch.Config.ignore and watch.Config.gitignore, but matching semantics are unverified; workaround: add the dependency once available and assert ignored paths emit no events",
+        observational_ok,
+        "ignored_written=$ignored_write filtered=$filtered real_create=$positive watch_count=${w.count()}",
     )
+    watch.Watch.close(move w)
+    true
+}
+
+priv fn run_watch_probe() -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Env,
+    std.os.Libc,
+} {
+    let h = ProbeHarness.new()
+    let tmp = try {
+        std.test.TempDir.with_prefix("runtimeprobes-watch")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            probe_fail(
+                mut h,
+                "watch",
+                "temp dir setup",
+                "TempDir.with_prefix failed: ${io_kind_text(kind)}",
+            )
+            return 1u8
+        }
+    }
+    let base = std.test.TempDir.path(tmp)
+    let watcher_closed = probe_watch_in_temp(base, mut h)
+    let temp_closed = try {
+        std.test.TempDir.close(move tmp)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let temp_gone = !path_exists(base)
     let _ = probe_observe(
+        mut h,
         "watch",
         "clean shutdown",
-        false,
-        "not executed because the watch dependency is unavailable offline; watch.Watch is linear and exposes close(move w), but open/close lifecycle and pending-event cleanup are unverified; workaround: add the dependency once available and assert close returns cleanly with no pending events or leftover work",
+        watcher_closed && temp_closed && temp_gone,
+        "watch_closed=$watcher_closed temp_closed=$temp_closed temp_gone_after_close=$temp_gone child_processes=0 temp_dir=$base",
     )
-    0
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn cli_probe_spec() -> cli.Spec {
@@ -998,7 +1492,7 @@ priv fn cli_helper_output(exe: str, args: Vec<str>) -> Option<std.sys.Output> ne
     command_output(cmd)
 }
 
-priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
+priv fn probe_cli_spec_parse(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
     let spec = cli_probe_spec()
     let check_id = match cli.Spec.find_child(spec, cli.ROOT_CMD, "check") {
         .Some(id) => id,
@@ -1013,7 +1507,7 @@ priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
             let strict = cli.count_hits(m, check_id, "strict") > 0
             let paths_ok = paths.len() == 2 && paths[0] == "scripts" && paths[1] == "tests"
             let excludes_ok = excludes.len() == 2 && excludes[0] == "addons" && excludes[1] == ".godot"
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "subcommand, options, and positionals parse",
                 chosen_ok && paths_ok && excludes_ok && strict,
@@ -1021,7 +1515,7 @@ priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
             )
         }
         .None => {
-            let _ = probe_observe("cli", "subcommand, options, and positionals parse", false, "cli.matches rejected valid args")
+            let _ = probe_observe(mut h, "cli", "subcommand, options, and positionals parse", false, "cli.matches rejected valid args")
         }
     }
     let fmt_spec = cli_probe_spec()
@@ -1036,7 +1530,7 @@ priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
             let write = cli.count_hits(m, fmt_id, "write") > 0
             let path = cli.texts(m, fmt_id, "path")
             let path_ok = path.len() == 1 && path[0] == "scripts/main.gd"
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "second subcommand switches parser context",
                 chosen_ok && write && path_ok,
@@ -1044,12 +1538,12 @@ priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
             )
         }
         .None => {
-            let _ = probe_observe("cli", "second subcommand switches parser context", false, "cli.matches rejected fmt args")
+            let _ = probe_observe(mut h, "cli", "second subcommand switches parser context", false, "cli.matches rejected fmt args")
         }
     }
 }
 
-priv fn probe_cli_usage_errors() -> () needs { std.sys.Stdio } {
+priv fn probe_cli_usage_errors(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
     let spec = cli_probe_spec()
     let args: Vec<str> = ["check", "--bogus", "scripts"]
     match cli_usage_opt(spec, args) {
@@ -1059,10 +1553,10 @@ priv fn probe_cli_usage_errors() -> () needs { std.sys.Stdio } {
             let kind = cli_usage_kind_text(u.kind)
             let shown = cli.show(u)
             let ok = code == 2 && kind == "UnknownFlag" && message.len() > 0 && shown.contains("bogus")
-            let _ = probe_observe("cli", "unknown option maps to usage error and exit 2", ok, "code=$code kind=$kind message='$message'")
+            let _ = probe_observe(mut h, "cli", "unknown option maps to usage error and exit 2", ok, "code=$code kind=$kind message='$message'")
         }
         .None => {
-            let _ = probe_observe("cli", "unknown option maps to usage error and exit 2", false, "unexpectedly parsed --bogus")
+            let _ = probe_observe(mut h, "cli", "unknown option maps to usage error and exit 2", false, "unexpectedly parsed --bogus")
         }
     }
     let no_sub_spec = cli_probe_spec()
@@ -1071,10 +1565,10 @@ priv fn probe_cli_usage_errors() -> () needs { std.sys.Stdio } {
         .Some(u) => {
             let code = u.code
             let kind = cli_usage_kind_text(u.kind)
-            let _ = probe_observe("cli", "missing subcommand maps to usage error and exit 2", code == 2 && kind == "MissingSubcommand", "code=$code kind=$kind")
+            let _ = probe_observe(mut h, "cli", "missing subcommand maps to usage error and exit 2", code == 2 && kind == "MissingSubcommand", "code=$code kind=$kind")
         }
         .None => {
-            let _ = probe_observe("cli", "missing subcommand maps to usage error and exit 2", false, "unexpectedly parsed empty args")
+            let _ = probe_observe(mut h, "cli", "missing subcommand maps to usage error and exit 2", false, "unexpectedly parsed empty args")
         }
     }
     let bad_sub_spec = cli_probe_spec()
@@ -1083,15 +1577,15 @@ priv fn probe_cli_usage_errors() -> () needs { std.sys.Stdio } {
         .Some(u) => {
             let code = u.code
             let kind = cli_usage_kind_text(u.kind)
-            let _ = probe_observe("cli", "unknown subcommand maps to usage error and exit 2", code == 2 && kind == "UnknownSubcommand", "code=$code kind=$kind")
+            let _ = probe_observe(mut h, "cli", "unknown subcommand maps to usage error and exit 2", code == 2 && kind == "UnknownSubcommand", "code=$code kind=$kind")
         }
         .None => {
-            let _ = probe_observe("cli", "unknown subcommand maps to usage error and exit 2", false, "unexpectedly parsed unknown subcommand")
+            let _ = probe_observe(mut h, "cli", "unknown subcommand maps to usage error and exit 2", false, "unexpectedly parsed unknown subcommand")
         }
     }
 }
 
-priv fn probe_cli_help_text() -> () needs { std.sys.Stdio } {
+priv fn probe_cli_help_text(mut h: ProbeHarness) -> () needs { std.sys.Stdio } {
     let spec = cli_probe_spec()
     let check_id = match cli.Spec.find_child(spec, cli.ROOT_CMD, "check") {
         .Some(id) => id,
@@ -1104,10 +1598,10 @@ priv fn probe_cli_help_text() -> () needs { std.sys.Stdio } {
         && help.contains("--strict")
         && help.contains("PATH")
         && usage.contains("check")
-    let _ = probe_observe("cli", "help and usage include options and positionals", help_ok, "help-bytes=${help.len()} usage-bytes=${usage.len()}")
+    let _ = probe_observe(mut h, "cli", "help and usage include options and positionals", help_ok, "help-bytes=${help.len()} usage-bytes=${usage.len()}")
 }
 
-priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_cli_self_behavior(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     let ok_args: Vec<str> = ["-n", "3", "--verbose", "café/世界.gd"]
     match cli_helper_output(exe, ok_args) {
         .Some(output) => {
@@ -1118,7 +1612,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             let ok = code == 0
                 && output.stderr == ""
                 && output.stdout == "cli-ok:verbose=true count=3 target=café/世界.gd\n"
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI exits 0 and prints UTF-8 args",
                 ok,
@@ -1126,7 +1620,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI exits 0 and prints UTF-8 args", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI exits 0 and prints UTF-8 args", false, "run_status failed")
         }
     }
     let long_args: Vec<str> = ["--count", "2", "scripts/main.gd"]
@@ -1137,7 +1631,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
                 _ => 255,
             }
             let ok = code == 0 && output.stderr == "" && output.stdout == "cli-ok:verbose=false count=2 target=scripts/main.gd\n"
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI parses long option and default flag",
                 ok,
@@ -1145,7 +1639,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI parses long option and default flag", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI parses long option and default flag", false, "run_status failed")
         }
     }
     let help_args: Vec<str> = ["--help"]
@@ -1161,7 +1655,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
                 && output.stdout.contains("verbose")
                 && output.stdout.contains("TARGET")
                 && output.stdout.contains("Target script path")
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI --help writes stdout and exits 0",
                 ok,
@@ -1169,7 +1663,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI --help writes stdout and exits 0", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI --help writes stdout and exits 0", false, "run_status failed")
         }
     }
     let unknown_args: Vec<str> = ["--bogus"]
@@ -1180,7 +1674,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
                 _ => 255,
             }
             let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0 && output.stderr.contains("bogus")
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI unknown option writes stderr and exits 2",
                 ok,
@@ -1188,7 +1682,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI unknown option writes stderr and exits 2", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI unknown option writes stderr and exits 2", false, "run_status failed")
         }
     }
     let missing_args: Vec<str> = []
@@ -1199,7 +1693,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
                 _ => 255,
             }
             let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI missing positional writes stderr and exits 2",
                 ok,
@@ -1207,7 +1701,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI missing positional writes stderr and exits 2", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI missing positional writes stderr and exits 2", false, "run_status failed")
         }
     }
     let invalid_args: Vec<str> = ["-n", "abc", "target.gd"]
@@ -1218,7 +1712,7 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
                 _ => 255,
             }
             let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "cli",
                 "derived CLI invalid option value writes stderr and exits 2",
                 ok,
@@ -1226,12 +1720,12 @@ priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.P
             )
         }
         .None => {
-            let _ = probe_observe("cli", "derived CLI invalid option value writes stderr and exits 2", false, "run_status failed")
+            let _ = probe_observe(mut h, "cli", "derived CLI invalid option value writes stderr and exits 2", false, "run_status failed")
         }
     }
 }
 
-priv fn probe_cli_utf8_stdio(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_cli_utf8_stdio(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     {
         let cmd = std.sys.command(exe)
         std.sys.arg(mut cmd, "--helper-stdout")
@@ -1243,10 +1737,10 @@ priv fn probe_cli_utf8_stdio(exe: str) -> () needs { std.sys.Stdio, std.sys.Proc
                     _ => 255,
                 }
                 let ok = code == 0 && output.stdout == "café 世界 ✓\n" && output.stderr == ""
-                let _ = probe_observe("cli", "UTF-8 stdout round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+                let _ = probe_observe(mut h, "cli", "UTF-8 stdout round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
             }
             .None => {
-                let _ = probe_observe("cli", "UTF-8 stdout round-trip via self-child", false, "run_status failed")
+                let _ = probe_observe(mut h, "cli", "UTF-8 stdout round-trip via self-child", false, "run_status failed")
             }
         }
     }
@@ -1261,10 +1755,10 @@ priv fn probe_cli_utf8_stdio(exe: str) -> () needs { std.sys.Stdio, std.sys.Proc
                     _ => 255,
                 }
                 let ok = code == 0 && output.stdout == "" && output.stderr == "erreur: café 世界\n"
-                let _ = probe_observe("cli", "UTF-8 stderr round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+                let _ = probe_observe(mut h, "cli", "UTF-8 stderr round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
             }
             .None => {
-                let _ = probe_observe("cli", "UTF-8 stderr round-trip via self-child", false, "run_status failed")
+                let _ = probe_observe(mut h, "cli", "UTF-8 stderr round-trip via self-child", false, "run_status failed")
             }
         }
     }
@@ -1284,16 +1778,16 @@ priv fn probe_cli_utf8_stdio(exe: str) -> () needs { std.sys.Stdio, std.sys.Proc
                     && output.stderr == ""
                     && output.stdout.contains("arg=café\n")
                     && output.stdout.contains("arg=世界 ✓\n")
-                let _ = probe_observe("cli", "UTF-8 argv forwarding round-trip via self-child", ok, "status=${exit_text(output.status)} stdout-bytes=${output.stdout.len()} stderr=`${output.stderr}`")
+                let _ = probe_observe(mut h, "cli", "UTF-8 argv forwarding round-trip via self-child", ok, "status=${exit_text(output.status)} stdout-bytes=${output.stdout.len()} stderr=`${output.stderr}`")
             }
             .None => {
-                let _ = probe_observe("cli", "UTF-8 argv forwarding round-trip via self-child", false, "run_status failed")
+                let _ = probe_observe(mut h, "cli", "UTF-8 argv forwarding round-trip via self-child", false, "run_status failed")
             }
         }
     }
 }
 
-priv fn probe_cli_diag_case(kind: str, expected_category: str, expected_exit: u8, expected_fragment: str) -> () needs { std.sys.Stdio } {
+priv fn probe_cli_diag_case(mut h: ProbeHarness, kind: str, expected_category: str, expected_exit: u8, expected_fragment: str) -> () needs { std.sys.Stdio } {
     let observed = try {
         let code = probe_failure_trigger(kind)?
         "unexpected-exit=$code"
@@ -1307,10 +1801,10 @@ priv fn probe_cli_diag_case(kind: str, expected_category: str, expected_exit: u8
     }
     let prefix = "category=$expected_category exit=$expected_exit message='"
     let ok = observed.starts_with(prefix) && observed.contains(expected_fragment)
-    let _ = probe_observe("cli", "diagnostics $kind failure maps to message/category/exit", ok, observed)
+    let _ = probe_observe(mut h, "cli", "diagnostics $kind failure maps to message/category/exit", ok, observed)
 }
 
-priv fn probe_cli_entrypoint(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_cli_entrypoint(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     {
         let cmd = std.sys.command(exe)
         match command_output(cmd) {
@@ -1320,10 +1814,10 @@ priv fn probe_cli_entrypoint(exe: str) -> () needs { std.sys.Stdio, std.sys.Proc
                     _ => 255,
                 }
                 let ok = code == 2 && output.stdout == "" && output.stderr.contains("usage:")
-                let _ = probe_observe("cli", "main entrypoint no-args maps to usage exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+                let _ = probe_observe(mut h, "cli", "main entrypoint no-args maps to usage exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
             }
             .None => {
-                let _ = probe_observe("cli", "main entrypoint no-args maps to usage exit 2", false, "run_status failed")
+                let _ = probe_observe(mut h, "cli", "main entrypoint no-args maps to usage exit 2", false, "run_status failed")
             }
         }
     }
@@ -1337,45 +1831,46 @@ priv fn probe_cli_entrypoint(exe: str) -> () needs { std.sys.Stdio, std.sys.Proc
                     _ => 255,
                 }
                 let ok = code == 2 && output.stdout == "" && output.stderr.contains("unknown mode")
-                let _ = probe_observe("cli", "main entrypoint unknown mode maps to error exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+                let _ = probe_observe(mut h, "cli", "main entrypoint unknown mode maps to error exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
             }
             .None => {
-                let _ = probe_observe("cli", "main entrypoint unknown mode maps to error exit 2", false, "run_status failed")
+                let _ = probe_observe(mut h, "cli", "main entrypoint unknown mode maps to error exit 2", false, "run_status failed")
             }
         }
     }
 }
 
-priv fn probe_cli_diagnostics(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
-    probe_cli_diag_case("usage", "usage", 2, "missing required")
-    probe_cli_diag_case("config", "config", 2, "invalid gd-tools.toml")
-    probe_cli_diag_case("runtime", "runtime", 1, "script execution failed")
+priv fn probe_cli_diagnostics(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    probe_cli_diag_case(mut h, "usage", "usage", 2, "missing required")
+    probe_cli_diag_case(mut h, "config", "config", 2, "invalid gd-tools.toml")
+    probe_cli_diag_case(mut h, "runtime", "runtime", 1, "script execution failed")
     let config_exit: u8 = try {
         let _ = toml.parse("[lint]\nexclude = [\n")?
         0
     } catch {
         toml.Error { .. } => 2,
     }
-    let _ = probe_observe("cli", "parse failure maps to config exit 2 without globals", config_exit == 2, "exit=$config_exit")
-    probe_cli_entrypoint(exe)
+    let _ = probe_observe(mut h, "cli", "parse failure maps to config exit 2 without globals", config_exit == 2, "exit=$config_exit")
+    probe_cli_entrypoint(mut h, exe)
 }
 
 priv fn run_cli_probe() -> u8 needs { std.sys.Stdio, std.sys.Process } {
-    probe_cli_spec_parse()
-    probe_cli_usage_errors()
-    probe_cli_help_text()
+    let h = ProbeHarness.new()
+    probe_cli_spec_parse(mut h)
+    probe_cli_usage_errors(mut h)
+    probe_cli_help_text(mut h)
     let exe = try {
         std.sys.Process.self_path()?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("cli", "GAP", "self_path failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "cli", "self_path", "self_path failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
-    probe_cli_self_behavior(exe)
-    probe_cli_utf8_stdio(exe)
-    probe_cli_diagnostics(exe)
-    0
+    probe_cli_self_behavior(mut h, exe)
+    probe_cli_utf8_stdio(mut h, exe)
+    probe_cli_diagnostics(mut h, exe)
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn run_assets_probe() -> u8 needs {
@@ -1384,20 +1879,21 @@ priv fn run_assets_probe() -> u8 needs {
     std.sys.Fs,
     std.sys.Env,
 } {
+    let h = ProbeHarness.new()
     let exe = try {
         std.sys.Process.self_path()?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("assets", "GAP", "self_path failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "assets", "self_path", "self_path failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
     let tmp = try {
         std.test.TempDir.with_prefix("runtimeprobes-assets")?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("assets", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "assets", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
@@ -1412,7 +1908,7 @@ priv fn run_assets_probe() -> u8 needs {
                 _ => 255,
             }
             let ok = code == 0 && output.stderr == "" && output.stdout == PROBE_ASSET_TEMPLATE
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "assets",
                 "standalone binary source-literal fixture from clean cwd",
                 ok,
@@ -1420,16 +1916,15 @@ priv fn run_assets_probe() -> u8 needs {
             )
         }
         .None => {
-            let _ = probe_observe("assets", "standalone binary source-literal fixture from clean cwd", false, "run_status failed")
+            let _ = probe_observe(mut h, "assets", "standalone binary source-literal fixture from clean cwd", false, "run_status failed")
         }
     }
-    let _ = probe_observe(
+    let _ = probe_gap(
         "assets",
         "compile-time asset embedding API",
-        false,
-        "no user-facing asset/include API found in blood guide packages, blood build --help, skill references, or public signatures; only compiler-internal blood_core.AssetSpec/WorkspaceImage.assets store metadata exists; standalone binary embeds compiled code only; workaround: generate Blood source string/byte constants at build time or ship sidecar files resolved relative to the executable; implication: gd-tools addons/templates need codegen or an install-layout strategy",
+        "no user-facing asset/include API found in blood guide packages, blood build --help, skill references, or public signatures; only compiler-internal blood_core.AssetSpec/WorkspaceImage.assets store metadata exists; standalone binary embeds compiled code only; workaround: generate Blood source byte constants at build time or ship sidecar files resolved relative to the executable; implication: gd-tools addons/templates need codegen or an install-layout strategy",
     )
-    0
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn execute(invocation: Invocation) -> u8 needs {
@@ -1439,6 +1934,7 @@ priv fn execute(invocation: Invocation) -> u8 needs {
     std.sys.Fs,
     std.sys.Signals,
     std.sys.Env,
+    std.os.Libc,
 } {
     match invocation {
         .Usage => {
@@ -1470,6 +1966,7 @@ pub fn main() -> u8 needs {
     std.sys.Process,
     std.sys.Fs,
     std.sys.Signals,
+    std.os.Libc,
 } {
     let args = std.os.args()
     execute(parse_invocation(args))
@@ -1490,13 +1987,33 @@ priv fn probe_emit(suite: str, tag: str, message: str) -> bool needs { std.sys.S
     }
 }
 
-priv fn probe_observe(suite: str, label: str, ok: bool, detail: str) -> bool needs { std.sys.Stdio } {
+priv struct ProbeHarness {
+    failures: u64
+}
+
+priv fn ProbeHarness.new() -> ProbeHarness {
+    ProbeHarness { failures: 0u64 }
+}
+
+priv fn probe_observe(mut h: ProbeHarness, suite: str, label: str, ok: bool, detail: str) -> bool needs { std.sys.Stdio } {
     let one_line = std.text.replace(detail, "\n", "\\n")
     if ok {
         probe_emit(suite, "PASS", "$label: $one_line")
     } else {
-        probe_emit(suite, "GAP", "$label: $one_line")
+        probe_fail(mut h, suite, label, detail)
     }
+}
+
+priv fn probe_fail(mut h: ProbeHarness, suite: str, label: str, detail: str) -> bool needs { std.sys.Stdio } {
+    h.failures += 1u64
+    let one_line = std.text.replace(detail, "\n", "\\n")
+    let _ = probe_emit(suite, "FAIL", "$label: $one_line")
+    false
+}
+
+priv fn probe_gap(suite: str, label: str, detail: str) -> bool needs { std.sys.Stdio } {
+    let one_line = std.text.replace(detail, "\n", "\\n")
+    probe_emit(suite, "GAP", "$label: $one_line")
 }
 
 priv fn io_kind_text(kind: std.sys.IoKind) -> str {
@@ -1683,7 +2200,7 @@ priv fn probe_spawn_context(exe: str, dir: str) -> ProbeCheck needs { std.sys.Pr
     }
 }
 
-priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_invalid_spawns(mut h: ProbeHarness, exe: str, dir: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     {
         let cmd = std.sys.command(exe)
         std.sys.arg(mut cmd, "--helper-stdout")
@@ -1693,7 +2210,7 @@ priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, st
             .Some(kind) => "io-error:${io_kind_text(kind)}",
             .None => "spawned-unexpectedly",
         }
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "invalid cwd rejected",
             obs == "io-error:NotFound",
@@ -1710,7 +2227,7 @@ priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, st
             .Some(kind) => "io-error:${io_kind_text(kind)}",
             .None => "spawned-unexpectedly",
         }
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "invalid env entry rejected",
             obs == "io-error:Invalid",
@@ -1726,7 +2243,7 @@ priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, st
             .Some(kind) => "io-error:${io_kind_text(kind)}",
             .None => "spawned-unexpectedly",
         }
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "missing program spawn fails",
             obs == "io-error:NotFound",
@@ -1741,7 +2258,7 @@ priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, st
             .Some(kind) => "io-error:${io_kind_text(kind)}",
             .None => "spawned-unexpectedly",
         }
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "empty argv[0] rejected",
             obs == "io-error:NotFound",
@@ -1750,7 +2267,7 @@ priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, st
     }
 }
 
-priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_io_capture(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     {
         let cmd = std.sys.command(exe)
         std.sys.arg(mut cmd, "--helper-stdout")
@@ -1761,7 +2278,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                     .Code { code } => code == 0,
                     _ => false,
                 } && output.stdout == "hello-out\n" && output.stderr == ""
-                let _ = probe_observe(
+                let _ = probe_observe(mut h, 
                     "process",
                     "stdout captured separately",
                     ok,
@@ -1769,7 +2286,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                 )
             }
             .None => {
-                let _ = probe_observe("process", "stdout captured separately", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "stdout captured separately", false, "run_status failed")
             }
         }
     }
@@ -1783,7 +2300,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                     .Code { code } => code == 0,
                     _ => false,
                 } && output.stdout == "" && output.stderr == "hello-err\n"
-                let _ = probe_observe(
+                let _ = probe_observe(mut h, 
                     "process",
                     "stderr captured separately",
                     ok,
@@ -1791,7 +2308,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                 )
             }
             .None => {
-                let _ = probe_observe("process", "stderr captured separately", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "stderr captured separately", false, "run_status failed")
             }
         }
     }
@@ -1804,7 +2321,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
         match command_output(cmd) {
             .Some(output) => {
                 let ok = output.stdout == "out-line\n" && output.stderr == "err-line\n"
-                let _ = probe_observe(
+                let _ = probe_observe(mut h, 
                     "process",
                     "simultaneous stdout/stderr captured separately",
                     ok,
@@ -1812,7 +2329,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                 )
             }
             .None => {
-                let _ = probe_observe("process", "simultaneous stdout/stderr captured separately", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "simultaneous stdout/stderr captured separately", false, "run_status failed")
             }
         }
     }
@@ -1828,7 +2345,7 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                 let ok = output.stdout.contains("merged-out\n")
                     && output.stdout.contains("merged-err\n")
                     && output.stderr == ""
-                let _ = probe_observe(
+                let _ = probe_observe(mut h, 
                     "process",
                     "stderr MergeStdout captures both streams",
                     ok,
@@ -1836,13 +2353,13 @@ priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                 )
             }
             .None => {
-                let _ = probe_observe("process", "stderr MergeStdout captures both streams", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "stderr MergeStdout captures both streams", false, "run_status failed")
             }
         }
     }
 }
 
-priv fn probe_exit_codes(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+priv fn probe_exit_codes(mut h: ProbeHarness, exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
     {
         let cmd = std.sys.command(exe)
         std.sys.arg(mut cmd, "--helper-exit")
@@ -1853,10 +2370,10 @@ priv fn probe_exit_codes(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                     .Code { code } => code == 0,
                     _ => false,
                 }
-                let _ = probe_observe("process", "exit code 0", ok, "status=${exit_text(output.status)}")
+                let _ = probe_observe(mut h, "process", "exit code 0", ok, "status=${exit_text(output.status)}")
             }
             .None => {
-                let _ = probe_observe("process", "exit code 0", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "exit code 0", false, "run_status failed")
             }
         }
     }
@@ -1870,16 +2387,16 @@ priv fn probe_exit_codes(exe: str) -> () needs { std.sys.Stdio, std.sys.Process 
                     .Code { code } => code == 7,
                     _ => false,
                 }
-                let _ = probe_observe("process", "nonzero exit code 7", ok, "status=${exit_text(output.status)}")
+                let _ = probe_observe(mut h, "process", "nonzero exit code 7", ok, "status=${exit_text(output.status)}")
             }
             .None => {
-                let _ = probe_observe("process", "nonzero exit code 7", false, "run_status failed")
+                let _ = probe_observe(mut h, "process", "nonzero exit code 7", false, "run_status failed")
             }
         }
     }
 }
 
-priv fn probe_stream_io(exe: str) -> () needs {
+priv fn probe_stream_io(mut h: ProbeHarness, exe: str) -> () needs {
     std.sys.Stdio,
     std.sys.Process,
 } {
@@ -1892,7 +2409,7 @@ priv fn probe_stream_io(exe: str) -> () needs {
         std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "process",
                 "streaming stdout/stderr while child runs",
                 false,
@@ -1927,7 +2444,7 @@ priv fn probe_stream_io(exe: str) -> () needs {
     let ok = out_text.contains("stream-out")
         && err_text.contains("stream-err")
         && still_running
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "process",
         "streaming stdout/stderr while child runs",
         ok,
@@ -1935,7 +2452,7 @@ priv fn probe_stream_io(exe: str) -> () needs {
     )
 }
 
-priv fn probe_timeout(exe: str, marker: str) -> () needs {
+priv fn probe_timeout(mut h: ProbeHarness, exe: str, marker: str) -> () needs {
     std.sys.Stdio,
     std.sys.Clock,
     std.sys.Process,
@@ -1947,14 +2464,14 @@ priv fn probe_timeout(exe: str, marker: str) -> () needs {
     std.sys.timeout(mut cmd, 150_000_000)
     let obs = run_timeout_obs(cmd)
     let timed_out_ok = obs.contains("TimedOut") || obs.contains("output-timed-out")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "process",
         "timeout enforces run budget",
         timed_out_ok,
         "observation=$obs budget_ms=150 marker=$marker",
     )
     if wait_marker_gone("--helper-sleep", marker, 500) {
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "timeout leaves no fixture survivor",
             true,
@@ -1964,7 +2481,7 @@ priv fn probe_timeout(exe: str, marker: str) -> () needs {
         let pids = proc_marker_pids("--helper-sleep", marker)
         let killed = kill_proc_pids(pids)
         let gone_after = wait_marker_gone("--helper-sleep", marker, 500)
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "timeout leaves no fixture survivor",
             false,
@@ -1973,7 +2490,7 @@ priv fn probe_timeout(exe: str, marker: str) -> () needs {
     }
 }
 
-priv fn probe_term_kill(exe: str, marker: str) -> () needs {
+priv fn probe_term_kill(mut h: ProbeHarness, exe: str, marker: str) -> () needs {
     std.sys.Stdio,
     std.sys.Clock,
     std.sys.Process,
@@ -1986,7 +2503,7 @@ priv fn probe_term_kill(exe: str, marker: str) -> () needs {
         std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_observe("process", "SIGTERM terminates child", false, "spawn_io failed: ${io_kind_text(kind)}")
+            let _ = probe_observe(mut h, "process", "SIGTERM terminates child", false, "spawn_io failed: ${io_kind_text(kind)}")
             return
         }
     }
@@ -2007,14 +2524,14 @@ priv fn probe_term_kill(exe: str, marker: str) -> () needs {
     }
     std.sys.IoChild.abort(move child)
     let term_ok = sent_term && term_obs == "exited:signal:15"
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "process",
         "SIGTERM terminates child",
         term_ok,
         "pid=$pid sent_term=$sent_term wait=$term_obs",
     )
     if wait_marker_gone("--helper-sleep", marker, 500) {
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "SIGTERM leaves no fixture survivor",
             true,
@@ -2024,7 +2541,7 @@ priv fn probe_term_kill(exe: str, marker: str) -> () needs {
         let pids = proc_marker_pids("--helper-sleep", marker)
         let killed = kill_proc_pids(pids)
         let gone_after = wait_marker_gone("--helper-sleep", marker, 500)
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "SIGTERM leaves no fixture survivor",
             false,
@@ -2033,7 +2550,7 @@ priv fn probe_term_kill(exe: str, marker: str) -> () needs {
     }
 }
 
-priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
+priv fn probe_block_term_escalation(mut h: ProbeHarness, exe: str, marker: str) -> () needs {
     std.sys.Stdio,
     std.sys.Clock,
     std.sys.Process,
@@ -2046,7 +2563,7 @@ priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
         std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "process",
                 "SIGTERM blocked, SIGKILL escalation required",
                 false,
@@ -2104,21 +2621,21 @@ priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
     }
     std.sys.IoChild.abort(move child)
     let blocked_ok = ready_ok && sent_term && term_ignored
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "process",
         "SIGTERM blocked while signal watcher is active",
         blocked_ok,
         "pid=$pid ready=$ready_obs sent_term=$sent_term after_250ms=$after_term",
     )
     let escalation_ok = sent_kill && after_kill == "exited:signal:9"
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "process",
         "SIGKILL escalation terminates blocked child",
         escalation_ok,
         "sent_kill=$sent_kill after_kill=$after_kill pid=$pid",
     )
     if wait_marker_gone("--helper-block-term", marker, 500) {
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "kill escalation leaves no fixture survivor",
             true,
@@ -2128,7 +2645,7 @@ priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
         let pids = proc_marker_pids("--helper-block-term", marker)
         let killed = kill_proc_pids(pids)
         let gone_after = wait_marker_gone("--helper-block-term", marker, 500)
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "kill escalation leaves no fixture survivor",
             false,
@@ -2137,7 +2654,7 @@ priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
     }
 }
 
-priv fn probe_tree_cleanup(exe: str, marker: str) -> () needs {
+priv fn probe_tree_cleanup(mut h: ProbeHarness, exe: str, marker: str) -> () needs {
     std.sys.Stdio,
     std.sys.Clock,
     std.sys.Process,
@@ -2150,7 +2667,7 @@ priv fn probe_tree_cleanup(exe: str, marker: str) -> () needs {
         std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "process",
                 "process-tree cleanup reaps grandchild",
                 false,
@@ -2187,7 +2704,7 @@ priv fn probe_tree_cleanup(exe: str, marker: str) -> () needs {
     std.sys.IoChild.abort(move child)
     let all_gone = wait_marker_gone("runtimeprobes", marker, 1_000)
     if all_gone {
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "process-tree cleanup reaps grandchild",
             grandchild_seen,
@@ -2197,7 +2714,7 @@ priv fn probe_tree_cleanup(exe: str, marker: str) -> () needs {
         let pids = proc_marker_pids("runtimeprobes", marker)
         let killed = kill_proc_pids(pids)
         let gone_after = wait_marker_gone("runtimeprobes", marker, 1_000)
-        let _ = probe_observe(
+        let _ = probe_observe(mut h, 
             "process",
             "process-tree cleanup reaps grandchild",
             false,
@@ -2213,35 +2730,36 @@ priv fn run_process_probe() -> u8 needs {
     std.sys.Fs,
     std.sys.Env,
 } {
+    let h = ProbeHarness.new()
     let exe = try {
         std.sys.Process.self_path()?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("process", "GAP", "self_path failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "process", "self_path", "self_path failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
     let tmp = try {
         std.test.TempDir.with_prefix("runtimeprobes-process")?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("process", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "process", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
     let dir = std.test.TempDir.path(tmp)
     let ctx = probe_spawn_context(exe, dir)
-    let _ = probe_observe("process", "spawn argv/env/cwd", ctx.ok, ctx.detail)
-    probe_invalid_spawns(exe, dir)
-    probe_io_capture(exe)
-    probe_exit_codes(exe)
-    probe_stream_io(exe)
-    probe_timeout(exe, "7421")
-    probe_term_kill(exe, "7441")
-    probe_block_term_escalation(exe, "7451")
-    probe_tree_cleanup(exe, "7461")
-    0
+    let _ = probe_observe(mut h, "process", "spawn argv/env/cwd", ctx.ok, ctx.detail)
+    probe_invalid_spawns(mut h, exe, dir)
+    probe_io_capture(mut h, exe)
+    probe_exit_codes(mut h, exe)
+    probe_stream_io(mut h, exe)
+    probe_timeout(mut h, exe, "7421")
+    probe_term_kill(mut h, exe, "7441")
+    probe_block_term_escalation(mut h, exe, "7451")
+    probe_tree_cleanup(mut h, exe, "7461")
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn write_text_checked(path: str, text: str) -> bool needs { std.sys.Fs } {
@@ -2441,7 +2959,7 @@ priv fn has_atomic_temp(dir: str) -> bool needs { std.sys.Fs } {
     found
 }
 
-priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_walk(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let files: Vec<str> = [
         "root.txt",
         "a/b.txt",
@@ -2469,7 +2987,7 @@ priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
             }
         }
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "temporary fixture tree created",
         made && wrote,
@@ -2493,7 +3011,7 @@ priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     ]
     let walked = collect_walk(base, "")
     let all_seen = contains_all(walked, expected)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "recursive walk via Fs.list includes dirs/files",
         all_seen,
@@ -2501,7 +3019,7 @@ priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 
     let hidden_in_walk = walked.contains(".env") && walked.contains(".hidden/secret.txt")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "walk includes hidden dot entries when unfiltered",
         hidden_in_walk,
@@ -2514,40 +3032,66 @@ priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
         std.sys.IoError { .. } => []
     }
     let dot_hidden_flag = true
+    let dot_env_seen = false
+    let dot_hidden_seen = false
     for entry in top {
-        if entry.name == ".env" || entry.name == ".hidden" {
+        if entry.name == ".env" {
+            dot_env_seen = true
+            if !entry.hidden {
+                dot_hidden_flag = false
+            }
+        }
+        if entry.name == ".hidden" {
+            dot_hidden_seen = true
             if !entry.hidden {
                 dot_hidden_flag = false
             }
         }
     }
-    let _ = probe_observe(
-        "fs",
-        "hidden flag on POSIX dotfiles",
-        dot_hidden_flag,
-        "DirEntry.hidden for .env/.hidden=$dot_hidden_flag; false is expected on POSIX so callers must dot-filter",
-    )
+    let dot_fixtures_seen = dot_env_seen && dot_hidden_seen
+    if !dot_fixtures_seen {
+        let _ = probe_observe(
+            mut h,
+            "fs",
+            "hidden flag on POSIX dotfiles",
+            false,
+            "dotfile fixtures missing from Fs.list: .env_seen=$dot_env_seen .hidden_seen=$dot_hidden_seen entries=${top.len()}",
+        )
+    } else if dot_hidden_flag {
+        let _ = probe_observe(
+            mut h,
+            "fs",
+            "hidden flag on POSIX dotfiles",
+            true,
+            "DirEntry.hidden for .env/.hidden=$dot_hidden_flag fixtures_seen=$dot_fixtures_seen",
+        )
+    } else {
+        let _ = probe_gap(
+            "fs",
+            "hidden flag on POSIX dotfiles",
+            "DirEntry.hidden=false for .env/.hidden on this platform; POSIX dotfiles require caller-side dot filtering (fixtures_seen=$dot_fixtures_seen)",
+        )
+    }
 
     let excluded_file = std.path.join(base, "excluded/skip.txt")
     let excluded_dir = std.path.join(base, "excluded")
     let under = std.path.is_under_in(std.path.host_flavor(), excluded_file, excluded_dir)
     let rel = std.path.relative(base, excluded_file)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "caller-side exclusion filter via path.is_under_in",
         under && rel == "excluded/skip.txt",
         "is_under_in=$under relative=`$rel`",
     )
-    let _ = probe_observe(
+    let _ = probe_gap(
         "fs",
         "built-in hidden/excluded filtering in Fs.list",
-        false,
         "Fs.list returns every entry; no hidden/exclude predicate; dot-prefix and is_under_in filtering are caller-side workarounds",
     )
 
     let unicode_path = std.path.join(base, "spaced dir/ünïcode/café.txt")
     let unicode_text = read_optional(unicode_path) ?? ""
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "paths with spaces and Unicode round-trip",
         unicode_text == "cafe\n",
@@ -2555,7 +3099,7 @@ priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 }
 
-priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_symlinks(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let link_file = std.path.join(base, "link-file")
     let link_dir = std.path.join(base, "link-dir")
     let dangling = std.path.join(base, "dangling-link")
@@ -2572,7 +3116,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => "error",
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "symlink creation and lstat/stat metadata",
         created && lstat_kind == "Symlink" && stat_kind == "Symlink",
@@ -2595,7 +3139,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => false,
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "symlink target read and file/dir following",
         target == "a/b.txt" && followed == "b\n" && dir_listing,
@@ -2604,7 +3148,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let dangling_exists = path_exists(dangling)
     let dangling_read_kind = optional_kind_text(read_error_kind(dangling))
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "dangling symlink exists via lstat, read fails NotFound",
         dangling_exists && dangling_read_kind == "NotFound",
@@ -2621,7 +3165,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
         .None => "error",
     }
     let expected_resolved = std.path.join(base, "a/b.txt")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "resolve expands symlink target",
         resolved_text == expected_resolved,
@@ -2633,7 +3177,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
         .Some(.Other { code }) => code == 40,
         _ => false,
     }
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "symlink loop resolve reports ELOOP",
         loop_is_eloop,
@@ -2647,7 +3191,7 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
         && walked.contains("loop-a")
         && walked.contains("loop-b")
     let did_not_follow = !walked.contains("link-dir/c.txt") && !walked.contains("loop-a/missing")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "recursive walk does not follow symlink dirs/loops",
         symlink_entries && did_not_follow,
@@ -2655,10 +3199,10 @@ priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 }
 
-priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_paths(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let norm = std.path.normalize("/a/b/../c//d/./")
     let empty_norm = std.path.normalize("")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "path.normalize lexical folding",
         norm == "/a/c/d" && empty_norm == ".",
@@ -2667,7 +3211,7 @@ priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let joined = std.path.join(base, "a")
     let abs_child = std.path.join(base, "/absolute/child")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "path.join base and absolute-child rules",
         joined == "$base/a" && abs_child == "/absolute/child",
@@ -2676,7 +3220,7 @@ priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let rel = std.path.relative(base, std.path.join(base, "a/b.txt"))
     let same = std.path.relative(base, base)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "path.relative under and equal base",
         rel == "a/b.txt" && same == ".",
@@ -2684,7 +3228,7 @@ priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 
     let rejects = parent_rejects("/") && parent_rejects("")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "path.parent rejects root and empty",
         rejects,
@@ -2712,7 +3256,7 @@ priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let resolves_abs = resolved_text.len() > 1
         && resolved_text == host_text
         && resolved_text != "."
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "path.resolve resolves relative path against current directory",
         resolves_abs,
@@ -2721,7 +3265,7 @@ priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let missing_kind = resolve_error_kind(join_path(base, "missing/../x"))
     let notdir_kind = resolve_error_kind(std.path.join(base, "root.txt/child"))
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "resolve error mapping (missing.., not-dir, empty)",
         optional_kind_text(missing_kind) == "NotFound"
@@ -2735,12 +3279,12 @@ priv fn join_path(base: str, child: str) -> str {
     std.path.join(base, child)
 }
 
-priv fn probe_fs_errors(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_errors(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let missing = std.path.join(base, "does-not-exist")
     let missing_read = optional_kind_text(read_error_kind(missing))
     let missing_lstat = optional_kind_text(lstat_error_kind(missing))
     let list_file_kind = optional_kind_text(list_error_kind(std.path.join(base, "root.txt")))
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "missing/read/list error kinds",
         missing_read == "NotFound" && missing_lstat == "NotFound" && list_file_kind == "NotDir",
@@ -2749,7 +3293,7 @@ priv fn probe_fs_errors(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let make_under_file = optional_kind_text(make_dir_error_kind(std.path.join(base, "root.txt/child")))
     let symlink_over_file = optional_kind_text(symlink_error_kind("target", std.path.join(base, "root.txt")))
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "create/symlink collision errors",
         make_under_file == "Exists" && symlink_over_file == "Exists",
@@ -2757,7 +3301,7 @@ priv fn probe_fs_errors(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 
     let read_dir_kind = optional_kind_text(read_error_kind(base))
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "reading a directory fails with an IoError",
         read_dir_kind != "none" && read_dir_kind != "Invalid",
@@ -2836,7 +3380,7 @@ priv fn atomic_abort_file(path: str, text: str) -> ProbeCheck needs { std.sys.Fs
     }
 }
 
-priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_atomic(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let target = std.path.join(base, "atomic.txt")
     let seeded = write_text_checked(target, "before\n")
     let payload = std.bytes.of_str("after-atomic\n")
@@ -2848,7 +3392,7 @@ priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     }
     let content = read_optional(target) ?? ""
     let temp_left = has_atomic_temp(base)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "Fs.write_atomic replaces existing file without temp residue",
         seeded && replaced && content == "after-atomic\n" && !temp_left,
@@ -2858,7 +3402,7 @@ priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let abort_target = std.path.join(base, "atomic-abort.txt")
     let abort_seeded = write_text_checked(abort_target, "keep-before\n")
     let abort_check = atomic_abort_file(abort_target, "discard-me\n")
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "AtomicFile abort removes temp and preserves target",
         abort_seeded && abort_check.ok && !has_atomic_temp(base),
@@ -2867,7 +3411,7 @@ priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
 
     let commit_target = std.path.join(base, "atomic-commit.txt")
     let commit_check = atomic_commit_file(commit_target, "committed\n", 384)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "AtomicFile commit installs target with 0600 temp lifecycle",
         commit_check.ok && !has_atomic_temp(base),
@@ -2875,7 +3419,7 @@ priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     )
 }
 
-priv fn probe_fs_permissions(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+priv fn probe_fs_permissions(mut h: ProbeHarness, base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
     let private_dir = std.path.join(base, "private-dir")
     let created = try {
         std.sys.Fs.create_dir_mode(private_dir, 448)?
@@ -2884,7 +3428,7 @@ priv fn probe_fs_permissions(base: str) -> () needs { std.sys.Stdio, std.sys.Fs 
         std.sys.IoError { .. } => false
     }
     let dir_mode_ok = mode_matches(private_dir, 448)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "create_dir_mode sets 0700 permission bits",
         created && dir_mode_ok,
@@ -2902,15 +3446,32 @@ priv fn probe_fs_permissions(base: str) -> () needs { std.sys.Stdio, std.sys.Fs 
         .Some(_) => true,
         .None => false,
     }
-    let _ = probe_observe(
-        "fs",
-        "permission-denied read of mode 000 file",
-        !zero_readable && zero_obs.contains("Denied"),
-        "commit=${zero_check.ok} ${zero_check.detail}; $zero_obs",
-    )
+    if !zero_readable && zero_obs.contains("Denied") {
+        let _ = probe_observe(
+            mut h,
+            "fs",
+            "permission-denied read of mode 000 file",
+            true,
+            "commit=${zero_check.ok} ${zero_check.detail}; $zero_obs",
+        )
+    } else if zero_readable && zero_obs.contains("root") {
+        let _ = probe_gap(
+            "fs",
+            "permission-denied read of mode 000 file",
+            "commit=${zero_check.ok} ${zero_check.detail}; $zero_obs",
+        )
+    } else {
+        let _ = probe_observe(
+            mut h,
+            "fs",
+            "permission-denied read of mode 000 file",
+            false,
+            "commit=${zero_check.ok} ${zero_check.detail}; $zero_obs",
+        )
+    }
 }
 
-priv fn probe_fs_cleanup() -> () needs {
+priv fn probe_fs_cleanup(mut h: ProbeHarness) -> () needs {
     std.sys.Stdio,
     std.sys.Fs,
     std.sys.Env,
@@ -2919,7 +3480,7 @@ priv fn probe_fs_cleanup() -> () needs {
         std.test.TempDir.with_prefix("runtimeprobes-fs-cleanup")?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_observe(
+            let _ = probe_observe(mut h, 
                 "fs",
                 "TempDir cleanup removes private tree",
                 false,
@@ -2939,7 +3500,7 @@ priv fn probe_fs_cleanup() -> () needs {
         std.sys.IoError { .. } => false,
     }
     let gone = !path_exists(dir)
-    let _ = probe_observe(
+    let _ = probe_observe(mut h, 
         "fs",
         "TempDir cleanup removes private tree",
         wrote && existed && closed && gone,
@@ -2952,24 +3513,25 @@ priv fn run_fs_probe() -> u8 needs {
     std.sys.Fs,
     std.sys.Env,
 } {
+    let h = ProbeHarness.new()
     let tmp = try {
         std.test.TempDir.with_prefix("runtimeprobes-fs")?
     } catch {
         std.sys.IoError { kind, .. } => {
-            let _ = probe_emit("fs", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
-            return 0
+            probe_fail(mut h, "fs", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
+            return if h.failures > 0u64 { 1u8 } else { 0u8 }
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
     let base = std.test.TempDir.path(tmp)
-    probe_fs_walk(base)
-    probe_fs_symlinks(base)
-    probe_fs_paths(base)
-    probe_fs_errors(base)
-    probe_fs_atomic(base)
-    probe_fs_permissions(base)
-    probe_fs_cleanup()
-    0
+    probe_fs_walk(mut h, base)
+    probe_fs_symlinks(mut h, base)
+    probe_fs_paths(mut h, base)
+    probe_fs_errors(mut h, base)
+    probe_fs_atomic(mut h, base)
+    probe_fs_permissions(mut h, base)
+    probe_fs_cleanup(mut h)
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -3281,4 +3843,87 @@ test "cli probe spec and diagnostics map deterministically" {
 test "asset fixture constant is deterministic" {
     assert PROBE_ASSET_TEMPLATE.contains("extends Node")
     assert PROBE_ASSET_TEMPLATE.contains("café ✓")
+}
+
+test "yaml data probe helpers parse emit and reject invalid input" {
+    let doc = yaml.parse(GD_TOOLS_YAML_FIXTURE)?
+    assert yaml_fixture_ok(doc)
+    let emitted = yaml_roundtrip(GD_TOOLS_YAML_FIXTURE) ?? ""
+    assert emitted.len() > 0u64
+    assert emitted.contains("café")
+    assert emitted.contains("世界")
+    let reparsed = yaml.parse(emitted)?
+    assert yaml_fixture_ok(reparsed)
+    assert match yaml_nested_int("coverage:\n  min_percent: 42\n", "coverage", "min_percent") {
+        .Some(v) => v == 42u64,
+        .None => false,
+    }
+    let empty = yaml.parse("")?
+    assert yaml.Doc.doc_count(empty) == 0u64
+    assert match yaml.Doc.root_id(empty) {
+        .None => true,
+        .Some(_) => false,
+    }
+    assert (yaml_reject_detail("items: [test, tests\n") ?? "UNREJECTED") != "UNREJECTED"
+    assert (yaml_reject_detail("name: \"unterminated\n") ?? "UNREJECTED") != "UNREJECTED"
+    assert (yaml_reject_detail("a:\n\t- tab\n") ?? "UNREJECTED") != "UNREJECTED"
+    assert (yaml_reject_detail("name: \"bad \\q\"\n") ?? "UNREJECTED") != "UNREJECTED"
+    assert (yaml_reject_detail("a: 1\n---\nb: 2\n") ?? "UNREJECTED") != "UNREJECTED"
+    let policy = yaml_duplicate_policy()
+    assert policy.starts_with("accepted last-wins a=2") || policy.starts_with("rejected")
+    if policy.starts_with("accepted") {
+        let strict = yaml_strict_duplicate_detail() ?? "UNREJECTED"
+        assert strict != "UNREJECTED"
+        assert strict.contains("DuplicateKey")
+    }
+}
+
+test "harness tracks failures separately from expected gaps" {
+    provide { std.sys.Stdio.Null } {
+        let h = ProbeHarness.new()
+        let passed = probe_observe(mut h, "selftest", "passing assertion", true, "detail")
+        assert passed
+        assert h.failures == 0u64
+        let gapped = probe_gap("selftest", "expected gap", "detail")
+        assert gapped
+        assert h.failures == 0u64
+        let failed = probe_observe(mut h, "selftest", "failing assertion", false, "detail")
+        assert !failed
+        assert h.failures == 1u64
+        let _ = probe_fail(mut h, "selftest", "direct failure", "detail")
+        assert h.failures == 2u64
+    }
+}
+
+test "watch probe helpers match paths kinds and counts deterministically" {
+    let out: Vec<watch.Event> = Vec.with_capacity(8u64)
+    out.push(watch.Event { path: "/tmp/a.txt", kind: watch.Kind.Create })
+    out.push(watch.Event { path: "/tmp/a.txt", kind: watch.Kind.Update })
+    out.push(watch.Event { path: "/tmp/ignored/x.txt", kind: watch.Kind.Create })
+    assert watch_event_has(out, "/tmp/a.txt", watch.Kind.Create)
+    assert watch_event_has(out, "/tmp/a.txt", watch.Kind.Update)
+    assert !watch_event_has(out, "/tmp/a.txt", watch.Kind.Delete)
+    assert watch_count_path(out, "/tmp/a.txt") == 2u64
+    assert watch_any_contains(out, "ignored")
+    assert !watch_any_contains(out, "missing")
+}
+
+test "watch probe bounded scenario runs and removes its temp tree" {
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Stdio.Null } {
+        let tmp = std.test.TempDir.with_prefix("runtimeprobes-watch-test")?
+        let base = std.test.TempDir.path(tmp)
+        let h = ProbeHarness.new()
+        let closed = probe_watch_in_temp(base, mut h)
+        assert closed
+        assert h.failures == 0u64
+        assert path_exists(base)
+        let temp_closed = try {
+            std.test.TempDir.close(move tmp)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        assert temp_closed
+        assert !path_exists(base)
+    }
 }
