@@ -148,9 +148,12 @@
   `blood/packages/gdscript/parser_tests.blood`,
   `blood/packages/gdscript/recovery_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 37adced
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-R2.md
 
-- [ ] **R2.T1: Resolve F8 keyword atoms over-accepted after `return`** — covers: F8
-- [ ] **R2.T2: Resolve F9 `get`/`set` generic type hints in class vars** — covers: F9
-- [ ] **R2.T3: Resolve F10 context-sensitive assignment-target expected set** — covers: F10
-- [ ] **R2.T4: Resolve F11 context-sensitive pattern-atom expected sets** — covers: F11
+- [x] **R2.T1: Resolve F8 keyword atoms over-accepted after `return`** — covers: F8
+- [x] **R2.T2: Resolve F9 `get`/`set` generic type hints in class vars** — covers: F9
+- [x] **R2.T3: Resolve F10 context-sensitive assignment-target expected set** — covers: F10
+- [x] **R2.T4: Resolve F11 context-sensitive pattern-atom expected sets** — covers: F11
