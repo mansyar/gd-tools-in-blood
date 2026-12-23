@@ -83,9 +83,12 @@
 - **Covers:** FR-10, NFR-5, NFR-6, AC-8
 - **Touches:** `docs/cli-contract.md`, `blood/README.md`, `compat/README.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood/packages/gdscript blood/packages/gdtoolkit .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 0f64d5c
+- **Evidence:** conductor/tracks/20261223-shared-cli-contract/verification/phase-5.md
 
-- [ ] **P5.T1: Document contract, divergences, and usage** — covers: FR-10
-  - [ ] **P5.T1.1: Write `docs/cli-contract.md` and update `blood/README.md`/`compat/README.md`** covering config/discovery/envelope/exit contract, no-network update-check divergence, deferred version/doctor surface, hidden temporary `--smoke`, oracle generation/compare workflow, and intentional Linux-first/RM-18 limits.
-- [ ] **P5.T2: Perform scope and parity audit** — covers: FR-10, NFR-5, NFR-6, AC-8
-  - [ ] **P5.T2.1: Verify full Blood/oracle/native parity commands, workflow YAML, git hygiene, unchanged `gd-tools/`, `gdscript`, `gdtoolkit`, `linux` CI job, and package/capability/notice boundaries; record evidence.**
+- [x] **P5.T1: Document contract, divergences, and usage** — covers: FR-10
+  - [x] **P5.T1.1: Write `docs/cli-contract.md` and update `blood/README.md`/`compat/README.md`** covering config/discovery/envelope/exit contract, no-network update-check divergence, deferred version/doctor surface, hidden temporary `--smoke`, oracle generation/compare workflow, and intentional Linux-first/RM-18 limits.
+- [x] **P5.T2: Perform scope and parity audit** — covers: FR-10, NFR-5, NFR-6, AC-8
+  - [x] **P5.T2.1: Verify full Blood/oracle/native parity commands, workflow YAML, git hygiene, unchanged `gd-tools/`, `gdscript`, `gdtoolkit`, `linux` CI job, and package/capability/notice boundaries; record evidence.**
