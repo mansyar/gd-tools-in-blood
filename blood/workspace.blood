@@ -1,3 +1,3 @@
 Workspace {
-    members: ["packages/gdscript", "packages/gdtoolkit", "packages/gdtools"]
+    members: ["packages/gdscript", "packages/gdtoolkit", "packages/gdtools", "packages/runtimeprobes"]
 }

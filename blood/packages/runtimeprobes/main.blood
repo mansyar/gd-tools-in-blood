@@ -1,0 +1,328 @@
+namespace runtimeprobes
+
+/// Dev-only capability probe binary for the gd-tools runtime spike.
+///
+/// Probe-suite modes (implemented by later phases of the spike):
+///   process  fs  data  cli  assets  watch
+///
+/// Deterministic self-child fixture modes run in this same binary:
+///   --helper-stdout <text>      write "<text>\n" to stdout, exit 0
+///   --helper-stderr <text>      write "<text>\n" to stderr, exit 0
+///   --helper-sleep <ms>         sleep <ms> milliseconds (0..3600000), exit 0
+///   --helper-exit <code>        exit with <code> (0..255)
+///   --helper-grandchild <ms>    spawn this binary with --helper-sleep <ms>,
+///                               wait for it, and exit with its status
+priv const MAX_SLEEP_MS: u64 = 3_600_000
+
+priv enum Invocation {
+    Usage
+    Invalid(str)
+    Probe(str)
+    HelperStdout(str)
+    HelperStderr(str)
+    HelperSleep(u64)
+    HelperExit(u8)
+    HelperGrandchild(u64)
+}
+
+priv fn is_probe_suite(name: str) -> bool {
+    name == "process"
+        || name == "fs"
+        || name == "data"
+        || name == "cli"
+        || name == "assets"
+        || name == "watch"
+}
+
+priv fn parse_duration_ms(text: str, flag: str) -> Invocation {
+    let ms = try {
+        std.num.parse_u64(text)?
+    } catch {
+        std.Malformed { .. } => return Invocation.Invalid("$flag requires an unsigned millisecond count"),
+        std.Overflow { .. } => return Invocation.Invalid("$flag requires an unsigned millisecond count"),
+    }
+    if ms > MAX_SLEEP_MS {
+        return Invocation.Invalid("$flag duration exceeds 3600000 ms")
+    }
+    Invocation.HelperSleep(ms)
+}
+
+priv fn parse_invocation(args: [str]) -> Invocation {
+    if args.len() == 0 {
+        return Invocation.Usage
+    }
+    let first = args[0]
+    if first == "--helper-stdout" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-stdout requires exactly one text argument")
+        }
+        return Invocation.HelperStdout(args[1].clone())
+    }
+    if first == "--helper-stderr" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-stderr requires exactly one text argument")
+        }
+        return Invocation.HelperStderr(args[1].clone())
+    }
+    if first == "--helper-sleep" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-sleep requires exactly one millisecond argument")
+        }
+        return parse_duration_ms(args[1], "--helper-sleep")
+    }
+    if first == "--helper-grandchild" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-grandchild requires exactly one millisecond argument")
+        }
+        let parsed = parse_duration_ms(args[1], "--helper-grandchild")
+        return match parsed {
+            .HelperSleep(ms) => Invocation.HelperGrandchild(ms),
+            other => other,
+        }
+    }
+    if first == "--helper-exit" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-exit requires exactly one status argument")
+        }
+        let raw = try {
+            std.num.parse_u64(args[1])?
+        } catch {
+            std.Malformed { .. } => return Invocation.Invalid("--helper-exit requires a status in 0..255"),
+            std.Overflow { .. } => return Invocation.Invalid("--helper-exit requires a status in 0..255"),
+        }
+        if raw > 255 {
+            return Invocation.Invalid("--helper-exit requires a status in 0..255")
+        }
+        return Invocation.HelperExit(raw.to_u8())
+    }
+    if is_probe_suite(first) {
+        if args.len() != 1 {
+            return Invocation.Invalid("probe suites take no arguments in phase 1")
+        }
+        return Invocation.Probe(first.clone())
+    }
+    Invocation.Invalid("unknown mode")
+}
+
+priv fn run_probe_suite(name: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("runtimeprobes: probe suite '$name' is implemented in a later phase")
+    1
+}
+
+priv fn write_stdout_line(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("$text\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn write_stderr_line(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_err_bytes("$text\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn sleep_ms(ms: u64) -> u8 needs { std.sys.Clock } {
+    std.time.sleep(std.time.millis(ms.to_i64()))
+    0
+}
+
+/// Spawns this same binary as a child running the sleep fixture, then maps the
+/// child's exit status to this process's status.
+priv fn run_grandchild(ms: u64) -> u8 needs { std.sys.Process } {
+    let exe = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { .. } => return 1,
+    }
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-sleep")
+    let ms_text = ""
+    ms_text.push_u64(ms)
+    std.sys.arg(mut cmd, ms_text)
+    let output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return 1,
+    }
+    match output.status {
+        .Code(code) => code,
+        .Signal(_) => 1,
+        .Unknown => 1,
+    }
+}
+
+priv fn execute(invocation: Invocation) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    match invocation {
+        .Usage => {
+            std.sys.Stdio.eprintln("usage: runtimeprobes <process|fs|data|cli|assets|watch> | <helper mode> ...")
+            2
+        }
+        .Invalid(message) => {
+            std.sys.Stdio.eprintln("runtimeprobes: ${message}")
+            2
+        }
+        .Probe(name) => run_probe_suite(name)
+        .HelperStdout(text) => write_stdout_line(text)
+        .HelperStderr(text) => write_stderr_line(text)
+        .HelperSleep(ms) => sleep_ms(ms)
+        .HelperExit(code) => code,
+        .HelperGrandchild(ms) => run_grandchild(ms),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let args = std.os.args()
+    execute(parse_invocation(args))
+}
+
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+    }
+}
+
+test "dispatcher recognizes probe suites" {
+    let process_args: Vec<str> = ["process"]
+    assert match parse_invocation(process_args) {
+        .Probe(name) => name == "process",
+        _ => false,
+    }
+    let fs_args: Vec<str> = ["fs"]
+    assert match parse_invocation(fs_args) {
+        .Probe(name) => name == "fs",
+        _ => false,
+    }
+    let data_args: Vec<str> = ["data"]
+    assert match parse_invocation(data_args) {
+        .Probe(name) => name == "data",
+        _ => false,
+    }
+    let cli_args: Vec<str> = ["cli"]
+    assert match parse_invocation(cli_args) {
+        .Probe(name) => name == "cli",
+        _ => false,
+    }
+    let assets_args: Vec<str> = ["assets"]
+    assert match parse_invocation(assets_args) {
+        .Probe(name) => name == "assets",
+        _ => false,
+    }
+    let watch_args: Vec<str> = ["watch"]
+    assert match parse_invocation(watch_args) {
+        .Probe(name) => name == "watch",
+        _ => false,
+    }
+}
+
+test "dispatcher reports usage and rejects unknown modes" {
+    let no_args: Vec<str> = []
+    assert match parse_invocation(no_args) {
+        .Usage => true,
+        _ => false,
+    }
+    let unknown_args: Vec<str> = ["nope"]
+    assert match parse_invocation(unknown_args) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let extra_args: Vec<str> = ["process", "extra"]
+    assert match parse_invocation(extra_args) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+}
+
+test "dispatcher parses deterministic helper fixtures" {
+    let stdout_args: Vec<str> = ["--helper-stdout", "hello"]
+    assert match parse_invocation(stdout_args) {
+        .HelperStdout(text) => text == "hello",
+        _ => false,
+    }
+    let stderr_args: Vec<str> = ["--helper-stderr", "oops"]
+    assert match parse_invocation(stderr_args) {
+        .HelperStderr(text) => text == "oops",
+        _ => false,
+    }
+    let sleep_args: Vec<str> = ["--helper-sleep", "50"]
+    assert match parse_invocation(sleep_args) {
+        .HelperSleep(ms) => ms == 50,
+        _ => false,
+    }
+    let exit_args: Vec<str> = ["--helper-exit", "7"]
+    assert match parse_invocation(exit_args) {
+        .HelperExit(code) => code == 7,
+        _ => false,
+    }
+    let grandchild_args: Vec<str> = ["--helper-grandchild", "25"]
+    assert match parse_invocation(grandchild_args) {
+        .HelperGrandchild(ms) => ms == 25,
+        _ => false,
+    }
+}
+
+test "dispatcher rejects malformed helper fixtures" {
+    let missing_text: Vec<str> = ["--helper-stdout"]
+    assert match parse_invocation(missing_text) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let extra_arg: Vec<str> = ["--helper-exit", "1", "extra"]
+    assert match parse_invocation(extra_arg) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let non_numeric_exit: Vec<str> = ["--helper-exit", "abc"]
+    assert match parse_invocation(non_numeric_exit) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let oversized_exit: Vec<str> = ["--helper-exit", "256"]
+    assert match parse_invocation(oversized_exit) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let non_numeric_sleep: Vec<str> = ["--helper-sleep", "-1"]
+    assert match parse_invocation(non_numeric_sleep) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let oversized_sleep: Vec<str> = ["--helper-sleep", "3600001"]
+    assert match parse_invocation(oversized_sleep) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let oversized_grandchild: Vec<str> = ["--helper-grandchild", "3600001"]
+    assert match parse_invocation(oversized_grandchild) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+}
+
+test "product packages do not depend on runtimeprobes" {
+    provide { std.sys.SystemFs } {
+        let paths: Vec<str> = [
+            "packages/gdscript/package.blood",
+            "packages/gdtoolkit/package.blood",
+            "packages/gdtools/package.blood",
+        ]
+        for path in paths {
+            let manifest = match read_optional(path) {
+                .Some(text) => Option.Some(text),
+                .None => read_optional("blood/$path"),
+            }
+            assert manifest is .Some(_)
+            let text = manifest ?? ""
+            assert text.len() > 0
+            assert !text.contains("runtimeprobes")
+        }
+    }
+}
