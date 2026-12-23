@@ -1,0 +1,100 @@
+namespace gdtools;
+
+/// A configuration or project-root failure carrying the source-compatible message.
+pub enum ConfigError {
+    Message(str)
+}
+
+/// Return the human-readable message carried by a configuration failure.
+priv fn config_error_message(err: ConfigError) -> str {
+    match err {
+        ConfigError.Message(message) => message.clone()
+    }
+}
+
+priv fn resolve_root_path(raw: str) -> str needs { std.sys.Fs } {
+    let resolved = try {
+        std.path.resolve(raw)?
+    } catch {
+        std.sys.IoError { .. } => raw.clone()
+    }
+    resolved
+}
+
+/// Resolve the Godot project root.
+///
+/// An explicit root must be a directory containing `project.godot`. Otherwise
+/// walk upward from `start_path` (or the current working directory) until a
+/// directory containing `project.godot` is found.
+priv fn find_project_root(explicit: Option<str>, start_path: Option<str>) -> str needs { std.sys.Fs } fails { ConfigError } {
+    if explicit is .Some(raw_explicit) {
+        let root = resolve_root_path(raw_explicit)
+        if path_is_file(std.path.join(root, "project.godot")) {
+            return root
+        }
+        fail ConfigError.Message("--project directory does not contain project.godot: $root")
+    }
+
+    let cwd = try {
+        std.path.resolve(".")?
+    } catch {
+        std.sys.IoError { .. } => fail ConfigError.Message("unable to determine current directory")
+    }
+
+    let start_raw: str = cwd.clone()
+    if start_path is .Some(raw_start) {
+        start_raw = raw_start.clone()
+    }
+    let current = resolve_root_path(start_raw)
+    loop {
+        if path_is_file(std.path.join(current, "project.godot")) {
+            return current
+        }
+        let parent = try {
+            std.path.parent(current)?
+        } catch {
+            _ => fail ConfigError.Message("project.godot not found in any parent directory starting from $start_raw")
+        }
+        current = parent
+    }
+}
+
+test "project root walks upward and honors explicit roots" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdroot")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        let nested_path = std.path.join(project.clone(), "scripts/nested")
+        std.sys.Fs.make_dir_all(nested_path.clone())?
+        std.sys.write_text(std.path.join(project.clone(), "project.godot"), "config_version=5\n")?
+        let resolved_project = std.path.resolve(project.clone())?
+
+        let upward = find_project_root(.None, .Some(nested_path.clone()))?
+        assert upward == resolved_project
+
+        let work = tmp.join("work")?
+        let explicit = find_project_root(.Some(project.clone()), .Some(work.clone()))?
+        assert explicit == resolved_project
+
+        let empty = tmp.join("work/empty")?
+        std.sys.Fs.make_dir_all(empty.clone())?
+        let empty_msg = try {
+            let _bad = find_project_root(.Some(empty.clone()), .None)?
+            ""
+        } catch {
+            ConfigError.Message(m) => m.clone()
+        }
+        let resolved_empty = std.path.resolve(empty.clone())?
+        assert empty_msg == "--project directory does not contain project.godot: $resolved_empty"
+
+        let outside = tmp.join("work/outside")?
+        std.sys.Fs.make_dir_all(outside.clone())?
+        let outside_msg = try {
+            let _bad = find_project_root(.None, .Some(outside.clone()))?
+            ""
+        } catch {
+            ConfigError.Message(m) => m.clone()
+        }
+        assert outside_msg == "project.godot not found in any parent directory starting from $outside"
+    }
+}

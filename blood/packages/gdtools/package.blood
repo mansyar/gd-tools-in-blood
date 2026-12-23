@@ -4,6 +4,7 @@ Package {
     entry: "gdtools.main"
     deps: [
         Dep { name: "gdscript" },
-        Dep { name: "gdtoolkit" }
+        Dep { name: "gdtoolkit" },
+        Dep { name: "toml", source: .Blood }
     ]
 }

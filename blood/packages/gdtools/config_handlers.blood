@@ -1,0 +1,371 @@
+namespace gdtools;
+
+pub struct ConfigShowResult {
+    pub exit_code: u8,
+    pub stdout: str,
+    pub stderr: str,
+    pub has_data: bool,
+    pub format: str,
+    pub config: Option<GdToolsConfig>,
+    pub error: Option<str>
+}
+
+pub struct ConfigValidateResult {
+    pub exit_code: u8,
+    pub stdout: str,
+    pub stderr: str,
+    pub config_file: Option<str>,
+    pub valid: bool,
+    pub schema_errors: Vec<str>,
+    pub path_warnings: Vec<str>,
+    pub using_defaults: bool
+}
+
+pub struct ConfigSchemaResult {
+    pub exit_code: u8,
+    pub stdout: str,
+    pub stderr: str,
+    pub has_data: bool,
+    pub output: Option<str>,
+    pub schema_text: str
+}
+
+priv enum RootOutcome {
+    Found(str),
+    Failed(str)
+}
+
+priv fn resolve_root(explicit: Option<str>, start_path: Option<str>) -> RootOutcome needs { std.sys.Fs } {
+    let outcome = try {
+        RootOutcome.Found(find_project_root(explicit, start_path)?)
+    } catch {
+        ConfigError.Message(message) => RootOutcome.Failed(message.clone())
+    }
+    outcome
+}
+
+priv fn show_failure(output_format: str, message: str) -> ConfigShowResult {
+    ConfigShowResult {
+        exit_code: 2,
+        stdout: "",
+        stderr: "Error: $message\n",
+        has_data: true,
+        format: output_format.clone(),
+        config: .None,
+        error: .Some(message.clone())
+    }
+}
+
+priv fn config_show_handler(project_root: Option<str>, start_path: Option<str>, format: Option<str>, json_flag: bool, json_output: bool) -> ConfigShowResult needs { std.sys.Fs } {
+    if format is .Some(_) && json_flag {
+        return ConfigShowResult {
+            exit_code: 2,
+            stdout: "",
+            stderr: "Error: --format and --json are mutually exclusive.\n",
+            has_data: false,
+            format: "",
+            config: .None,
+            error: .None
+        }
+    }
+    let output_format: str = "table"
+    if json_flag {
+        output_format = "json"
+    } else if format is .Some(chosen) {
+        output_format = chosen.clone()
+    }
+
+    let root = match resolve_root(project_root, start_path) {
+        RootOutcome.Found(path) => path,
+        RootOutcome.Failed(message) => return show_failure(output_format, message)
+    }
+
+    let cfg = match load_config(root) {
+        ConfigLoadResult.Missing { config_file: _, config: loaded } => loaded,
+        ConfigLoadResult.Loaded { config_file: _, config: loaded } => loaded,
+        ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+            let err = "Invalid TOML in $file: $message"
+            return show_failure(output_format, err)
+        }
+        ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+            let detail = format_pydantic_issues(list)
+            let err = "Invalid configuration in $file: $detail"
+            return show_failure(output_format, err)
+        }
+    }
+
+    let rendered: str = ""
+    if output_format == "toml" {
+        rendered = format_config_toml(cfg.clone())
+    } else if output_format == "json" {
+        rendered = format_config_json(cfg.clone())
+    } else {
+        rendered = format_config_table(cfg.clone())
+    }
+    let human = "$rendered\n"
+    if json_output {
+        ConfigShowResult {
+            exit_code: 0,
+            stdout: "",
+            stderr: human.clone(),
+            has_data: true,
+            format: output_format,
+            config: .Some(cfg),
+            error: .None
+        }
+    } else {
+        ConfigShowResult {
+            exit_code: 0,
+            stdout: human,
+            stderr: "",
+            has_data: true,
+            format: output_format,
+            config: .Some(cfg),
+            error: .None
+        }
+    }
+}
+
+priv fn warnings_text(warnings: Vec<str>) -> str {
+    if warnings.len() == 0 {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    out.push_str("Path Warnings:\n")
+    for i in 0..warnings.len() {
+        out.push_str("  ! ")
+        out.push_str(warnings[i].clone())
+        out.push_str("\n")
+    }
+    out.finish()
+}
+
+priv fn route_status(status: str, json_output: bool) -> (str, str) {
+    if json_output {
+        return ("", status.clone())
+    }
+    (status.clone(), "")
+}
+
+priv fn config_validate_handler(project_root: Option<str>, start_path: Option<str>, json_output: bool) -> ConfigValidateResult needs { std.sys.Fs } {
+    let root = match resolve_root(project_root, start_path) {
+        RootOutcome.Found(path) => path,
+        RootOutcome.Failed(message) => {
+            return ConfigValidateResult {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Error: $message\n",
+                config_file: .None,
+                valid: false,
+                schema_errors: [message.clone()],
+                path_warnings: [],
+                using_defaults: false
+            }
+        }
+    }
+
+    match load_config(root.clone()) {
+        ConfigLoadResult.Missing { config_file: file, config: cfg } => {
+            let warnings = validate_paths(cfg, root.clone())
+            let status_out = std.text.Builder.new()
+            status_out.push_str(warnings_text(warnings.clone()))
+            status_out.push_str("No gd-tools.toml found. Using default configuration.\n")
+            status_out.push_str("✓ Configuration is valid (using defaults).\n")
+            let status = status_out.finish()
+            let routed = route_status(status, json_output)
+            ConfigValidateResult {
+                exit_code: 0,
+                stdout: routed.0,
+                stderr: routed.1,
+                config_file: .Some(file),
+                valid: true,
+                schema_errors: [],
+                path_warnings: warnings,
+                using_defaults: true
+            }
+        }
+        ConfigLoadResult.Loaded { config_file: file, config: cfg } => {
+            let warnings = validate_paths(cfg, root.clone())
+            let status_out = std.text.Builder.new()
+            status_out.push_str(warnings_text(warnings.clone()))
+            status_out.push_str("Configuration file: $file\n")
+            status_out.push_str("Sections validated: 5 (godot, test, lint, format, coverage)\n")
+            if warnings.len() > 0 {
+                status_out.push_str("Found: 0 schema error(s), ${warnings.len()} path warning(s)\n")
+            }
+            status_out.push_str("✓ Configuration is valid.\n")
+            if warnings.len() > 0 {
+                status_out.push_str("  (${warnings.len()} path warning(s))\n")
+            }
+            let status = status_out.finish()
+            let routed = route_status(status, json_output)
+            ConfigValidateResult {
+                exit_code: 0,
+                stdout: routed.0,
+                stderr: routed.1,
+                config_file: .Some(file),
+                valid: true,
+                schema_errors: [],
+                path_warnings: warnings,
+                using_defaults: false
+            }
+        }
+        ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+            let err_text = "Invalid TOML syntax: $message"
+            ConfigValidateResult {
+                exit_code: 1,
+                stdout: "",
+                stderr: "Schema Error: $err_text\n",
+                config_file: .Some(file),
+                valid: false,
+                schema_errors: [err_text],
+                path_warnings: [],
+                using_defaults: false
+            }
+        }
+        ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+            if has_gut_issue(list.clone()) {
+                return ConfigValidateResult {
+                    exit_code: 2,
+                    stdout: "",
+                    stderr: "Schema Error: ${gut_migration_message()}\n",
+                    config_file: .Some(file),
+                    valid: false,
+                    schema_errors: [gut_schema_error()],
+                    path_warnings: [],
+                    using_defaults: false
+                }
+            }
+            let schema_errors: Vec<str> = []
+            for i in 0..list.len() {
+                schema_errors.push(validate_issue_message(list[i].clone()))
+            }
+            let error_out = std.text.Builder.new()
+            error_out.push_str("Schema Errors:\n")
+            for i in 0..schema_errors.len() {
+                error_out.push_str("  ✗ ")
+                error_out.push_str(schema_errors[i].clone())
+                error_out.push_str("\n")
+            }
+            let error_block = error_out.finish()
+            let status_out = std.text.Builder.new()
+            status_out.push_str("Configuration file: $file\n")
+            status_out.push_str("Sections validated: 5 (godot, test, lint, format, coverage)\n")
+            status_out.push_str("Found: ${schema_errors.len()} schema error(s), 0 path warning(s)\n")
+            let status = status_out.finish()
+            let routed = route_status(status, json_output)
+            ConfigValidateResult {
+                exit_code: 1,
+                stdout: routed.0,
+                stderr: "$error_block${routed.1}",
+                config_file: .Some(file),
+                valid: false,
+                schema_errors: schema_errors,
+                path_warnings: [],
+                using_defaults: false
+            }
+        }
+    }
+}
+
+priv fn parent_directory(path: str) -> str {
+    let parent = try {
+        std.path.parent(path)?
+    } catch {
+        std.NotFound { .. } => "."
+    }
+    parent
+}
+
+priv fn config_schema_handler(output: Option<str>, json_output: bool) -> ConfigSchemaResult needs { std.sys.Fs } {
+    let schema = config_schema_text()
+    if output is .Some(raw_destination) {
+        let destination = raw_destination.clone()
+        let parent = parent_directory(destination.clone())
+        if parent != "." && path_is_file(parent.clone()) {
+            return ConfigSchemaResult {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Error: cannot write schema file: [Errno 17] File exists: '$parent'\n",
+                has_data: true,
+                output: .Some(destination.clone()),
+                schema_text: schema
+            }
+        }
+        if parent != "." {
+            let made = try {
+                std.sys.Fs.make_dir_all(parent)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if !made {
+                return ConfigSchemaResult {
+                    exit_code: 2,
+                    stdout: "",
+                    stderr: "Error: cannot write schema file: unable to create directory '$parent'\n",
+                    has_data: true,
+                    output: .Some(destination.clone()),
+                    schema_text: schema
+                }
+            }
+        }
+        let wrote = try {
+            std.sys.write_text(destination, schema)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            return ConfigSchemaResult {
+                exit_code: 2,
+                stdout: "",
+                stderr: "Error: cannot write schema file: unable to write '$destination'\n",
+                has_data: true,
+                output: .Some(destination.clone()),
+                schema_text: schema
+            }
+        }
+        let message = "Schema written to $destination\n"
+        if json_output {
+            ConfigSchemaResult {
+                exit_code: 0,
+                stdout: "",
+                stderr: message,
+                has_data: true,
+                output: .Some(destination.clone()),
+                schema_text: schema
+            }
+        } else {
+            ConfigSchemaResult {
+                exit_code: 0,
+                stdout: message,
+                stderr: "",
+                has_data: true,
+                output: .Some(destination.clone()),
+                schema_text: schema
+            }
+        }
+    } else {
+        let printed = "$schema\n"
+        if json_output {
+            ConfigSchemaResult {
+                exit_code: 0,
+                stdout: "",
+                stderr: printed,
+                has_data: true,
+                output: .None,
+                schema_text: schema
+            }
+        } else {
+            ConfigSchemaResult {
+                exit_code: 0,
+                stdout: printed,
+                stderr: "",
+                has_data: true,
+                output: .None,
+                schema_text: schema
+            }
+        }
+    }
+}

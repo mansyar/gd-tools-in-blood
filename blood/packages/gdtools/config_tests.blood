@@ -1,0 +1,352 @@
+namespace gdtools;
+
+priv fn parsed_config(text: str) -> Option<GdToolsConfig> {
+    let result = parse_config_text(text)
+    match result {
+        ConfigParseResult.Parsed { config: cfg } => .Some(cfg),
+        ConfigParseResult.InvalidToml { .. } => .None,
+        ConfigParseResult.InvalidConfig { .. } => .None
+    }
+}
+
+priv fn issue_messages(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match parse_config_text(text) {
+        ConfigParseResult.InvalidConfig { issues: list } => {
+            for i in 0..list.len() {
+                out.push(validate_issue_message(list[i].clone()))
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+test "config default serializers match oracle bytes" {
+    let expected_json = r##"{
+  "godot": {
+    "binary": null
+  },
+  "test": {
+    "test_dirs": [
+      "test",
+      "tests"
+    ],
+    "prefix": "test_",
+    "suffix": ".gd",
+    "runtime": "native",
+    "timeout_seconds": 5.0,
+    "retries": 0,
+    "tags": [],
+    "parallel": null,
+    "durations": null,
+    "random_order": false,
+    "seed": null,
+    "strict_orphans": false,
+    "snapshot_check": false
+  },
+  "lint": {
+    "exclude": [
+      "addons",
+      ".godot",
+      ".gd-tools",
+      ".git"
+    ],
+    "jobs": null,
+    "cache": true
+  },
+  "format": {
+    "exclude": [
+      "addons",
+      ".godot",
+      ".gd-tools",
+      ".git"
+    ],
+    "max_line_length": 100,
+    "jobs": null,
+    "cache": true
+  },
+  "coverage": {
+    "enabled": false,
+    "min_percent": 0,
+    "format": "html",
+    "output_dir": ".gd-tools/coverage",
+    "exclude": [
+      "addons",
+      ".godot",
+      ".gd-tools",
+      ".git"
+    ],
+    "test_dirs": [
+      "test",
+      "tests"
+    ]
+  }
+}"##
+    let expected_toml = r##"[godot]
+
+[test]
+test_dirs = [
+    "test",
+    "tests",
+]
+prefix = "test_"
+suffix = ".gd"
+runtime = "native"
+timeout_seconds = 5.0
+retries = 0
+tags = []
+random_order = false
+strict_orphans = false
+snapshot_check = false
+
+[lint]
+exclude = [
+    "addons",
+    ".godot",
+    ".gd-tools",
+    ".git",
+]
+cache = true
+
+[format]
+exclude = [
+    "addons",
+    ".godot",
+    ".gd-tools",
+    ".git",
+]
+max_line_length = 100
+cache = true
+
+[coverage]
+enabled = false
+min_percent = 0
+format = "html"
+output_dir = ".gd-tools/coverage"
+exclude = [
+    "addons",
+    ".godot",
+    ".gd-tools",
+    ".git",
+]
+test_dirs = [
+    "test",
+    "tests",
+]
+"##
+    assert format_config_json(default_config()) == expected_json
+    assert format_config_toml(default_config()) == expected_toml
+    let schema = config_schema_text()
+    assert schema.len() == 8621
+    assert schema.starts_with("{\n  \"$$defs\": {")
+    assert schema.ends_with("\n}\n")
+}
+
+test "config parsing matches oracle values and coercions" {
+    let full_toml = r##"[godot]
+binary = "godot"
+
+[test]
+test_dirs = ["tests"]
+prefix = "spec_"
+suffix = ".gd"
+runtime = "native"
+timeout_seconds = 2.5
+retries = 1
+tags = ["unit", "fast"]
+parallel = 4
+durations = 5
+random_order = true
+seed = 42
+strict_orphans = true
+snapshot_check = true
+
+[lint]
+exclude = ["addons", "vendor"]
+jobs = 2
+cache = false
+
+[format]
+exclude = ["addons", "generated"]
+max_line_length = 88
+jobs = 3
+cache = false
+
+[coverage]
+enabled = true
+min_percent = 85
+format = "lcov"
+output_dir = "build/coverage"
+exclude = ["addons"]
+test_dirs = ["tests"]
+"##
+    let expected_full_toml = r##"[godot]
+binary = "godot"
+
+[test]
+test_dirs = [
+    "tests",
+]
+prefix = "spec_"
+suffix = ".gd"
+runtime = "native"
+timeout_seconds = 2.5
+retries = 1
+tags = [
+    "unit",
+    "fast",
+]
+parallel = 4
+durations = 5
+random_order = true
+seed = 42
+strict_orphans = true
+snapshot_check = true
+
+[lint]
+exclude = [
+    "addons",
+    "vendor",
+]
+jobs = 2
+cache = false
+
+[format]
+exclude = [
+    "addons",
+    "generated",
+]
+max_line_length = 88
+jobs = 3
+cache = false
+
+[coverage]
+enabled = true
+min_percent = 85
+format = "lcov"
+output_dir = "build/coverage"
+exclude = [
+    "addons",
+]
+test_dirs = [
+    "tests",
+]
+"##
+    let full_opt = parsed_config(full_toml)
+    if full_opt is .Some(cfg) {
+        assert cfg.godot.binary is .Some("godot")
+        assert cfg.r#test.timeout_seconds == 2.5
+        assert cfg.r#test.retries == 1
+        assert cfg.lint.jobs is .Some(2)
+        assert cfg.coverage.min_percent == 85
+        assert format_config_toml(cfg.clone()) == expected_full_toml
+    } else {
+        assert false
+    }
+
+    let bool_opt = parsed_config("[test]\nretries = true\n")
+    if bool_opt is .Some(cfg) {
+        assert cfg.r#test.retries == 1
+    } else {
+        assert false
+    }
+
+    let coercion = "[test]\ntimeout_seconds = 3\nretries = 2.0\nparallel = 2\n\n[coverage]\nenabled = true\n"
+    let coerced_opt = parsed_config(coercion)
+    if coerced_opt is .Some(cfg) {
+        let rendered = format_config_json(cfg.clone())
+        assert std.text.contains(rendered, "\"timeout_seconds\": 3.0,")
+        assert std.text.contains(rendered, "\"retries\": 2,")
+        assert std.text.contains(rendered, "\"parallel\": 2,")
+        assert std.text.contains(rendered, "\"enabled\": true,")
+    } else {
+        assert false
+    }
+
+    let schema_key = "\"$$schema\" = \"https://example.invalid/schema.json\"\n\n[test]\ntimeout_seconds = 10\n"
+    let schema_opt = parsed_config(schema_key)
+    assert schema_opt is .Some(_)
+}
+
+test "config validation errors match oracle messages" {
+    let unknown_top = issue_messages("unknown = true\n")
+    assert unknown_top.len() == 1
+    assert unknown_top[0] == "Unknown key 'unknown': not a recognized configuration field — valid keys: godot, test, lint, format, coverage"
+
+    let unknown_nested = issue_messages("[lint]\nbogus = true\n")
+    assert unknown_nested.len() == 1
+    assert unknown_nested[0] == "Unknown key 'lint.bogus': not a recognized configuration field — valid keys: exclude, jobs, cache"
+
+    let cov_format = issue_messages("[coverage]\nformat = \"xml\"\n")
+    assert cov_format.len() == 1
+    assert cov_format[0] == "coverage: Value error, Invalid coverage format: xml. Valid values: html, lcov, cobertura, text, json, github-actions"
+
+    let cov_min = issue_messages("[coverage]\nmin_percent = 101\n")
+    assert cov_min.len() == 1
+    assert cov_min[0] == "coverage: Value error, min_percent must be 0-100, got 101"
+
+    let type_errors = issue_messages("[test]\nretries = \"fast\"\n\n[format]\nmax_line_length = \"wide\"\n")
+    assert type_errors.len() == 2
+    assert type_errors[0] == "test.retries: Input should be a valid integer, unable to parse string as an integer"
+    assert type_errors[1] == "format.max_line_length: Input should be a valid integer, unable to parse string as an integer"
+
+    let fractional = issue_messages("[test]\nretries = 2.5\n")
+    assert fractional.len() == 1
+    assert fractional[0] == "test.retries: Input should be a valid integer, got a number with a fractional part"
+
+    let tags = issue_messages("[test]\ntags = \"unit\"\n")
+    assert tags.len() == 1
+    assert tags[0] == "test.tags: Input should be a valid list"
+
+    let gut = issue_messages("[test]\nruntime = \"gut\"\n")
+    assert gut.len() == 1
+    assert gut[0] == "test: Value error, ${gut_migration_message()}"
+
+    match parse_config_text("test = [\n") {
+        ConfigParseResult.InvalidToml { detail: message } => {
+            assert message == "Invalid value (at end of document)"
+        }
+        _ => assert false
+    }
+}
+
+test "config Pydantic summary matches oracle message" {
+    let expected = "1 validation error for GdToolsConfig\nlint.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden"
+    match parse_config_text("[lint]\nbogus = true\n") {
+        ConfigParseResult.InvalidConfig { issues: list } => {
+            assert format_pydantic_issues(list) == expected
+        }
+        _ => assert false
+    }
+    let expected_gut = "1 validation error for GdToolsConfig\ntest\n  Value error, ${gut_migration_message()} [type=value_error, input_value={'runtime': 'gut'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error"
+    match parse_config_text("[test]\nruntime = \"gut\"\n") {
+        ConfigParseResult.InvalidConfig { issues: list } => {
+            assert format_pydantic_issues(list) == expected_gut
+        }
+        _ => assert false
+    }
+}
+
+test "config path warnings match oracle order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdcfg")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let warnings = validate_paths(default_config(), root.clone())
+        assert warnings.len() == 15
+        assert warnings[0] == "test.test_dirs: directory 'test' does not exist"
+        assert warnings[1] == "test.test_dirs: directory 'tests' does not exist"
+        assert warnings[2] == "coverage.output_dir: parent directory of '.gd-tools/coverage' does not exist"
+
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "test"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "tests"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "addons"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".godot"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".gd-tools"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".git"))?
+        let clean = validate_paths(default_config(), root.clone())
+        assert clean.len() == 0
+    }
+}
+

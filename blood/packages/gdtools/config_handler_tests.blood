@@ -1,0 +1,108 @@
+namespace gdtools;
+
+test "config handlers show validate and schema match oracle behavior" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdhandlers")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "test"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "tests"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), "addons"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), ".godot"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), ".gd-tools"))?
+        std.sys.Fs.make_dir_all(std.path.join(project.clone(), ".git"))?
+        std.sys.write_text(std.path.join(project.clone(), "project.godot"), "config_version=5\n")?
+
+        let json_show = config_show_handler(.None, .Some(project.clone()), .None, true, false)
+        assert json_show.exit_code == 0
+        assert std.text.contains(json_show.stdout, "\"test_dirs\": [\n      \"test\",\n      \"tests\"\n    ]")
+        assert json_show.stdout.ends_with("}\n")
+
+        let conflict = config_show_handler(.None, .Some(project.clone()), .Some("toml"), true, false)
+        assert conflict.exit_code == 2
+        assert !conflict.has_data
+        assert conflict.stderr == "Error: --format and --json are mutually exclusive.\n"
+
+        let missing_project = tmp.join("missingproj")?
+        std.sys.Fs.make_dir_all(missing_project.clone())?
+        std.sys.write_text(std.path.join(missing_project.clone(), "project.godot"), "config_version=5\n")?
+        let missing_json = config_validate_handler(.None, .Some(missing_project.clone()), true)
+        assert missing_json.exit_code == 0
+        assert missing_json.valid
+        assert missing_json.using_defaults
+        assert missing_json.path_warnings.len() == 15
+        assert missing_json.stdout == ""
+        assert std.text.contains(missing_json.stderr, "Path Warnings:\n  ! test.test_dirs: directory 'test' does not exist\n")
+        assert std.text.contains(missing_json.stderr, "No gd-tools.toml found. Using default configuration.\n✓ Configuration is valid (using defaults).\n")
+        let missing_human = config_validate_handler(.None, .Some(missing_project.clone()), false)
+        assert missing_human.stdout.starts_with("Path Warnings:\n")
+        assert missing_human.stderr == ""
+
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "")?
+        let show_toml = config_show_handler(.None, .Some(project.clone()), .Some("toml"), false, false)
+        assert show_toml.exit_code == 0
+        assert show_toml.stdout == "${format_config_toml(default_config())}\n"
+        let validate = config_validate_handler(.None, .Some(project.clone()), true)
+        assert validate.exit_code == 0
+        assert validate.valid
+        assert validate.schema_errors.len() == 0
+        assert validate.path_warnings.len() == 0
+        assert !validate.using_defaults
+        assert validate.stderr == "Configuration file: $project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\n✓ Configuration is valid.\n"
+
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "test = [\n")?
+        let invalid_toml = config_validate_handler(.None, .Some(project.clone()), true)
+        assert invalid_toml.exit_code == 1
+        assert invalid_toml.stderr == "Schema Error: Invalid TOML syntax: Invalid value (at end of document)\n"
+        assert invalid_toml.schema_errors[0] == "Invalid TOML syntax: Invalid value (at end of document)"
+        let show_invalid_toml = config_show_handler(.None, .Some(project.clone()), .None, true, false)
+        let invalid_message = "Invalid TOML in ${project}/gd-tools.toml: Invalid value (at end of document)"
+        assert show_invalid_toml.exit_code == 2
+        assert show_invalid_toml.stderr == "Error: ${invalid_message}\n"
+        assert show_invalid_toml.config is .None
+        if show_invalid_toml.error is .Some(err) {
+            assert err == invalid_message
+        } else {
+            assert false
+        }
+
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "[test]\nruntime = \"gut\"\n")?
+        let gut = config_validate_handler(.None, .Some(project.clone()), true)
+        assert gut.exit_code == 2
+        assert gut.schema_errors[0] == "test.runtime = \"gut\": GUT runtime support was removed"
+        assert gut.stderr == "Schema Error: ${gut_migration_message()}\n"
+
+        std.sys.write_text(std.path.join(project.clone(), "gd-tools.toml"), "[lint]\nbogus = true\n")?
+        let unknown = config_validate_handler(.None, .Some(project.clone()), true)
+        assert unknown.exit_code == 1
+        assert unknown.schema_errors[0] == "Unknown key 'lint.bogus': not a recognized configuration field — valid keys: exclude, jobs, cache"
+        assert std.text.contains(unknown.stderr, "Schema Errors:\n  ✗ Unknown key 'lint.bogus'")
+        assert std.text.contains(unknown.stderr, "Found: 1 schema error(s), 0 path warning(s)\n")
+
+        let show_invalid = config_show_handler(.None, .Some(project.clone()), .None, false, false)
+        assert show_invalid.exit_code == 2
+        assert std.text.contains(show_invalid.stderr, "Error: Invalid configuration in $project/gd-tools.toml: 1 validation error for GdToolsConfig\nlint.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n")
+
+        let schema_stdout = config_schema_handler(.None, false)
+        assert schema_stdout.exit_code == 0
+        assert schema_stdout.stdout == "${config_schema_text()}\n"
+        assert schema_stdout.output is .None
+        let schema_json = config_schema_handler(.None, true)
+        assert schema_json.stdout == ""
+        assert schema_json.stderr == "${config_schema_text()}\n"
+
+        let schema_out = tmp.join("out/nested/schema.json")?
+        let schema_res = config_schema_handler(.Some(schema_out.clone()), false)
+        assert schema_res.exit_code == 0
+        assert schema_res.stdout == "Schema written to $schema_out\n"
+        let written = std.sys.Fs.read_text(schema_out)?
+        assert written == config_schema_text()
+
+        let blocker = tmp.join("blocker")?
+        std.sys.write_text(blocker.clone(), "not a directory\n")?
+        let failed_out = std.path.join(blocker.clone(), "schema.json")
+        let failed = config_schema_handler(.Some(failed_out), false)
+        assert failed.exit_code == 2
+        assert failed.stderr == "Error: cannot write schema file: [Errno 17] File exists: '$blocker'\n"
+    }
+}

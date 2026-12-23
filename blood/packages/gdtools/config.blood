@@ -1,0 +1,1202 @@
+namespace gdtools;
+
+/// True when `path` names a regular file.
+priv fn path_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let result = try {
+        let stat = std.sys.Fs.lstat(path)?
+        stat.kind == std.sys.FileKind.File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    result
+}
+
+/// True when `path` names a directory.
+priv fn path_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let result = try {
+        let stat = std.sys.Fs.lstat(path)?
+        stat.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    result
+}
+
+pub struct GodotConfig {
+    pub binary: Option<str>
+}
+
+pub struct TestConfig {
+    pub test_dirs: Vec<str>,
+    pub prefix: str,
+    pub suffix: str,
+    pub runtime: str,
+    pub timeout_seconds: f64,
+    pub retries: i64,
+    pub tags: Vec<str>,
+    pub parallel: Option<i64>,
+    pub durations: Option<i64>,
+    pub random_order: bool,
+    pub seed: Option<i64>,
+    pub strict_orphans: bool,
+    pub snapshot_check: bool
+}
+
+pub struct LintConfig {
+    pub exclude: Vec<str>,
+    pub jobs: Option<i64>,
+    pub cache: bool
+}
+
+pub struct FormatConfig {
+    pub exclude: Vec<str>,
+    pub max_line_length: i64,
+    pub jobs: Option<i64>,
+    pub cache: bool
+}
+
+pub struct CoverageConfig {
+    pub enabled: bool,
+    pub min_percent: i64,
+    pub format: str,
+    pub output_dir: str,
+    pub exclude: Vec<str>,
+    pub test_dirs: Vec<str>
+}
+
+pub struct GdToolsConfig {
+    pub godot: GodotConfig,
+    pub r#test: TestConfig,
+    pub lint: LintConfig,
+    pub format: FormatConfig,
+    pub coverage: CoverageConfig
+}
+
+priv fn default_excludes() -> Vec<str> {
+    let items: Vec<str> = ["addons", ".godot", ".gd-tools", ".git"]
+    items
+}
+
+priv fn default_test_dirs() -> Vec<str> {
+    let items: Vec<str> = ["test", "tests"]
+    items
+}
+
+priv fn default_config() -> GdToolsConfig {
+    GdToolsConfig {
+        godot: GodotConfig { binary: .None },
+        r#test: TestConfig {
+            test_dirs: default_test_dirs(),
+            prefix: "test_",
+            suffix: ".gd",
+            runtime: "native",
+            timeout_seconds: 5.0,
+            retries: 0,
+            tags: [],
+            parallel: .None,
+            durations: .None,
+            random_order: false,
+            seed: .None,
+            strict_orphans: false,
+            snapshot_check: false
+        },
+        lint: LintConfig {
+            exclude: default_excludes(),
+            jobs: .None,
+            cache: true
+        },
+        format: FormatConfig {
+            exclude: default_excludes(),
+            max_line_length: 100,
+            jobs: .None,
+            cache: true
+        },
+        coverage: CoverageConfig {
+            enabled: false,
+            min_percent: 0,
+            format: "html",
+            output_dir: ".gd-tools/coverage",
+            exclude: default_excludes(),
+            test_dirs: default_test_dirs()
+        }
+    }
+}
+
+pub struct ValidationIssue {
+    pub loc: str,
+    pub kind: str,
+    pub msg: str,
+    pub input_repr: str,
+    pub input_type: str,
+    pub valid_keys: str
+}
+
+pub enum ConfigParseResult {
+    Parsed { config: GdToolsConfig },
+    InvalidToml { detail: str },
+    InvalidConfig { issues: Vec<ValidationIssue> }
+}
+
+pub enum ConfigLoadResult {
+    Missing { config_file: str, config: GdToolsConfig },
+    Loaded { config_file: str, config: GdToolsConfig },
+    InvalidToml { config_file: str, detail: str },
+    InvalidConfig { config_file: str, issues: Vec<ValidationIssue> }
+}
+
+priv fn config_file_path(project_root: str) -> str {
+    std.path.join(project_root, "gd-tools.toml")
+}
+
+priv fn gut_migration_message() -> str {
+    "test.runtime = \"gut\": GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md."
+}
+
+priv fn gut_schema_error() -> str {
+    "test.runtime = \"gut\": GUT runtime support was removed"
+}
+
+priv fn map_toml_error(message: str) -> str {
+    if message == "unterminated array" {
+        return "Invalid value (at end of document)"
+    }
+    message.clone()
+}
+
+priv fn json_escape(value: str) -> str {
+    let out = std.text.replace(value, "\\", "\\\\")
+    out = std.text.replace(out, "\"", "\\\"")
+    out = std.text.replace(out, "\n", "\\n")
+    out = std.text.replace(out, "\r", "\\r")
+    out = std.text.replace(out, "\t", "\\t")
+    out
+}
+
+priv fn python_str_repr(value: str) -> str {
+    let out = std.text.replace(value, "\\", "\\\\")
+    out = std.text.replace(out, "'", "\\'")
+    "'$out'"
+}
+
+priv fn push_value_repr(mut out: std.text.Builder, value: toml.Value) {
+    if value is toml.Value.Str { v: s } {
+        out.push_str(python_str_repr(s.clone()))
+        return
+    }
+    if value is toml.Value.Int { v: n } {
+        out.push_str("$n")
+        return
+    }
+    if value is toml.Value.Float { v: f } {
+        out.push_str("$f")
+        return
+    }
+    if value is toml.Value.Bool { v: flag } {
+        if flag {
+            out.push_str("True")
+        } else {
+            out.push_str("False")
+        }
+        return
+    }
+    if value is toml.Value.DateTime { raw: text, kind: _ } {
+        out.push_str(python_str_repr(text.clone()))
+        return
+    }
+    if value is toml.Value.Array { items: list } {
+        out.push_str("[")
+        for i in 0..list.len() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            push_value_repr(mut out, list[i].clone())
+        }
+        out.push_str("]")
+        return
+    }
+    if value is toml.Value.Table { entries: rows } {
+        out.push_str("{")
+        for i in 0..rows.len() {
+            if i > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(python_str_repr(rows[i].key.clone()))
+            out.push_str(": ")
+            push_value_repr(mut out, rows[i].value.clone())
+        }
+        out.push_str("}")
+        return
+    }
+}
+
+priv fn value_repr(value: toml.Value) -> str {
+    let out = std.text.Builder.new()
+    push_value_repr(mut out, value)
+    out.finish()
+}
+
+priv fn value_type(value: toml.Value) -> str {
+    if value is toml.Value.Str { .. } {
+        return "str"
+    }
+    if value is toml.Value.Int { .. } {
+        return "int"
+    }
+    if value is toml.Value.Float { .. } {
+        return "float"
+    }
+    if value is toml.Value.Bool { .. } {
+        return "bool"
+    }
+    if value is toml.Value.DateTime { .. } {
+        return "datetime"
+    }
+    if value is toml.Value.Array { .. } {
+        return "list"
+    }
+    "dict"
+}
+
+priv enum FieldRead<T> {
+    Read(T),
+    Bad { kind: str, msg: str }
+}
+
+priv fn parse_int_string(value: str) -> Option<i64> {
+    let trimmed = std.text.trim(value)
+    let parsed = try {
+        .Some(std.text.parse_i64(trimmed)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None
+    }
+    parsed
+}
+
+priv fn parse_float_string(value: str) -> Option<f64> {
+    let trimmed = std.text.trim(value)
+    let parsed = try {
+        .Some(std.num.parse_f64(trimmed)?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+    parsed
+}
+
+priv fn read_int(value: toml.Value) -> FieldRead<i64> {
+    if value is toml.Value.Int { v: n } {
+        return .Read(n)
+    }
+    if value is toml.Value.Bool { v: flag } {
+        if flag {
+            return .Read(1)
+        }
+        return .Read(0)
+    }
+    if value is toml.Value.Float { v: f } {
+        if std.f64.trunc(f) == f {
+            return .Read(std.f64.to_i64(f))
+        }
+        return .Bad {
+            kind: "int_from_float",
+            msg: "Input should be a valid integer, got a number with a fractional part"
+        }
+    }
+    if value is toml.Value.Str { v: s } {
+        if parse_int_string(s.clone()) is .Some(parsed) {
+            return .Read(parsed)
+        }
+        return .Bad {
+            kind: "int_parsing",
+            msg: "Input should be a valid integer, unable to parse string as an integer"
+        }
+    }
+    .Bad {
+        kind: "int_type",
+        msg: "Input should be a valid integer"
+    }
+}
+
+priv fn read_float(value: toml.Value) -> FieldRead<f64> {
+    if value is toml.Value.Float { v: f } {
+        return .Read(f)
+    }
+    if value is toml.Value.Int { v: n } {
+        return .Read(std.i64.to_f64(n))
+    }
+    if value is toml.Value.Bool { v: flag } {
+        if flag {
+            return .Read(1.0)
+        }
+        return .Read(0.0)
+    }
+    if value is toml.Value.Str { v: s } {
+        if parse_float_string(s.clone()) is .Some(parsed) {
+            return .Read(parsed)
+        }
+        return .Bad {
+            kind: "float_parsing",
+            msg: "Input should be a valid number, unable to parse string as a number"
+        }
+    }
+    .Bad {
+        kind: "float_type",
+        msg: "Input should be a valid number"
+    }
+}
+
+priv fn read_bool(value: toml.Value) -> FieldRead<bool> {
+    if value is toml.Value.Bool { v: flag } {
+        return .Read(flag)
+    }
+    if value is toml.Value.Str { v: s } {
+        let lowered = std.text.ascii_lower_str(std.text.trim(s.clone()))
+        if lowered == "true" || lowered == "1" || lowered == "yes" || lowered == "on" || lowered == "t" || lowered == "y" {
+            return .Read(true)
+        }
+        if lowered == "false" || lowered == "0" || lowered == "no" || lowered == "off" || lowered == "f" || lowered == "n" {
+            return .Read(false)
+        }
+        return .Bad {
+            kind: "bool_parsing",
+            msg: "Input should be a valid boolean, unable to interpret input"
+        }
+    }
+    .Bad {
+        kind: "bool_type",
+        msg: "Input should be a valid boolean"
+    }
+}
+
+priv fn read_str(value: toml.Value) -> FieldRead<str> {
+    if value is toml.Value.Str { v: s } {
+        return .Read(s.clone())
+    }
+    .Bad {
+        kind: "string_type",
+        msg: "Input should be a valid string"
+    }
+}
+
+priv fn read_str_list(value: toml.Value) -> FieldRead<Vec<str>> {
+    if value is toml.Value.Array { items: list } {
+        let out: Vec<str> = []
+        for i in 0..list.len() {
+            if list[i] is toml.Value.Str { v: s } {
+                out.push(s.clone())
+            } else {
+                return .Bad {
+                    kind: "string_type",
+                    msg: "Input should be a valid string"
+                }
+            }
+        }
+        return .Read(out)
+    }
+    .Bad {
+        kind: "list_type",
+        msg: "Input should be a valid list"
+    }
+}
+
+priv fn record_issue(mut issues: Vec<ValidationIssue>, issue: ValidationIssue) {
+    issues.push(issue.clone())
+}
+
+priv fn make_issue(loc: str, kind: str, msg: str, input_repr: str, input_type: str, valid_keys: str) -> ValidationIssue {
+    ValidationIssue {
+        loc: loc.clone(),
+        kind: kind.clone(),
+        msg: msg.clone(),
+        input_repr: input_repr.clone(),
+        input_type: input_type.clone(),
+        valid_keys: valid_keys.clone()
+    }
+}
+
+priv fn int_field(value: toml.Value, loc: str, default_value: i64, min_bound: i64, has_min: bool, max_bound: i64, has_max: bool, mut issues: Vec<ValidationIssue>) -> i64 {
+    let repr = value_repr(value.clone())
+    let typ = value_type(value.clone())
+    let result = read_int(value)
+    match result {
+        FieldRead.Read(n) => {
+            if has_min && n < min_bound {
+                let msg = "Input should be greater than or equal to $min_bound"
+                record_issue(mut issues, make_issue(loc, "greater_than_equal", msg, repr, typ, ""))
+                return default_value
+            }
+            if has_max && n > max_bound {
+                let msg = "Input should be less than or equal to $max_bound"
+                record_issue(mut issues, make_issue(loc, "less_than_equal", msg, repr, typ, ""))
+                return default_value
+            }
+            n
+        }
+        FieldRead.Bad { kind: ekind, msg: emsg } => {
+            record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+            default_value
+        }
+    }
+}
+
+priv fn float_field(value: toml.Value, loc: str, default_value: f64, mut issues: Vec<ValidationIssue>) -> f64 {
+    let repr = value_repr(value.clone())
+    let typ = value_type(value.clone())
+    let result = read_float(value)
+    match result {
+        FieldRead.Read(n) => {
+            if n <= 0.0 {
+                record_issue(mut issues, make_issue(loc, "greater_than", "Input should be greater than 0", repr, typ, ""))
+                return default_value
+            }
+            n
+        }
+        FieldRead.Bad { kind: ekind, msg: emsg } => {
+            record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+            default_value
+        }
+    }
+}
+
+priv fn bool_field(value: toml.Value, loc: str, default_value: bool, mut issues: Vec<ValidationIssue>) -> bool {
+    let repr = value_repr(value.clone())
+    let typ = value_type(value.clone())
+    let result = read_bool(value)
+    match result {
+        FieldRead.Read(flag) => flag,
+        FieldRead.Bad { kind: ekind, msg: emsg } => {
+            record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+            default_value
+        }
+    }
+}
+
+priv fn str_field(value: toml.Value, loc: str, default_value: str, mut issues: Vec<ValidationIssue>) -> str {
+    let repr = value_repr(value.clone())
+    let typ = value_type(value.clone())
+    let result = read_str(value)
+    match result {
+        FieldRead.Read(text) => text,
+        FieldRead.Bad { kind: ekind, msg: emsg } => {
+            record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+            default_value
+        }
+    }
+}
+
+priv fn list_str_field(value: toml.Value, loc: str, default_value: Vec<str>, mut issues: Vec<ValidationIssue>) -> Vec<str> {
+    let repr = value_repr(value.clone())
+    let typ = value_type(value.clone())
+    let result = read_str_list(value)
+    match result {
+        FieldRead.Read(items) => items,
+        FieldRead.Bad { kind: ekind, msg: emsg } => {
+            record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+            default_value
+        }
+    }
+}
+
+priv fn opt_int_field(raw: Option<toml.Value>, loc: str, min_bound: i64, has_min: bool, max_bound: i64, has_max: bool, mut issues: Vec<ValidationIssue>) -> Option<i64> {
+    if raw is .Some(value) {
+        let repr = value_repr(value.clone())
+        let typ = value_type(value.clone())
+        let result = read_int(value)
+        match result {
+            FieldRead.Read(n) => {
+                if has_min && n < min_bound {
+                    let msg = "Input should be greater than or equal to $min_bound"
+                    record_issue(mut issues, make_issue(loc, "greater_than_equal", msg, repr, typ, ""))
+                    return .None
+                }
+                if has_max && n > max_bound {
+                    let msg = "Input should be less than or equal to $max_bound"
+                    record_issue(mut issues, make_issue(loc, "less_than_equal", msg, repr, typ, ""))
+                    return .None
+                }
+                return .Some(n)
+            }
+            FieldRead.Bad { kind: ekind, msg: emsg } => {
+                record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+                return .None
+            }
+        }
+    }
+    .None
+}
+
+priv fn opt_str_field(raw: Option<toml.Value>, loc: str, mut issues: Vec<ValidationIssue>) -> Option<str> {
+    if raw is .Some(value) {
+        let repr = value_repr(value.clone())
+        let typ = value_type(value.clone())
+        let result = read_str(value)
+        match result {
+            FieldRead.Read(text) => return .Some(text),
+            FieldRead.Bad { kind: ekind, msg: emsg } => {
+                record_issue(mut issues, make_issue(loc, ekind, emsg, repr, typ, ""))
+                return .None
+            }
+        }
+    }
+    .None
+}
+
+priv fn ensure_table(raw: Option<toml.Value>, section: str, mut issues: Vec<ValidationIssue>) -> Option<toml.Value> {
+    if raw is .Some(value) {
+        if value is toml.Value.Table { .. } {
+            return .Some(value.clone())
+        }
+        let repr = value_repr(value.clone())
+        let typ = value_type(value.clone())
+        let msg = "Input should be a valid dictionary or instance of $section"
+        record_issue(mut issues, make_issue(section, "model_type", msg, repr, typ, ""))
+        return .None
+    }
+    .None
+}
+
+priv fn check_unknown_keys(table: toml.Value, section: str, known: str, mut issues: Vec<ValidationIssue>) {
+    let toml.Value.Table { entries: rows } = table else { return }
+    let known_padded = " $known "
+    for i in 0..rows.len() {
+        let key = rows[i].key.clone()
+        if section == "" && key == "$$schema" {
+            continue
+        }
+        let is_known = std.text.contains(known_padded, " $key,") || std.text.contains(known_padded, " $key ")
+        if !is_known {
+            let loc = if section == "" { key.clone() } else { "$section.$key" }
+            let input = rows[i].value.clone()
+            let repr = value_repr(input.clone())
+            let typ = value_type(input)
+            record_issue(mut issues, make_issue(loc, "extra_forbidden", "Extra inputs are not permitted", repr, typ, known))
+        }
+    }
+}
+
+priv fn parse_godot(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> GodotConfig {
+    let cfg = GodotConfig { binary: .None }
+    if raw is .None {
+        return cfg
+    }
+    let table = ensure_table(raw, "GodotConfig", mut issues)
+    if table is .None {
+        return cfg
+    }
+    let tv = table ?? toml.Value.Bool { v: false }
+    let binary = opt_str_field(tv.clone().get("binary"), "godot.binary", mut issues)
+    check_unknown_keys(tv, "godot", "binary", mut issues)
+    GodotConfig { binary: binary }
+}
+
+priv fn test_field_keys() -> str {
+    "test_dirs, prefix, suffix, runtime, timeout_seconds, retries, tags, parallel, durations, random_order, seed, strict_orphans, snapshot_check"
+}
+
+priv fn parse_test_table(tv: toml.Value, mut issues: Vec<ValidationIssue>) -> TestConfig {
+    let test_dirs = if tv.clone().get("test_dirs") is .Some(v) {
+        list_str_field(v, "test.test_dirs", default_test_dirs(), mut issues)
+    } else {
+        default_test_dirs()
+    }
+    let prefix = if tv.clone().get("prefix") is .Some(v) {
+        str_field(v, "test.prefix", "test_", mut issues)
+    } else {
+        "test_"
+    }
+    let suffix = if tv.clone().get("suffix") is .Some(v) {
+        str_field(v, "test.suffix", ".gd", mut issues)
+    } else {
+        ".gd"
+    }
+    let runtime = if tv.clone().get("runtime") is .Some(v) {
+        str_field(v, "test.runtime", "native", mut issues)
+    } else {
+        "native"
+    }
+    let timeout_seconds = if tv.clone().get("timeout_seconds") is .Some(v) {
+        float_field(v, "test.timeout_seconds", 5.0, mut issues)
+    } else {
+        5.0
+    }
+    let retries = if tv.clone().get("retries") is .Some(v) {
+        int_field(v, "test.retries", 0, 0, true, 0, false, mut issues)
+    } else {
+        0
+    }
+    let tags = if tv.clone().get("tags") is .Some(v) {
+        list_str_field(v, "test.tags", [], mut issues)
+    } else {
+        []
+    }
+    let parallel = opt_int_field(tv.clone().get("parallel"), "test.parallel", 1, true, 32, true, mut issues)
+    let durations = opt_int_field(tv.clone().get("durations"), "test.durations", 0, true, 0, false, mut issues)
+    let random_order = if tv.clone().get("random_order") is .Some(v) {
+        bool_field(v, "test.random_order", false, mut issues)
+    } else {
+        false
+    }
+    let seed = opt_int_field(tv.clone().get("seed"), "test.seed", 0, true, 0, false, mut issues)
+    let strict_orphans = if tv.clone().get("strict_orphans") is .Some(v) {
+        bool_field(v, "test.strict_orphans", false, mut issues)
+    } else {
+        false
+    }
+    let snapshot_check = if tv.clone().get("snapshot_check") is .Some(v) {
+        bool_field(v, "test.snapshot_check", false, mut issues)
+    } else {
+        false
+    }
+    check_unknown_keys(tv, "test", "test_dirs, prefix, suffix, runtime, timeout_seconds, retries, tags, parallel, durations, random_order, seed, strict_orphans, snapshot_check", mut issues)
+    TestConfig {
+        test_dirs: test_dirs,
+        prefix: prefix,
+        suffix: suffix,
+        runtime: runtime,
+        timeout_seconds: timeout_seconds,
+        retries: retries,
+        tags: tags,
+        parallel: parallel,
+        durations: durations,
+        random_order: random_order,
+        seed: seed,
+        strict_orphans: strict_orphans,
+        snapshot_check: snapshot_check
+    }
+}
+
+priv fn parse_lint(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> LintConfig {
+    let default = LintConfig { exclude: default_excludes(), jobs: .None, cache: true }
+    let table = ensure_table(raw, "LintConfig", mut issues)
+    if table is .None {
+        return default
+    }
+    let tv = table ?? toml.Value.Bool { v: false }
+    let exclude = if tv.clone().get("exclude") is .Some(v) {
+        list_str_field(v, "lint.exclude", default_excludes(), mut issues)
+    } else {
+        default_excludes()
+    }
+    let jobs = opt_int_field(tv.clone().get("jobs"), "lint.jobs", 1, true, 0, false, mut issues)
+    let cache = if tv.clone().get("cache") is .Some(v) {
+        bool_field(v, "lint.cache", true, mut issues)
+    } else {
+        true
+    }
+    check_unknown_keys(tv, "lint", "exclude, jobs, cache", mut issues)
+    LintConfig { exclude: exclude, jobs: jobs, cache: cache }
+}
+
+priv fn parse_format(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> FormatConfig {
+    let default = FormatConfig { exclude: default_excludes(), max_line_length: 100, jobs: .None, cache: true }
+    let table = ensure_table(raw, "FormatConfig", mut issues)
+    if table is .None {
+        return default
+    }
+    let tv = table ?? toml.Value.Bool { v: false }
+    let exclude = if tv.clone().get("exclude") is .Some(v) {
+        list_str_field(v, "format.exclude", default_excludes(), mut issues)
+    } else {
+        default_excludes()
+    }
+    let max_line_length = if tv.clone().get("max_line_length") is .Some(v) {
+        int_field(v, "format.max_line_length", 100, 0, false, 0, false, mut issues)
+    } else {
+        100
+    }
+    let jobs = opt_int_field(tv.clone().get("jobs"), "format.jobs", 1, true, 0, false, mut issues)
+    let cache = if tv.clone().get("cache") is .Some(v) {
+        bool_field(v, "format.cache", true, mut issues)
+    } else {
+        true
+    }
+    check_unknown_keys(tv, "format", "exclude, max_line_length, jobs, cache", mut issues)
+    FormatConfig {
+        exclude: exclude,
+        max_line_length: max_line_length,
+        jobs: jobs,
+        cache: cache
+    }
+}
+
+priv fn coverage_format_valid(value: str) -> bool {
+    value == "html" || value == "lcov" || value == "cobertura" || value == "text" || value == "json" || value == "github-actions"
+}
+
+priv fn parse_coverage(raw: Option<toml.Value>, mut issues: Vec<ValidationIssue>) -> CoverageConfig {
+    let default = CoverageConfig {
+        enabled: false,
+        min_percent: 0,
+        format: "html",
+        output_dir: ".gd-tools/coverage",
+        exclude: default_excludes(),
+        test_dirs: default_test_dirs()
+    }
+    let table = ensure_table(raw, "CoverageConfig", mut issues)
+    if table is .None {
+        return default
+    }
+    let tv = table ?? toml.Value.Bool { v: false }
+    let enabled = if tv.clone().get("enabled") is .Some(v) {
+        bool_field(v, "coverage.enabled", false, mut issues)
+    } else {
+        false
+    }
+    let min_percent = if tv.clone().get("min_percent") is .Some(v) {
+        int_field(v, "coverage.min_percent", 0, 0, false, 0, false, mut issues)
+    } else {
+        0
+    }
+    let format = if tv.clone().get("format") is .Some(v) {
+        str_field(v, "coverage.format", "html", mut issues)
+    } else {
+        "html"
+    }
+    let output_dir = if tv.clone().get("output_dir") is .Some(v) {
+        str_field(v, "coverage.output_dir", ".gd-tools/coverage", mut issues)
+    } else {
+        ".gd-tools/coverage"
+    }
+    let exclude = if tv.clone().get("exclude") is .Some(v) {
+        list_str_field(v, "coverage.exclude", default_excludes(), mut issues)
+    } else {
+        default_excludes()
+    }
+    let test_dirs = if tv.clone().get("test_dirs") is .Some(v) {
+        list_str_field(v, "coverage.test_dirs", default_test_dirs(), mut issues)
+    } else {
+        default_test_dirs()
+    }
+    check_unknown_keys(tv.clone(), "coverage", "enabled, min_percent, format, output_dir, exclude, test_dirs", mut issues)
+    if !coverage_format_valid(format.clone()) {
+        let msg = "Value error, Invalid coverage format: $format. Valid values: html, lcov, cobertura, text, json, github-actions"
+        record_issue(mut issues, make_issue("coverage", "value_error", msg, value_repr(tv.clone()), "dict", ""))
+    } else if min_percent < 0 || min_percent > 100 {
+        let msg = "Value error, min_percent must be 0-100, got $min_percent"
+        record_issue(mut issues, make_issue("coverage", "value_error", msg, value_repr(tv.clone()), "dict", ""))
+    }
+    CoverageConfig {
+        enabled: enabled,
+        min_percent: min_percent,
+        format: format,
+        output_dir: output_dir,
+        exclude: exclude,
+        test_dirs: test_dirs
+    }
+}
+
+priv fn parse_config_text(text: str) -> ConfigParseResult {
+    let doc = try {
+        toml.parse(text)?
+    } catch {
+        toml.Error { msg, .. } => return .InvalidToml { detail: map_toml_error(msg.clone()) }
+    }
+    let issues: Vec<ValidationIssue> = []
+    let raw_godot = doc.clone().get("godot")
+    let raw_test = doc.clone().get("test")
+    let raw_lint = doc.clone().get("lint")
+    let raw_format = doc.clone().get("format")
+    let raw_coverage = doc.clone().get("coverage")
+
+    let godot = parse_godot(raw_godot, mut issues)
+    let test_cfg = default_config().r#test
+    let test_wants_default = true
+    if raw_test is .Some(tv) {
+        if !(tv is toml.Value.Table { .. }) {
+            let repr = value_repr(tv.clone())
+            let typ = value_type(tv.clone())
+            record_issue(mut issues, make_issue("test", "model_type", "Input should be a valid dictionary or instance of TestConfig", repr, typ, ""))
+        } else if tv.clone().get_str("runtime") is .Some(rt) && rt == "gut" {
+            let msg = "Value error, ${gut_migration_message()}"
+            record_issue(mut issues, make_issue("test", "value_error", msg, value_repr(tv.clone()), "dict", ""))
+            test_wants_default = false
+        } else {
+            test_cfg = parse_test_table(tv.clone(), mut issues)
+            test_wants_default = false
+        }
+    }
+    if test_wants_default {
+        test_cfg = default_config().r#test
+    }
+    let lint = parse_lint(raw_lint, mut issues)
+    let format = parse_format(raw_format, mut issues)
+    let coverage = parse_coverage(raw_coverage, mut issues)
+
+    check_unknown_keys(doc, "", "godot, test, lint, format, coverage", mut issues)
+
+    if issues.len() > 0 {
+        return .InvalidConfig { issues: issues }
+    }
+    .Parsed {
+        config: GdToolsConfig {
+            godot: godot,
+            r#test: test_cfg,
+            lint: lint,
+            format: format,
+            coverage: coverage
+        }
+    }
+}
+
+priv fn load_config(project_root: str) -> ConfigLoadResult needs { std.sys.Fs } {
+    let config_file = config_file_path(project_root)
+    if !path_is_file(config_file.clone()) {
+        return .Missing { config_file: config_file, config: default_config() }
+    }
+    let text = try {
+        std.sys.Fs.read_text(config_file)?
+    } catch {
+        std.sys.IoError { .. } => return .InvalidToml { config_file: config_file, detail: "unable to read configuration file" },
+        std.Malformed { .. } => return .InvalidToml { config_file: config_file, detail: "unable to read configuration file" }
+    }
+    match parse_config_text(text) {
+        ConfigParseResult.Parsed { config: cfg } => .Loaded { config_file: config_file, config: cfg },
+        ConfigParseResult.InvalidToml { detail: d } => .InvalidToml { config_file: config_file, detail: d },
+        ConfigParseResult.InvalidConfig { issues: list } => .InvalidConfig { config_file: config_file, issues: list }
+    }
+}
+
+priv fn format_pydantic_issues(issues: Vec<ValidationIssue>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("${issues.len()} validation error")
+    if issues.len() != 1 {
+        out.push_str("s")
+    }
+    out.push_str(" for GdToolsConfig")
+    for i in 0..issues.len() {
+        out.push_str("\n")
+        out.push_str(issues[i].loc.clone())
+        out.push_str("\n  ")
+        out.push_str(issues[i].msg.clone())
+        out.push_str(" [type=")
+        out.push_str(issues[i].kind.clone())
+        out.push_str(", input_value=")
+        out.push_str(issues[i].input_repr.clone())
+        out.push_str(", input_type=")
+        out.push_str(issues[i].input_type.clone())
+        out.push_str("]\n    For further information visit https://errors.pydantic.dev/2.14/v/")
+        out.push_str(issues[i].kind.clone())
+    }
+    out.finish()
+}
+
+priv fn validate_issue_message(issue: ValidationIssue) -> str {
+    if issue.kind == "extra_forbidden" {
+        return "Unknown key '${issue.loc}': not a recognized configuration field — valid keys: ${issue.valid_keys}"
+    }
+    "${issue.loc}: ${issue.msg}"
+}
+
+priv fn has_gut_issue(issues: Vec<ValidationIssue>) -> bool {
+    for i in 0..issues.len() {
+        if issues[i].loc == "test" && issues[i].kind == "value_error" && std.text.contains(issues[i].msg, "GUT runtime support was removed") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn push_json_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    out.push_str(json_escape(value.clone()))
+    out.push_str("\"")
+}
+
+priv fn push_json_prop_name(mut out: std.text.Builder, indent: str, key: str) {
+    out.push_str(indent.clone())
+    out.push_str("\"")
+    out.push_str(key.clone())
+    out.push_str("\": ")
+}
+
+priv fn push_json_end(mut out: std.text.Builder, trailing: bool) {
+    if trailing {
+        out.push_str(",\n")
+    } else {
+        out.push_str("\n")
+    }
+}
+
+priv fn push_json_str_prop(mut out: std.text.Builder, indent: str, key: str, value: str, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    push_json_string(mut out, value)
+    push_json_end(mut out, trailing)
+}
+
+priv fn push_json_bool_prop(mut out: std.text.Builder, indent: str, key: str, value: bool, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    if value {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+    push_json_end(mut out, trailing)
+}
+
+priv fn push_json_int_prop(mut out: std.text.Builder, indent: str, key: str, value: i64, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    out.push_str("$value")
+    push_json_end(mut out, trailing)
+}
+
+priv fn push_json_float_prop(mut out: std.text.Builder, indent: str, key: str, value: f64, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    out.push_str("$value")
+    push_json_end(mut out, trailing)
+}
+
+priv fn push_json_opt_int_prop(mut out: std.text.Builder, indent: str, key: str, value: Option<i64>, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    if value is .Some(n) {
+        out.push_str("$n")
+    } else {
+        out.push_str("null")
+    }
+    push_json_end(mut out, trailing)
+}
+
+priv fn push_json_str_array_prop(mut out: std.text.Builder, indent: str, key: str, values: Vec<str>, trailing: bool) {
+    push_json_prop_name(mut out, indent, key)
+    if values.len() == 0 {
+        out.push_str("[]")
+    } else {
+        let item_indent = "$indent  "
+        out.push_str("[\n")
+        for i in 0..values.len() {
+            out.push_str(item_indent)
+            push_json_string(mut out, values[i].clone())
+            if i + 1 < values.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+        out.push_str(indent)
+        out.push_str("]")
+    }
+    push_json_end(mut out, trailing)
+}
+
+priv fn format_config_json(config: GdToolsConfig) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\n")
+    out.push_str("  \"godot\": {\n")
+    push_json_prop_name(mut out, "    ", "binary")
+    if config.godot.binary is .Some(binary) {
+        push_json_string(mut out, binary.clone())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str("\n  },\n")
+    out.push_str("  \"test\": {\n")
+    push_json_str_array_prop(mut out, "    ", "test_dirs", config.r#test.test_dirs.clone(), true)
+    push_json_str_prop(mut out, "    ", "prefix", config.r#test.prefix.clone(), true)
+    push_json_str_prop(mut out, "    ", "suffix", config.r#test.suffix.clone(), true)
+    push_json_str_prop(mut out, "    ", "runtime", config.r#test.runtime.clone(), true)
+    push_json_float_prop(mut out, "    ", "timeout_seconds", config.r#test.timeout_seconds, true)
+    push_json_int_prop(mut out, "    ", "retries", config.r#test.retries, true)
+    push_json_str_array_prop(mut out, "    ", "tags", config.r#test.tags.clone(), true)
+    push_json_opt_int_prop(mut out, "    ", "parallel", config.r#test.parallel, true)
+    push_json_opt_int_prop(mut out, "    ", "durations", config.r#test.durations, true)
+    push_json_bool_prop(mut out, "    ", "random_order", config.r#test.random_order, true)
+    push_json_opt_int_prop(mut out, "    ", "seed", config.r#test.seed, true)
+    push_json_bool_prop(mut out, "    ", "strict_orphans", config.r#test.strict_orphans, true)
+    push_json_bool_prop(mut out, "    ", "snapshot_check", config.r#test.snapshot_check, false)
+    out.push_str("  },\n")
+    out.push_str("  \"lint\": {\n")
+    push_json_str_array_prop(mut out, "    ", "exclude", config.lint.exclude.clone(), true)
+    push_json_opt_int_prop(mut out, "    ", "jobs", config.lint.jobs, true)
+    push_json_bool_prop(mut out, "    ", "cache", config.lint.cache, false)
+    out.push_str("  },\n")
+    out.push_str("  \"format\": {\n")
+    push_json_str_array_prop(mut out, "    ", "exclude", config.format.exclude.clone(), true)
+    push_json_int_prop(mut out, "    ", "max_line_length", config.format.max_line_length, true)
+    push_json_opt_int_prop(mut out, "    ", "jobs", config.format.jobs, true)
+    push_json_bool_prop(mut out, "    ", "cache", config.format.cache, false)
+    out.push_str("  },\n")
+    out.push_str("  \"coverage\": {\n")
+    push_json_bool_prop(mut out, "    ", "enabled", config.coverage.enabled, true)
+    push_json_int_prop(mut out, "    ", "min_percent", config.coverage.min_percent, true)
+    push_json_str_prop(mut out, "    ", "format", config.coverage.format.clone(), true)
+    push_json_str_prop(mut out, "    ", "output_dir", config.coverage.output_dir.clone(), true)
+    push_json_str_array_prop(mut out, "    ", "exclude", config.coverage.exclude.clone(), true)
+    push_json_str_array_prop(mut out, "    ", "test_dirs", config.coverage.test_dirs.clone(), false)
+    out.push_str("  }\n")
+    out.push_str("}")
+    out.finish()
+}
+
+priv fn push_toml_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    out.push_str(json_escape(value.clone()))
+    out.push_str("\"")
+}
+
+priv fn push_toml_str_prop(mut out: std.text.Builder, key: str, value: str) {
+    out.push_str(key.clone())
+    out.push_str(" = ")
+    push_toml_string(mut out, value)
+    out.push_str("\n")
+}
+
+priv fn push_toml_bool_prop(mut out: std.text.Builder, key: str, value: bool) {
+    out.push_str(key.clone())
+    out.push_str(" = ")
+    if value {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+    out.push_str("\n")
+}
+
+priv fn push_toml_int_prop(mut out: std.text.Builder, key: str, value: i64) {
+    out.push_str(key.clone())
+    out.push_str(" = $value\n")
+}
+
+priv fn push_toml_float_prop(mut out: std.text.Builder, key: str, value: f64) {
+    out.push_str(key.clone())
+    out.push_str(" = $value\n")
+}
+
+priv fn push_toml_opt_int_prop(mut out: std.text.Builder, key: str, value: Option<i64>) {
+    if value is .Some(n) {
+        push_toml_int_prop(mut out, key, n)
+    }
+}
+
+priv fn push_toml_str_array_prop(mut out: std.text.Builder, key: str, values: Vec<str>) {
+    out.push_str(key.clone())
+    out.push_str(" = ")
+    if values.len() == 0 {
+        out.push_str("[]\n")
+        return
+    }
+    out.push_str("[\n")
+    for i in 0..values.len() {
+        out.push_str("    ")
+        push_toml_string(mut out, values[i].clone())
+        out.push_str(",\n")
+    }
+    out.push_str("]\n")
+}
+
+priv fn format_config_toml(config: GdToolsConfig) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[godot]\n")
+    if config.godot.binary is .Some(binary) {
+        push_toml_str_prop(mut out, "binary", binary.clone())
+    }
+    out.push_str("\n[test]\n")
+    push_toml_str_array_prop(mut out, "test_dirs", config.r#test.test_dirs.clone())
+    push_toml_str_prop(mut out, "prefix", config.r#test.prefix.clone())
+    push_toml_str_prop(mut out, "suffix", config.r#test.suffix.clone())
+    push_toml_str_prop(mut out, "runtime", config.r#test.runtime.clone())
+    push_toml_float_prop(mut out, "timeout_seconds", config.r#test.timeout_seconds)
+    push_toml_int_prop(mut out, "retries", config.r#test.retries)
+    push_toml_str_array_prop(mut out, "tags", config.r#test.tags.clone())
+    push_toml_opt_int_prop(mut out, "parallel", config.r#test.parallel)
+    push_toml_opt_int_prop(mut out, "durations", config.r#test.durations)
+    push_toml_bool_prop(mut out, "random_order", config.r#test.random_order)
+    push_toml_opt_int_prop(mut out, "seed", config.r#test.seed)
+    push_toml_bool_prop(mut out, "strict_orphans", config.r#test.strict_orphans)
+    push_toml_bool_prop(mut out, "snapshot_check", config.r#test.snapshot_check)
+    out.push_str("\n[lint]\n")
+    push_toml_str_array_prop(mut out, "exclude", config.lint.exclude.clone())
+    push_toml_opt_int_prop(mut out, "jobs", config.lint.jobs)
+    push_toml_bool_prop(mut out, "cache", config.lint.cache)
+    out.push_str("\n[format]\n")
+    push_toml_str_array_prop(mut out, "exclude", config.format.exclude.clone())
+    push_toml_int_prop(mut out, "max_line_length", config.format.max_line_length)
+    push_toml_opt_int_prop(mut out, "jobs", config.format.jobs)
+    push_toml_bool_prop(mut out, "cache", config.format.cache)
+    out.push_str("\n[coverage]\n")
+    push_toml_bool_prop(mut out, "enabled", config.coverage.enabled)
+    push_toml_int_prop(mut out, "min_percent", config.coverage.min_percent)
+    push_toml_str_prop(mut out, "format", config.coverage.format.clone())
+    push_toml_str_prop(mut out, "output_dir", config.coverage.output_dir.clone())
+    push_toml_str_array_prop(mut out, "exclude", config.coverage.exclude.clone())
+    push_toml_str_array_prop(mut out, "test_dirs", config.coverage.test_dirs.clone())
+    out.finish()
+}
+
+priv fn push_table_row(mut out: std.text.Builder, section: str, key: str, value: str) {
+    out.push_str("$section\t$key\t$value\n")
+}
+
+priv fn format_config_table(config: GdToolsConfig) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("gd-tools Configuration\n")
+    out.push_str("Section\tKey\tValue\n")
+    push_table_row(mut out, "godot", "binary", "${config.godot.binary}")
+    push_table_row(mut out, "test", "test_dirs", "${config.r#test.test_dirs}")
+    push_table_row(mut out, "test", "prefix", config.r#test.prefix.clone())
+    push_table_row(mut out, "test", "suffix", config.r#test.suffix.clone())
+    push_table_row(mut out, "test", "runtime", config.r#test.runtime.clone())
+    push_table_row(mut out, "test", "timeout_seconds", "${config.r#test.timeout_seconds}")
+    push_table_row(mut out, "test", "retries", "${config.r#test.retries}")
+    push_table_row(mut out, "test", "tags", "${config.r#test.tags}")
+    push_table_row(mut out, "test", "parallel", "${config.r#test.parallel}")
+    push_table_row(mut out, "test", "durations", "${config.r#test.durations}")
+    push_table_row(mut out, "test", "random_order", "${config.r#test.random_order}")
+    push_table_row(mut out, "test", "seed", "${config.r#test.seed}")
+    push_table_row(mut out, "test", "strict_orphans", "${config.r#test.strict_orphans}")
+    push_table_row(mut out, "test", "snapshot_check", "${config.r#test.snapshot_check}")
+    push_table_row(mut out, "lint", "exclude", "${config.lint.exclude}")
+    push_table_row(mut out, "lint", "jobs", "${config.lint.jobs}")
+    push_table_row(mut out, "lint", "cache", "${config.lint.cache}")
+    push_table_row(mut out, "format", "exclude", "${config.format.exclude}")
+    push_table_row(mut out, "format", "max_line_length", "${config.format.max_line_length}")
+    push_table_row(mut out, "format", "jobs", "${config.format.jobs}")
+    push_table_row(mut out, "format", "cache", "${config.format.cache}")
+    push_table_row(mut out, "coverage", "enabled", "${config.coverage.enabled}")
+    push_table_row(mut out, "coverage", "min_percent", "${config.coverage.min_percent}")
+    push_table_row(mut out, "coverage", "format", config.coverage.format.clone())
+    push_table_row(mut out, "coverage", "output_dir", config.coverage.output_dir.clone())
+    push_table_row(mut out, "coverage", "exclude", "${config.coverage.exclude}")
+    push_table_row(mut out, "coverage", "test_dirs", "${config.coverage.test_dirs}")
+    out.finish()
+}
+
+priv fn collect_exclude_warnings(mut warnings: Vec<str>, section: str, dirs: Vec<str>, root: str) needs { std.sys.Fs } {
+    for i in 0..dirs.len() {
+        let dir = dirs[i].clone()
+        let full = if std.path.is_abs(dir) { dir.clone() } else { std.path.join(root, dir) }
+        if !path_is_dir(full) {
+            warnings.push("$section.exclude: directory '$dir' does not exist")
+        }
+    }
+}
+
+priv fn validate_paths(config: GdToolsConfig, root: str) -> Vec<str> needs { std.sys.Fs } {
+    let warnings: Vec<str> = []
+    for i in 0..config.r#test.test_dirs.len() {
+        let dir = config.r#test.test_dirs[i].clone()
+        let full = if std.path.is_abs(dir) { dir.clone() } else { std.path.join(root, dir) }
+        if !path_is_dir(full) {
+            warnings.push("test.test_dirs: directory '$dir' does not exist")
+        }
+    }
+    if config.godot.binary is .Some(binary) {
+        let full = if std.path.is_abs(binary.clone()) { binary.clone() } else { std.path.join(root.clone(), binary.clone()) }
+        if !path_is_file(full) {
+            warnings.push("godot.binary: file '$binary' does not exist")
+        }
+    }
+    let output_dir = config.coverage.output_dir.clone()
+    let output_full = if std.path.is_abs(output_dir.clone()) { output_dir.clone() } else { std.path.join(root.clone(), output_dir.clone()) }
+    let parent_ok = try {
+        let parent = std.path.parent(output_full)?
+        path_is_dir(parent)
+    } catch {
+        std.NotFound { .. } => true
+    }
+    if !parent_ok {
+        warnings.push("coverage.output_dir: parent directory of '$output_dir' does not exist")
+    }
+    collect_exclude_warnings(mut warnings, "lint", config.lint.exclude.clone(), root.clone())
+    collect_exclude_warnings(mut warnings, "format", config.format.exclude.clone(), root.clone())
+    collect_exclude_warnings(mut warnings, "coverage", config.coverage.exclude.clone(), root.clone())
+    warnings
+}

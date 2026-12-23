@@ -1,0 +1,272 @@
+namespace gdtools;
+
+/// Deterministic JSON Schema text for `gd-tools.toml`, matching the pinned
+/// Pydantic schema output exactly (including key order and trailing newline).
+priv fn config_schema_text() -> str {
+    r##"{
+  "$defs": {
+    "CoverageConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for code coverage.\n\nAttributes:\n    enabled: Whether coverage is enabled.\n    min_percent: Minimum coverage percentage threshold.\n    format: Report format (html, lcov, cobertura, text, json,\n        github-actions).\n    output_dir: Directory for coverage data and reports.\n    exclude: Directories excluded from coverage measurement.\n    test_dirs: Directories containing test files.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "min_percent": {
+          "default": 0,
+          "title": "Min Percent",
+          "type": "integer"
+        },
+        "format": {
+          "default": "html",
+          "title": "Format",
+          "type": "string"
+        },
+        "output_dir": {
+          "default": ".gd-tools/coverage",
+          "title": "Output Dir",
+          "type": "string"
+        },
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "test_dirs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Test Dirs",
+          "type": "array"
+        }
+      },
+      "title": "CoverageConfig",
+      "type": "object"
+    },
+    "FormatConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for formatting.\n\nAttributes:\n    exclude: List of directories excluded from formatting.\n    max_line_length: Maximum line length for formatted output.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables format caching with ``--no-cache``.",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "max_line_length": {
+          "default": 100,
+          "title": "Max Line Length",
+          "type": "integer"
+        },
+        "jobs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs"
+        },
+        "cache": {
+          "default": true,
+          "title": "Cache",
+          "type": "boolean"
+        }
+      },
+      "title": "FormatConfig",
+      "type": "object"
+    },
+    "GodotConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for the Godot binary.\n\nAttributes:\n    binary: Path to the Godot binary. If None, auto-detection\n        is used (Track 4).",
+      "properties": {
+        "binary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary"
+        }
+      },
+      "title": "GodotConfig",
+      "type": "object"
+    },
+    "LintConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for linting.\n\nAttributes:\n    exclude: List of directories excluded from linting.\n    jobs: Optional persistent worker count (at least 1), or None.\n        Validated by the config schema; an invocation sets its worker\n        count with ``--jobs`` / ``-j``.\n    cache: Optional cache toggle. Validated by the config schema; an\n        invocation currently disables lint caching with ``--no-cache``.",
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "jobs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs"
+        },
+        "cache": {
+          "default": true,
+          "title": "Cache",
+          "type": "boolean"
+        }
+      },
+      "title": "LintConfig",
+      "type": "object"
+    },
+    "TestConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for test discovery and native execution.\n\nAttributes:\n    test_dirs: Directories containing test files.\n    prefix: Test file prefix.\n    suffix: Test file suffix.\n    runtime: Test execution runtime. Only ``\"native\"`` is valid;\n        the GUT runtime was removed in v0.6.0.\n    timeout_seconds: Default per-test timeout for native async tests.\n    retries: Number of explicit opt-in retries per native test.\n    tags: Optional native suite tag filters.\n    parallel: Number of suites to run concurrently (1-32), or\n        None for sequential execution.\n    durations: Number of slowest tests to report (0 shows all),\n        or None to disable durations reporting.\n    random_order: Shuffle the suite and test-method execution\n        order. Off by default; opt in per project.\n    seed: Shuffle seed for random ordering, or None to generate a\n        fresh seed on every run.\n    strict_orphans: Fail tests that leak orphan nodes instead of\n        warning. Off by default; opt in per project.\n    snapshot_check: Fail missing snapshots instead of writing them.\n        Off by default; CI=true enables it per invocation unless\n        --snapshot-update is passed.",
+      "properties": {
+        "test_dirs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Test Dirs",
+          "type": "array"
+        },
+        "prefix": {
+          "default": "test_",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "suffix": {
+          "default": ".gd",
+          "title": "Suffix",
+          "type": "string"
+        },
+        "runtime": {
+          "const": "native",
+          "default": "native",
+          "title": "Runtime",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 5.0,
+          "exclusiveMinimum": 0,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "retries": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "parallel": {
+          "anyOf": [
+            {
+              "maximum": 32,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parallel"
+        },
+        "durations": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Durations"
+        },
+        "random_order": {
+          "default": false,
+          "title": "Random Order",
+          "type": "boolean"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "strict_orphans": {
+          "default": false,
+          "title": "Strict Orphans",
+          "type": "boolean"
+        },
+        "snapshot_check": {
+          "default": false,
+          "title": "Snapshot Check",
+          "type": "boolean"
+        }
+      },
+      "title": "TestConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Configuration schema for gd-tools.toml.",
+  "properties": {
+    "godot": {
+      "$ref": "#/$defs/GodotConfig"
+    },
+    "test": {
+      "$ref": "#/$defs/TestConfig"
+    },
+    "lint": {
+      "$ref": "#/$defs/LintConfig"
+    },
+    "format": {
+      "$ref": "#/$defs/FormatConfig"
+    },
+    "coverage": {
+      "$ref": "#/$defs/CoverageConfig"
+    }
+  },
+  "title": "gd-tools configuration (gd-tools.toml)",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mansyar/gd-tools/main/docs/gd-tools.schema.json"
+}
+"##
+}
