@@ -21,13 +21,13 @@
 | ID | Criterion | Evidence | Status |
 | --- | --- | --- | --- |
 | AC-2 | The documented build command produces a runnable `gdtools` development binary on Linux, and the smoke run exits 0 with its expected internal marker. | `blood build gdtools.main -o .blood/bin/gdtools` succeeded and `.blood/bin/gdtools --smoke` exited 0 with stdout `gdtools-dev-smoke-ok`. | pass |
-| AC-5 | Linux and Windows binary sizes and cold/warm timings are recorded in verification evidence. | Linux measurements are recorded in the `## Measurements` section below once appended by the primary agent; Windows measurements are tracked by Phase 5. | pending primary verification |
+| AC-5 | Linux binary size and cold/warm timings are recorded in verification evidence (Windows withdrawn from this track and deferred to RM-18). | Linux measurements are recorded in the `## Measurements` section below; Windows is deferred to RM-18. | pass (Linux; Windows withdrawn) |
 
 ## Requirement Coverage
 
 - **FR-4:** `blood/packages/gdtools/package.blood` declares `entry: "gdtools.main"` and `blood build gdtools.main -o .blood/bin/gdtools` produces a standalone executable.
 - **FR-5:** `blood/packages/gdtools/main.blood` exposes the internal `--smoke` path, which uses `gdtoolkit.marker()` and `gdscript.marker()` (through `gdtoolkit`) and prints the internal marker `gdtools-dev-smoke-ok` with exit 0; no gd-tools compatibility command is exposed.
-- **FR-8:** Linux timing and binary size measurements are pending primary verification, to be appended in `## Measurements`.
+- **FR-8:** Linux timing and binary size measurements are recorded in `## Measurements`; Windows measurements were withdrawn from this track and deferred to RM-18.
 - **NFR-1:** All product code and tests remain pure Blood; no Python is invoked by the build, tests, or development binary.
 
 ## Evidence
@@ -72,4 +72,4 @@ Verified independently by the primary agent on 2026-12-23 at phase base `51c93bb
 - Exit code: 0
 - Result: `ok: check`; `ok listed=0 picked=4 executed=0 passed=4 failed=0 skipped=0 refused=0 cached=4`; `ok: built gdtools.main -> .blood/bin/gdtools`; stdout `gdtools-dev-smoke-ok`.
 - Files changed are confined to `blood/packages/gdtools/**` plus this evidence file; no state or secret violations; the working tree was clean at verification.
-- Linux cold/warm timings and binary size were measured and added to `## Measurements` above; Windows measurements remain for Phase 5.
+- Linux cold/warm timings and binary size were measured and added to `## Measurements` above; Windows measurements were withdrawn from this track and deferred to RM-18.

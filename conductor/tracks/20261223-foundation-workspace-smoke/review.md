@@ -104,7 +104,7 @@ All five phases are verified, all 12 tasks are checked, and checkpoints `a4e5a0f
 
 ## Doc sync
 
-`pending`
+`updated` — `verification/phase-2.md` historical Windows references annotated for the Windows deferral (RM-18); tech-stack status was synced before review.
 
 ## History
 
