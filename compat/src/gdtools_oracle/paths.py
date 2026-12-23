@@ -10,6 +10,7 @@ ROOT_ENV_VAR = "GDTOOLS_ORACLE_ROOT"
 MANIFEST_PATH = Path("compat/corpus/manifest.json")
 FORMATTER_GOLDEN_DIR = Path("compat/goldens/formatter")
 PARSER_GOLDEN_DIR = Path("compat/goldens/parser")
+LINTER_GOLDEN_DIR = Path("compat/goldens/linter")
 GD_TOOLS_ROOT = "gd-tools"
 VENDORED_CORPUS_ROOT = "compat/corpus/upstream-gdtoolkit-4.8.0"
 

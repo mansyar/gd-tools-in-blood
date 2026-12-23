@@ -46,9 +46,9 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes such as `hash_mismatch`, `missing_file`,
 `unlisted_file`, `manifest_missing_entry`, `manifest_drift`, and
-`manifest_invalid`. `generate` writes deterministic formatter and parser
-goldens; `verify` rebuilds expected goldens in memory and checks committed
-bytes, reporting `golden_missing`, `golden_altered`, and
+`manifest_invalid`. `generate` writes deterministic formatter, parser, and
+linter goldens; `verify` rebuilds expected goldens in memory and checks
+committed bytes, reporting `golden_missing`, `golden_altered`, and
 `golden_unexpected` mismatches with a nonzero exit.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
@@ -73,7 +73,7 @@ installed repository environment.
 The upstream fixtures are never edited; `gd-tools/` remains an untouched
 read-only snapshot.
 
-## Formatter and parser goldens
+## Formatter, parser, and linter goldens
 
 Generated goldens live under `compat/goldens/`:
 
@@ -99,11 +99,44 @@ Generated goldens live under `compat/goldens/`:
   execution is recorded as an unavailable surface; default project-root
   discovery, persistent cache behavior, and CLI terminal/JSON rendering are
   documented runner limitations rather than captured output.
+- `compat/goldens/linter/baseline.json` records exact ordered
+  `gdtoolkit.linter.lint_code` observations for every corpus manifest entry
+  under two declared configurations: pinned `DEFAULT_CONFIG` and a
+  representative configured mapping using only real `DEFAULT_CONFIG` keys
+  (`disable` of `function-name`, `unused-variable`, and
+  `trailing-whitespace`; `max-line-length: 80`; `max-file-lines: 200`;
+  `function-arguments-number: 5`; `max-returns: 3`). Each observation
+  records `line`, `column`, `rule`, `message`, and `severity` (all gdtoolkit
+  problems are recorded as `error`; gdlint has no warning severity) in exact
+  `lint_code` return order. Syntax errors are recorded as
+  `status: "syntax_error"` with structured canonical
+  `diagnostics.describe_error` fields and sorted expected/allowed sets.
+  Declared edge fixtures (`LINTER_EDGE_INPUTS`) cover clean input, naming,
+  unused variables, line length, configured thresholds, and an indentation
+  syntax error.
+- The linter baseline also embeds gd-tools snapshot runner observations from
+  `gd_tools.lint_runner.run_lint` plus all available renderers
+  (`format_lint_json`, `format_lint_sarif`,
+  `format_lint_github_actions`, and `format_lint_text`) over three synthetic
+  temp fixtures. Runner JSON preserves discovery order; SARIF, GitHub
+  Actions, and text sort issues by file/line/column. Fixture paths, config
+  paths, cache dir, stdout/stderr, and renderer outputs are normalized to
+  `<TEMP_DIR>`; issue messages and non-path fields are preserved exactly.
+  Runner observations pass explicit fixture file paths in declared order,
+  explicit default lint config, `jobs=1`, `use_cache=False`, and an isolated
+  temp `cache_dir`; they use a deterministic `DedentError` fixture because
+  raw Lark `str(exc)` can emit expected-token sets in hash-seed-dependent
+  order. `format_lint_text` prints directly to the shared
+  `gd_tools.output.console` and returns `None`; capture pins a 10000-column
+  non-TTY Rich console. Godot dependency is not required for any captured
+  pure-Python surface. Project-root/gdlintrc discovery, persistent cache
+  hits, parallel worker scheduling, CLI exit codes, and external terminal
+  styling are documented limitations rather than captured output.
 
 `generate` is deterministic and idempotent: it writes only changed golden
-files, prunes stale files under the formatter/parser golden roots, and is
-safe to rerun. `verify` works offline against the committed golden bytes
-and fails on missing, altered, or unexpected golden files.
+files, prunes stale files under the formatter/parser/linter golden roots,
+and is safe to rerun. `verify` works offline against the committed golden
+bytes and fails on missing, altered, or unexpected golden files.
 
 ## Output normalization
 
@@ -118,7 +151,9 @@ Golden comparisons normalize only documented volatile fields, implemented in
 | `python-version-banner` | `<PYTHON_VERSION>` | Standalone `Python X.Y.Z` banner lines |
 
 All other bytes, including line endings, whitespace, and ordering, are
-preserved exactly.
+preserved exactly. Linter baseline normalization applies only to documented
+runner temp-path fields and structured Lark expected/allowed sorting; corpus
+issue order, messages, and contents are unchanged.
 
 ## Tests
 

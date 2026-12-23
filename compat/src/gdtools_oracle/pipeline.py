@@ -13,7 +13,7 @@ from gdtools_oracle.goldens import (
 )
 from gdtools_oracle.manifest import check_manifest
 
-GENERATORS: tuple[str, ...] = ("formatter", "parser")
+GENERATORS: tuple[str, ...] = ("formatter", "parser", "linter")
 
 
 def generate_goldens(root: Path) -> dict[str, Any]:
