@@ -57,14 +57,17 @@
 - **Covers:** FR-5, AC-5
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/linter/**`, `compat/README.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 138f3d6
+- **Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-3.md
 
-- [ ] **P3.T1: Core linter observations** — covers: FR-5
-  - [ ] **P3.T1.1:** Capture ordered issue records (line/column/rule/message/severity) for all corpus inputs under default settings and representative configured settings, including syntax-error behavior.
-- [ ] **P3.T2: Runner-level renderer observations** — covers: FR-5
-  - [ ] **P3.T2.1:** Capture gd-tools lint runner observations for structured JSON/SARIF/GitHub/text formats where available, recording any snapshot API limitations explicitly.
-- [ ] **P3.T3: Linter determinism tests** — covers: AC-5
-  - [ ] **P3.T3.1:** Add tests for ordering, normalization, missing/altered linter golden drift, and repeat-generation stability.
+- [x] **P3.T1: Core linter observations** — covers: FR-5
+  - [x] **P3.T1.1:** Capture ordered issue records (line/column/rule/message/severity) for all corpus inputs under default settings and representative configured settings, including syntax-error behavior.
+- [x] **P3.T2: Runner-level renderer observations** — covers: FR-5
+  - [x] **P3.T2.1:** Capture gd-tools lint runner observations for structured JSON/SARIF/GitHub/text formats where available, recording any snapshot API limitations explicitly.
+- [x] **P3.T3: Linter determinism tests** — covers: AC-5
+  - [x] **P3.T3.1:** Add tests for ordering, normalization, missing/altered linter golden drift, and repeat-generation stability.
 
 ## Phase 4: Coverage-Plan Baselines
 
