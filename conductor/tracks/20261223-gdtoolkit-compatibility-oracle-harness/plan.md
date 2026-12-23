@@ -112,11 +112,15 @@
 - **Covers:** F1, F2, F3, F4, F5, F6
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/README.md`, `.opencode/agents/conductor-phase.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Resolve F1–F3** — covers: F1, F2, F3
-- [ ] **R1.T2: Resolve F4 and F6** — covers: F4, F6
-- [ ] **R1.T3: Resolve F5** — covers: F5
+- [x] **R1.T1: Resolve F1–F3** — covers: F1, F2, F3
+- [x] **R1.T2: Resolve F4 and F6** — covers: F4, F6
+- [x] **R1.T3: Resolve F5** — covers: F5
+
+**Result:** verified
+**Checkpoint:** 5f6151f
+**Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-R1.md
 
 ## Deviations
 
