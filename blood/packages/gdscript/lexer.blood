@@ -1,0 +1,956 @@
+namespace gdscript;
+
+/// Incremental byte/code-point cursor used by the lexer.
+priv struct LexState {
+    pos: u64,
+    line: u64,
+    column: u64,
+    cp_offset: u64
+}
+
+priv fn state_location(st: LexState) -> Location {
+    Location {
+        line: st.line,
+        column: st.column,
+        offset: st.cp_offset,
+        byte_offset: st.pos
+    }
+}
+
+/// Advance one source unit: CRLF/LF/CR line break, ASCII byte, or UTF-8 scalar.
+priv fn advance_unit(mut st: LexState, source: str) {
+    let n = source.len()
+    if st.pos >= n {
+        return
+    }
+    let b = source.byte(st.pos)
+    if b == 13 {
+        if st.pos + 1 < n && source.byte(st.pos + 1) == 10 {
+            st.pos += 2
+            st.cp_offset += 2
+        } else {
+            st.pos += 1
+            st.cp_offset += 1
+        }
+        st.line += 1
+        st.column = 1
+    } else if b == 10 {
+        st.pos += 1
+        st.line += 1
+        st.column = 1
+        st.cp_offset += 1
+    } else if b < 128 {
+        st.pos += 1
+        st.column += 1
+        st.cp_offset += 1
+    } else {
+        let decoded = std.text.decode_char(source, st.pos)
+        st.pos += decoded.len
+        st.column += 1
+        st.cp_offset += 1
+    }
+}
+
+/// Advance a known count of non-newline ASCII bytes.
+priv fn advance_ascii_n(mut st: LexState, count: u64) {
+    st.pos += count
+    st.column += count
+    st.cp_offset += count
+}
+
+priv fn advance_to(mut st: LexState, source: str, target: u64) {
+    while st.pos < target {
+        advance_unit(mut st, source)
+    }
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_hex_digit(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+priv fn is_bin_digit(b: u8) -> bool {
+    b == 48 || b == 49
+}
+
+priv fn is_ascii_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+priv fn is_ascii_ident_continue(b: u8) -> bool {
+    is_ascii_ident_start(b) || is_digit(b)
+}
+
+/// Non-ASCII identifier characters (alphabetic or numeric code points).
+priv fn is_unicode_ident(cp: std.text.Char) -> bool {
+    std.text.is_alphanumeric(cp) || cp == '_'
+}
+
+priv fn byte_at_or_zero(source: str, pos: u64) -> u8 {
+    if pos < source.len() {
+        return source.byte(pos)
+    }
+    0
+}
+
+priv fn push_diagnostic(
+    mut diagnostics: Vec<Diagnostic>,
+    kind: DiagnosticKind,
+    message: str,
+    span: Span,
+    location: Location,
+    char: Option<std.text.Char>
+) {
+    diagnostics.push(Diagnostic {
+        kind: kind,
+        message: message.clone(),
+        span: span,
+        location: location,
+        char: char
+    })
+}
+
+priv fn keyword_kind(source: str, start: u64, len: u64) -> Option<TokenKind> {
+    if len == 2 {
+        if std.text.matches_at(source, start, "as") {
+            return .Some(.KeywordAs)
+        }
+        if std.text.matches_at(source, start, "if") {
+            return .Some(.KeywordIf)
+        }
+        if std.text.matches_at(source, start, "in") {
+            return .Some(.KeywordIn)
+        }
+        if std.text.matches_at(source, start, "is") {
+            return .Some(.KeywordIs)
+        }
+        if std.text.matches_at(source, start, "or") {
+            return .Some(.KeywordOr)
+        }
+    } else if len == 3 {
+        if std.text.matches_at(source, start, "and") {
+            return .Some(.KeywordAnd)
+        }
+        if std.text.matches_at(source, start, "for") {
+            return .Some(.KeywordFor)
+        }
+        if std.text.matches_at(source, start, "get") {
+            return .Some(.KeywordGet)
+        }
+        if std.text.matches_at(source, start, "not") {
+            return .Some(.KeywordNot)
+        }
+        if std.text.matches_at(source, start, "set") {
+            return .Some(.KeywordSet)
+        }
+        if std.text.matches_at(source, start, "var") {
+            return .Some(.KeywordVar)
+        }
+    } else if len == 4 {
+        if std.text.matches_at(source, start, "elif") {
+            return .Some(.KeywordElif)
+        }
+        if std.text.matches_at(source, start, "else") {
+            return .Some(.KeywordElse)
+        }
+        if std.text.matches_at(source, start, "enum") {
+            return .Some(.KeywordEnum)
+        }
+        if std.text.matches_at(source, start, "func") {
+            return .Some(.KeywordFunc)
+        }
+        if std.text.matches_at(source, start, "pass") {
+            return .Some(.KeywordPass)
+        }
+        if std.text.matches_at(source, start, "when") {
+            return .Some(.KeywordWhen)
+        }
+    } else if len == 5 {
+        if std.text.matches_at(source, start, "await") {
+            return .Some(.KeywordAwait)
+        }
+        if std.text.matches_at(source, start, "break") {
+            return .Some(.KeywordBreak)
+        }
+        if std.text.matches_at(source, start, "class") {
+            return .Some(.KeywordClass)
+        }
+        if std.text.matches_at(source, start, "const") {
+            return .Some(.KeywordConst)
+        }
+        if std.text.matches_at(source, start, "match") {
+            return .Some(.KeywordMatch)
+        }
+        if std.text.matches_at(source, start, "while") {
+            return .Some(.KeywordWhile)
+        }
+    } else if len == 6 {
+        if std.text.matches_at(source, start, "return") {
+            return .Some(.KeywordReturn)
+        }
+        if std.text.matches_at(source, start, "signal") {
+            return .Some(.KeywordSignal)
+        }
+        if std.text.matches_at(source, start, "static") {
+            return .Some(.KeywordStatic)
+        }
+    } else if len == 7 {
+        if std.text.matches_at(source, start, "extends") {
+            return .Some(.KeywordExtends)
+        }
+    } else if len == 8 {
+        if std.text.matches_at(source, start, "continue") {
+            return .Some(.KeywordContinue)
+        }
+    } else if len == 10 {
+        if std.text.matches_at(source, start, "breakpoint") {
+            return .Some(.KeywordBreakpoint)
+        }
+        if std.text.matches_at(source, start, "class_name") {
+            return .Some(.KeywordClassName)
+        }
+    }
+    .None
+}
+
+/// Length in bytes of a line-continuation sequence at `pos`, or 0.
+priv fn continuation_len(source: str, pos: u64) -> u64 {
+    let n = source.len()
+    let j: u64 = pos + 1
+    while j < n {
+        let b = source.byte(j)
+        if b == 32 || b == 9 || b == 12 {
+            j += 1
+        } else {
+            break
+        }
+    }
+    if j >= n {
+        return 0
+    }
+    let b = source.byte(j)
+    if b == 10 {
+        return j - pos + 1
+    }
+    if b == 13 {
+        if j + 1 < n && source.byte(j + 1) == 10 {
+            return j - pos + 2
+        }
+        return j - pos + 1
+    }
+    0
+}
+
+/// True when an exponent marker at `pos` starts a valid exponent.
+priv fn exponent_starts(source: str, pos: u64) -> bool {
+    let n = source.len()
+    if pos >= n {
+        return false
+    }
+    let b = source.byte(pos)
+    if b != 101 && b != 69 {
+        return false
+    }
+    let j: u64 = pos + 1
+    if j < n && (source.byte(j) == 43 || source.byte(j) == 45) {
+        j += 1
+    }
+    j < n && is_digit(source.byte(j))
+}
+
+priv fn scan_invalid_unit(
+    mut st: LexState,
+    source: str,
+    mut items: Vec<LexItem>,
+    mut diagnostics: Vec<Diagnostic>
+) {
+    let start = st.pos
+    let loc = state_location(st)
+    let b = source.byte(st.pos)
+    let decoded = std.text.decode_char(source, st.pos)
+    let kind: DiagnosticKind = .UnexpectedCharacter
+    let message = "Unexpected character in source."
+    if b == 0 {
+        kind = .NulByte
+        message = "NUL byte in source."
+    }
+    advance_unit(mut st, source)
+    let span = Span { start: start, end: st.pos }
+    items.push(.Token(Token {
+        kind: .Invalid,
+        span: span,
+        location: loc,
+        synthetic: false
+    }))
+    push_diagnostic(mut diagnostics, kind, message, span, loc, .Some(decoded.c))
+}
+
+priv fn scan_identifier(
+    mut st: LexState,
+    source: str,
+    mut items: Vec<LexItem>
+) {
+    let start = st.pos
+    let loc = state_location(st)
+    let n = source.len()
+    while st.pos < n {
+        let b = source.byte(st.pos)
+        if b < 128 {
+            if is_ascii_ident_continue(b) {
+                advance_unit(mut st, source)
+            } else {
+                break
+            }
+        } else {
+            let decoded = std.text.decode_char(source, st.pos)
+            if is_unicode_ident(decoded.c) {
+                advance_unit(mut st, source)
+            } else {
+                break
+            }
+        }
+    }
+    let end = st.pos
+    let kind: TokenKind = .Name
+    if keyword_kind(source, start, end - start) is .Some(keyword) {
+        kind = keyword
+    }
+    items.push(.Token(Token {
+        kind: kind,
+        span: Span { start: start, end: end },
+        location: loc,
+        synthetic: false
+    }))
+}
+
+priv fn scan_number(
+    mut st: LexState,
+    source: str,
+    mut items: Vec<LexItem>
+) {
+    let start = st.pos
+    let loc = state_location(st)
+    let n = source.len()
+    let first = source.byte(st.pos)
+    let kind: TokenKind = .Number
+    if is_digit(first) {
+        if first == 48 && st.pos + 2 < n && source.byte(st.pos + 1) == 120 && is_hex_digit(source.byte(st.pos + 2)) {
+            kind = .Hex
+            advance_ascii_n(mut st, 2)
+            while st.pos < n {
+                let b = source.byte(st.pos)
+                if is_hex_digit(b) || b == 95 {
+                    advance_unit(mut st, source)
+                } else {
+                    break
+                }
+            }
+        } else if first == 48 && st.pos + 2 < n && source.byte(st.pos + 1) == 98 && is_bin_digit(source.byte(st.pos + 2)) {
+            kind = .Bin
+            advance_ascii_n(mut st, 2)
+            while st.pos < n {
+                let b = source.byte(st.pos)
+                if is_bin_digit(b) || b == 95 {
+                    advance_unit(mut st, source)
+                } else {
+                    break
+                }
+            }
+        } else {
+            while st.pos < n {
+                let b = source.byte(st.pos)
+                if is_digit(b) || b == 95 {
+                    advance_unit(mut st, source)
+                } else {
+                    break
+                }
+            }
+            if st.pos < n && source.byte(st.pos) == 46 && !(st.pos + 1 < n && source.byte(st.pos + 1) == 46) {
+                advance_ascii_n(mut st, 1)
+                while st.pos < n {
+                    let b = source.byte(st.pos)
+                    if is_digit(b) || b == 95 {
+                        advance_unit(mut st, source)
+                    } else {
+                        break
+                    }
+                }
+            }
+            if exponent_starts(source, st.pos) {
+                advance_ascii_n(mut st, 1)
+                if st.pos < n && (source.byte(st.pos) == 43 || source.byte(st.pos) == 45) {
+                    advance_ascii_n(mut st, 1)
+                }
+                while st.pos < n {
+                    let b = source.byte(st.pos)
+                    if is_digit(b) || b == 95 {
+                        advance_unit(mut st, source)
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+    } else {
+        advance_ascii_n(mut st, 1)
+        while st.pos < n {
+            let b = source.byte(st.pos)
+            if is_digit(b) || b == 95 {
+                advance_unit(mut st, source)
+            } else {
+                break
+            }
+        }
+        if exponent_starts(source, st.pos) {
+            advance_ascii_n(mut st, 1)
+            if st.pos < n && (source.byte(st.pos) == 43 || source.byte(st.pos) == 45) {
+                advance_ascii_n(mut st, 1)
+            }
+            while st.pos < n {
+                let b = source.byte(st.pos)
+                if is_digit(b) || b == 95 {
+                    advance_unit(mut st, source)
+                } else {
+                    break
+                }
+            }
+        }
+    }
+    items.push(.Token(Token {
+        kind: kind,
+        span: Span { start: start, end: st.pos },
+        location: loc,
+        synthetic: false
+    }))
+}
+
+priv fn scan_string(
+    mut st: LexState,
+    source: str,
+    mut items: Vec<LexItem>,
+    mut diagnostics: Vec<Diagnostic>,
+    raw_prefix: bool
+) {
+    let start = st.pos
+    let loc = state_location(st)
+    let n = source.len()
+    if raw_prefix {
+        advance_ascii_n(mut st, 1)
+    }
+    let quote = source.byte(st.pos)
+    let triple = st.pos + 2 < n && source.byte(st.pos + 1) == quote && source.byte(st.pos + 2) == quote
+    let closed = false
+    if triple {
+        advance_ascii_n(mut st, 3)
+        while st.pos < n {
+            let b = source.byte(st.pos)
+            if b == 92 {
+                advance_unit(mut st, source)
+                if st.pos < n {
+                    advance_unit(mut st, source)
+                }
+            } else if b == quote && st.pos + 2 < n && source.byte(st.pos + 1) == quote && source.byte(st.pos + 2) == quote {
+                advance_ascii_n(mut st, 3)
+                closed = true
+                break
+            } else {
+                advance_unit(mut st, source)
+            }
+        }
+    } else {
+        advance_ascii_n(mut st, 1)
+        while st.pos < n {
+            let b = source.byte(st.pos)
+            if b == 10 || b == 13 {
+                break
+            }
+            if b == 92 {
+                advance_unit(mut st, source)
+                if st.pos < n {
+                    advance_unit(mut st, source)
+                }
+            } else if b == quote {
+                advance_ascii_n(mut st, 1)
+                closed = true
+                break
+            } else {
+                advance_unit(mut st, source)
+            }
+        }
+    }
+    let span = Span { start: start, end: st.pos }
+    let kind: TokenKind = .Invalid
+    if closed {
+        if raw_prefix {
+            if triple {
+                kind = .LongRString
+            } else {
+                kind = .RegularRString
+            }
+        } else if triple {
+            kind = .LongString
+        } else {
+            kind = .RegularString
+        }
+    }
+    items.push(.Token(Token {
+        kind: kind,
+        span: span,
+        location: loc,
+        synthetic: false
+    }))
+    if !closed {
+        push_diagnostic(
+            mut diagnostics,
+            .UnterminatedString,
+            "Unterminated string literal.",
+            span,
+            loc,
+            .None
+        )
+    }
+}
+
+priv fn scan_operator_or_invalid(
+    mut st: LexState,
+    source: str,
+    mut items: Vec<LexItem>,
+    mut diagnostics: Vec<Diagnostic>
+) {
+    let b = source.byte(st.pos)
+    let b1 = byte_at_or_zero(source, st.pos + 1)
+    let b2 = byte_at_or_zero(source, st.pos + 2)
+    let kind: TokenKind = .Invalid
+    let consumed: u64 = 1
+    if b == 64 {
+        kind = .At
+    } else if b == 36 {
+        kind = .Dollar
+    } else if b == 126 {
+        kind = .Tilde
+    } else if b == 44 {
+        kind = .Comma
+    } else if b == 59 {
+        kind = .Semicolon
+    } else if b == 40 {
+        kind = .LParen
+    } else if b == 41 {
+        kind = .RParen
+    } else if b == 91 {
+        kind = .LBracket
+    } else if b == 93 {
+        kind = .RBracket
+    } else if b == 123 {
+        kind = .LBrace
+    } else if b == 125 {
+        kind = .RBrace
+    } else if b == 43 {
+        if b1 == 61 {
+            kind = .PlusEqual
+            consumed = 2
+        } else {
+            kind = .Plus
+        }
+    } else if b == 45 {
+        if b1 == 62 {
+            kind = .Arrow
+            consumed = 2
+        } else if b1 == 61 {
+            kind = .MinusEqual
+            consumed = 2
+        } else {
+            kind = .Minus
+        }
+    } else if b == 42 {
+        if b1 == 42 {
+            if b2 == 61 {
+                kind = .StarStarEqual
+                consumed = 3
+            } else {
+                kind = .StarStar
+                consumed = 2
+            }
+        } else if b1 == 61 {
+            kind = .StarEqual
+            consumed = 2
+        } else {
+            kind = .Star
+        }
+    } else if b == 47 {
+        if b1 == 61 {
+            kind = .SlashEqual
+            consumed = 2
+        } else {
+            kind = .Slash
+        }
+    } else if b == 37 {
+        if b1 == 61 {
+            kind = .PercentEqual
+            consumed = 2
+        } else {
+            kind = .Percent
+        }
+    } else if b == 38 {
+        if b1 == 38 {
+            kind = .AmpAmp
+            consumed = 2
+        } else if b1 == 61 {
+            kind = .AmpersandEqual
+            consumed = 2
+        } else {
+            kind = .Ampersand
+        }
+    } else if b == 124 {
+        if b1 == 124 {
+            kind = .PipePipe
+            consumed = 2
+        } else if b1 == 61 {
+            kind = .PipeEqual
+            consumed = 2
+        } else {
+            kind = .Pipe
+        }
+    } else if b == 94 {
+        if b1 == 61 {
+            kind = .CircumflexEqual
+            consumed = 2
+        } else {
+            kind = .Circumflex
+        }
+    } else if b == 33 {
+        if b1 == 61 {
+            kind = .BangEqual
+            consumed = 2
+        } else {
+            kind = .Bang
+        }
+    } else if b == 61 {
+        if b1 == 61 {
+            kind = .EqualEqual
+            consumed = 2
+        } else {
+            kind = .Equal
+        }
+    } else if b == 60 {
+        if b1 == 60 {
+            if b2 == 61 {
+                kind = .ShiftLeftEqual
+                consumed = 3
+            } else {
+                kind = .ShiftLeft
+                consumed = 2
+            }
+        } else if b1 == 61 {
+            kind = .LessEqual
+            consumed = 2
+        } else {
+            kind = .LessThan
+        }
+    } else if b == 62 {
+        if b1 == 62 {
+            if b2 == 61 {
+                kind = .ShiftRightEqual
+                consumed = 3
+            } else {
+                kind = .ShiftRight
+                consumed = 2
+            }
+        } else if b1 == 61 {
+            kind = .GreaterEqual
+            consumed = 2
+        } else {
+            kind = .GreaterThan
+        }
+    } else if b == 58 {
+        if b1 == 61 {
+            kind = .ColonEqual
+            consumed = 2
+        } else {
+            kind = .Colon
+        }
+    } else if b == 46 {
+        if b1 == 46 {
+            if b2 == 46 {
+                kind = .DotDotDot
+                consumed = 3
+            } else {
+                kind = .DotDot
+                consumed = 2
+            }
+        } else {
+            kind = .Dot
+        }
+    }
+    if kind == .Invalid {
+        scan_invalid_unit(mut st, source, mut items, mut diagnostics)
+        return
+    }
+    let start = st.pos
+    let loc = state_location(st)
+    advance_ascii_n(mut st, consumed)
+    items.push(.Token(Token {
+        kind: kind,
+        span: Span { start: start, end: st.pos },
+        location: loc,
+        synthetic: false
+    }))
+}
+
+/// Insert zero-width Newline/Indent/Dedent tokens into the lossless stream.
+priv fn apply_indentation(
+    source: str,
+    raw: Vec<LexItem>,
+    move diagnostics: Vec<Diagnostic>,
+    end_location: Location,
+    source_len: u64
+) -> LexResult {
+    let items: Vec<LexItem> = []
+    let indent_stack: Vec<u64> = []
+    indent_stack.push(0)
+    let depth: u64 = 0
+    let pending_boundary: bool = false
+    let current_indent: u64 = 0
+    let at_line_start: bool = true
+
+    for i in 0..raw.len() {
+        let item = raw[i]
+        match item {
+            LexItem.Trivia(trivia) => {
+                match trivia.kind {
+                    .Whitespace => {
+                        items.push(.Trivia(trivia))
+                        if at_line_start {
+                            let j = trivia.span.start
+                            while j < trivia.span.end {
+                                let wb = source.byte(j)
+                                if wb == 9 {
+                                    current_indent += 4
+                                } else if wb == 32 {
+                                    current_indent += 1
+                                }
+                                j += 1
+                            }
+                        }
+                    }
+                    .Newline => {
+                        items.push(.Trivia(trivia))
+                        if depth == 0 {
+                            pending_boundary = true
+                        }
+                        current_indent = 0
+                        at_line_start = true
+                    }
+                    .Comment => {
+                        items.push(.Trivia(trivia))
+                        at_line_start = false
+                    }
+                    .LineContinuation => {
+                        items.push(.Trivia(trivia))
+                        at_line_start = false
+                    }
+                }
+            }
+            LexItem.Token(token) => {
+                if pending_boundary && depth == 0 {
+                    let pos = token.span.start
+                    let loc = token.location
+                    let new_indent = current_indent
+                    let top = indent_stack[indent_stack.len() - 1]
+                    if new_indent > top {
+                        indent_stack.push(new_indent)
+                        items.push(.Token(Token {
+                            kind: .Newline,
+                            span: Span { start: pos, end: pos },
+                            location: loc,
+                            synthetic: true
+                        }))
+                        items.push(.Token(Token {
+                            kind: .Indent,
+                            span: Span { start: pos, end: pos },
+                            location: loc,
+                            synthetic: true
+                        }))
+                    } else if new_indent < top {
+                        while indent_stack.len() > 1 && new_indent < indent_stack[indent_stack.len() - 1] {
+                            indent_stack.truncate(indent_stack.len() - 1)
+                            items.push(.Token(Token {
+                                kind: .Dedent,
+                                span: Span { start: pos, end: pos },
+                                location: loc,
+                                synthetic: true
+                            }))
+                        }
+                        let after = indent_stack[indent_stack.len() - 1]
+                        items.push(.Token(Token {
+                            kind: .Newline,
+                            span: Span { start: pos, end: pos },
+                            location: loc,
+                            synthetic: true
+                        }))
+                        if new_indent != after {
+                            let message = "Unexpected dedent to column ${new_indent}. Expected dedent to ${after}"
+                            push_diagnostic(
+                                mut diagnostics,
+                                .InvalidIndentation,
+                                message,
+                                Span { start: pos, end: pos },
+                                loc,
+                                .None
+                            )
+                            indent_stack.push(new_indent)
+                            items.push(.Token(Token {
+                                kind: .Indent,
+                                span: Span { start: pos, end: pos },
+                                location: loc,
+                                synthetic: true
+                            }))
+                        }
+                    } else {
+                        items.push(.Token(Token {
+                            kind: .Newline,
+                            span: Span { start: pos, end: pos },
+                            location: loc,
+                            synthetic: true
+                        }))
+                    }
+                    pending_boundary = false
+                }
+                items.push(.Token(token))
+                at_line_start = false
+                match token.kind {
+                    .LParen => depth += 1,
+                    .LBracket => depth += 1,
+                    .LBrace => depth += 1,
+                    .RParen => {
+                        if depth > 0 {
+                            depth -= 1
+                        }
+                    }
+                    .RBracket => {
+                        if depth > 0 {
+                            depth -= 1
+                        }
+                    }
+                    .RBrace => {
+                        if depth > 0 {
+                            depth -= 1
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    while indent_stack.len() > 1 {
+        indent_stack.truncate(indent_stack.len() - 1)
+        items.push(.Token(Token {
+            kind: .Dedent,
+            span: Span { start: source_len, end: source_len },
+            location: end_location,
+            synthetic: true
+        }))
+    }
+    // Model gdtoolkit's appended final newline as a zero-width boundary token.
+    items.push(.Token(Token {
+        kind: .Newline,
+        span: Span { start: source_len, end: source_len },
+        location: end_location,
+        synthetic: true
+    }))
+
+    LexResult {
+        items: items,
+        diagnostics: diagnostics,
+        source_len: source_len,
+        end_location: end_location
+    }
+}
+
+/// Lex GDScript source into a lossless token/trivia stream.
+pub fn lex(source: str) -> LexResult {
+    let n = source.len()
+    let st = LexState { pos: 0, line: 1, column: 1, cp_offset: 0 }
+    let raw: Vec<LexItem> = []
+    let diagnostics: Vec<Diagnostic> = []
+    while st.pos < n {
+        let b = source.byte(st.pos)
+        if b == 32 || b == 9 {
+            let start = st.pos
+            let loc = state_location(st)
+            while st.pos < n {
+                let wb = source.byte(st.pos)
+                if wb == 32 || wb == 9 {
+                    advance_ascii_n(mut st, 1)
+                } else {
+                    break
+                }
+            }
+            raw.push(.Trivia(Trivia {
+                kind: .Whitespace,
+                span: Span { start: start, end: st.pos },
+                location: loc
+            }))
+        } else if b == 35 {
+            let start = st.pos
+            let loc = state_location(st)
+            while st.pos < n {
+                let cb = source.byte(st.pos)
+                if cb == 10 || cb == 13 {
+                    break
+                }
+                advance_unit(mut st, source)
+            }
+            raw.push(.Trivia(Trivia {
+                kind: .Comment,
+                span: Span { start: start, end: st.pos },
+                location: loc
+            }))
+        } else if b == 10 || b == 13 {
+            let start = st.pos
+            let loc = state_location(st)
+            advance_unit(mut st, source)
+            raw.push(.Trivia(Trivia {
+                kind: .Newline,
+                span: Span { start: start, end: st.pos },
+                location: loc
+            }))
+        } else if b == 92 {
+            let len = continuation_len(source, st.pos)
+            if len > 0 {
+                let start = st.pos
+                let loc = state_location(st)
+                advance_to(mut st, source, start + len)
+                raw.push(.Trivia(Trivia {
+                    kind: .LineContinuation,
+                    span: Span { start: start, end: st.pos },
+                    location: loc
+                }))
+            } else {
+                scan_invalid_unit(mut st, source, mut raw, mut diagnostics)
+            }
+        } else if b == 114 && st.pos + 1 < n && (source.byte(st.pos + 1) == 34 || source.byte(st.pos + 1) == 39) {
+            scan_string(mut st, source, mut raw, mut diagnostics, true)
+        } else if b == 34 || b == 39 {
+            scan_string(mut st, source, mut raw, mut diagnostics, false)
+        } else if is_digit(b) || (b == 46 && st.pos + 1 < n && is_digit(source.byte(st.pos + 1))) {
+            scan_number(mut st, source, mut raw)
+        } else if is_ascii_ident_start(b) {
+            scan_identifier(mut st, source, mut raw)
+        } else if b >= 128 {
+            let decoded = std.text.decode_char(source, st.pos)
+            if is_unicode_ident(decoded.c) {
+                scan_identifier(mut st, source, mut raw)
+            } else {
+                scan_invalid_unit(mut st, source, mut raw, mut diagnostics)
+            }
+        } else {
+            scan_operator_or_invalid(mut st, source, mut raw, mut diagnostics)
+        }
+    }
+    let end_location = state_location(st)
+    apply_indentation(source, raw, move diagnostics, end_location, n)
+}
