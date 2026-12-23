@@ -3,9 +3,9 @@
 - **Track:** `20261223-platform-runtime-capability-spike`
 - **Type:** `chore`
 - **Branch:** `chore/20261223-platform-runtime-capability-spike`
-- **Range:** `c77fd48d226dc14bc081b8cec1fb448e8315bc7d..986551cc0bffb48dbf0a59d8f4e6391af0dbc102`
-- **Date:** `2026-12-23T12:57:00+07:00`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Range:** `c77fd48d226dc14bc081b8cec1fb448e8315bc7d..8f44252`
+- **Date:** `2026-12-23T12:52:18+07:00`
+- **Verdict:** `PASS`
 
 ## Summary
 
@@ -14,9 +14,12 @@ probe harness separates assertion failures from expected gaps and returns
 nonzero on failures, dotfile fixture gating is fixed, and the report/evidence
 wording and commands are corrected.
 
-Three Low findings remain: a hardcoded `child_processes=0` detail in watch
-shutdown output (L1), a test-count mismatch between the durable report and
-Phase R1 evidence (L2), and a test gap around the failure-to-exit mapping (L3).
+Round 2 Low findings L1-L3 are resolved by Phase R2 at checkpoint `569ecf4`:
+the watch shutdown output uses the accurate `in_process_watch` /
+`no_child_processes_spawned` invariant, the durable report matches the captured
+Phase R1 test summary with fresh R2 runs labelled separately, and the shared
+`probe_exit_code` helper is covered by failure and gap-only tests. Round 3
+delta re-review confirmed all three resolved with no new findings.
 
 ## Verification
 
@@ -118,15 +121,24 @@ exists; live CI is pending because no git remote is configured; Windows remains
   - **Requirement:** NFR-4
   - **Test gap:** Add test for `probe_exit_code` failure and gap-only cases.
 
+## Round 3 re-review
+
+- **Verdict:** `PASS`
+- **Delta reviewed:** `ce042f0..569ecf4` plus state-only commits through `8f44252`.
+- **L1 resolved:** `main.blood:1411` emits `in_process_watch=true no_child_processes_spawned=true`; watch suite requires no `std.sys.Process` and spawns no children; report updated consistently.
+- **L2 resolved:** `docs/runtime-capabilities.md` records the captured Phase R1 summary (`executed=3 ... cached=17`), matching `verification/phase-R1.md`; fresh R2 runs are labelled separately.
+- **L3 resolved:** shared `probe_exit_code(h)` is used by all suites; harness test asserts `0` for pass/gap-only and `1` for failures.
+- **New findings:** none. Post-review doc sync was the only remaining requirement.
+
 ## Overrides
 
 - none
 
 ## Plan compliance
 
-Phase R1 is verified at `3e5494c` with matching touches and evidence. All phases
-and tasks claimed in the plan have evidence. Completion/archive waits on
-Phase R2 resolving L1-L3 and the normal post-review doc sync.
+Phase R1 is verified at `3e5494c` and Phase R2 at `569ecf4`, both with matching
+touches and evidence. All phases and tasks claimed in the plan have evidence.
+Only the normal post-review doc sync remains before completion/archive.
 
 ## Out of scope
 
@@ -147,3 +159,4 @@ Phase R2 resolving L1-L3 and the normal post-review doc sync.
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 2 | 1 | 3 | 0 |
 | 2 | PASS WITH FINDINGS | 0 | 0 | 0 | 3 | 6 |
+| 3 | PASS | 0 | 0 | 0 | 0 | 3 |
