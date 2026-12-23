@@ -14,16 +14,20 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-3, AC-1
 - **Touches:** `blood/workspace.blood`, `blood/packages/gdscript/**`, `blood/packages/gdtoolkit/**`, `blood/packages/gdtools/**`
 - **Verification:** `cd blood && blood check && blood test`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Declare workspace members and dependency edges** — covers: FR-1
+- [x] **P1.T1: Declare workspace members and dependency edges** — covers: FR-1
   - Add `gdscript`, `gdtoolkit`, and `gdtools` under `blood/packages/` and list them explicitly in `blood/workspace.blood`.
   - Create minimal `package.blood` manifests: `gdtoolkit` depends on `gdscript`; `gdtools` depends on both; keep capabilities minimal.
-- [ ] **P1.T2: Add minimal package source and cross-package tests** — covers: FR-2
+- [x] **P1.T2: Add minimal package source and cross-package tests** — covers: FR-2
   - Give each package a minimal public symbol and at least one runnable test so workspace test discovery covers all members.
   - Add tests in `gdtoolkit` that call `gdscript` and in `gdtools` that call both libraries, proving dependency resolution.
-- [ ] **P1.T3: Verify workspace check and test on Linux** — covers: FR-3, AC-1
+- [x] **P1.T3: Verify workspace check and test on Linux** — covers: FR-3, AC-1
   - Run the phase verification command and ensure all three members are checked and tested.
+
+**Result:** verified
+**Checkpoint:** a4e5a0f
+**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-1.md
 
 ## Phase 2: Development binary and Linux smoke
 

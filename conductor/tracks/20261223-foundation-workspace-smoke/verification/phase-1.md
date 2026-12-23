@@ -48,3 +48,10 @@
 
 - The cold verification run reported `executed=3`; the final rerun reported `cached=3` with `passed=3`, confirming all three workspace members were picked and passed.
 - Contract-layer verification is not yet applicable in this phase (no `compat/` harness exists); static and unit layers passed.
+
+## Primary verification
+
+- **Command:** `cd blood && blood check && blood test`
+- **Exit:** 0
+- **Result:** `ok: check`; `ok listed=0 picked=3 executed=0 passed=3 failed=0 skipped=0 refused=0 cached=3`
+- **Reviewed:** workspace membership and dependency manifests; all three package tests exercise cross-package linkage. No deviations, no files outside Touches.
