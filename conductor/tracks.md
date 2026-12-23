@@ -4,3 +4,4 @@
 - [x] **Track: Spike platform runtime capabilities and record go/no-go findings** — [20261223-platform-runtime-capability-spike](./archive/20261223-platform-runtime-capability-spike/index.md) — chore — high
 - [x] **Track: Build Pinned gdtoolkit Compatibility Oracle Harness and Baseline Corpus** — [20261223-gdtoolkit-compatibility-oracle-harness](./archive/20261223-gdtoolkit-compatibility-oracle-harness/index.md) — feature — high
 - [x] **Track: Implement Shared CLI Contract for Config, Discovery, Exclusions, JSON Envelopes, and Exit Codes** — [20261223-shared-cli-contract](./archive/20261223-shared-cli-contract/index.md) — feature — high
+- [ ] **Track: Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery** — [20261223-lossless-gdscript-parser](./tracks/20261223-lossless-gdscript-parser/index.md) — feature — high
