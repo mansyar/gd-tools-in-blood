@@ -43,7 +43,7 @@ verification:
   manual_exceptions: []
 git:
   base_branch: "main"
-  fetch: false
+  fetch: true
   commit_style: "conventional"
   task_commits: true
   phase_squash: true
@@ -56,11 +56,11 @@ review:
     group_low: true
     labels: ["tech-debt", "conductor"]
 pr:
-  enabled: false
+  enabled: true
   tool: "gh"
   base: "main"
   media: "never"
-  watch_ci: false
+  watch_ci: true
   watch_timeout_minutes: 15
   merge_method: "merge"
 agents:
