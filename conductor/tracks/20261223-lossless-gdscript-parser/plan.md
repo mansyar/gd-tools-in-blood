@@ -104,10 +104,13 @@
 - **Depends on:** Phase 4
 - **Covers:** FR-9, FR-10, NFR-1, NFR-5, NFR-6, AC-7, AC-8, AC-9
 - **Touches:** `docs/parser-contract.md`, `README.md`, `blood/README.md`,
-  `compat/README.md`, `.github/workflows/ci.yml`, `conductor/tech-stack.md`
+  `compat/README.md`, `.github/workflows/ci.yml`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3b0c7ad
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-5.md
 
-- [ ] **P5.T1: Write `docs/parser-contract.md` and update `README.md`/`blood/README.md`/`compat/README.md`/`conductor/tech-stack.md`** with public API, grammar/trivia/CST model, spans/locations, diagnostic schema, recovery/limits, parity/divergence policy, probe/comparator workflow, and Linux/RM-18 limits — covers: FR-9, NFR-6, AC-7
-- [ ] **P5.T2: Add native parser parity to CI** with pinned Blood/Python tooling, keeping the Linux Blood job Python-free and preserving existing contract checks — covers: FR-10, AC-8
-- [ ] **P5.T3: Run the full Blood, probe/comparator, contract, CI-YAML, git-diff, and scope audit** confirming no product Python/`compat` dependency, unchanged `gd-tools/`, unchanged goldens, and recorded evidence — covers: FR-10, NFR-1, NFR-5, AC-8, AC-9
+- [x] **P5.T1: Write `docs/parser-contract.md` and update `README.md`/`blood/README.md`/`compat/README.md`** with public API, grammar/trivia/CST model, spans/locations, diagnostic schema, recovery/limits, parity/divergence policy, probe/comparator workflow, and Linux/RM-18 limits; tech-stack dated note is recorded in primary doc sync — covers: FR-9, NFR-6, AC-7
+- [x] **P5.T2: Add native parser parity to CI** with pinned Blood/Python tooling, keeping the Linux Blood job Python-free and preserving existing contract checks — covers: FR-10, AC-8
+- [x] **P5.T3: Run the full Blood, probe/comparator, contract, CI-YAML, git-diff, and scope audit** confirming no product Python/`compat` dependency, unchanged `gd-tools/`, unchanged goldens, and recorded evidence — covers: FR-10, NFR-1, NFR-5, AC-8, AC-9
