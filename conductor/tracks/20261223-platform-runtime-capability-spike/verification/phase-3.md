@@ -153,3 +153,7 @@ assets: PASS ... (1 PASS, 1 GAP: compile-time asset embedding API)
 ```
 
 Exit 0. Scope check confirmed `blood/package.lock`, `blood/packages/runtimeprobes/package.blood`, and `blood/packages/runtimeprobes/main.blood` stayed within Touches; the single commit (`775f2bb`) was squashed with this evidence into the Phase 3 checkpoint. The YAML and asset-embedding GAPs are recorded for the Phase 4 capability report.
+
+## Post-review correction (Phase R1)
+
+- The YAML `GAP` observations above were based on an incorrect offline-mirror assumption; `pkg/yaml` was subsequently added and probed successfully in Phase R1. YAML is now covered by real parse/emit/invalid-input probes (`data` suite: 21 PASS, 0 GAP). See `verification/phase-R1.md` and `docs/runtime-capabilities.md` for current evidence. The asset-embedding GAP remains current.

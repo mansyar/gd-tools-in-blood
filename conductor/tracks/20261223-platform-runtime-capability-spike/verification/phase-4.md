@@ -111,3 +111,7 @@ None. Changed implementation/documentation files stayed within Phase 4 `Touches`
   All commands exited 0. Output: `ok: check`; `ok: 0 lint findings`; `ok listed=0 picked=16 executed=2 passed=16 failed=0 skipped=0 refused=0 cached=14`; built `runtimeprobes.main`; watch suite emitted 5 explicit GAP observations and completed with exit 0; built `gdtools.main`; `gdtools-dev-smoke-ok`; scope guard produced no diff.
 - Confirmed the report includes all required capability areas, ratings, evidence commands, workarounds/design implications, Windows `Unverified`/RM-18 deferral, and overall gate `GO with workarounds`, with measurements and watch GAP text matching the observed output.
 - AC-5, AC-7, AC-8, and AC-9 are satisfied locally on Linux; watch and YAML remain `Unverified` by design due to missing offline package blobs, not a harness failure.
+
+## Post-review correction (Phase R1)
+
+- The `Blood 0.0.25/0.0.19` wording above was a typo; the toolchain is Blood 0.0.19. The YAML `GAP` observations were based on an incorrect offline-mirror assumption, and watch was implemented with hardcoded GAP stubs; both were replaced by real probes in Phase R1. Current YAML/watch results and overall gate are in `verification/phase-R1.md` and `docs/runtime-capabilities.md`. The asset-embedding and filesystem GAPs remain current.
