@@ -36,3 +36,18 @@ All configured verification layers pass on the integrated tree. Fresh static and
 
 - No git remote is configured, so the GitHub Actions `linux` and `contract` jobs have not executed live; local Linux execution and YAML validation are complete.
 - Windows remains deferred to RM-18 until a Blood Windows release archive is available.
+
+## Post-review verification (after Phase R1/R2)
+
+- **Date:** 2026-12-23
+- **Tree verified:** `e1fbb9e` (subsequent review-record commit `5f264ab` changes only `conductor/` state)
+- **Commands and results:**
+  - `cd blood && blood check && blood lint`: exit 0; `ok: check`, advice-only lint diagnostics.
+  - `cd blood && blood test`: exit 0; `picked=20 executed=3 passed=20 failed=0 skipped=0 refused=0 cached=17`.
+  - `cd blood && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke`: exit 0; `gdtools-dev-smoke-ok`.
+  - `compat/.venv/bin/python -m gdtools_oracle generate`: exit 0; `status: ok`, `total: 476`, `written: 0`.
+  - `compat/.venv/bin/python -m gdtools_oracle verify`: exit 0; `checked: 476`, `mismatches: []`, `status: ok`.
+  - `compat/.venv/bin/python -m unittest discover -s compat/tests`: exit 0; 61 tests OK.
+  - `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"`: exit 0.
+  - `git diff --check`, `git diff --exit-code main -- gd-tools blood`, `git diff --exit-code -- compat/goldens`: all exit 0.
+- **Review fixes covered:** F1–F6 (Phase R1, checkpoint `5f6151f`) and F7–F8 (Phase R2, checkpoint `650279c`); final re-review round 3 verdict `PASS` with no findings.

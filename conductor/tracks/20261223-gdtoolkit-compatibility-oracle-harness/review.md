@@ -115,7 +115,7 @@ Planned phases P1–P5 and review-fix phases R1–R2 are verified with checkpoin
 
 ## Doc sync
 
-`pending` — post-review sync will confirm docs/tech-stack alignment and update this field.
+`updated` — reviewed final fixes at `e1fbb9e`; fresh post-review verification (Blood static/unit/build/smoke, 476 goldens, 61 oracle tests, YAML, scope/golden diffs) passes. `conductor/tech-stack.md` and `compat/README.md` remain accurate; no product/doc edits required by F7/F8. `verification/integrated.md` records the post-review verification.
 
 ## History
 
