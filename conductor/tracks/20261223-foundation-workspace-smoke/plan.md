@@ -88,3 +88,18 @@
 **Result:** verified
 **Checkpoint:** d6c0a0c
 **Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-4.md
+
+## Phase 5: Lint cleanup and integrated verification
+
+- **Goal:** `blood lint` passes for the workspace without weakening tests, after wiring the cross-package marker helpers into the smoke path.
+- **Depends on:** Phase 4
+- **Covers:** FR-2, FR-3, NFR-1, AC-1
+- **Touches:** `blood/packages/gdtools/**`
+- **Verification:** `cd blood && blood check && blood lint && blood test`
+- **Status:** pending
+
+- [ ] **P5.T1: Wire marker helpers into the smoke path** — covers: FR-2, FR-3
+  - Use the `gdtools` cross-package marker functions from production smoke code so they are no longer unwired exports.
+  - Keep the existing cross-package tests and smoke marker contract intact.
+- [ ] **P5.T2: Verify the workspace passes lint** — covers: NFR-1, AC-1
+  - Run the phase verification command and record the clean result.

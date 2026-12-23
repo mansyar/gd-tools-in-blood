@@ -13,9 +13,9 @@
   "base_branch": "main",
   "base_sha": "7858a5f15ccc71a51d85032aa9e85c27fcf5dbfc",
   "progress": {
-    "phases_total": 4,
+    "phases_total": 5,
     "phases_verified": 4,
-    "tasks_total": 10,
+    "tasks_total": 12,
     "tasks_done": 10
   },
   "last_checkpoint": "d6c0a0c",
