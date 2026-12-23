@@ -36,15 +36,19 @@
 - **Covers:** FR-4, FR-5, FR-8, NFR-1, AC-2, AC-5
 - **Touches:** `blood/packages/gdtools/**`
 - **Verification:** `cd blood && blood check && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Add the `gdtools` entrypoint and internal smoke mode** — covers: FR-4, FR-5
+- [x] **P2.T1: Add the `gdtools` entrypoint and internal smoke mode** — covers: FR-4, FR-5
   - Add the package entrypoint and `--smoke` path that exits 0 with a stable internal marker proving startup and workspace linkage.
   - Keep behaviour explicitly temporary and do not expose a gd-tools compatibility command.
-- [ ] **P2.T2: Add focused tests for the smoke path** — covers: FR-5
+- [x] **P2.T2: Add focused tests for the smoke path** — covers: FR-5
   - Test the internal smoke symbol through `blood test` without requiring a built binary.
-- [ ] **P2.T3: Build and measure the Linux development binary** — covers: FR-8, AC-2, AC-5
+- [x] **P2.T3: Build and measure the Linux development binary** — covers: FR-8, AC-2, AC-5
   - Build to an ignored path, run `--smoke`, and record cold/warm check/test/build timings and binary size in phase evidence.
+
+**Result:** verified
+**Checkpoint:** b0ff8be
+**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-2.md
 
 ## Phase 3: Linux + Windows CI workflow
 
