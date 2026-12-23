@@ -14,14 +14,17 @@
 - **Covers:** FR-9, AC-7, NFR-3, NFR-6
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/contract/**`, `compat/README.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** c94191e
+- **Evidence:** conductor/tracks/20261223-shared-cli-contract/verification/phase-1.md
 
-- [ ] **P1.T1: Add full-matrix contract oracle baseline and generator** — covers: FR-9
-  - [ ] **P1.T1.1: Capture config, project-root, discovery, schema, CLI, envelope, error, and exit vectors** from the pinned gd-tools snapshot (`--quiet`/`--json` or disabled update/addon checks to avoid network), registering a `contract` generator and committed golden root.
-  - [ ] **P1.T1.2: Add determinism, drift, missing/altered/unexpected golden, and normalization tests**; ensure repeat generation writes zero changes and exact bytes are preserved except documented placeholders.
-- [ ] **P1.T2: Add dev-only native comparison command and documentation** — covers: FR-9, AC-7
-  - [ ] **P1.T2.1: Implement `compare-native --binary PATH`** to execute committed CLI contract vectors against a supplied native binary, compare strict JSON/TOML/schema/envelope/exit surfaces (exit-only for permitted simpler human output), report `checked`/`mismatches` JSON, and fail nonzero on mismatches or missing binary; include dummy-executable tests.
-  - [ ] **P1.T2.2: Document contract golden layout, vector strictness rules, normalization, and native comparison limitations** in `compat/README.md`.
+- [x] **P1.T1: Add full-matrix contract oracle baseline and generator** — covers: FR-9
+  - [x] **P1.T1.1: Capture config, project-root, discovery, schema, CLI, envelope, error, and exit vectors** from the pinned gd-tools snapshot (`--quiet`/`--json` or disabled update/addon checks to avoid network), registering a `contract` generator and committed golden root.
+  - [x] **P1.T1.2: Add determinism, drift, missing/altered/unexpected golden, and normalization tests**; ensure repeat generation writes zero changes and exact bytes are preserved except documented placeholders.
+- [x] **P1.T2: Add dev-only native comparison command and documentation** — covers: FR-9, AC-7
+  - [x] **P1.T2.1: Implement `compare-native --binary PATH`** to execute committed CLI contract vectors against a supplied native binary, compare strict JSON/TOML/schema/envelope/exit surfaces (exit-only for permitted simpler human output), report `checked`/`mismatches` JSON, and fail nonzero on mismatches or missing binary; include dummy-executable tests.
+  - [x] **P1.T2.2: Document contract golden layout, vector strictness rules, normalization, and native comparison limitations** in `compat/README.md`.
 
 ## Phase 2: Native Config Model, Project Root, and Config Command Handlers
 
