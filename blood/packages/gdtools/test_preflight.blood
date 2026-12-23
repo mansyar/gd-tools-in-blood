@@ -1,0 +1,619 @@
+namespace gdtools;
+
+// ---------------------------------------------------------------------------
+// Godot import and integration preflight for the native test runtime
+// (FR-7, FR-8, FR-10, FR-16).
+//
+// The runtime imports the project once, then asks the bundled preflight script
+// to expand the user's discovery request into a protocol-v4 manifest. Both
+// steps run through the supervised process layer in `test_process.blood`, so a
+// hung Godot is stopped by group and every diagnostic the engine writes is
+// captured, decoded and bounded before it reaches the user.
+// ---------------------------------------------------------------------------
+
+/// Resource path of the bundled integration preflight script.
+priv fn native_preflight_script() -> str {
+    return "res://addons/gd-tools-test/gd_tools_test_preflight.gd"
+}
+
+/// Resource path of the bundled suite runner script.
+priv fn native_runner_script() -> str {
+    return "res://addons/gd-tools-test/gd_tools_test_runner.gd"
+}
+
+/// Run-directory file names for one preflight.
+priv fn native_preflight_manifest_name() -> str {
+    return "preflight.manifest.json"
+}
+
+priv fn native_preflight_result_name() -> str {
+    return "preflight.result.json"
+}
+
+priv fn native_preflight_log_name() -> str {
+    return "preflight.log"
+}
+
+/// Environment key pointing the preflight script at its input manifest.
+priv fn native_preflight_manifest_key() -> str {
+    return "GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST"
+}
+
+/// Environment key pointing the preflight script at its output document.
+priv fn native_preflight_result_key() -> str {
+    return "GD_TOOLS_NATIVE_PREFLIGHT_RESULT"
+}
+
+/// Failure raised by import and preflight orchestration.
+///
+/// Both steps are infrastructure: a failure always maps to exit code 2 and
+/// carries the captured engine streams so the CLI can print them.
+priv struct PreflightError {
+    priv code: str,
+    priv message: str,
+    priv exit_code: u8,
+    priv stdout: str,
+    priv stderr: str
+}
+
+priv fn native_preflight_error_code() -> str {
+    return "GdToolsError"
+}
+
+priv fn native_preflight_error_exit_code() -> u8 {
+    return 2
+}
+
+/// Builds a preflight failure value.
+priv fn preflight_error(message: str, stdout: str, stderr: str) -> PreflightError {
+    return PreflightError {
+        code: native_preflight_error_code(),
+        message: message.clone(),
+        exit_code: native_preflight_error_exit_code(),
+        stdout: stdout.clone(),
+        stderr: stderr.clone()
+    }
+}
+
+/// Everything one preflight produced.
+priv struct NativePreflightOutcome {
+    priv result: NativePreflightResult,
+    priv manifest_path: str,
+    priv result_path: str,
+    priv log_path: str,
+    priv stdout: str,
+    priv stderr: str
+}
+
+// ---------------------------------------------------------------------------
+// Timeouts
+// ---------------------------------------------------------------------------
+
+/// Converts a whole-second timeout into a nanosecond deadline.
+priv fn native_timeout_ns(seconds: i64) -> u64 {
+    return seconds.to_u64() * 1_000_000_000
+}
+
+/// Renders a whole-second timeout the way the preflight reports it (a Python
+/// float: `300.0`).
+priv fn native_preflight_timeout_text(seconds: i64) -> str {
+    return "${seconds}.0"
+}
+
+/// Renders a whole-second timeout the way the suite runner reports it (a Python
+/// `:g` float: `300`).
+priv fn native_timeout_text(seconds: i64) -> str {
+    return "${seconds}"
+}
+
+// ---------------------------------------------------------------------------
+// Bounded diagnostics
+// ---------------------------------------------------------------------------
+
+/// Keeps the tail of `text` within the configured stream bound.
+///
+/// Engine output is most useful at its end, so the oldest characters are the
+/// ones dropped; the marker records how many were removed.
+priv fn native_bounded_output(text: str) -> str {
+    let limit = native_stream_limit()
+    let len = text.len()
+    if len == 0 {
+        return ""
+    }
+    if len <= limit {
+        return text.clone()
+    }
+    let start = len - limit
+    while start < len && std.text.is_char_boundary(text, start) == false {
+        start = start + 1
+    }
+    let out = std.text.Builder.new()
+    out.push_str("[truncated ")
+    out.push_u64(len - limit)
+    out.push_str(" characters]\n")
+    out.push_str_range(text, start, len - start)
+    return out.finish()
+}
+
+/// Appends the captured engine streams to an error message, bounded.
+priv fn native_append_process_output(message: str, stdout: str, stderr: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str(message)
+    let out_text = std.text.trim(stdout)
+    if out_text.len() > 0 {
+        out.push_str("; stdout: ")
+        out.push_str(native_bounded_output(out_text))
+    }
+    let err_text = std.text.trim(stderr)
+    if err_text.len() > 0 {
+        out.push_str("; stderr: ")
+        out.push_str(native_bounded_output(err_text))
+    }
+    return out.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Manifest serialisation
+//
+// The protocol layer parses manifests but never writes them, so the writer
+// lives here. Keys always appear, with defaults spelled out, so a reader never
+// has to guess whether a field was omitted or empty.
+// ---------------------------------------------------------------------------
+
+priv fn native_json_option_string(value: Option<str>) -> str {
+    if value is .Some(text) {
+        return native_json_string(text)
+    }
+    return "null"
+}
+
+priv fn native_json_string_list(values: [str]) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    let i: u64 = 0
+    while i < values.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_json_string(values[i].clone()))
+        i = i + 1
+    }
+    out.push_str("]")
+    return out.finish()
+}
+
+priv fn native_coverage_json(coverage: NativeCoverage) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"enabled\": ")
+    out.push_bool(coverage.clone().enabled)
+    out.push_str(", \"plan_path\": ")
+    out.push_str(native_json_option_string(coverage.clone().plan_path))
+    out.push_str(", \"output_path\": ")
+    out.push_str(native_json_option_string(coverage.clone().output_path))
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_resource_entries_json(entries: [NativeResourceEntry]) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{")
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_json_string(entry.clone().name))
+        out.push_str(": ")
+        out.push_str(native_json_string(entry.clone().path))
+        i = i + 1
+    }
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_test_integration_json(spec: NativeTestIntegration) -> str {
+    let resources = spec.clone().resources
+    let out = std.text.Builder.new()
+    out.push_str("{\"scene\": ")
+    out.push_str(native_json_option_string(spec.clone().scene))
+    out.push_str(", \"resources\": ")
+    out.push_str(native_resource_entries_json(resources))
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_suite_integration_json(spec: NativeSuiteIntegration) -> str {
+    let resources = spec.clone().resources
+    let out = std.text.Builder.new()
+    out.push_str("{\"scene\": ")
+    out.push_str(native_json_option_string(spec.clone().scene))
+    out.push_str(", \"resources\": ")
+    out.push_str(native_resource_entries_json(resources))
+    out.push_str(", \"mode\": ")
+    out.push_str(native_json_string(native_execution_mode_text(spec.clone().mode)))
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_parameters_json(params: NativeTestParameters) -> str {
+    let names = params.clone().names
+    let values = params.clone().values
+    let out = std.text.Builder.new()
+    out.push_str("{\"names\": ")
+    out.push_str(native_json_string_list(names))
+    out.push_str(", \"values\": [")
+    let row: u64 = 0
+    while row < values.len() {
+        if row > 0 {
+            out.push_str(", ")
+        }
+        let cells = values[row].clone()
+        out.push_str("[")
+        let cell: u64 = 0
+        while cell < cells.len() {
+            if cell > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(native_json_value(cells[cell].clone()))
+            cell = cell + 1
+        }
+        out.push_str("]")
+        row = row + 1
+    }
+    out.push_str("]")
+    let indices = params.clone().indices
+    if indices is .Some(picked) {
+        out.push_str(", \"indices\": [")
+        let k: u64 = 0
+        while k < picked.len() {
+            if k > 0 {
+                out.push_str(", ")
+            }
+            out.push_i64(picked[k])
+            k = k + 1
+        }
+        out.push_str("]")
+    }
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_test_json(declaration: NativeTest) -> str {
+    let tags = declaration.clone().tags
+    let out = std.text.Builder.new()
+    out.push_str("{\"name\": ")
+    out.push_str(native_json_string(declaration.clone().name))
+    out.push_str(", \"tags\": ")
+    out.push_str(native_json_string_list(tags))
+    out.push_str(", \"timeout_seconds\": ")
+    out.push_str(native_float_text(declaration.clone().timeout_seconds))
+    out.push_str(", \"retries\": ")
+    out.push_i64(declaration.clone().retries)
+    let integration = declaration.clone().integration
+    if integration is .Some(spec) {
+        out.push_str(", \"integration\": ")
+        out.push_str(native_test_integration_json(spec))
+    }
+    let parameters = declaration.clone().parameters
+    if parameters is .Some(params) {
+        out.push_str(", \"parameters\": ")
+        out.push_str(native_parameters_json(params))
+    }
+    out.push_str("}")
+    return out.finish()
+}
+
+priv fn native_suite_json(suite: NativeSuite) -> str {
+    let tags = suite.clone().tags
+    let tests = suite.clone().tests
+    let out = std.text.Builder.new()
+    out.push_str("{\"name\": ")
+    out.push_str(native_json_string(suite.clone().name))
+    out.push_str(", \"path\": ")
+    out.push_str(native_json_string(suite.clone().path))
+    out.push_str(", \"runtime\": ")
+    out.push_str(native_json_string(native_runtime_mode_text(suite.clone().runtime)))
+    out.push_str(", \"isolated\": ")
+    out.push_bool(suite.clone().isolated)
+    out.push_str(", \"integration_declared\": ")
+    out.push_bool(suite.clone().integration_declared)
+    out.push_str(", \"tags\": ")
+    out.push_str(native_json_string_list(tags))
+    let integration = suite.clone().integration
+    if integration is .Some(spec) {
+        out.push_str(", \"integration\": ")
+        out.push_str(native_suite_integration_json(spec))
+    }
+    out.push_str(", \"tests\": [")
+    let i: u64 = 0
+    while i < tests.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_test_json(tests[i].clone()))
+        i = i + 1
+    }
+    out.push_str("]}")
+    return out.finish()
+}
+
+/// Serialises a manifest document for the preflight and suite scripts.
+priv fn native_manifest_json(manifest: NativeManifest) -> str {
+    let suites = manifest.clone().suites
+    let coverage = manifest.clone().coverage
+    let out = std.text.Builder.new()
+    out.push_str("{\"protocol_version\": ")
+    out.push_i64(manifest.clone().protocol_version)
+    out.push_str(", \"project_root\": ")
+    out.push_str(native_json_string(manifest.clone().project_root))
+    out.push_str(", \"runtime\": ")
+    out.push_str(native_json_string(native_runtime_mode_text(manifest.clone().runtime)))
+    out.push_str(", \"suites\": [")
+    let i: u64 = 0
+    while i < suites.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_suite_json(suites[i].clone()))
+        i = i + 1
+    }
+    out.push_str("], \"coverage\": ")
+    out.push_str(native_coverage_json(coverage))
+    out.push_str("}")
+    return out.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Import (FR-7)
+// ---------------------------------------------------------------------------
+
+/// Runs `godot --path <root> --headless --import` once.
+///
+/// A completed import with a nonzero exit code is not fatal: Godot reports
+/// unimportable resources that way while still importing everything it can. A
+/// hang is: the deadline is enforced and the import is abandoned.
+priv fn native_import_project(
+    project_root: str,
+    godot_binary: str,
+    timeout_seconds: i64
+) -> ProcessOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals } fails { PreflightError } {
+    let no_remove: Vec<str> = []
+    let no_set: Vec<ProcessEnvEntry> = []
+    let env = process_child_env(no_remove, no_set)
+    let args: Vec<str> = ["--path", project_root.clone(), "--headless", "--import"]
+    let outcome = try {
+        process_run_captured(godot_binary.clone(), args, Option.None, env, native_timeout_ns(timeout_seconds))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail preflight_error(
+            "Unable to run the Godot project import with '${godot_binary}': ${std.sys.IoKind.message(kind)}",
+            "",
+            ""
+        )
+    }
+    if outcome.clone().timed_out {
+        fail preflight_error(
+            "Godot import timed out after ${timeout_seconds}s; re-run with a larger --timeout (a first import may take longer)",
+            outcome.clone().stdout,
+            outcome.clone().stderr
+        )
+    }
+    return outcome
+}
+
+// ---------------------------------------------------------------------------
+// Preflight (FR-8)
+// ---------------------------------------------------------------------------
+
+/// Removes a run artifact if it is still around.
+priv fn native_remove_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path.clone())? {
+        std.sys.Fs.remove(path)?
+    }
+}
+
+/// Creates the run directory and the preflight manifest, and drops stale
+/// artifacts from an earlier run so a missing result can never be mistaken for
+/// a fresh one.
+priv fn native_prepare_preflight_files(
+    run_dir: str,
+    manifest_path: str,
+    manifest: NativeManifest,
+    result_path: str,
+    log_path: str
+) -> Option<str> needs { std.sys.Fs } {
+    let failure: Option<str> = try {
+        std.sys.Fs.make_dir_all(run_dir.clone())?
+        atomic_write_text(manifest_path.clone(), native_manifest_json(manifest.clone()))?
+        native_remove_file(result_path.clone())?
+        native_remove_file(log_path.clone())?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, path } => Option.Some("${path}: ${std.sys.IoKind.message(kind)}")
+    }
+    return failure
+}
+
+/// Parses the preflight result, reporting the protocol problem when it is
+/// unusable.
+priv fn native_decode_preflight_result(
+    text: str,
+    result_path: str,
+    outcome: ProcessOutcome
+) -> NativePreflightResult fails { PreflightError } {
+    let problem = "invalid JSON document"
+    let parsed: Option<NativePreflightResult> = try {
+        Option.Some(parse_native_preflight_result(text.clone())?)
+    } catch {
+        ProtocolError { message } => {
+            problem = message.clone()
+            Option.None
+        }
+    }
+    if parsed is .Some(value) {
+        return value
+    }
+    let wording = if std.text.ends_with(problem.clone(), "invalid JSON document") {
+        "Godot integration preflight did not write valid JSON at '${result_path}': ${problem}"
+    } else {
+        "Godot integration preflight result at '${result_path}' is invalid for the native protocol: ${problem}"
+    }
+    fail preflight_error(
+        native_append_process_output(wording, outcome.clone().stdout, outcome.clone().stderr),
+        outcome.clone().stdout,
+        outcome.clone().stderr
+    )
+}
+
+/// Reads the preflight result document.
+priv fn native_read_preflight_result(
+    result_path: str,
+    exit_code: i64,
+    outcome: ProcessOutcome
+) -> NativePreflightResult needs { std.sys.Fs } fails { PreflightError } {
+    if std.sys.Fs.exists(result_path.clone()) ?? false {
+        let text = std.sys.Fs.read_text_os(std.path.OsPath.from_str(result_path.clone())) ?? ""
+        return native_decode_preflight_result(text, result_path.clone(), outcome.clone())?
+    }
+    fail preflight_error(
+        native_append_process_output(
+            "Godot integration preflight did not produce a structured result at '${result_path}' (process exit code ${exit_code})",
+            outcome.clone().stdout,
+            outcome.clone().stderr
+        ),
+        outcome.clone().stdout,
+        outcome.clone().stderr
+    )
+}
+
+/// Exit code the protocol requires for a preflight status.
+priv fn native_preflight_expected_exit_code(status: NativePreflightStatus) -> i64 {
+    let expected = match status {
+        NativePreflightStatus.Ok => 0,
+        NativePreflightStatus.Errored => 2
+    }
+    return expected
+}
+
+/// Runs the integration preflight and returns its validated result.
+priv fn native_run_preflight(
+    project_root: str,
+    manifest: NativeManifest,
+    godot_binary: str,
+    run_dir: str,
+    timeout_seconds: i64
+) -> NativePreflightOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { PreflightError } {
+    if timeout_seconds <= 0 {
+        fail preflight_error("Godot integration preflight timeout must be greater than 0", "", "")
+    }
+    let manifest_path = std.path.join(run_dir.clone(), native_preflight_manifest_name())
+    let result_path = std.path.join(run_dir.clone(), native_preflight_result_name())
+    let log_path = std.path.join(run_dir.clone(), native_preflight_log_name())
+    let prepared = native_prepare_preflight_files(run_dir.clone(), manifest_path.clone(), manifest, result_path.clone(), log_path.clone())
+    if prepared is .Some(failure) {
+        fail preflight_error(failure, "", "")
+    }
+    let remove_keys = process_runner_env_keys()
+    let set_keys: Vec<ProcessEnvEntry> = [
+        process_env_entry(native_preflight_manifest_key(), manifest_path.clone()),
+        process_env_entry(native_preflight_result_key(), result_path.clone())
+    ]
+    let env = process_child_env(remove_keys, set_keys)
+    let args: Vec<str> = [
+        "--headless",
+        "--path",
+        project_root.clone(),
+        "--script",
+        native_preflight_script(),
+        "--log-file",
+        log_path.clone()
+    ]
+    let outcome = try {
+        process_run_captured(godot_binary.clone(), args, Option.None, env, native_timeout_ns(timeout_seconds))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail preflight_error(
+            "Unable to run the Godot integration preflight with '${godot_binary}': ${std.sys.IoKind.message(kind)}",
+            "",
+            ""
+        )
+    }
+    if outcome.clone().timed_out {
+        fail preflight_error(
+            native_append_process_output(
+                "Godot integration preflight timed out after ${native_preflight_timeout_text(timeout_seconds)} seconds",
+                outcome.clone().stdout,
+                outcome.clone().stderr
+            ),
+            outcome.clone().stdout,
+            outcome.clone().stderr
+        )
+    }
+    let exit_code = process_outcome_code(outcome.clone())
+    let result = native_read_preflight_result(result_path.clone(), exit_code, outcome.clone())?
+    let status_text = native_preflight_status_text(result.clone().status)
+    if exit_code != native_preflight_expected_exit_code(result.clone().status) {
+        fail preflight_error(
+            "Native integration preflight status '${status_text}' disagrees with process exit code ${exit_code}",
+            outcome.clone().stdout,
+            outcome.clone().stderr
+        )
+    }
+    let error_text = result.clone().error
+    if error_text is .Some(text) {
+        fail preflight_error(text, outcome.clone().stdout, outcome.clone().stderr)
+    }
+    return NativePreflightOutcome {
+        result: result,
+        manifest_path: manifest_path.clone(),
+        result_path: result_path.clone(),
+        log_path: log_path.clone(),
+        stdout: outcome.clone().stdout,
+        stderr: outcome.clone().stderr
+    }
+}
+
+/// Copies discovery metadata onto the preflight's resolved suites.
+///
+/// The engine re-resolves suites during preflight, so a suite the source
+/// scanner already knows is isolated or integration-backed keeps that flag even
+/// if the engine's document omits it.
+priv fn native_merge_suite_flags(suite: NativeSuite, discovered: [DiscoveredSuite]) -> NativeSuite {
+    let suite_path = suite.clone().path
+    let isolated = suite.clone().isolated
+    let integration_declared = suite.clone().integration_declared
+    let i: u64 = 0
+    while i < discovered.len() {
+        let found = discovered[i].clone()
+        if found.clone().path == suite_path {
+            if found.clone().isolated {
+                isolated = true
+            }
+            if found.clone().integration_declared {
+                integration_declared = true
+            }
+        }
+        i = i + 1
+    }
+    return NativeSuite {
+        name: suite.clone().name,
+        path: suite.clone().path,
+        tests: suite.clone().tests,
+        tags: suite.clone().tags,
+        integration: suite.clone().integration,
+        runtime: suite.clone().runtime,
+        isolated: isolated,
+        integration_declared: integration_declared
+    }
+}
+
+/// Merges discovered metadata into the resolved suite list, preserving the
+/// engine's order because that is the order suites run in.
+priv fn native_merge_preflight_suites(resolved: Vec<NativeSuite>, discovered: Vec<DiscoveredSuite>) -> Vec<NativeSuite> {
+    let merged: Vec<NativeSuite> = []
+    let i: u64 = 0
+    while i < resolved.len() {
+        merged.push(native_merge_suite_flags(resolved[i].clone(), discovered))
+        i = i + 1
+    }
+    return merged
+}
