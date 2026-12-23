@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
+
+NATIVE_TEST_FIXTURE = (
+    Path("compat") / "fixtures" / "native_test_project"
+)
+
+
+def copy_native_test_project(repo_root: Path, dest: Path) -> Path:
+    """Copy the native test fixture into a temp directory.
+
+    Integration tests must invoke native binaries against this copy so
+    generated addons, imports, logs, and artifacts never dirty the repo.
+    """
+    source = repo_root / NATIVE_TEST_FIXTURE
+    shutil.copytree(source, dest)
+    return dest
 
 
 def make_corpus(root: Path) -> None:

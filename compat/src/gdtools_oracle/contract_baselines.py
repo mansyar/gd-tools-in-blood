@@ -1172,6 +1172,10 @@ def materialize_fixture(work: Path, fixture: dict[str, Any]) -> None:
         path = work / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, path)
+    for rel in fixture.get("executables", []):
+        path = work / rel
+        if path.is_file():
+            os.chmod(path, 0o755)
 
 
 def normalize_output(data: bytes, temp_base: Path) -> str:

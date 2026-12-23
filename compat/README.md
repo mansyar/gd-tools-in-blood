@@ -23,8 +23,8 @@ coverage parity work builds on the same goldens. No Blood package depends on
   hash-pinned distributions from `compat/requirements.lock` into the
   gitignored `compat/.venv`.
 - After bootstrap, `manifest --check`, `generate`, `verify`,
-  `compare-native-parser`, `compare-native`, and the unit tests are fully
-  offline.
+  `compare-native-parser`, `compare-native`, `compare-native-test-runner`,
+  and the unit tests are fully offline.
 
 ## Bootstrap
 
@@ -54,6 +54,7 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `verify` | Verify committed golden baselines offline | 0 ok, 1 mismatch/error |
 | `compare-native --binary PATH` | Dev-only comparison of contract vectors against a native executable | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-parser --binary PATH` | Dev-only comparison of 487 corpus + 12 edge parser observations against `gdscriptprobe` | 0 ok, 1 mismatch/error/missing binary |
+| `compare-native-test-runner --binary PATH` | Dev-only comparison of deterministic test-runner CLI vectors, JUnit bytes, and addon hashes against a native executable | 0 ok, 1 mismatch/error/missing binary |
 
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes `manifest_missing`, `manifest_invalid`,
@@ -61,8 +62,8 @@ Output is deterministic JSON. The `manifest --check` command reports
 `license_missing`, `notice_missing`, and `corpus_missing`. Entries outside a
 source root are rejected as `manifest_invalid`, and unexpected entries are
 rejected as `manifest_drift`. `generate` writes deterministic formatter, parser,
-linter, coverage, and contract goldens; `verify` rebuilds expected goldens in
-memory and checks committed bytes, reporting `golden_missing`,
+linter, coverage, contract, and test-runner goldens; `verify` rebuilds
+expected goldens in memory and checks committed bytes, reporting `golden_missing`,
 `golden_altered`, and `golden_unexpected` mismatches with a nonzero exit.
 `compare-native --binary PATH` is dev-only: it runs the committed CLI contract
 vectors against a supplied native executable and reports deterministic JSON
@@ -212,7 +213,81 @@ passing dummy probe, injected status/diagnostic/round-trip mismatches with
 deterministic mismatch records, probe crash/invalid output errors, and
 missing/non-executable binary errors.
 
-## Formatter, parser, linter, coverage, and contract goldens
+## Native test-runner oracle and fixture project
+
+The test-runner oracle extension captures deterministic, offline observations
+from the read-only `gd-tools/` snapshot. Godot itself is never required for
+golden generation: a stdlib-only fake Godot executable (`fake_godot.py`)
+configured by a sibling `fake_godot.json` handles `--version`, `--import`,
+preflight (`gd_tools_test_preflight.gd`), and runner
+(`gd_tools_test_runner.gd`) invocations. This module is dev-only and no
+product code or `gd-tools/` snapshot file is modified.
+
+`compat/goldens/test_runner/baseline.json` records:
+
+- 18 CLI vectors captured with Click `CliRunner` under
+  `GD_TOOLS_NO_UPDATE_CHECK=1`, `COLUMNS=10000`, `NO_COLOR=1`, and
+  `color=False`: pass/fail/skip/flaky runs, compact failures, JUnit XML,
+  `--no-exit-code`, suite/tag filters, no-suite errors, GUT migration errors
+  from both CLI flag and config, unsupported/failing Godot probes, import
+  timeouts, preflight failures, flag validation (`--base`,
+  `--watch`/`--changed`, `--shard`, `--parallel`), and `init` addon deployment;
+- 6 discovery cases covering sorted suites, tag filtering, parameterized
+  `name[case]` selector preservation, GUT and non-native rejection errors,
+  configured timeout/retries, and isolated declarations;
+- Godot version parsing, `4.5.0+` compatibility checks, and `find_godot`
+  resolution priority cases;
+- 7 `TestConfig` validation/default cases, including GUT runtime rejection;
+- ordered result/error JSON payloads and compact-failure shaping;
+- exact JUnit XML golden bytes under `compat/goldens/test_runner/junit/`;
+- SHA-256 and byte sizes for all installed native addon files under
+  `addons/gd-tools-test/` (including `_version.txt`).
+
+Normalization replaces temporary directories with `<TEMP_DIR>` and 32-hex run
+ids directly under `.gd-tools/artifacts/` with `<RUN_ID>`. All other bytes,
+including JSON key order, XML bytes, stderr warnings, and exit codes, are
+compared strictly. `compare-native-test-runner --binary PATH` validates the
+binary and baseline, materializes each vector fixture in an isolated temporary
+directory with executable fixtures chmod-ed, runs the supplied binary with
+`GD_TOOLS_NO_UPDATE_CHECK=1`, `PYTHONDONTWRITEBYTECODE=1`, `NO_COLOR=1`, and
+`COLUMNS=10000`, and reports
+`{command: "compare-native-test-runner", status: "ok"|"mismatch", binary,
+checked, mismatches}` with mismatch records `{id, surface, expected, actual}`.
+Exit codes, normalized stdout/stderr, expected files (including JUnit XML), and
+when declared `verify_addon` addon file hashes/sizes are compared. Stable error
+codes include `test_runner_baseline_missing`, `test_runner_baseline_invalid`,
+`native_binary_missing`, and `native_binary_not_executable`.
+
+`compat/fixtures/native_test_project/` is a small deterministic real-Godot
+project fixture. Tests copy it to temporary directories before invoking a
+native binary so generated `addons/`, `.gd-tools/`, `.godot/`, marker, and log
+files never dirty the repository. Its `project.godot` and `gd-tools.toml`
+configure `test_dirs = ["test"]`, `timeout_seconds = 0.5`, and `retries = 1`.
+The suites under `test/` cover:
+
+- `pass_fail_skip_suite.gd`: passing, failing, `skip_test`, and `pending_test`;
+- `tag_gated_suite.gd`: `TAGS = ["extended"]` and tag filtering;
+- `parameterize_suite.gd`: `parameterize`/`test_ranked` selector
+  `test_ranked[1-admin]`;
+- `retry_flaky_suite.gd`: marker-file retry whose first attempt fails and second
+  attempt passes (`attempts == 2`, flaky);
+- `timeout_suite.gd`: async test exceeding the configured per-test timeout;
+- `lifecycle_suite.gd`: `before_all`/`before_each`/`after_each`/`after_all`
+  hook logging to `res://lifecycle.log`;
+- `ordering_a_suite.gd` and `ordering_b_suite.gd`: deterministic suite order.
+
+Real Godot integration uses the locally pinned Godot 4.8 Linux binary, which is
+not committed. Provisioning and checksum evidence live in
+`.conductor/evidence/godot-4.8-download.txt`: archive
+`Godot_v4.8-stable_linux.x86_64.zip` SHA-256
+`df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893`,
+executable SHA-256
+`282e94c68452b889e85f8ce42bc08ddc3bab8fce0633c567ddd4856c02e1942a`,
+and `--version` output `4.8.stable.official.6b1d9928d` (the runtime may emit a
+libfontconfig warning on stderr). Test commands expect the executable at
+`/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` and check `--version`.
+
+## Formatter, parser, linter, coverage, contract, and test-runner goldens
 
 Generated goldens live under `compat/goldens/`:
 
@@ -231,6 +306,9 @@ compat/goldens/
   contract/
     baseline.json               # config, discovery, CLI, envelope, and exit vectors
     schema.json                 # exact generate_schema_text() bytes
+  test_runner/
+    baseline.json               # test-runner CLI/discovery/Godot/JSON/addon vectors
+    junit/*.xml                 # exact native JUnit XML golden bytes
 ```
 
 - `compat/goldens/formatter/baseline.json` records every corpus manifest
@@ -347,8 +425,8 @@ compat/goldens/
   binary.
 
 `generate` is deterministic and idempotent: it writes only changed golden
-files, prunes stale files under the formatter/parser/linter/coverage/contract
-golden roots, and is safe to rerun. `verify` works offline against the
+files, prunes stale files under the formatter/parser/linter/coverage/contract/
+test-runner golden roots, and is safe to rerun. `verify` works offline against the
 committed golden bytes and fails on missing, altered, or unexpected golden
 files.
 
@@ -363,6 +441,10 @@ Golden comparisons normalize only documented volatile fields, implemented in
 | `temp-paths` | `<TEMP_DIR>` | Caller-supplied temporary directory prefixes |
 | `timestamps` | `<TIMESTAMP>` | ISO-8601 date-times with `T` and timezone |
 | `python-version-banner` | `<PYTHON_VERSION>` | Standalone `Python X.Y.Z` banner lines |
+
+Test-runner baseline normalization additionally replaces 32-hex native run ids
+directly under `.gd-tools/artifacts/` with `<RUN_ID>` (implemented in
+`gdtools_oracle.test_runner_baselines.normalize_runner_output`).
 
 All other bytes, including line endings, whitespace, and ordering, are
 preserved exactly. Linter baseline normalization applies only to documented
@@ -387,9 +469,14 @@ compat/.venv/bin/python -m unittest discover -s compat/tests
 Unit tests use the standard library `unittest` module and run offline. They
 cover the oracle CLI, environment checks, manifest/corpus integrity, all golden
 generators/verifiers, `compare-native` (including missing/invalid binaries and
-deterministic mismatch records), and `compare-native-parser` (passing dummy
+deterministic mismatch records), `compare-native-parser` (passing dummy
 probe, injected status/diagnostic/round-trip mismatches, probe crash/invalid
-output, and missing/non-executable binary).
+output, and missing/non-executable binary), and
+`compare-native-test-runner` (passing dummy binary, strict exit/stdout/stderr/
+file/addon mismatches, deterministic mismatch reports, invalid/missing
+baseline, and missing/non-executable binary). Test-runner baseline tests also
+check committed structure, normalization, JUnit hashes, repeat-capture
+determinism, and fixture-project discovery on temporary copies.
 
 ## CI contract job
 
@@ -461,6 +548,15 @@ implementation or runtime dependency. The native implementation lives under
   rich human rendering, and honors `exit_only` vectors by comparing the exit
   code without comparing human stdout/stderr bytes. Missing or non-executable
   binaries fail with structured errors rather than skipped vectors.
+- **Test-runner comparison limits:** the test-runner golden vectors use a
+  deterministic fake Godot executable and do not require Godot; they cover the
+  Python snapshot's discovery, version resolution, config/flag validation,
+  preflight/runner protocol handling, JSON/compact payloads, JUnit bytes,
+  addon hashes, and exit codes, but do not execute the real GDScript addon.
+  Real-Godot behavior is exercised separately by integration tests against
+  `compat/fixtures/native_test_project/` and the pinned local Godot 4.8
+  binary; generated addon/artifact files are never written into the committed
+  fixture.
 - **Parser comparison limits:** `compare-native-parser --binary PATH` is a
   dev-only comparator for strict parser observations over the committed corpus
   and 12 edge inputs; it does not build Blood, execute recovery-mode comparisons
