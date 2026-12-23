@@ -5,7 +5,7 @@ namespace runtimeprobes
 /// Probe-suite modes:
 ///   process  fs  data  cli  assets  watch
 ///
-/// `data`, `cli`, `assets`, and `watch` are implemented by later phases.
+/// `watch` is implemented by a later phase.
 ///
 /// Deterministic self-child fixture modes run in this same binary:
 ///   --helper-stdout <text>      write "<text>\n" to stdout, exit 0
@@ -17,6 +17,8 @@ namespace runtimeprobes
 ///   --helper-report <env> ...   print cwd, env value, and each extra argument
 ///   --helper-io <out> <err> <ms> write non-empty stdout/stderr lines, then sleep
 ///   --helper-block-term <ms>    print "ready", block SIGTERM, sleep <ms>, exit 0
+///   --helper-cli ...            parse the remaining args with std.cli demo
+///   --helper-asset              write the embedded source-literal fixture
 priv const MAX_SLEEP_MS: u64 = 3_600_000
 
 priv enum Invocation {
@@ -31,6 +33,8 @@ priv enum Invocation {
     HelperReport(str, Vec<str>)
     HelperIo(str, str, u64)
     HelperBlockTerm(u64)
+    HelperCli(Vec<str>)
+    HelperAsset
 }
 
 priv fn is_probe_suite(name: str) -> bool {
@@ -133,6 +137,19 @@ priv fn parse_invocation(args: [str]) -> Invocation {
             other => other,
         }
     }
+    if first == "--helper-cli" {
+        let extra: Vec<str> = []
+        for i in 1..args.len() {
+            extra.push(args[i].clone())
+        }
+        return Invocation.HelperCli(extra)
+    }
+    if first == "--helper-asset" {
+        if args.len() != 1 {
+            return Invocation.Invalid("--helper-asset takes no arguments")
+        }
+        return Invocation.HelperAsset
+    }
     if is_probe_suite(first) {
         if args.len() != 1 {
             return Invocation.Invalid("probe suites take no arguments")
@@ -154,6 +171,15 @@ priv fn run_probe_suite(name: str) -> u8 needs {
     }
     if name == "fs" {
         return run_fs_probe()
+    }
+    if name == "data" {
+        return run_data_probe()
+    }
+    if name == "cli" {
+        return run_cli_probe()
+    }
+    if name == "assets" {
+        return run_assets_probe()
     }
     std.sys.Stdio.eprintln("runtimeprobes: probe suite '$name' is implemented in a later phase")
     1
@@ -286,6 +312,1084 @@ priv fn run_grandchild(ms: u64) -> u8 needs { std.sys.Process } {
     }
 }
 
+@derive(cli.Command)
+priv struct CliProbeCommand {
+    @cli.Command(short: "v", long: "verbose", help: "Emit verbose detail")
+    verbose: bool,
+    @cli.Command(short: "n", long: "count", help: "Repeat count", default: "1")
+    count: u64,
+    @cli.Command(positional: true, help: "Target script path")
+    target: str,
+}
+
+@derive(std.Json)
+priv struct JsonConfigProbe {
+    name: str
+    enabled: bool
+    min_percent: u64
+    items: Vec<str>
+    unicode: str
+}
+
+priv enum ProbeFailure {
+    Usage(str)
+    Config(str)
+    Runtime(str)
+}
+
+priv const PROBE_ASSET_TEMPLATE: str = "extends Node\n\nfunc _ready():\n\tprint(\"café ✓\")\n"
+
+priv const GD_TOOLS_TOML_FIXTURE: str = r#"[gd-tools]
+# reserved for future keys
+
+[godot]
+# binary = "/usr/local/bin/godot"
+binary = "/opt/göddot/godot"
+
+[test]
+runtime = "native"
+test_dirs = ["test", "tests"]
+timeout_seconds = 5.0
+retries = 0
+prefix = "test_"
+suffix = ".gd"
+
+[lint]
+exclude = ["addons", ".godot", ".gd-tools", ".git"] # keep excluded dirs
+
+[format]
+exclude = ["addons", ".godot", ".gd-tools", ".git"]
+
+[coverage]
+enabled = false
+min_percent = 80 # keep threshold
+format = "html"
+output_dir = ".gd-tools/coverage"
+exclude = ["addons", ".godot", ".gd-tools", ".git"]
+test_dirs = ["test", "tests"]
+
+[[hook]]
+name = "first"
+args = ["--check", "café"]
+
+[[hook]]
+name = "second"
+args = []
+"#
+
+priv fn run_cli_helper(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let parsed = try {
+        cli.parse_versioned<CliProbeCommand>("gd-tools-probe", "0.1.0", args)?
+    } catch {
+        u => return cli.report(u),
+    }
+    let verbose = if parsed.verbose { "true" } else { "false" }
+    try {
+        std.sys.Stdio.write_out("cli-ok:verbose=$verbose count=${parsed.count} target=${parsed.target}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn run_helper_asset() -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(PROBE_ASSET_TEMPLATE)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn probe_failure_category(err: ProbeFailure) -> str {
+    match err {
+        .Usage(_) => "usage",
+        .Config(_) => "config",
+        .Runtime(_) => "runtime",
+    }
+}
+
+priv fn probe_failure_message(err: ProbeFailure) -> str {
+    match err {
+        .Usage(message) => message.clone(),
+        .Config(message) => message.clone(),
+        .Runtime(message) => message.clone(),
+    }
+}
+
+priv fn probe_failure_exit(err: ProbeFailure) -> u8 {
+    match err {
+        .Usage(_) => 2,
+        .Config(_) => 2,
+        .Runtime(_) => 1,
+    }
+}
+
+priv fn probe_failure_trigger(kind: str) -> u8 fails { ProbeFailure } {
+    if kind == "usage" {
+        fail ProbeFailure.Usage("usage: missing required argument target")
+    }
+    if kind == "config" {
+        fail ProbeFailure.Config("config: invalid gd-tools.toml")
+    }
+    fail ProbeFailure.Runtime("runtime: script execution failed")
+}
+
+priv fn json_roundtrip(source: str) -> Option<str> {
+    let doc = try {
+        std.json.Value.parse(source)?
+    } catch {
+        std.json.Bad { .. } => return Option.None,
+    }
+    let encoded = std.json.Value.encode(doc)
+    let again = try {
+        std.json.Value.parse(encoded)?
+    } catch {
+        std.json.Bad { .. } => return Option.None,
+    }
+    let reencoded = std.json.Value.encode(again)
+    if encoded == reencoded {
+        Option.Some(encoded)
+    } else {
+        Option.None
+    }
+}
+
+priv fn json_reject_detail(sample: str) -> Option<str> {
+    try {
+        let _ = std.json.Value.parse(sample)?
+        Option.None
+    } catch {
+        bad => Option.Some("at=${bad.at} expected='${bad.expected}' format='${bad.format()}'"),
+    }
+}
+
+priv fn json_duplicate_policy() -> str {
+    try {
+        let doc = std.json.Value.parse("{\"a\":1,\"a\":2}")?
+        let value = match doc.get_view("a") {
+            .Some(v) => match v.as_u64() {
+                .Some(n) => n,
+                .None => 0,
+            },
+            .None => 0,
+        }
+        "accepted last-wins a=$value"
+    } catch {
+        bad => "rejected ${bad.format()}",
+    }
+}
+
+priv fn probe_data_json() -> () needs { std.sys.Stdio } {
+    let source = r#"{"name":"gd-tools","enabled":true,"min_percent":80,"items":["test","tests"],"unicode":"caf\u00e9 \u4e16\u754c","nested":{"timeout_seconds":5.5}}"#
+    let parsed = try {
+        Option.Some(std.json.Value.parse(source)?)
+    } catch {
+        bad => {
+            let _ = probe_observe("data", "json parse object and unicode escapes", false, "parse failed: ${bad.format()}")
+            return
+        }
+    }
+    let doc = match parsed {
+        .Some(v) => v,
+        .None => {
+            let _ = probe_observe("data", "json parse object and unicode escapes", false, "parse returned none")
+            return
+        }
+    }
+    let name_ok = match doc.get_view("name") {
+        .Some(v) => match v.as_str_view() {
+            .Some(s) => s == "gd-tools",
+            .None => false,
+        },
+        .None => false,
+    }
+    let bool_ok = match doc.get_view("enabled") {
+        .Some(v) => match v.as_bool() {
+            .Some(b) => b,
+            .None => false,
+        },
+        .None => false,
+    }
+    let number_ok = match doc.get_view("min_percent") {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n == 80,
+            .None => false,
+        },
+        .None => false,
+    }
+    let array_ok = match doc.get_view("items") {
+        .Some(v) => v.is_array() && v.len() == 2,
+        .None => false,
+    }
+    let unicode_ok = match doc.get_view("unicode") {
+        .Some(v) => match v.as_str_view() {
+            .Some(s) => s == "café 世界",
+            .None => false,
+        },
+        .None => false,
+    }
+    let _ = probe_observe(
+        "data",
+        "json parse object, array, and unicode escapes",
+        name_ok && bool_ok && number_ok && array_ok && unicode_ok,
+        "name=$name_ok bool=$bool_ok number=$number_ok array=$array_ok unicode=$unicode_ok",
+    )
+    let typed_ok = try {
+        let cfg = std.json.decode<JsonConfigProbe>(source)?
+        let encoded = std.json.encode(cfg)
+        let back = std.json.decode<JsonConfigProbe>(encoded)?
+        encoded.len() > 0
+            && back.name == "gd-tools"
+            && back.enabled
+            && back.min_percent == 80
+            && back.items.len() == 2
+            && back.unicode == "café 世界"
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    let _ = probe_observe("data", "json typed decode/encode round-trip", typed_ok, "decoded JsonConfigProbe and re-decoded encoded JSON")
+    let encoded = json_roundtrip(source) ?? ""
+    let roundtrip_ok = encoded.len() > 0 && encoded.contains("\"name\":\"gd-tools\"") && encoded.contains("\"min_percent\":80")
+    let _ = probe_observe("data", "json parse/encode round-trip", roundtrip_ok, "encoded-length=${encoded.len()}")
+    let bad1 = json_reject_detail("{bad") ?? "UNREJECTED"
+    let bad2 = json_reject_detail("{\"a\":1,}") ?? "UNREJECTED"
+    let bad3 = json_reject_detail("[1, 2") ?? "UNREJECTED"
+    let bad4 = json_reject_detail("{\"a\":\"unterminated}") ?? "UNREJECTED"
+    let bad_ok = bad1 != "UNREJECTED" && bad2 != "UNREJECTED" && bad3 != "UNREJECTED" && bad4 != "UNREJECTED"
+    let _ = probe_observe("data", "json invalid input rejected with diagnostics", bad_ok, "truncated($bad1) trailing-comma($bad2) unclosed-array($bad3) unterminated-string($bad4)")
+    let policy = json_duplicate_policy()
+    let _ = probe_observe("data", "json duplicate keys observed policy", policy.len() > 0, policy)
+    let empty_ok = try {
+        let doc = std.json.Value.parse("{}")?
+        doc.is_object() && doc.len() == 0
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    let partial_ok = try {
+        let doc = std.json.Value.parse("{\"enabled\":true}")?
+        doc.is_object() && doc.len() == 1
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    let _ = probe_observe("data", "json empty and partial objects", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
+}
+
+priv fn toml_string_array_matches(items: Vec<toml.Value>, expected: Vec<str>) -> bool {
+    if items.len() != expected.len() {
+        return false
+    }
+    for i in 0..items.len() {
+        let text = match items[i] {
+            .Str { v } => v,
+            _ => "",
+        }
+        if text != expected[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn toml_semantics_equal(a: str, b: str) -> bool {
+    let left = try {
+        toml.parse(a)?
+    } catch {
+        toml.Error { .. } => return false,
+    }
+    let right = try {
+        toml.parse(b)?
+    } catch {
+        toml.Error { .. } => return false,
+    }
+    toml.encode_json(left, false) == toml.encode_json(right, false)
+}
+
+priv fn toml_parse_option(text: str) -> Option<toml.Value> {
+    try {
+        Option.Some(toml.parse(text)?)
+    } catch {
+        toml.Error { .. } => Option.None,
+    }
+}
+
+priv fn toml_format_option(text: str) -> Option<str> {
+    try {
+        Option.Some(toml.format(text)?)
+    } catch {
+        toml.Error { .. } => Option.None,
+    }
+}
+
+priv fn toml_set_value_option(text: str, path: str, raw_value: str) -> Option<str> {
+    try {
+        Option.Some(toml.set_value(text, path, raw_value)?)
+    } catch {
+        toml.EditError.Parse { .. } => Option.None,
+        toml.EditError.NotFound { .. } => Option.None,
+        toml.EditError.Conflict { .. } => Option.None,
+    }
+}
+
+priv fn toml_set_string_option(text: str, path: str, value: str, spec: toml.Spec) -> Option<str> {
+    try {
+        Option.Some(toml.set_string_with(text, path, value, spec)?)
+    } catch {
+        toml.EditError.Parse { .. } => Option.None,
+        toml.EditError.NotFound { .. } => Option.None,
+        toml.EditError.Conflict { .. } => Option.None,
+    }
+}
+
+priv fn toml_table_int(text: str, table: str, key: str) -> Option<i64> {
+    let doc = try {
+        toml.parse(text)?
+    } catch {
+        toml.Error { .. } => return Option.None,
+    }
+    match doc.get_table(table) {
+        .Some(t) => t.get_int(key),
+        .None => Option.None,
+    }
+}
+
+priv fn toml_table_str(text: str, table: str, key: str) -> Option<str> {
+    let doc = try {
+        toml.parse(text)?
+    } catch {
+        toml.Error { .. } => return Option.None,
+    }
+    match doc.get_table(table) {
+        .Some(t) => t.get_str(key),
+        .None => Option.None,
+    }
+}
+
+priv fn toml_int_is(text: str, table: str, key: str, expected: i64) -> bool {
+    match toml_table_int(text, table, key) {
+        .Some(v) => v == expected,
+        .None => false,
+    }
+}
+
+priv fn probe_toml_invalid(label: str, text: str) -> () needs { std.sys.Stdio } {
+    try {
+        let _ = toml.parse(text)?
+        let _ = probe_observe("data", label, false, "unexpectedly accepted")
+    } catch {
+        toml.Error { line, col, offset, msg } => {
+            let ok = line >= 1 && col >= 1 && msg.len() > 0
+            let _ = probe_observe("data", label, ok, "line=$line col=$col offset=$offset msg='$msg'")
+        }
+    }
+}
+
+priv fn probe_data_toml() -> () needs { std.sys.Stdio } {
+    let parsed = try {
+        Option.Some(toml.parse(GD_TOOLS_TOML_FIXTURE)?)
+    } catch {
+        toml.Error { line, col, msg, .. } => {
+            let _ = probe_observe("data", "toml parse gd-tools.toml shapes", false, "line=$line col=$col msg='$msg'")
+            return
+        }
+    }
+    let doc = match parsed {
+        .Some(v) => v,
+        .None => {
+            let _ = probe_observe("data", "toml parse gd-tools.toml shapes", false, "parse returned none")
+            return
+        }
+    }
+    let test_ok = match doc.get_table("test") {
+        .Some(test_table) => {
+            let runtime_ok = match test_table.get_str("runtime") {
+                .Some(v) => v == "native",
+                .None => false,
+            }
+            let dirs_ok = match test_table.get_array("test_dirs") {
+                .Some(items) => toml_string_array_matches(items, ["test", "tests"]),
+                .None => false,
+            }
+            let timeout_ok = match test_table.get_float("timeout_seconds") {
+                .Some(v) => v == 5.0,
+                .None => false,
+            }
+            let retries_ok = match test_table.get_int("retries") {
+                .Some(v) => v == 0,
+                .None => false,
+            }
+            let prefix_ok = match test_table.get_str("prefix") {
+                .Some(v) => v == "test_",
+                .None => false,
+            }
+            let suffix_ok = match test_table.get_str("suffix") {
+                .Some(v) => v == ".gd",
+                .None => false,
+            }
+            runtime_ok && dirs_ok && timeout_ok && retries_ok && prefix_ok && suffix_ok
+        }
+        .None => false,
+    }
+    let lint_ok = match doc.get_table("lint") {
+        .Some(lint) => match lint.get_array("exclude") {
+            .Some(items) => toml_string_array_matches(items, ["addons", ".godot", ".gd-tools", ".git"]),
+            .None => false,
+        },
+        .None => false,
+    }
+    let coverage_ok = match doc.get_table("coverage") {
+        .Some(cov) => {
+            let enabled_ok = match cov.get_bool("enabled") {
+                .Some(v) => !v,
+                .None => false,
+            }
+            let min_ok = match cov.get_int("min_percent") {
+                .Some(v) => v == 80,
+                .None => false,
+            }
+            let format_ok = match cov.get_str("format") {
+                .Some(v) => v == "html",
+                .None => false,
+            }
+            let exclude_ok = match cov.get_array("exclude") {
+                .Some(items) => toml_string_array_matches(items, ["addons", ".godot", ".gd-tools", ".git"]),
+                .None => false,
+            }
+            let dirs_ok = match cov.get_array("test_dirs") {
+                .Some(items) => toml_string_array_matches(items, ["test", "tests"]),
+                .None => false,
+            }
+            enabled_ok && min_ok && format_ok && exclude_ok && dirs_ok
+        }
+        .None => false,
+    }
+    let _ = probe_observe(
+        "data",
+        "toml parse gd-tools.toml tables/arrays/comments",
+        test_ok && lint_ok && coverage_ok,
+        "test=$test_ok lint=$lint_ok coverage=$coverage_ok",
+    )
+    let reserved_ok = match doc.get_table("gd-tools") {
+        .Some(t) => match t {
+            .Table { entries } => entries.len() == 0,
+            _ => false,
+        },
+        .None => false,
+    }
+    let aot_ok = match doc.get_array("hook") {
+        .Some(items) => {
+            if items.len() != 2 {
+                false
+            } else {
+                let first_name = match items[0].get_str("name") {
+                    .Some(v) => v == "first",
+                    .None => false,
+                }
+                let first_args = match items[0].get_array("args") {
+                    .Some(args) => toml_string_array_matches(args, ["--check", "café"]),
+                    .None => false,
+                }
+                let second_name = match items[1].get_str("name") {
+                    .Some(v) => v == "second",
+                    .None => false,
+                }
+                let second_args = match items[1].get_array("args") {
+                    .Some(args) => args.len() == 0,
+                    .None => false,
+                }
+                first_name && first_args && second_name && second_args
+            }
+        }
+        .None => false,
+    }
+    let unicode_ok = match doc.get_table("godot") {
+        .Some(g) => match g.get_str("binary") {
+            .Some(v) => v == "/opt/göddot/godot",
+            .None => false,
+        },
+        .None => false,
+    }
+    let _ = probe_observe(
+        "data",
+        "toml parse empty table, array-of-tables, unicode values",
+        reserved_ok && aot_ok && unicode_ok,
+        "reserved-table=$reserved_ok array-of-tables=$aot_ok unicode=$unicode_ok",
+    )
+    let formatted = toml_format_option(GD_TOOLS_TOML_FIXTURE) ?? ""
+    let format_comments_ok = formatted.len() > 0
+        && formatted.contains("# reserved for future keys")
+        && formatted.contains("# keep excluded dirs")
+        && formatted.contains("# keep threshold")
+    let formatted_again = toml_format_option(formatted) ?? ""
+    let idempotent = formatted.len() > 0 && formatted == formatted_again
+    let semantic = formatted.len() > 0 && toml_semantics_equal(GD_TOOLS_TOML_FIXTURE, formatted)
+    let _ = probe_observe(
+        "data",
+        "toml format preserves comments, semantics, and idempotence",
+        format_comments_ok && idempotent && semantic,
+        "comments=$format_comments_ok idempotent=$idempotent semantic=$semantic formatted-bytes=${formatted.len()}",
+    )
+    let edited = toml_set_value_option(GD_TOOLS_TOML_FIXTURE, "coverage.min_percent", "90") ?? ""
+    let edit_comments_ok = edited.len() > 0 && edited.contains("# keep threshold") && edited.contains("# keep excluded dirs")
+    let edit_value_ok = toml_int_is(edited, "coverage", "min_percent", 90)
+    let _ = probe_observe(
+        "data",
+        "toml set_value edits value and preserves comments",
+        edit_comments_ok && edit_value_ok,
+        "comments=$edit_comments_ok value=$edit_value_ok",
+    )
+    let string_edited = toml_set_string_option(GD_TOOLS_TOML_FIXTURE, "godot.binary", "/opt/gdö/世界", toml.Spec.V1_1) ?? ""
+    let string_edit_ok = match toml_table_str(string_edited, "godot", "binary") {
+        .Some(v) => v == "/opt/gdö/世界",
+        .None => false,
+    }
+    let _ = probe_observe("data", "toml set_string_with encodes unicode value", string_edit_ok, "value=$string_edit_ok")
+    let empty_ok = match toml_parse_option("") {
+        .Some(empty_doc) => match empty_doc {
+            .Table { entries } => entries.len() == 0,
+            _ => false,
+        },
+        .None => false,
+    }
+    let partial_ok = toml_int_is("[coverage]\nmin_percent = 42\n", "coverage", "min_percent", 42)
+    let _ = probe_observe("data", "toml empty and partial documents", empty_ok && partial_ok, "empty=$empty_ok partial=$partial_ok")
+    probe_toml_invalid("toml invalid duplicate key rejected", "[lint]\nexclude = []\nexclude = []\n")
+    probe_toml_invalid("toml invalid missing value rejected", "[coverage]\nmin_percent =\n")
+    probe_toml_invalid("toml invalid unclosed array rejected", "test_dirs = [\"test\", \"tests\"\n")
+    probe_toml_invalid("toml invalid unterminated string rejected", "prefix = \"test_\n")
+}
+
+priv fn run_data_probe() -> u8 needs { std.sys.Stdio } {
+    probe_data_json()
+    probe_data_toml()
+    let _ = probe_observe(
+        "data",
+        "yaml package availability",
+        false,
+        "pkg/yaml API is declared in bundled pkg.sig, but the local offline mirror lacks yaml blobs and blood pkg add yaml --offline failed; dependency not added",
+    )
+    let _ = probe_observe(
+        "data",
+        "yaml parse round-trip and invalid input",
+        false,
+        "not executed because yaml dependency is unavailable offline; workaround: populate offline mirror or allow fetch, add yaml Dep, then run parse/emit/invalid-input probes",
+    )
+    0
+}
+
+priv fn cli_probe_spec() -> cli.Spec {
+    let spec = cli.root("gd-tools-probe", "Probe gd-tools-style CLI parsing")
+    let check_cmd = cli.sub(mut spec, cli.ROOT_CMD, "check", "Check GDScript files")
+    let _ = cli.arg(mut spec, check_cmd, "paths", cli.Kind.Many, cli.Attrs {
+        role: cli.ArgRole.Positional { value_name: "PATH" },
+        help: "Paths to check",
+    })
+    let _ = cli.arg(mut spec, check_cmd, "exclude", cli.Kind.Many, cli.Attrs {
+        role: cli.ArgRole.Option { short: "e", long: "exclude", value_name: "PATH" },
+        help: "Paths to exclude",
+    })
+    let _ = cli.arg(mut spec, check_cmd, "strict", cli.Kind.Flag, cli.Attrs {
+        role: cli.ArgRole.Flag { long: "strict" },
+        help: "Enable strict checks",
+    })
+    let fmt_cmd = cli.sub(mut spec, cli.ROOT_CMD, "fmt", "Format GDScript files")
+    let _ = cli.arg(mut spec, fmt_cmd, "write", cli.Kind.Flag, cli.Attrs {
+        role: cli.ArgRole.Flag { long: "write" },
+        help: "Write formatted output in place",
+    })
+    let _ = cli.arg(mut spec, fmt_cmd, "path", cli.Kind.One, cli.Attrs {
+        role: cli.ArgRole.Positional { value_name: "PATH" },
+        help: "Path to format",
+    })
+    spec
+}
+
+priv fn cli_parse_error_text(err: cli.ParseError) -> str {
+    match err {
+        .UnknownFlag { .. } => "UnknownFlag",
+        .UnknownSubcommand { .. } => "UnknownSubcommand",
+        .UnexpectedArgument { .. } => "UnexpectedArgument",
+        .UnexpectedValue { .. } => "UnexpectedValue",
+        .MissingValue { .. } => "MissingValue",
+        .InvalidValue { .. } => "InvalidValue",
+        .Duplicate { .. } => "Duplicate",
+        .MissingRequired { .. } => "MissingRequired",
+        .MissingSubcommand { .. } => "MissingSubcommand",
+        .Conflict { .. } => "Conflict",
+        .MissingDependency { .. } => "MissingDependency",
+        .Custom { .. } => "Custom",
+    }
+}
+
+priv fn cli_usage_kind_text(kind: cli.UsageKind) -> str {
+    match kind {
+        .Help { .. } => "Help",
+        .Version => "Version",
+        .Completion { .. } => "Completion",
+        .Error { err } => cli_parse_error_text(err),
+    }
+}
+
+priv fn cli_match_opt(spec: cli.Spec, args: Vec<str>) -> Option<cli.Matches> {
+    try {
+        Option.Some(cli.matches(move spec.clone(), args)?)
+    } catch {
+        cli.Usage { .. } => Option.None,
+    }
+}
+
+priv fn cli_usage_opt(spec: cli.Spec, args: Vec<str>) -> Option<cli.Usage> {
+    try {
+        let _ = cli.matches(move spec.clone(), args)?
+        Option.None
+    } catch {
+        u => Option.Some(u),
+    }
+}
+
+priv fn cli_helper_output(exe: str, args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Process } {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-cli")
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    command_output(cmd)
+}
+
+priv fn probe_cli_spec_parse() -> () needs { std.sys.Stdio } {
+    let spec = cli_probe_spec()
+    let check_id = match cli.Spec.find_child(spec, cli.ROOT_CMD, "check") {
+        .Some(id) => id,
+        .None => cli.ROOT_CMD,
+    }
+    let args: Vec<str> = ["check", "--strict", "-e", "addons", "-e", ".godot", "scripts", "tests"]
+    match cli_match_opt(spec, args) {
+        .Some(m) => {
+            let chosen_ok = cli.chosen(m, cli.ROOT_CMD) == check_id
+            let paths = cli.texts(m, check_id, "paths")
+            let excludes = cli.texts(m, check_id, "exclude")
+            let strict = cli.count_hits(m, check_id, "strict") > 0
+            let paths_ok = paths.len() == 2 && paths[0] == "scripts" && paths[1] == "tests"
+            let excludes_ok = excludes.len() == 2 && excludes[0] == "addons" && excludes[1] == ".godot"
+            let _ = probe_observe(
+                "cli",
+                "subcommand, options, and positionals parse",
+                chosen_ok && paths_ok && excludes_ok && strict,
+                "chosen=$chosen_ok paths=${paths.len()} excludes=${excludes.len()} strict=$strict",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "subcommand, options, and positionals parse", false, "cli.matches rejected valid args")
+        }
+    }
+    let fmt_spec = cli_probe_spec()
+    let fmt_id = match cli.Spec.find_child(fmt_spec, cli.ROOT_CMD, "fmt") {
+        .Some(id) => id,
+        .None => cli.ROOT_CMD,
+    }
+    let fmt_args: Vec<str> = ["fmt", "--write", "scripts/main.gd"]
+    match cli_match_opt(fmt_spec, fmt_args) {
+        .Some(m) => {
+            let chosen_ok = cli.chosen(m, cli.ROOT_CMD) == fmt_id
+            let write = cli.count_hits(m, fmt_id, "write") > 0
+            let path = cli.texts(m, fmt_id, "path")
+            let path_ok = path.len() == 1 && path[0] == "scripts/main.gd"
+            let _ = probe_observe(
+                "cli",
+                "second subcommand switches parser context",
+                chosen_ok && write && path_ok,
+                "chosen=$chosen_ok write=$write path=${path.len()}",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "second subcommand switches parser context", false, "cli.matches rejected fmt args")
+        }
+    }
+}
+
+priv fn probe_cli_usage_errors() -> () needs { std.sys.Stdio } {
+    let spec = cli_probe_spec()
+    let args: Vec<str> = ["check", "--bogus", "scripts"]
+    match cli_usage_opt(spec, args) {
+        .Some(u) => {
+            let code = u.code
+            let message = u.message.clone()
+            let kind = cli_usage_kind_text(u.kind)
+            let shown = cli.show(u)
+            let ok = code == 2 && kind == "UnknownFlag" && message.len() > 0 && shown.contains("bogus")
+            let _ = probe_observe("cli", "unknown option maps to usage error and exit 2", ok, "code=$code kind=$kind message='$message'")
+        }
+        .None => {
+            let _ = probe_observe("cli", "unknown option maps to usage error and exit 2", false, "unexpectedly parsed --bogus")
+        }
+    }
+    let no_sub_spec = cli_probe_spec()
+    let no_sub_args: Vec<str> = []
+    match cli_usage_opt(no_sub_spec, no_sub_args) {
+        .Some(u) => {
+            let code = u.code
+            let kind = cli_usage_kind_text(u.kind)
+            let _ = probe_observe("cli", "missing subcommand maps to usage error and exit 2", code == 2 && kind == "MissingSubcommand", "code=$code kind=$kind")
+        }
+        .None => {
+            let _ = probe_observe("cli", "missing subcommand maps to usage error and exit 2", false, "unexpectedly parsed empty args")
+        }
+    }
+    let bad_sub_spec = cli_probe_spec()
+    let bad_sub_args: Vec<str> = ["nope"]
+    match cli_usage_opt(bad_sub_spec, bad_sub_args) {
+        .Some(u) => {
+            let code = u.code
+            let kind = cli_usage_kind_text(u.kind)
+            let _ = probe_observe("cli", "unknown subcommand maps to usage error and exit 2", code == 2 && kind == "UnknownSubcommand", "code=$code kind=$kind")
+        }
+        .None => {
+            let _ = probe_observe("cli", "unknown subcommand maps to usage error and exit 2", false, "unexpectedly parsed unknown subcommand")
+        }
+    }
+}
+
+priv fn probe_cli_help_text() -> () needs { std.sys.Stdio } {
+    let spec = cli_probe_spec()
+    let check_id = match cli.Spec.find_child(spec, cli.ROOT_CMD, "check") {
+        .Some(id) => id,
+        .None => cli.ROOT_CMD,
+    }
+    let help = cli.help(spec, check_id, cli.HelpLevel.Short)
+    let usage = cli.usage(spec, check_id)
+    let help_ok = help.contains("check")
+        && help.contains("--exclude")
+        && help.contains("--strict")
+        && help.contains("PATH")
+        && usage.contains("check")
+    let _ = probe_observe("cli", "help and usage include options and positionals", help_ok, "help-bytes=${help.len()} usage-bytes=${usage.len()}")
+}
+
+priv fn probe_cli_self_behavior(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    let ok_args: Vec<str> = ["-n", "3", "--verbose", "café/世界.gd"]
+    match cli_helper_output(exe, ok_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 0
+                && output.stderr == ""
+                && output.stdout == "cli-ok:verbose=true count=3 target=café/世界.gd\n"
+            let _ = probe_observe(
+                "cli",
+                "derived CLI exits 0 and prints UTF-8 args",
+                ok,
+                "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI exits 0 and prints UTF-8 args", false, "run_status failed")
+        }
+    }
+    let long_args: Vec<str> = ["--count", "2", "scripts/main.gd"]
+    match cli_helper_output(exe, long_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 0 && output.stderr == "" && output.stdout == "cli-ok:verbose=false count=2 target=scripts/main.gd\n"
+            let _ = probe_observe(
+                "cli",
+                "derived CLI parses long option and default flag",
+                ok,
+                "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI parses long option and default flag", false, "run_status failed")
+        }
+    }
+    let help_args: Vec<str> = ["--help"]
+    match cli_helper_output(exe, help_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 0
+                && output.stderr == ""
+                && (output.stdout.contains("Usage") || output.stdout.contains("usage"))
+                && output.stdout.contains("verbose")
+                && output.stdout.contains("TARGET")
+                && output.stdout.contains("Target script path")
+            let _ = probe_observe(
+                "cli",
+                "derived CLI --help writes stdout and exits 0",
+                ok,
+                "status=${exit_text(output.status)} stdout-bytes=${output.stdout.len()} stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI --help writes stdout and exits 0", false, "run_status failed")
+        }
+    }
+    let unknown_args: Vec<str> = ["--bogus"]
+    match cli_helper_output(exe, unknown_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0 && output.stderr.contains("bogus")
+            let _ = probe_observe(
+                "cli",
+                "derived CLI unknown option writes stderr and exits 2",
+                ok,
+                "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI unknown option writes stderr and exits 2", false, "run_status failed")
+        }
+    }
+    let missing_args: Vec<str> = []
+    match cli_helper_output(exe, missing_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0
+            let _ = probe_observe(
+                "cli",
+                "derived CLI missing positional writes stderr and exits 2",
+                ok,
+                "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI missing positional writes stderr and exits 2", false, "run_status failed")
+        }
+    }
+    let invalid_args: Vec<str> = ["-n", "abc", "target.gd"]
+    match cli_helper_output(exe, invalid_args) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 2 && output.stdout == "" && output.stderr.len() > 0
+            let _ = probe_observe(
+                "cli",
+                "derived CLI invalid option value writes stderr and exits 2",
+                ok,
+                "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            )
+        }
+        .None => {
+            let _ = probe_observe("cli", "derived CLI invalid option value writes stderr and exits 2", false, "run_status failed")
+        }
+    }
+}
+
+priv fn probe_cli_utf8_stdio(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "café 世界 ✓")
+        match command_output(cmd) {
+            .Some(output) => {
+                let code = match output.status {
+                    .Code { code } => code,
+                    _ => 255,
+                }
+                let ok = code == 0 && output.stdout == "café 世界 ✓\n" && output.stderr == ""
+                let _ = probe_observe("cli", "UTF-8 stdout round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+            }
+            .None => {
+                let _ = probe_observe("cli", "UTF-8 stdout round-trip via self-child", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stderr")
+        std.sys.arg(mut cmd, "erreur: café 世界")
+        match command_output(cmd) {
+            .Some(output) => {
+                let code = match output.status {
+                    .Code { code } => code,
+                    _ => 255,
+                }
+                let ok = code == 0 && output.stdout == "" && output.stderr == "erreur: café 世界\n"
+                let _ = probe_observe("cli", "UTF-8 stderr round-trip via self-child", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+            }
+            .None => {
+                let _ = probe_observe("cli", "UTF-8 stderr round-trip via self-child", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-report")
+        std.sys.arg(mut cmd, "PROBE_UTF8")
+        std.sys.arg(mut cmd, "café")
+        std.sys.arg(mut cmd, "世界 ✓")
+        match command_output(cmd) {
+            .Some(output) => {
+                let code = match output.status {
+                    .Code { code } => code,
+                    _ => 255,
+                }
+                let ok = code == 0
+                    && output.stderr == ""
+                    && output.stdout.contains("arg=café\n")
+                    && output.stdout.contains("arg=世界 ✓\n")
+                let _ = probe_observe("cli", "UTF-8 argv forwarding round-trip via self-child", ok, "status=${exit_text(output.status)} stdout-bytes=${output.stdout.len()} stderr=`${output.stderr}`")
+            }
+            .None => {
+                let _ = probe_observe("cli", "UTF-8 argv forwarding round-trip via self-child", false, "run_status failed")
+            }
+        }
+    }
+}
+
+priv fn probe_cli_diag_case(kind: str, expected_category: str, expected_exit: u8, expected_fragment: str) -> () needs { std.sys.Stdio } {
+    let observed = try {
+        let code = probe_failure_trigger(kind)?
+        "unexpected-exit=$code"
+    } catch {
+        err => {
+            let category = probe_failure_category(err)
+            let message = probe_failure_message(err)
+            let exit = probe_failure_exit(err)
+            "category=$category exit=$exit message='$message'"
+        }
+    }
+    let prefix = "category=$expected_category exit=$expected_exit message='"
+    let ok = observed.starts_with(prefix) && observed.contains(expected_fragment)
+    let _ = probe_observe("cli", "diagnostics $kind failure maps to message/category/exit", ok, observed)
+}
+
+priv fn probe_cli_entrypoint(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    {
+        let cmd = std.sys.command(exe)
+        match command_output(cmd) {
+            .Some(output) => {
+                let code = match output.status {
+                    .Code { code } => code,
+                    _ => 255,
+                }
+                let ok = code == 2 && output.stdout == "" && output.stderr.contains("usage:")
+                let _ = probe_observe("cli", "main entrypoint no-args maps to usage exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+            }
+            .None => {
+                let _ = probe_observe("cli", "main entrypoint no-args maps to usage exit 2", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--bogus")
+        match command_output(cmd) {
+            .Some(output) => {
+                let code = match output.status {
+                    .Code { code } => code,
+                    _ => 255,
+                }
+                let ok = code == 2 && output.stdout == "" && output.stderr.contains("unknown mode")
+                let _ = probe_observe("cli", "main entrypoint unknown mode maps to error exit 2", ok, "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`")
+            }
+            .None => {
+                let _ = probe_observe("cli", "main entrypoint unknown mode maps to error exit 2", false, "run_status failed")
+            }
+        }
+    }
+}
+
+priv fn probe_cli_diagnostics(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    probe_cli_diag_case("usage", "usage", 2, "missing required")
+    probe_cli_diag_case("config", "config", 2, "invalid gd-tools.toml")
+    probe_cli_diag_case("runtime", "runtime", 1, "script execution failed")
+    let config_exit: u8 = try {
+        let _ = toml.parse("[lint]\nexclude = [\n")?
+        0
+    } catch {
+        toml.Error { .. } => 2,
+    }
+    let _ = probe_observe("cli", "parse failure maps to config exit 2 without globals", config_exit == 2, "exit=$config_exit")
+    probe_cli_entrypoint(exe)
+}
+
+priv fn run_cli_probe() -> u8 needs { std.sys.Stdio, std.sys.Process } {
+    probe_cli_spec_parse()
+    probe_cli_usage_errors()
+    probe_cli_help_text()
+    let exe = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("cli", "GAP", "self_path failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    probe_cli_self_behavior(exe)
+    probe_cli_utf8_stdio(exe)
+    probe_cli_diagnostics(exe)
+    0
+}
+
+priv fn run_assets_probe() -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Process,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let exe = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("assets", "GAP", "self_path failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    let tmp = try {
+        std.test.TempDir.with_prefix("runtimeprobes-assets")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("assets", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    defer std.test.TempDir.close_quiet(move tmp)
+    let dir = std.test.TempDir.path(tmp)
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-asset")
+    std.sys.in_dir(mut cmd, dir)
+    match command_output(cmd) {
+        .Some(output) => {
+            let code = match output.status {
+                .Code { code } => code,
+                _ => 255,
+            }
+            let ok = code == 0 && output.stderr == "" && output.stdout == PROBE_ASSET_TEMPLATE
+            let _ = probe_observe(
+                "assets",
+                "standalone binary source-literal fixture from clean cwd",
+                ok,
+                "status=${exit_text(output.status)} stdout-bytes=${output.stdout.len()} stderr=`${output.stderr}` cwd=temp",
+            )
+        }
+        .None => {
+            let _ = probe_observe("assets", "standalone binary source-literal fixture from clean cwd", false, "run_status failed")
+        }
+    }
+    let _ = probe_observe(
+        "assets",
+        "compile-time asset embedding API",
+        false,
+        "no user-facing asset/include API found in blood guide packages, blood build --help, skill references, or public signatures; only compiler-internal blood_core.AssetSpec/WorkspaceImage.assets store metadata exists; standalone binary embeds compiled code only; workaround: generate Blood source string/byte constants at build time or ship sidecar files resolved relative to the executable; implication: gd-tools addons/templates need codegen or an install-layout strategy",
+    )
+    0
+}
+
 priv fn execute(invocation: Invocation) -> u8 needs {
     std.sys.Stdio,
     std.sys.Clock,
@@ -312,6 +1416,8 @@ priv fn execute(invocation: Invocation) -> u8 needs {
         .HelperReport(env_name, extra) => run_helper_report(env_name, extra),
         .HelperIo(out_text, err_text, ms) => run_helper_io(out_text, err_text, ms),
         .HelperBlockTerm(ms) => run_helper_block_term(ms),
+        .HelperCli(args) => run_cli_helper(args),
+        .HelperAsset => run_helper_asset(),
     }
 }
 
@@ -2032,4 +3138,105 @@ test "product packages do not depend on runtimeprobes" {
             assert !text.contains("runtimeprobes")
         }
     }
+}
+
+test "dispatcher parses cli and asset helpers" {
+    let cli_args: Vec<str> = ["--helper-cli", "--help", "café"]
+    assert match parse_invocation(cli_args) {
+        .HelperCli(extra) => extra.len() == 2 && extra[0] == "--help" && extra[1] == "café",
+        _ => false,
+    }
+    let cli_empty: Vec<str> = ["--helper-cli"]
+    assert match parse_invocation(cli_empty) {
+        .HelperCli(extra) => extra.len() == 0,
+        _ => false,
+    }
+    let asset_args: Vec<str> = ["--helper-asset"]
+    assert match parse_invocation(asset_args) {
+        .HelperAsset => true,
+        _ => false,
+    }
+    let asset_extra: Vec<str> = ["--helper-asset", "extra"]
+    assert match parse_invocation(asset_extra) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+}
+
+test "json data probe helpers behave deterministically" {
+    let roundtrip = json_roundtrip("{\"a\":1,\"unicode\":\"caf\\u00e9\"}") ?? ""
+    assert roundtrip.contains("\"a\":1")
+    assert roundtrip.contains("\"unicode\"")
+    let bad = json_reject_detail("{bad") ?? "UNREJECTED"
+    assert bad != "UNREJECTED"
+    assert bad.contains("expected")
+    let policy = json_duplicate_policy()
+    assert policy.starts_with("accepted last-wins a=2") || policy.starts_with("rejected")
+}
+
+test "toml data probe parses fixture and rejects invalid input" {
+    let doc = toml.parse(GD_TOOLS_TOML_FIXTURE)?
+    assert doc.get_table("coverage") is .Some(_)
+    assert toml_int_is(GD_TOOLS_TOML_FIXTURE, "coverage", "min_percent", 80)
+    assert match toml_table_str(GD_TOOLS_TOML_FIXTURE, "godot", "binary") {
+        .Some(v) => v == "/opt/göddot/godot",
+        .None => false,
+    }
+    let formatted = toml.format(GD_TOOLS_TOML_FIXTURE)?
+    assert formatted.contains("# keep threshold")
+    assert toml_semantics_equal(GD_TOOLS_TOML_FIXTURE, formatted)
+    let edited = toml.set_value(GD_TOOLS_TOML_FIXTURE, "coverage.min_percent", "91")?
+    assert edited.contains("# keep threshold")
+    assert toml_int_is(edited, "coverage", "min_percent", 91)
+    assert match toml_parse_option("") {
+        .Some(_) => true,
+        .None => false,
+    }
+    let rejected = try {
+        let _ = toml.parse("[lint]\nexclude = []\nexclude = []\n")?
+        false
+    } catch {
+        toml.Error { line, col, msg } => line >= 1 && col >= 1 && msg.len() > 0,
+    }
+    assert rejected
+}
+
+test "cli probe spec and diagnostics map deterministically" {
+    let spec = cli_probe_spec()
+    let check_id = match cli.Spec.find_child(spec, cli.ROOT_CMD, "check") {
+        .Some(id) => id,
+        .None => cli.ROOT_CMD,
+    }
+    let args: Vec<str> = ["check", "--strict", "-e", "addons", "scripts"]
+    let selected = cli_match_opt(spec, args)
+    match selected {
+        .Some(m) => {
+            assert cli.chosen(m, cli.ROOT_CMD) == check_id
+            assert cli.count_hits(m, check_id, "strict") > 0
+            let excludes = cli.texts(m, check_id, "exclude")
+            assert excludes.len() == 1 && excludes[0] == "addons"
+            let paths = cli.texts(m, check_id, "paths")
+            assert paths.len() == 1 && paths[0] == "scripts"
+        }
+        .None => assert false,
+    }
+    assert probe_failure_category(ProbeFailure.Usage("u")) == "usage"
+    assert probe_failure_exit(ProbeFailure.Usage("u")) == 2
+    assert probe_failure_category(ProbeFailure.Config("c")) == "config"
+    assert probe_failure_exit(ProbeFailure.Config("c")) == 2
+    assert probe_failure_category(ProbeFailure.Runtime("r")) == "runtime"
+    assert probe_failure_exit(ProbeFailure.Runtime("r")) == 1
+    assert probe_failure_message(ProbeFailure.Config("bad config")) == "bad config"
+    let config_exit: u8 = try {
+        let _ = toml.parse("[lint]\nexclude = [\n")?
+        0
+    } catch {
+        toml.Error { .. } => 2,
+    }
+    assert config_exit == 2
+}
+
+test "asset fixture constant is deterministic" {
+    assert PROBE_ASSET_TEMPLATE.contains("extends Node")
+    assert PROBE_ASSET_TEMPLATE.contains("café ✓")
 }
