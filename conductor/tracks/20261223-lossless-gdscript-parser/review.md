@@ -216,8 +216,22 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 
 ## Debt
 
-- F12–F15 (Medium) remain after the two-round review-fix cap; tracked as roadmap
-  follow-ups per issues-and-debt gate (RM ids recorded below once captured).
+- F12 (Medium) — semicolon statements in indented suites lose `_DEDENT` expected
+  set: [issue #1](https://github.com/mansyar/gd-tools-in-blood/issues/1), roadmap
+  `RM-22`. Deferred: review-fix round cap (2 rounds reached) and residual outside
+  the committed parity baseline.
+- F13 (Medium) — semicolon return-keyword context loses `_DEDENT` expected set:
+  [issue #2](https://github.com/mansyar/gd-tools-in-blood/issues/2), roadmap
+  `RM-23`. Deferred: review-fix round cap and residual outside baseline.
+- F14 (Medium) — inline lambda return-keyword failure point differs from oracle:
+  [issue #3](https://github.com/mansyar/gd-tools-in-blood/issues/3), roadmap
+  `RM-24`. Deferred: review-fix round cap and residual outside baseline.
+- F15 (Medium) — pattern expected set missing comparison/dot dimensions:
+  [issue #4](https://github.com/mansyar/gd-tools-in-blood/issues/4), roadmap
+  `RM-25`. Deferred: review-fix round cap and residual outside baseline.
+- Configured labels `tech-debt`, `conductor`, and `severity:*` do not exist in
+  the repository, so issues were created without labels rather than adding new
+  labels silently.
 - Other findings F1–F11 resolved in Phases R1–R2.
 
 ## Doc sync
