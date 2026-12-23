@@ -34,20 +34,18 @@
 - **Covers:** FR-2, FR-3, NFR-3, NFR-4, AC-2, AC-3
 - **Touches:** `blood/packages/runtimeprobes/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes process && .blood/bin/runtimeprobes fs`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Implement process runtime probes** — covers: FR-2
-  - [ ] **P2.T1.1:** Probe spawn argv/env/cwd, separate stdout/stderr capture/streaming, and exit codes using the self-child fixture.
-  - [ ] **P2.T1.2:** Probe timeout, terminate/kill escalation, and process-tree cleanup; assert no fixture descendants survive.
-- [ ] **P2.T2: Implement filesystem and path probes** — covers: FR-3
-  - [ ] **P2.T2.1:** Probe recursive walk, hidden/excluded paths, symlinks, and path normalization/errors in a temporary directory.
-  - [ ] **P2.T2.2:** Probe atomic file replacement, temp-file lifecycle, permissions, and cleanup.
+- [x] **P2.T1: Implement process runtime probes** — covers: FR-2
+  - [x] **P2.T1.1:** Probe spawn argv/env/cwd, separate stdout/stderr capture/streaming, and exit codes using the self-child fixture.
+  - [x] **P2.T1.2:** Probe timeout, terminate/kill escalation, and process-tree cleanup; assert no fixture descendants survive.
+- [x] **P2.T2: Implement filesystem and path probes** — covers: FR-3
+  - [x] **P2.T2.1:** Probe recursive walk, hidden/excluded paths, symlinks, and path normalization/errors in a temporary directory.
+  - [x] **P2.T2.2:** Probe atomic file replacement, temp-file lifecycle, permissions, and cleanup.
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 26c9689
 **Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-2.md
--->
 
 ## Phase 3: Data, CLI, assets, and diagnostics probes
 
