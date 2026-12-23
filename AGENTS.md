@@ -25,3 +25,17 @@ open design questions.
 - `README.md` — project brief, environment, open questions
 - `blood/` — Blood workspace (`workspace.blood` lists members; currently empty)
 - `gd-tools/` — upstream `mansyar/gd-tools` snapshot (commit `1d8cbac…`)
+
+<!-- conductor:start -->
+## Conductor
+
+This project uses Conductor for spec-driven development.
+
+- Start with `conductor/index.md`.
+- Run `conductor-status` before proposing work.
+- Use `conductor-new-track` for new work, `conductor-implement` for
+  execution, and `conductor-review` before a PR.
+- Treat `conductor/tracks/*/plan.md`, `metadata.json`, `tracks.md`, and
+  `review.md` as Conductor state. Do not edit them outside the Conductor
+  workflow.
+<!-- conductor:end -->
