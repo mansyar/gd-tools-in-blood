@@ -74,17 +74,15 @@
 - **Covers:** FR-5, FR-7, FR-8, FR-9, NFR-2, NFR-4, NFR-5, AC-5, AC-7, AC-8, AC-9
 - **Touches:** `docs/runtime-capabilities.md`, `blood/README.md`, `blood/packages/runtimeprobes/**`, `blood/package.lock`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes watch && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && git diff --exit-code main -- gd-tools .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Run watch probe and record full capability matrix** — covers: FR-5, FR-8
-  - [ ] **P4.T1.1:** Implement/run the watch probe covering recursive create/modify/delete/rename, debounce/coalescing observations, ignored paths, and clean shutdown.
-  - [ ] **P4.T1.2:** Write `docs/runtime-capabilities.md` with per-capability ratings, exact evidence commands, workarounds/design implications, Windows unverified/RM-18 note, and overall go/no-go gate.
-- [ ] **P4.T2: Record measurements and update workspace docs** — covers: FR-7, FR-9, AC-7, AC-9
-  - [ ] **P4.T2.1:** Measure cold/warm check/test/build timings and binary sizes for `runtimeprobes` and `gdtools`, recording them in the report and phase evidence.
-  - [ ] **P4.T2.2:** Document the dev-only `runtimeprobes` usage in `blood/README.md` and verify `gdtools --smoke`, `gd-tools/`, and CI workflow remain unchanged.
+- [x] **P4.T1: Run watch probe and record full capability matrix** — covers: FR-5, FR-8
+  - [x] **P4.T1.1:** Implement/run the watch probe covering recursive create/modify/delete/rename, debounce/coalescing observations, ignored paths, and clean shutdown.
+  - [x] **P4.T1.2:** Write `docs/runtime-capabilities.md` with per-capability ratings, exact evidence commands, workarounds/design implications, Windows unverified/RM-18 note, and overall go/no-go gate.
+- [x] **P4.T2: Record measurements and update workspace docs** — covers: FR-7, FR-9, AC-7, AC-9
+  - [x] **P4.T2.1:** Measure cold/warm check/test/build timings and binary sizes for `runtimeprobes` and `gdtools`, recording them in the report and phase evidence.
+  - [x] **P4.T2.2:** Document the dev-only `runtimeprobes` usage in `blood/README.md` and verify `gdtools --smoke`, `gd-tools/`, and CI workflow remain unchanged.
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** fc6aa8d
 **Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-4.md
--->
