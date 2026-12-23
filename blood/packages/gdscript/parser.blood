@@ -52,6 +52,9 @@ priv struct Parser {
     end_location: Location,
     depth: u64,
     max_depth: u64,
+    max_diagnostics: u64,
+    diagnostics_truncated: bool,
+    recovering: bool,
     history: Vec<u64>,
     after_inline_lambda: bool
 }
@@ -89,7 +92,8 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
         let diag_span = lexed.diagnostics[0].span
         let diag_loc = lexed.diagnostics[0].location
         let diag_char = lexed.diagnostics[0].char
-        diagnostics.push(convert_lex_diagnostic(source, diag_kind, diag_message, diag_span, diag_loc, diag_char))
+        let converted = convert_lex_diagnostic(source, diag_kind, diag_message, diag_span, diag_loc, diag_char)
+        let _ = push_diagnostic_limited(mut diagnostics, move converted, options.max_diagnostics, diag_span, diag_loc)
         let cst = trivial_cst_from_items(move base, source.len())
         return ParseResult {
             cst: cst,
@@ -102,10 +106,11 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
     let built = build_parser_tokens(source, move base, lexed.end_location)
     if built.error is .Some(failure) {
         let diagnostics: Vec<ParseDiagnostic> = []
-        diagnostics.push(ParseDiagnostic {
+        let failure_span = Span { start: failure.pos, end: failure.pos }
+        let failure_diag = ParseDiagnostic {
             kind: .DedentError,
             message: failure.message.clone(),
-            span: Span { start: failure.pos, end: failure.pos },
+            span: failure_span,
             location: failure.location,
             has_location: false,
             token: .None,
@@ -113,7 +118,8 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
             allowed: [],
             char: .None,
             previous_tokens: []
-        })
+        }
+        let _ = push_diagnostic_limited(mut diagnostics, move failure_diag, options.max_diagnostics, failure_span, failure.location)
         let base_error: Vec<LexItem> = std.mem.take(mut built.base_items)
         let cst = trivial_cst_from_items(move base_error, source.len())
         return ParseResult {
@@ -140,6 +146,9 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
         end_location: lexed.end_location,
         depth: 0,
         max_depth: options.max_nesting_depth,
+        max_diagnostics: options.max_diagnostics,
+        diagnostics_truncated: false,
+        recovering: false,
         history: [],
         after_inline_lambda: false
     }
@@ -247,8 +256,10 @@ priv fn py_repr(value: str) -> str {
     } else {
         out.push_str("'")
     }
-    for i in 0..value.len() {
+    let i: u64 = 0
+    while i < value.len() {
         let b = std.text.byte(value, i)
+        let step: u64 = 1
         if b == quote {
             out.push_str("\\")
             if quote == 34 {
@@ -267,9 +278,14 @@ priv fn py_repr(value: str) -> str {
         } else if b < 32 || b == 127 {
             out.push_str("\\x")
             push_py_hex2(mut out, b.to_u64())
-        } else {
+        } else if b < 128 {
             out.push_str_range(value, i, 1)
+        } else {
+            let decoded = std.text.decode_char(value, i)
+            out.push_str_range(value, i, decoded.len)
+            step = decoded.len
         }
+        i += step
     }
     if quote == 34 {
         out.push_str("\"")
@@ -1140,7 +1156,7 @@ priv fn p_fail_full(
     if previous.len() > 0 && (failure_kind == .UnexpectedToken || failure_kind == .UnexpectedCharacters) {
         message = "${message}${p_previous_suffix(previous.view_of())}"
     }
-    p.diagnostics.push(ParseDiagnostic {
+    record_diagnostic(mut p, ParseDiagnostic {
         kind: failure_kind,
         message: message,
         span: span,
@@ -1209,6 +1225,9 @@ priv fn p_expect_newline(mut p: Parser) fails { SyntaxAbort } {
         p_advance(mut p)
         return
     }
+    if p.recovering && at_recovery_line_boundary(p) {
+        return
+    }
     p_fail_expected_one(mut p, "_NL")?
 }
 
@@ -1221,7 +1240,7 @@ priv fn p_enter(mut p: Parser) fails { SyntaxAbort } {
         if p.pos < p.tokens.len() {
             loc = p.tokens[p.pos].token.location
         }
-        p.diagnostics.push(ParseDiagnostic {
+        record_diagnostic(mut p, ParseDiagnostic {
             kind: .LimitExceeded,
             message: "Maximum nesting depth ${p.max_depth} exceeded.",
             span: span,
@@ -1249,7 +1268,11 @@ priv fn p_leave(mut p: Parser) {
 
 priv fn parse_file_body(mut p: Parser) fails { SyntaxAbort } {
     while p.pos < p.tokens.len() {
-        parse_class_stmt(mut p)?
+        if p.recovering {
+            recover_class_stmt(mut p, false)
+        } else {
+            parse_class_stmt(mut p)?
+        }
     }
 }
 
@@ -1670,7 +1693,11 @@ priv fn parse_property_body_def(mut p: Parser) fails { SyntaxAbort } {
         } else {
             let count: u64 = 0
             while at(p, .KeywordGet) || at(p, .KeywordSet) {
-                parse_property_accessor(mut p)?
+                if p.recovering {
+                    recover_property_accessor(mut p)
+                } else {
+                    parse_property_accessor(mut p)?
+                }
                 count += 1
             }
             if count == 0 {
@@ -1756,7 +1783,11 @@ priv fn parse_class_body(mut p: Parser) fails { SyntaxAbort } {
     p_expect(mut p, .Indent, [.Indent])?
     let count: u64 = 0
     while !at(p, .Dedent) && !at_eof(p) {
-        parse_class_stmt(mut p)?
+        if p.recovering {
+            recover_class_stmt(mut p, true)
+        } else {
+            parse_class_stmt(mut p)?
+        }
         count += 1
     }
     if count == 0 {
@@ -1871,7 +1902,11 @@ priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
         }
         p_advance(mut p)
         while !at(p, .Dedent) && !at_eof(p) {
-            parse_func_stmt(mut p)?
+            if p.recovering {
+                recover_func_stmt(mut p)
+            } else {
+                parse_func_stmt(mut p)?
+            }
         }
         p_expect(mut p, .Dedent, [.Dedent])?
         if at(p, .Newline) {
@@ -2067,7 +2102,11 @@ priv fn parse_match_stmt(mut p: Parser) fails { SyntaxAbort } {
     p_expect(mut p, .Indent, [.Indent])?
     let count: u64 = 0
     while !at(p, .Dedent) && !at_eof(p) {
-        parse_match_branch(mut p)?
+        if p.recovering {
+            recover_match_branch(mut p)
+        } else {
+            parse_match_branch(mut p)?
+        }
         count += 1
     }
     if count == 0 {
@@ -2527,7 +2566,11 @@ priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
         p_expect(mut p, .Indent, [.Indent])?
         let count: u64 = 0
         while !at(p, .Dedent) && !at_eof(p) {
-            parse_func_stmt(mut p)?
+            if p.recovering {
+                recover_func_stmt(mut p)
+            } else {
+                parse_func_stmt(mut p)?
+            }
             count += 1
         }
         if count == 0 {

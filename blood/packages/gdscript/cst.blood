@@ -66,7 +66,8 @@ pub enum CstNodeKind {
     NameExpr,
     LiteralExpr,
     NodePathExpr,
-    StringNameExpr
+    StringNameExpr,
+    Error
 }
 
 /// One ordered child of a CST node: a nested node id or a leaf index.
