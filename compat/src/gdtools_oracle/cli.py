@@ -104,6 +104,15 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accepted for symmetry; report output is always JSON",
     )
+    addon_parser = subparsers.add_parser(
+        "addon-assets",
+        help="generate or check the bundled native-test addon module",
+    )
+    addon_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the committed module without writing",
+    )
     return parser
 
 
@@ -196,6 +205,19 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
 
         result = compare_native_runner(Path(args.binary), root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "addon-assets":
+        from gdtools_oracle.addon_assets import (
+            verify_addon_assets,
+            write_addon_assets_module,
+        )
+
+        if args.check:
+            result = verify_addon_assets(root)
+        else:
+            result = write_addon_assets_module(root)
         _emit(result)
         return 0 if result["status"] == "ok" else 1
 

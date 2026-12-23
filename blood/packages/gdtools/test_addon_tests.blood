@@ -1,0 +1,200 @@
+namespace gdtools;
+
+// Unit tests for managed addon deployment (FR-12, NFR-1, NFR-7): fresh
+// installs, idempotent re-runs, backups of modified files, the version marker,
+// preserved unmanaged files and pinned error mapping.
+
+/// Number of bundled addon files.
+priv fn addon_test_asset_count() -> u64 {
+    return bundled_addon_assets().len()
+}
+
+/// Name of the bundled asset at `index`.
+priv fn addon_test_asset_name(index: u64) -> str {
+    let assets = bundled_addon_assets()
+    return assets[index].clone().name.clone()
+}
+
+/// Bundled payload of `name`, when it is part of the managed addon.
+priv fn addon_test_asset_content(name: str) -> Option<str> {
+    let assets = bundled_addon_assets()
+    let index: u64 = 0
+    while index < assets.len() {
+        let asset = assets[index].clone()
+        if asset.name.clone() == name {
+            return .Some(asset.content.clone())
+        }
+        index = index + 1
+    }
+    return .None
+}
+
+/// File bytes, or `None` when the path cannot be read.
+priv fn addon_test_read(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let outcome = try {
+        std.sys.Fs.read_os(std.path.OsPath.from_str(path.clone()))?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    return .Some(outcome)
+}
+
+/// An empty byte payload for missing files.
+priv fn addon_test_empty_bytes() -> Vec<u8> {
+    let empty: Vec<u8> = []
+    return empty
+}
+
+/// Assert that a path contains exactly the bundled bytes of `name`.
+priv fn addon_test_assert_bundled(path: str, name: str) needs { std.test.Asserts, std.sys.Fs } {
+    let bytes = addon_test_read(path.clone()) ?? addon_test_empty_bytes()
+    let expected = std.bytes.of_str(addon_test_asset_content(name.clone()) ?? "")
+    std.test.assert_eq("byte length of ${name}", bytes.clone().len(), expected.clone().len())
+    std.test.assert_msg(std.bytes.eq(bytes.clone().view_of(), expected.clone().view_of()), "bundled bytes of ${name}")
+}
+
+/// Create `root/addons/gd-tools-test` and return the project root.
+priv fn addon_test_project(work: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.path.join(work.clone(), "project")
+    std.sys.Fs.make_dir_all(root.clone())?
+    return root.clone()
+}
+
+test "addon deployment creates the pinned asset set" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let result = install_native_test_addon(root.clone())?
+        std.test.assert_eq("created", result.created, addon_test_asset_count())
+        std.test.assert_eq("updated", result.updated, 0)
+        std.test.assert_eq("backed up", result.backed_up, 0)
+        std.test.assert_msg(result.version_written, "version marker written")
+        std.test.assert_eq("warnings", result.warnings.len(), 0)
+        let target = addon_project_dir(root.clone())
+        let entries = std.sys.Fs.list(target.clone())?
+        std.test.assert_eq("entry count", entries.len(), addon_test_asset_count() + 1)
+        let index: u64 = 0
+        while index < addon_test_asset_count() {
+            let name = addon_test_asset_name(index)
+            addon_test_assert_bundled(std.path.join(target, name), name)
+            index = index + 1
+        }
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        let version = addon_test_read(version_path.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(version.clone().view_of(), std.bytes.of_str(addon_version_content()).view_of()), "version bytes")
+    }
+}
+
+test "addon deployment leaves byte identical files untouched" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-idempotent")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let first = install_native_test_addon(root.clone())?
+        std.test.assert_eq("first run creates", first.created, addon_test_asset_count())
+        let name = addon_test_asset_name(1)
+        let path = std.path.join(addon_project_dir(root.clone()), name.clone())
+        let before = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path.clone()))?
+        let second = install_native_test_addon(root.clone())?
+        std.test.assert_eq("no creates", second.created, 0)
+        std.test.assert_eq("no updates", second.updated, 0)
+        std.test.assert_eq("no backups", second.backed_up, 0)
+        std.test.assert_msg(!second.version_written, "version marker untouched")
+        let after = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path.clone()))?
+        std.test.assert_eq("inode preserved", after.inode, before.inode)
+        std.test.assert_eq("mtime preserved", after.modified, before.modified)
+        addon_test_assert_bundled(path.clone(), name.clone())
+    }
+}
+
+test "modified addon files are backed up before overwriting" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-backup")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        install_native_test_addon(root.clone())?
+        let name = addon_test_asset_name(1)
+        let target = addon_project_dir(root.clone())
+        let path = std.path.join(target.clone(), name.clone())
+        atomic_write_text(path.clone(), "custom content\n")?
+        let result = install_native_test_addon(root.clone())?
+        std.test.assert_eq("created", result.created, 0)
+        std.test.assert_eq("updated", result.updated, 1)
+        std.test.assert_eq("backed up", result.backed_up, 1)
+        std.test.assert_eq("warnings", result.warnings.len(), 1)
+        let backup = addon_backup_path(root.clone(), name.clone())
+        std.test.assert_eq_str("warning text", result.warnings[0].clone(), addon_backup_warning(name.clone(), backup.clone()))
+        let saved = addon_test_read(backup.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(saved.clone().view_of(), std.bytes.of_str("custom content\n").view_of()), "backup content")
+        addon_test_assert_bundled(path.clone(), name.clone())
+    }
+}
+
+test "addon version marker is rewritten only when it differs" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-version")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        install_native_test_addon(root.clone())?
+        let version_path = std.path.join(addon_project_dir(root.clone()), addon_version_file_name())
+        atomic_write_text(version_path.clone(), "0.9.0\n")?
+        let repaired = install_native_test_addon(root.clone())?
+        std.test.assert_msg(repaired.version_written, "version marker rewritten")
+        std.test.assert_eq("created", repaired.created, 0)
+        let version = addon_test_read(version_path.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(version.clone().view_of(), std.bytes.of_str(addon_version_content()).view_of()), "version bytes")
+        let stable = install_native_test_addon(root.clone())?
+        std.test.assert_msg(!stable.version_written, "version marker stable")
+    }
+}
+
+test "addon deployment preserves unmanaged and stale files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-stale")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let project_file = std.path.join(root.clone(), "project.godot")
+        atomic_write_text(project_file.clone(), "[application]\n")?
+        install_native_test_addon(root.clone())?
+        let target = addon_project_dir(root.clone())
+        let custom = std.path.join(target.clone(), "custom_helper.gd")
+        atomic_write_text(custom.clone(), "extends Node\n")?
+        let result = install_native_test_addon(root.clone())?
+        std.test.assert_eq("created", result.created, 0)
+        std.test.assert_eq("updated", result.updated, 0)
+        let kept = addon_test_read(custom.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(kept.clone().view_of(), std.bytes.of_str("extends Node\n").view_of()), "stale file preserved")
+        let project = addon_test_read(project_file.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(project.clone().view_of(), std.bytes.of_str("[application]\n").view_of()), "project file preserved")
+    }
+}
+
+test "addon deployment maps filesystem failures onto the pinned error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-failure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let last = addon_test_asset_name(addon_test_asset_count() - 1)
+        let blocked = std.path.join(addon_project_dir(root.clone()), last.clone())
+        std.sys.Fs.make_dir_all(blocked.clone())?
+        let message = try {
+            install_native_test_addon(root.clone())?
+            ""
+        } catch {
+            AddonError.Message(text) => text.clone()
+        }
+        std.test.assert_msg(message.len() > 0, "failure carries a message")
+        std.test.assert_msg(std.text.starts_with(message.clone(), "unable to read "), "failure names the read action")
+        std.test.assert_msg(std.text.starts_with(message.clone(), "unable to read ${blocked.clone()}: "), "failure names the offending path")
+        std.test.assert_eq_str("error code", addon_error_code(), "GdToolsError")
+        std.test.assert_eq("error exit code", addon_error_exit_code(), 2)
+        std.test.assert_eq("wrapped exit code", addon_error_exit_code_of(AddonError.Message("boom")), 2)
+        std.test.assert_eq_str("wrapped message", addon_error_message(AddonError.Message("boom")), "boom")
+        let target = addon_project_dir(root.clone())
+        let first_name = addon_test_asset_name(0)
+        addon_test_assert_bundled(std.path.join(target.clone(), first_name.clone()), first_name.clone())
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        std.test.assert_msg(addon_test_read(version_path.clone()) is .None, "version marker deferred")
+    }
+}

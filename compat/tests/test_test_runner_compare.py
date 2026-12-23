@@ -18,6 +18,10 @@ from gdtools_oracle.test_runner_baselines import (
     normalize_runner_output,
 )
 from gdtools_oracle.test_runner_compare import (
+    ADDON_VERSION_MARKER,
+    ADDON_VERSION_RELATIVE_PATH,
+    addon_expectations,
+    compare_installed_addons,
     load_test_runner_baseline,
 )
 from gdtools_oracle.errors import OracleError
@@ -30,6 +34,10 @@ except ImportError:
 _ADDON_CONTENT = "addon bytes\n"
 _ADDON_SHA = hashlib.sha256(_ADDON_CONTENT.encode("utf-8")).hexdigest()
 _ADDON_SIZE = len(_ADDON_CONTENT.encode("utf-8"))
+
+# The Blood runtime stamps the Blood package version, which the upstream
+# golden entry for `_version.txt` in the tiny baseline does not carry.
+_ADDON_VERSION = "0.1.0\n"
 
 
 def _tiny_baseline() -> dict:
@@ -85,56 +93,63 @@ def _write_tiny_runner_root(root: Path) -> None:
 def _write_dummy_binary(root: Path, mode: str) -> Path:
     """Write an executable Python dummy native binary."""
     script = f"""#!{sys.executable}
-import os
 import sys
 from pathlib import Path
 
 cwd = Path.cwd()
 mode = {mode!r}
+addon_dir = cwd / "addons/gd-tools-test"
+
+
+def write_addon(name, content):
+    addon_dir.mkdir(parents=True, exist_ok=True)
+    (addon_dir / name).write_text(content, encoding="utf-8")
+
+
 if not (cwd / "data.txt").is_file():
     sys.stderr.write("fixture missing\\n")
     sys.exit(9)
 if mode == "pass":
     (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text({_ADDON_CONTENT!r}, encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", {_ADDON_VERSION!r})
     sys.stdout.write("ok\\n")
     sys.exit(0)
 if mode == "stdout":
     (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text({_ADDON_CONTENT!r}, encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", {_ADDON_VERSION!r})
     sys.stdout.write("wrong\\n")
     sys.exit(0)
 if mode == "stderr":
     (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text({_ADDON_CONTENT!r}, encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", {_ADDON_VERSION!r})
     sys.stdout.write("ok\\n")
     sys.stderr.write("noise\\n")
     sys.exit(0)
 if mode == "exit":
     (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text({_ADDON_CONTENT!r}, encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", {_ADDON_VERSION!r})
     sys.stdout.write("ok\\n")
     sys.exit(3)
 if mode == "file":
     (cwd / "out.txt").write_text("different\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text({_ADDON_CONTENT!r}, encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", {_ADDON_VERSION!r})
     sys.stdout.write("ok\\n")
     sys.exit(0)
 if mode == "addon":
     (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
-    addon = cwd / "addons/gd-tools-test/gd_tools_test.gd"
-    addon.parent.mkdir(parents=True, exist_ok=True)
-    addon.write_text("tampered\\n", encoding="utf-8")
+    write_addon("gd_tools_test.gd", "tampered\\n")
+    write_addon("_version.txt", {_ADDON_VERSION!r})
+    sys.stdout.write("ok\\n")
+    sys.exit(0)
+if mode == "version":
+    (cwd / "out.txt").write_text("out\\n", encoding="utf-8")
+    write_addon("gd_tools_test.gd", {_ADDON_CONTENT!r})
+    write_addon("_version.txt", "9.9.9\\n")
     sys.stdout.write("ok\\n")
     sys.exit(0)
 if mode == "missing_addon":
@@ -187,6 +202,7 @@ class CompareNativeRunnerTests(unittest.TestCase):
             "missing_addon": (
                 "addon:addons/gd-tools-test/gd_tools_test.gd"
             ),
+            "version": "addon:addons/gd-tools-test/_version.txt",
         }
         for mode, surface in expectations.items():
             with self.subTest(mode=mode):
@@ -374,6 +390,76 @@ class CompareNativeRunnerTests(unittest.TestCase):
             self.assertEqual(
                 payload["errors"][0]["code"],
                 "test_runner_baseline_missing",
+            )
+
+    def test_addon_expectations_skip_the_version_marker(self) -> None:
+        """Only the nine upstream ``.gd`` files come from the golden."""
+        baseline_path = (
+            paths.installed_repo_root()
+            / paths.TEST_RUNNER_GOLDEN_DIR
+            / TEST_RUNNER_BASELINE_FILE
+        )
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        expected = addon_expectations(baseline["addon_files"])
+        self.assertEqual(len(baseline["addon_files"]), 10)
+        self.assertEqual(len(expected), 9)
+        self.assertTrue(
+            all(rel.endswith(".gd") for rel in expected), expected
+        )
+        self.assertNotIn(ADDON_VERSION_RELATIVE_PATH, expected)
+
+    def test_installed_marker_is_pinned_to_the_blood_version(self) -> None:
+        """``_version.txt`` is checked against the Blood package version."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            addon = work / "addons/gd-tools-test/gd_tools_test.gd"
+            addon.parent.mkdir(parents=True)
+            addon.write_text(_ADDON_CONTENT, encoding="utf-8")
+            expected = {
+                "addons/gd-tools-test/gd_tools_test.gd": {
+                    "sha256": _ADDON_SHA,
+                    "size": _ADDON_SIZE,
+                }
+            }
+            marker = work / ADDON_VERSION_RELATIVE_PATH
+
+            missing = compare_installed_addons(
+                "vector_one", work, expected
+            )
+            self.assertEqual(
+                [item["surface"] for item in missing],
+                [f"addon:{ADDON_VERSION_RELATIVE_PATH}"],
+            )
+            self.assertEqual(missing[0]["expected"], ADDON_VERSION_MARKER)
+            self.assertIsNone(missing[0]["actual"])
+
+            marker.write_text("9.9.9\n", encoding="utf-8")
+            stale = compare_installed_addons("vector_one", work, expected)
+            self.assertEqual(
+                [item["surface"] for item in stale],
+                [f"addon:{ADDON_VERSION_RELATIVE_PATH}"],
+            )
+            self.assertEqual(stale[0]["actual"], "9.9.9\n")
+
+            marker.write_text(ADDON_VERSION_MARKER, encoding="utf-8")
+            self.assertEqual(
+                compare_installed_addons("vector_one", work, expected), []
+            )
+
+            addon.write_text("tampered\n", encoding="utf-8")
+            drifted = compare_installed_addons(
+                "vector_one", work, expected
+            )
+            self.assertEqual(
+                [item["surface"] for item in drifted],
+                ["addon:addons/gd-tools-test/gd_tools_test.gd"],
+            )
+            self.assertNotEqual(
+                drifted[0]["actual"]["sha256"], _ADDON_SHA
+            )
+            self.assertEqual(
+                drifted[0]["actual"]["size"],
+                len("tampered\n".encode("utf-8")),
             )
 
     def test_normalization_handles_temp_paths_and_run_ids(self) -> None:

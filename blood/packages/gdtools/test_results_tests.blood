@@ -1,0 +1,258 @@
+namespace gdtools;
+
+// Unit tests for native result aggregation, compact failure shaping, the
+// JUnit XML serializer, the `--json` payloads and the human formatter
+// (FR-11, FR-14, FR-15, FR-16).
+//
+// The pinned bytes below are transcribed from the committed test-runner
+// goldens (`junit/*.xml` and the `result_payloads` block of the golden
+// baseline), so a drift in the port fails here as well as in
+// `gdtools_oracle verify`.
+
+/// Pinned diagnostics object for the mixed pass/fail/skip fixture.
+priv fn results_mixed_diagnostics() -> std.json.Value needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        parse_protocol_json("{\"expected\": \"2\", \"actual\": \"1\"}", "fixture")?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_test_error(message)
+    }
+    return outcome
+}
+
+/// Upstream failure message with stack lines, used by the payload fixtures.
+priv fn results_fail_message() -> str {
+    return "expected 2, got 1\nstack line one\nstack line two\nstack line three\nstack line four"
+}
+
+/// Pinned empty diagnostics object.
+priv fn results_no_diagnostics() -> std.json.Value {
+    return protocol_empty_object()
+}
+
+/// Fail a test with `message` while keeping the error type intact.
+priv fn protocol_test_error(message: str) -> ProtocolError needs { std.test.Asserts } {
+    std.test.assert_msg(false, message.clone())
+    return protocol_error(message)
+}
+
+/// The four-detail fixture behind the pinned JUnit golden.
+priv fn results_junit_fixture() -> Vec<NativeResultDetail> needs { std.test.Asserts } fails { ProtocolError } {
+    let details: Vec<NativeResultDetail> = []
+    details.push(native_result_detail("MixedSuite", "test_pass", "passed", "", 0.01, 1, "", results_no_diagnostics()))
+    details.push(native_result_detail("MixedSuite", "test_fail", "failed", "expected 2, got 1", 0.02, 2, "first attempt fails", results_mixed_diagnostics()?))
+    details.push(native_result_detail("MixedSuite", "test_skip", "skipped", "not today", 0.0, 1, "", results_no_diagnostics()))
+    details.push(native_result_detail("MixedSuite", "test_flaky", "passed", "", 0.005, 2, "", results_no_diagnostics()))
+    return details
+}
+
+/// The three-detail fixture behind the pinned `--json` payload goldens.
+priv fn results_payload_fixture() -> Vec<NativeResultDetail> needs { std.test.Asserts } fails { ProtocolError } {
+    let details: Vec<NativeResultDetail> = []
+    details.push(native_result_detail("MixedSuite", "test_pass", "passed", "", 0.01, 1, "", results_no_diagnostics()))
+    details.push(native_result_detail("MixedSuite", "test_fail", "failed", results_fail_message(), 0.02, 2, "first attempt fails", results_mixed_diagnostics()?))
+    details.push(native_result_detail("MixedSuite", "test_skip", "skipped", "not today", 0.0, 1, "", results_no_diagnostics()))
+    return details
+}
+
+/// Pinned `pass_fail_skip_flaky.xml` bytes as text.
+priv fn results_junit_expected() -> str {
+    let head = "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"4\" failures=\"1\" skipped=\"1\" time=\"0.035000\">"
+    let passing = "<testcase classname=\"MixedSuite\" name=\"test_pass\" time=\"0.010000\" />"
+    let failing = "<testcase classname=\"MixedSuite\" name=\"test_fail\" time=\"0.020000\"><failure message=\"expected 2, got 1\">expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}</failure></testcase>"
+    let skipping = "<testcase classname=\"MixedSuite\" name=\"test_skip\" time=\"0.000000\"><skipped message=\"not today\" /></testcase>"
+    let flaky = "<testcase classname=\"MixedSuite\" name=\"test_flaky\" time=\"0.005000\"><properties><property name=\"flaky\" value=\"true\" /><property name=\"attempts\" value=\"2\" /></properties></testcase>"
+    return "${head}${passing}${failing}${skipping}${flaky}</testsuite></testsuites>"
+}
+
+/// Pinned `with_artifact_index.xml` bytes as text.
+priv fn results_junit_index_expected() -> str {
+    let head = "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"1\" failures=\"1\" skipped=\"0\" time=\"0.500000\">"
+    let props = "<properties><property name=\"artifact_index\" value=\"/project/.gd-tools/artifacts/run-123/artifacts.json\" /></properties>"
+    let case = "<testcase classname=\"FailingSuite\" name=\"test_fail\" time=\"0.500000\"><failure message=\"Test failed\" /></testcase>"
+    return "${head}${props}${case}</testsuite></testsuites>"
+}
+
+/// Pinned `result_payload` JSON text for the mixed fixture.
+priv fn results_payload_expected() -> str {
+    let head = "{\"status\": \"failed\", \"total\": 3, \"passed\": 1, \"failed\": 1, \"skipped\": 1, \"duration\": 0.03"
+    let paths = ", \"junit_xml_path\": \"/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"/project/artifacts.json\""
+    let failures = ", \"failures\": [{\"suite\": \"MixedSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1 | stack line one | stack line two\"}]}"
+    return "${head}${paths}${failures}"
+}
+
+/// Build a string of `count` repeated `byte_text` copies.
+priv fn results_repeat(byte_text: str, count: u64) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < count {
+        out.push_str(byte_text)
+        i = i + 1
+    }
+    return out.finish()
+}
+
+test "native statuses bucket into pass, skip and fail" {
+    std.test.assert_eq_str("passed", native_status_bucket_text("passed"), "pass")
+    std.test.assert_eq_str("skipped", native_status_bucket_text("skipped"), "skip")
+    std.test.assert_eq_str("pending", native_status_bucket_text("pending"), "skip")
+    std.test.assert_eq_str("failed", native_status_bucket_text("failed"), "fail")
+    std.test.assert_eq_str("error", native_status_bucket_text("error"), "fail")
+    std.test.assert_eq_str("timeout", native_status_bucket_text("timeout"), "fail")
+    std.test.assert_eq_str("crashed", native_status_bucket_text("crashed"), "fail")
+}
+
+test "native summary counts totals and duration in order" {
+    let details = results_junit_fixture()?
+    let summary = native_result_summary(details.clone())
+    std.test.assert_eq("total", summary.total, 4)
+    std.test.assert_eq("passed", summary.passed, 2)
+    std.test.assert_eq("failed", summary.failed, 1)
+    std.test.assert_eq("skipped", summary.skipped, 1)
+    // The pinned golden renders this sum as `0.034999999999999996`.
+    std.test.assert_eq_str("duration", native_float_text(summary.duration), "0.034999999999999996")
+    std.test.assert_eq_str("payload status", native_payload_status(summary.clone()), "failed")
+}
+
+test "native float text matches the oracle json rendering" {
+    std.test.assert_eq_str("zero", native_float_text(0.0), "0.0")
+    std.test.assert_eq_str("hundredth", native_float_text(0.01), "0.01")
+    std.test.assert_eq_str("thousandth", native_float_text(0.005), "0.005")
+    std.test.assert_eq_str("fraction", native_float_text(0.035), "0.035")
+    std.test.assert_eq_str("sum", native_float_text(0.01 + 0.02 + 0.0 + 0.005), "0.034999999999999996")
+}
+
+test "native overall status prefers error over failure and success" {
+    let passing: Vec<NativeResultDetail> = []
+    passing.push(native_result_detail("S", "a", "passed", "", 0.1, 1, "", results_no_diagnostics()))
+    std.test.assert_eq_str("all passed", native_overall_status(passing.clone()), "passed")
+
+    let failing = passing.clone()
+    failing.push(native_result_detail("S", "b", "failed", "boom", 0.1, 1, "", results_no_diagnostics()))
+    std.test.assert_eq_str("failed wins", native_overall_status(failing.clone()), "failed")
+
+    let failing_skipped = failing.clone()
+    failing_skipped.push(native_result_detail("S", "c", "skipped", "", 0.1, 1, "", results_no_diagnostics()))
+    std.test.assert_eq_str("skips do not fail the run", native_overall_status(failing_skipped.clone()), "failed")
+
+    let errored = failing_skipped.clone()
+    errored.push(native_result_detail("S", "d", "error", "infra", 0.1, 1, "", results_no_diagnostics()))
+    std.test.assert_eq_str("error wins", native_overall_status(errored.clone()), "error")
+}
+
+test "native retries report flaky tests only when they eventually passed" {
+    std.test.assert_msg(native_is_flaky("pass", 2), "passed twice is flaky")
+    std.test.assert_msg(native_is_flaky("passed", 3), "passed thrice is flaky")
+    std.test.assert_msg(!native_is_flaky("pass", 1), "single attempt is stable")
+    std.test.assert_msg(!native_is_flaky("fail", 2), "retried failure is not flaky")
+    std.test.assert_msg(!native_is_flaky("skip", 2), "skips are never flaky")
+}
+
+test "compact failures collapse the message and keep the first lines" {
+    std.test.assert_eq_str("collapse", native_collapse_message("first line\nsecond line"), "first line")
+    std.test.assert_eq_str("empty", native_collapse_message(""), "")
+    let long = results_repeat("x", 130)
+    let collapsed = native_collapse_message(long.clone())
+    let collapsed_expected = std.text.Builder.new()
+    collapsed_expected.push_str_range(long.clone(), 0, native_compact_message_limit() - 1)
+    collapsed_expected.push_str(native_ellipsis())
+    std.test.assert_eq_str("collapsed text", collapsed.clone(), collapsed_expected.finish())
+    std.test.assert_eq_str("snippet", native_failure_snippet("a\nb\nc\nd"), "a | b | c")
+    std.test.assert_eq_str("blank lines dropped", native_failure_snippet("\n\n one \n\n"), "one")
+    let wide = "${results_repeat("a", 80)}\n${results_repeat("b", 80)}\n${results_repeat("c", 80)}"
+    let joined = "${results_repeat("a", 80)} | ${results_repeat("b", 80)} | ${results_repeat("c", 80)}"
+    let snippet = native_failure_snippet(wide.clone())
+    let snippet_expected = std.text.Builder.new()
+    snippet_expected.push_str_range(joined.clone(), 0, native_compact_snippet_limit() - 1)
+    snippet_expected.push_str(native_ellipsis())
+    std.test.assert_eq_str("snippet text", snippet.clone(), snippet_expected.finish())
+}
+
+test "compact failures render locations from diagnostics" {
+    let file_line = try { parse_protocol_json("{\"file\": \"a.gd\", \"line\": 3}", "fixture")? } catch { ProtocolError { message, .. } => fail protocol_test_error(message) }
+    std.test.assert_eq_str("file and line", native_failure_location(file_line.clone()) ?? "", "a.gd:3")
+    let direct = try { parse_protocol_json("{\"location\": \"res://x.gd:9\"}", "fixture")? } catch { ProtocolError { message, .. } => fail protocol_test_error(message) }
+    std.test.assert_eq_str("direct location", native_failure_location(direct.clone()) ?? "", "res://x.gd:9")
+    let nested = try { parse_protocol_json("{\"location\": {\"file\": \"b.gd\"}}", "fixture")? } catch { ProtocolError { message, .. } => fail protocol_test_error(message) }
+    std.test.assert_eq_str("nested file", native_failure_location(nested.clone()) ?? "", "b.gd")
+    let digits = try { parse_protocol_json("{\"line\": \"7\"}", "fixture")? } catch { ProtocolError { message, .. } => fail protocol_test_error(message) }
+    std.test.assert_eq_str("string line", native_failure_location(digits.clone()) ?? "", "line 7")
+    std.test.assert_eq_str("absent", native_failure_location(results_no_diagnostics()) ?? "", "")
+}
+
+test "compact failure entries match the pinned oracle shape" {
+    let details = results_payload_fixture()?
+    let failures = native_compact_failures(details.clone())
+    std.test.assert_eq("one failure", failures.len(), 1)
+    let entry = failures[0].clone()
+    std.test.assert_eq_str("suite", entry.suite.clone(), "MixedSuite")
+    std.test.assert_eq_str("test name", entry.r#test.clone(), "test_fail")
+    std.test.assert_eq_str("message", entry.message.clone(), "expected 2, got 1")
+    std.test.assert_msg(entry.location is .None, "no location for bare diagnostics")
+    std.test.assert_eq_str("snippet", entry.snippet.clone() ?? "", "expected 2, got 1 | stack line one | stack line two")
+    let expected = "{\"suite\": \"MixedSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1 | stack line one | stack line two\"}"
+    std.test.assert_eq_str("entry json", native_compact_failure_json(entry.clone()), expected)
+    std.test.assert_eq_str("compact line", native_format_compact_failure(entry.clone()), "MixedSuite.test_fail: expected 2, got 1")
+}
+
+test "json result payload matches the pinned oracle payload" {
+    let details = results_payload_fixture()?
+    let summary = native_result_summary(details.clone())
+    let payload = native_result_payload_json(summary.clone(), .Some("/project/.gd-tools/results.xml"), .None, .Some("/project/artifacts.json"), details.clone())
+    std.test.assert_eq_str("result payload", payload.clone(), results_payload_expected())
+    let error_status = "error"
+    let error_payload = native_error_payload_json(error_status)
+    std.test.assert_eq_str("error payload", error_payload.clone(), "{\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}")
+}
+
+test "junit xml matches the pinned oracle bytes" {
+    let details = results_junit_fixture()?
+    let xml = native_junit_xml(details.clone(), 0.035, .None)
+    std.test.assert_eq_str("junit xml", xml.clone(), results_junit_expected())
+    std.test.assert_eq("junit byte length", native_junit_bytes(details.clone(), 0.035, .None).len(), results_junit_expected().len())
+
+    let failing: Vec<NativeResultDetail> = []
+    failing.push(native_result_detail("FailingSuite", "test_fail", "failed", "", 0.5, 1, "", results_no_diagnostics()))
+    let indexed = native_junit_xml(failing.clone(), 0.5, .Some("/project/.gd-tools/artifacts/run-123/artifacts.json"))
+    std.test.assert_eq_str("junit with artifact index", indexed.clone(), results_junit_index_expected())
+}
+
+test "junit xml is written atomically next to its parent directory" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-results")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let details = results_junit_fixture()?
+        let target = std.path.join(tmp.join("out")?, "nested/results.xml")
+        native_write_junit_xml(target.clone(), details.clone(), 0.035, .None)?
+        let reloaded = std.sys.Fs.read_text_os(std.path.OsPath.from_str(target.clone()))?
+        std.test.assert_eq_str("written bytes", reloaded.clone(), results_junit_expected())
+    }
+}
+
+test "human output keeps upstream wording and bounds captured streams" {
+    let details = results_payload_fixture()?
+    let summary = native_result_summary(details.clone())
+    let compact = native_human_result_lines(summary.clone(), .None, details.clone(), "out", "err", true, 0)
+    std.test.assert_eq_str("compact summary", compact[0].clone(), "Tests: 3 total, 1 passed, 1 failed, 1 skipped, 0.03s")
+    std.test.assert_eq_str("compact failure line", compact[1].clone(), "MixedSuite.test_fail: expected 2, got 1")
+    std.test.assert_eq_str("compact footer", compact[2].clone(), "1 failed, 1 passed, 1 skipped")
+
+    let passing: Vec<NativeResultDetail> = []
+    passing.push(native_result_detail("S", "a", "passed", "", 0.1, 1, "", results_no_diagnostics()))
+    let passing_summary = native_result_summary(passing.clone())
+    let table = native_human_result_lines(passing_summary.clone(), .Some("/project/artifacts.json"), passing.clone(), "", "", false, 5)
+    std.test.assert_eq_str("table title", table[0].clone(), "Test Results")
+    std.test.assert_eq_str("artifact line", table[3].clone(), "Run artifacts: /project/artifacts.json")
+    let last_table = table.clone().len() - 1
+    std.test.assert_eq_str("success line", table[last_table].clone(), "All 1 test(s) passed.")
+
+    let long_out = results_repeat("y", 6000)
+    let failed = native_human_result_lines(summary.clone(), .None, details.clone(), long_out.clone(), "", false, 0)
+    std.test.assert_eq_str("failure line", failed[3].clone(), "✗ MixedSuite.test_fail: ${results_fail_message()}")
+    std.test.assert_eq_str("diagnostics line", failed[4].clone(), "Diagnostics: {\"actual\": \"1\", \"expected\": \"2\"}")
+    std.test.assert_msg(std.text.ends_with(failed[5].clone(), "\n... (truncated)"), "stdout truncated")
+    std.test.assert_eq_str("stderr header", failed[6].clone(), "\n--- Godot stderr ---\n")
+
+    std.test.assert_eq_str("short output untouched", native_truncate_output("tiny"), "tiny")
+    std.test.assert_eq_str("json routes to stderr", native_results_stream(true), "stderr")
+    std.test.assert_eq_str("human routes to stdout", native_results_stream(false), "stdout")
+}

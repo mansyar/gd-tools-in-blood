@@ -1,0 +1,187 @@
+namespace gdtools;
+
+// Managed native test addon deployment (FR-12, NFR-1, NFR-7).
+//
+// Ports `gd_tools.init.install_native_test_addon`. The bundled bytes come from
+// the generated `test_addon_assets.blood` module, byte-identical files are left
+// untouched (mtime included), modified files are backed up under `.backups/`
+// with a warning before being overwritten, unmanaged files are preserved, and
+// the version marker is rewritten only when its bytes differ. Every filesystem
+// failure is mapped onto `AddonError`, which carries the pinned error code and
+// exit status used by the CLI.
+
+/// Failure while deploying the managed addon.
+priv enum AddonError {
+    Message(str)
+}
+
+/// Error code reported for addon deployment failures.
+priv fn addon_error_code() -> str { "GdToolsError" }
+
+/// Exit code used when the managed addon cannot be deployed.
+priv fn addon_error_exit_code() -> u8 { 2 }
+
+/// Wrap an addon deployment failure.
+priv fn addon_error(message: str) -> AddonError {
+    AddonError.Message(message.clone())
+}
+
+/// Message of an addon deployment failure.
+priv fn addon_error_message(err: AddonError) -> str {
+    match err {
+        AddonError.Message(message) => message.clone()
+    }
+}
+
+/// Exit code of an addon deployment failure.
+priv fn addon_error_exit_code_of(err: AddonError) -> u8 {
+    match err {
+        AddonError.Message(_) => addon_error_exit_code()
+    }
+}
+
+/// Directory of the managed addon relative to a project root.
+priv fn addon_relative_dir() -> str { "addons/gd-tools-test" }
+
+/// Name of the backup directory inside the managed addon.
+priv fn addon_backup_dir_name() -> str { ".backups" }
+
+/// Name of the generated version marker.
+priv fn addon_version_file_name() -> str { "_version.txt" }
+
+/// Absolute directory of the managed addon inside a project.
+priv fn addon_project_dir(project_root: str) -> str {
+    return std.path.join(project_root.clone(), addon_relative_dir())
+}
+
+/// Absolute backup directory of the managed addon.
+priv fn addon_backup_dir(project_root: str) -> str {
+    return std.path.join(addon_project_dir(project_root.clone()), addon_backup_dir_name())
+}
+
+/// Backup path used for `name`.
+priv fn addon_backup_path(project_root: str, name: str) -> str {
+    return std.path.join(addon_backup_dir(project_root.clone()), "${name.clone()}.bak")
+}
+
+/// Version marker content written for the bundled addon.
+priv fn addon_version_content() -> str {
+    return bundled_addon_version()
+}
+
+/// Warning emitted before a modified addon file is overwritten.
+priv fn addon_backup_warning(name: str, backup_path: str) -> str {
+    return "Warning: ${name.clone()} was modified. Backed up to ${backup_path.clone()} before overwriting."
+}
+
+/// Outcome of one addon deployment.
+priv struct AddonSyncResult {
+    priv created: u64,
+    priv updated: u64,
+    priv backed_up: u64,
+    priv version_written: bool,
+    priv warnings: Vec<str>
+}
+
+/// Filesystem failure text for `action` on `path`.
+priv fn addon_io_failure(action: str, path: str, kind: std.sys.IoKind) -> AddonError {
+    return addon_error("${action.clone()} ${path.clone()}: ${std.sys.IoKind.message(kind)}")
+}
+
+/// Create `dir` and its parents, mapping failures onto `AddonError`.
+priv fn addon_ensure_dir(dir: str) needs { std.sys.Fs } fails { AddonError } {
+    try {
+        std.sys.Fs.make_dir_all(dir.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail addon_io_failure("unable to create directory", dir.clone(), kind)
+    }
+}
+
+/// Bytes of `path`, or `None` when it does not exist.
+priv fn addon_read_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { AddonError } {
+    let present = try {
+        std.sys.Fs.exists(path.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail addon_io_failure("unable to inspect", path.clone(), kind)
+    }
+    if !present {
+        return .None
+    }
+    let outcome = try {
+        std.sys.Fs.read_os(std.path.OsPath.from_str(path.clone()))?
+    } catch {
+        std.sys.IoError { kind, .. } => fail addon_io_failure("unable to read", path.clone(), kind)
+    }
+    return .Some(outcome)
+}
+
+/// Write `payload` to `path` atomically.
+priv fn addon_write_bytes(path: str, payload: Vec<u8>) needs { std.sys.Fs } fails { AddonError } {
+    try {
+        atomic_write_bytes(path.clone(), payload.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail addon_io_failure("unable to write", path.clone(), kind)
+    }
+}
+
+/// Copy `path` into the addon backup directory and return the backup path.
+priv fn addon_backup_copy(project_root: str, path: str) -> str needs { std.sys.Fs } fails { AddonError } {
+    addon_ensure_dir(addon_backup_dir(project_root.clone()))?
+    let backup = addon_backup_path(project_root.clone(), io_base_name(path.clone()))
+    try {
+        std.sys.Fs.copy_file(path.clone(), backup.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail addon_io_failure("unable to back up", path.clone(), kind)
+    }
+    return backup.clone()
+}
+
+/// Write the version marker when its bytes differ, reporting whether it did.
+priv fn addon_sync_version(project_root: str) -> bool needs { std.sys.Fs } fails { AddonError } {
+    let path = std.path.join(addon_project_dir(project_root.clone()), addon_version_file_name())
+    let expected = std.bytes.of_str(addon_version_content())
+    let current = addon_read_bytes(path.clone())?
+    let needs_write = true
+    if current is .Some(bytes) {
+        if std.bytes.eq(bytes.clone().view_of(), expected.clone().view_of()) {
+            needs_write = false
+        }
+    }
+    if needs_write {
+        addon_write_bytes(path.clone(), expected.clone())?
+    }
+    return needs_write
+}
+
+/// Deploy the bundled native test addon into `project_root`.
+priv fn install_native_test_addon(project_root: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
+    let target = addon_project_dir(project_root.clone())
+    addon_ensure_dir(target.clone())?
+    let assets = bundled_addon_assets()
+    let warnings: Vec<str> = []
+    let created: u64 = 0
+    let updated: u64 = 0
+    let backed_up: u64 = 0
+    let index: u64 = 0
+    while index < assets.len() {
+        let asset = assets[index].clone()
+        let path = std.path.join(target, asset.name.clone())
+        let payload = std.bytes.of_str(asset.content.clone())
+        let existing = addon_read_bytes(path.clone())?
+        if existing is .Some(bytes) {
+            if !std.bytes.eq(bytes.clone().view_of(), payload.clone().view_of()) {
+                let backup = addon_backup_copy(project_root, path.clone())?
+                warnings.push(addon_backup_warning(asset.name.clone(), backup.clone()))
+                backed_up = backed_up + 1
+                updated = updated + 1
+                addon_write_bytes(path.clone(), payload.clone())?
+            }
+        } else {
+            created = created + 1
+            addon_write_bytes(path.clone(), payload.clone())?
+        }
+        index = index + 1
+    }
+    let version_written = addon_sync_version(project_root.clone())?
+    return AddonSyncResult { created: created, updated: updated, backed_up: backed_up, version_written: version_written, warnings: warnings }
+}

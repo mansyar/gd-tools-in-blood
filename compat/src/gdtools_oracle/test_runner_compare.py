@@ -3,6 +3,11 @@
 Vectors use fake-Godot fixtures so version probing, imports, preflight,
 runner results, JUnit XML, addon hashes, flag validation, and exit codes
 can be compared deterministically and offline.
+
+Addon comparison reproduces the nine upstream ``.gd`` files byte for byte
+and, separately, pins ``addons/gd-tools-test/_version.txt`` to the Blood
+``gdtools`` package version: the port deliberately stamps its own package
+version instead of the version of the upstream Python installer.
 """
 
 from __future__ import annotations
@@ -29,6 +34,14 @@ from gdtools_oracle.test_runner_baselines import (
 
 _ALLOWED_STRICTNESS = {"exact", "exit_only", "ignore"}
 _DEFAULT_TIMEOUT_SECONDS = 60
+
+# The Blood runtime stamps the Blood ``gdtools`` package version rather than
+# the upstream Python installer version (spec FR-13, plan P3.T1.2), so
+# ``_version.txt`` is checked against this pin instead of the upstream
+# golden entry in ``baseline["addon_files"]``. The nine ``.gd`` files below
+# are still compared byte for byte against that golden.
+ADDON_VERSION_MARKER = "0.1.0\n"
+ADDON_VERSION_RELATIVE_PATH = "addons/gd-tools-test/_version.txt"
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -206,12 +219,43 @@ def _subprocess_env() -> dict[str, str]:
     return env
 
 
-def _compare_addons(
+def addon_expectations(addons: dict[str, Any]) -> dict[str, Any]:
+    """Return the upstream addon entries the runtime must reproduce.
+
+    Args:
+        addons: ``baseline["addon_files"]`` from the committed golden.
+
+    Returns:
+        The nine ``.gd`` entries only. ``_version.txt`` is excluded because
+        the Blood runtime stamps its own package version; it is checked
+        separately by :func:`compare_installed_addons`.
+    """
+    return {
+        rel: record
+        for rel, record in addons.items()
+        if rel.endswith(".gd")
+    }
+
+
+def compare_installed_addons(
     vector_id: str,
     work: Path,
     expected_addons: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Compare installed native addon files by hash and size."""
+    """Compare installed native addon files by hash, size, and marker.
+
+    The nine ``.gd`` files must match the upstream golden SHA-256 and byte
+    size. ``addons/gd-tools-test/_version.txt`` is a deliberate divergence
+    and must equal :data:`ADDON_VERSION_MARKER` exactly.
+
+    Args:
+        vector_id: Vector id recorded in mismatch records.
+        work: Directory the native binary ran in.
+        expected_addons: Upstream ``.gd`` golden entries.
+
+    Returns:
+        Deterministic mismatch records, empty when the deployment matches.
+    """
     mismatches: list[dict[str, Any]] = []
     for rel, expected in sorted(expected_addons.items()):
         path = work / rel
@@ -232,6 +276,19 @@ def _compare_addons(
                     actual,
                 )
             )
+    marker = work / ADDON_VERSION_RELATIVE_PATH
+    installed_marker = (
+        marker.read_text(encoding="utf-8") if marker.is_file() else None
+    )
+    if installed_marker != ADDON_VERSION_MARKER:
+        mismatches.append(
+            _mismatch(
+                vector_id,
+                f"addon:{ADDON_VERSION_RELATIVE_PATH}",
+                ADDON_VERSION_MARKER,
+                installed_marker,
+            )
+        )
     return mismatches
 
 
@@ -334,7 +391,9 @@ def _run_vector(
                 )
         if vector.get("verify_addon"):
             mismatches.extend(
-                _compare_addons(vector_id, cwd, expected_addons)
+                compare_installed_addons(
+                    vector_id, cwd, expected_addons
+                )
             )
         return mismatches
 
@@ -361,7 +420,7 @@ def compare_native_runner(
     baseline = load_test_runner_baseline(root)
     _validate_binary(binary)
     resolved_binary = binary.resolve()
-    expected_addons = baseline["addon_files"]
+    expected_addons = addon_expectations(baseline["addon_files"])
     checked = 0
     mismatches: list[dict[str, Any]] = []
     for vector in baseline["cli_vectors"]:
