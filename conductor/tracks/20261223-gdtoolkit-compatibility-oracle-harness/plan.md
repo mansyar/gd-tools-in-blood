@@ -76,12 +76,15 @@
 - **Covers:** FR-6, AC-6
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/coverage/**`, `compat/README.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 7cf29d0
+- **Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-4.md
 
-- [ ] **P4.T1: Coverage planner baselines** — covers: FR-6
-  - [ ] **P4.T1.1:** Run the gd-tools coverage planner over its plan fixtures under the pinned oracle, capture deterministic plan JSON/error observations, and cross-check the snapshot's committed expected plan JSON.
-- [ ] **P4.T2: Coverage golden stability tests** — covers: AC-6
-  - [ ] **P4.T2.1:** Add tests for coverage golden drift, deterministic regeneration, fixture coverage, and failure behavior on malformed/missing inputs.
+- [x] **P4.T1: Coverage planner baselines** — covers: FR-6
+  - [x] **P4.T1.1:** Run the gd-tools coverage planner over its plan fixtures under the pinned oracle, capture deterministic plan JSON/error observations, and cross-check the snapshot's committed expected plan JSON.
+- [x] **P4.T2: Coverage golden stability tests** — covers: AC-6
+  - [x] **P4.T2.1:** Add tests for coverage golden drift, deterministic regeneration, fixture coverage, and failure behavior on malformed/missing inputs.
 
 ## Phase 5: CI Contract Job, Documentation, and Scope Audit
 
