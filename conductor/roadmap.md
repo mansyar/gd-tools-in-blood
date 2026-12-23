@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-2 | Spike platform runtime capabilities and record go/no-go findings | chore | high | RM-1 | 20261223-platform-runtime-capability-spike | user |
 | RM-3 | Build pinned gdtoolkit compatibility oracle harness and baseline corpus | feature | high | RM-1 | — | user |
 | RM-4 | Implement shared CLI contract for config, discovery, exclusions, JSON envelopes, and exit codes | feature | high | RM-1, RM-2, RM-3 | — | user |
 | RM-5 | Implement native test-runner vertical slice | feature | high | RM-2, RM-3, RM-4 | — | user |
