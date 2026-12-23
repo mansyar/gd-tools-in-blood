@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-4 | Implement shared CLI contract for config, discovery, exclusions, JSON envelopes, and exit codes | feature | high | RM-1, RM-2, RM-3 | 20261223-shared-cli-contract | user |
 | RM-5 | Implement native test-runner vertical slice | feature | high | RM-2, RM-3, RM-4 | — | user |
 | RM-6 | Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery | feature | high | RM-1, RM-3 | — | user |
 
