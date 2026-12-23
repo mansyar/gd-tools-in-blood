@@ -3,7 +3,7 @@
 - **Track:** `20261223-lossless-gdscript-parser`
 - **Type:** `feature`
 - **Branch:** `feat/20261223-lossless-gdscript-parser`
-- **Range:** `ef802ab10cc1ba75def821b2ee7562d2fec1856d..22dda77ea88bf430f324446b2ca5cdc7ab897ce4`
+- **Range:** `ef802ab10cc1ba75def821b2ee7562d2fec1856d..ab458635572dacdefaaa1e8135d75359177aef14`
 - **Date:** `2026-12-23`
 - **Verdict:** `PASS WITH FINDINGS`
 
@@ -11,10 +11,12 @@
 
 Round 1 found one High and four Medium correctness/parity issues plus two Low
 style nits; Phase R1 fixed all seven and all configured checks and 499 baseline
-checks pass. Delta re-review round 2 confirmed F1–F2, F4, and F6–F7 fixed, but
-found four remaining Medium oracle-parity gaps (F8–F11) in keyword-atom context,
-`get`/`set` type hints, and context-sensitive expected sets. These are in-scope
-and queued as Phase R2; no Critical or High findings remain.
+checks pass. Delta re-review round 2 confirmed F1–F2, F4, and F6–F7 fixed, found
+four remaining Medium oracle-parity gaps (F8–F11), and Phase R2 fixed them
+(122 Blood tests, 499 comparator checks, 72 harness tests). Round 3 confirmed
+F9 fully fixed and F8/F10/F11 largely corrected, with four residual Medium
+oracle-diagnostic context gaps (F12–F15) after the two-round review-fix cap;
+they are deferred as tracked follow-ups. No Critical or High findings remain.
 
 ## Verification
 
@@ -145,6 +147,39 @@ code tree (phase-5 checkpoint `3b0c7ad`; no non-conductor changes since).
   - **Fix:** Compute pattern-atom expected set from actual context (operator continuation, list/dict pattern delimiter set) instead of a fixed array.
   - **Requirement:** FR-4
   - **Test gap:** Add exact diagnostic tests for pattern-atom failure after binary operator and inside list/dict patterns.
+  - **Round 3 note:** R2 fixed list/dict/unary/ternary/boolean operator contexts; residual comparison/dot contexts tracked as F15.
+
+- **F12 — Semicolon statements in indented suites lose `_DEDENT` expected set (F10 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:387-396`
+  - **What:** `expected_expr_tail_after_stmt` infers indentation from the previous token; after `;` it emits `["_NL"]`, so `func f():\n\tpass; g() = 1` and `pass; return g() = 1` diverge from oracle `_DEDENT, _NL`.
+  - **Why:** Delta regression from the F10 change for semicolon-separated statements in indented suites.
+  - **Fix:** Pass/derive current suite kind (indented non-lambda vs inline/lambda) instead of previous-token heuristic; return `_DEDENT, _NL` for semicolon statements in indented suites.
+  - **Requirement:** FR-2
+  - **Test gap:** Add exact diagnostic tests for `pass; g() = 1`, `pass; return g() = 1`, plus inline/lambda `_NL` guards.
+
+- **F13 — Semicolon return keyword context loses `_DEDENT` (F8 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:2124-2133`
+  - **What:** `expected_return_keyword_error` uses the same previous-token heuristic; `func f():\n\tpass; return and` yields `_NL` instead of oracle `_DEDENT, _NL`.
+  - **Why:** F8 fix does not model indented-suite context correctly in semicolon statements.
+  - **Fix:** Use explicit indented-suite context helper shared with expression-statement path.
+  - **Requirement:** FR-2
+  - **Test gap:** Add exact rejection test for `pass; return and` asserting `_DEDENT, _NL` and token `AND`.
+
+- **F14 — Inline lambda return-keyword failure point differs from oracle (F8 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:2142-2144`
+  - **What:** In inline lambda `var f = func(): return if\n`, early rejection fires at `IF` with expected `_NL`, while oracle rejects at following `_NL` (line 1 col 26) with a 24-name expression-start expected set; `return if = 1` diverges similarly.
+  - **Why:** Inline lambda context not distinguished from inline/indented suites, producing different token/location/expected fields.
+  - **Fix:** Distinguish inline lambda suites and reproduce oracle failure point/expected set or avoid premature keyword rejection there while keeping indented lambda behavior.
+  - **Requirement:** FR-2
+  - **Test gap:** Add exact oracle-diagnostic tests for `var f = func(): return if` and `var f = func(): return if = 1`.
+
+- **F15 — Pattern expected set missing comparison/dot dimensions (F11 residual)**
+  - **File:** `blood/packages/gdscript/parser.blood:2791-2821`
+  - **What:** `PatternAtomContext`/`expected_pattern_atom` lacks comparison-operator and attribute-dot dimensions: `match x:\n\t1 < :` oracle expects 20 names incl. `PLUS, MINUS` (Blood emits 19 without `PLUS`), and `match x:\n\ta. :` oracle expects 17 names without `TILDE` (Blood includes it).
+  - **Why:** Exact strict diagnostics still diverge in valid match contexts.
+  - **Fix:** Add allow_plus/allow_tilde (or equivalent) context fields and propagate through postfix/operator calls.
+  - **Requirement:** FR-4
+  - **Test gap:** Add exact pattern diagnostic tests for `1 < :` and `a. :`.
 
 ### Low
 
@@ -181,7 +216,9 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 
 ## Debt
 
-- None deferred; F1–F7 fixed in Phase R1; F8–F11 to be fixed in Phase R2.
+- F12–F15 (Medium) remain after the two-round review-fix cap; tracked as roadmap
+  follow-ups per issues-and-debt gate (RM ids recorded below once captured).
+- Other findings F1–F11 resolved in Phases R1–R2.
 
 ## Doc sync
 
@@ -193,7 +230,12 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 4 | 2 | 0 |
 | 2 | PASS WITH FINDINGS | 0 | 0 | 4 | 0 | F1–F7 |
+| 3 | PASS WITH FINDINGS | 0 | 0 | 4 | 0 | F8–F11 (partially; residuals F12–F15) |
 
 Round 2 findings: F8–F11 (Medium, in-scope parity corrections). Fixed this
 round: F1 (rejection; context expected-set residual moved to F10), F2, F4, F6,
 F7; F3/F5 substantially fixed with residuals moved to F8/F9/F11.
+
+Round 3 findings: F12–F15 (Medium oracle-diagnostic context residuals); F9 fully
+fixed, F8/F10/F11 substantially fixed. Review-fix cap reached; deferred as
+tracked follow-ups.
