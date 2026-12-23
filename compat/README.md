@@ -6,11 +6,13 @@ compares it against the read-only `gd-tools/` snapshot and a pinned fixture
 corpus.
 
 It is the reference oracle for the native Blood implementation. The shared
-config/CLI contract is now implemented by `blood/packages/gdtools` and compared
-against these goldens with `compare-native`; remaining native parser, linter,
-formatter, and coverage parity work builds on the same goldens. No Blood
-package depends on `compat/` or Python, and no shipped Blood binary invokes
-Python or reads `compat/` at build or runtime.
+config/CLI contract (`blood/packages/gdtools`) is compared against these goldens
+with `compare-native`, and the pure-Blood lossless parser
+(`blood/packages/gdscript`, observed through the dev-only `gdscriptprobe`) is
+compared with `compare-native-parser`. Remaining native linter, formatter, and
+coverage parity work builds on the same goldens. No Blood package depends on
+`compat/` or Python, and no shipped Blood binary invokes Python or reads
+`compat/` at build or runtime.
 
 ## Requirements and isolation
 
@@ -20,8 +22,9 @@ Python or reads `compat/` at build or runtime.
 - The only network-dependent step is bootstrap, which installs the exact
   hash-pinned distributions from `compat/requirements.lock` into the
   gitignored `compat/.venv`.
-- After bootstrap, `manifest --check`, `generate`, `verify`, and the unit
-  tests are fully offline.
+- After bootstrap, `manifest --check`, `generate`, `verify`,
+  `compare-native-parser`, `compare-native`, and the unit tests are fully
+  offline.
 
 ## Bootstrap
 
@@ -50,6 +53,7 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `generate` | Generate deterministic golden baselines | 0 ok, 1 error |
 | `verify` | Verify committed golden baselines offline | 0 ok, 1 mismatch/error |
 | `compare-native --binary PATH` | Dev-only comparison of contract vectors against a native executable | 0 ok, 1 mismatch/error/missing binary |
+| `compare-native-parser --binary PATH` | Dev-only comparison of 487 corpus + 12 edge parser observations against `gdscriptprobe` | 0 ok, 1 mismatch/error/missing binary |
 
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes `manifest_missing`, `manifest_invalid`,
@@ -65,7 +69,12 @@ vectors against a supplied native executable and reports deterministic JSON
 with `checked` and `mismatches`; it exits nonzero on mismatches or a
 missing/non-executable binary. `PATH` may be relative or absolute; the oracle
 resolves it to an absolute path before changing into each vector's temporary
-working directory.
+working directory. `compare-native-parser --binary PATH` runs the dev-only
+native parser probe (`blood/packages/gdscriptprobe`) once over all corpus and
+declared edge inputs and reports deterministic JSON with `checked` and
+`mismatches`; it exits nonzero on mismatches, probe failure/invalid output, or
+a missing/invalid baseline, manifest, or binary. See "Native parser comparator"
+below.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -135,6 +144,74 @@ regenerate against a different gdtoolkit version or Python interpreter. If a
 regeneration produces an unexpected diff, treat it as drift and investigate
 rather than committing it.
 
+## Native parser comparator
+
+The native parser is implemented in `blood/packages/gdscript`; its authoritative
+public API, CST/trivia model, spans/locations, diagnostic schema, recovery and
+limits, divergences, and probe contract are documented in
+[`docs/parser-contract.md`](../docs/parser-contract.md). The comparator is
+dev-only and never enters product code or the `gdtools` binary.
+
+Workflow (from the repository root, after `bash compat/bootstrap.sh`):
+
+```sh
+cd blood
+blood pkg fetch
+blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe
+cd ..
+compat/.venv/bin/python -m gdtools_oracle compare-native-parser \
+  --binary blood/.blood/bin/gdscriptprobe
+```
+
+`gdscriptprobe` is a dev-only workspace member (`blood/packages/gdscriptprobe`)
+that reads UTF-8 input files and emits deterministic JSON:
+
+```json
+{
+  "schema_version": 1,
+  "inputs": [
+    {
+      "path": "<path>",
+      "status": "ok",
+      "diagnostic_count": 0,
+      "roundtrip_ok": true,
+      "lossless_ok": true,
+      "error": null
+    }
+  ]
+}
+```
+
+Usage is `gdscriptprobe --batch <path>...`. For rejected inputs, `status` is
+`"error"` and `error` is the first strict diagnostic record using the oracle
+fields (`error_kind`, `message`, `line`/`column`/`offset` or `null` when
+location is absent, `token`, `expected`, `char`, `allowed`, and
+`previous_tokens` where applicable). Exit codes are `0` success, `1`
+read/UTF-8/write failure, and `2` usage error.
+
+`compare-native-parser` validates the committed parser baseline and manifest,
+materializes the 12 declared edge inputs in a temp directory, and invokes the
+probe once with `--batch` over 487 corpus paths plus 12 edge paths (499 checks
+total; baseline summary: 461 corpus ok / 26 corpus errors, 5 edge ok / 7 edge
+errors). The probe runs with cwd `binary.parent`, environment
+`GD_TOOLS_NO_UPDATE_CHECK=1`, `NO_COLOR=1`, `PYTHONDONTWRITEBYTECODE=1`, and a
+120-second timeout. For each input it compares observation presence, status,
+`roundtrip_ok`/`lossless_ok` (true for accepted inputs), `error` (null for
+accepted, exact record equality for rejected inputs), and reports
+`{command: "compare-native-parser", status: "ok"|"mismatch", binary, checked,
+mismatches: [{id, surface, expected, actual}]}`. It exits `0` only on zero
+mismatches and `1` on mismatch, probe failure/invalid output, timeout, missing
+or invalid baseline/manifest, or missing/non-executable binary (stable error
+codes include `parser_baseline_missing`, `parser_baseline_invalid`,
+`native_binary_missing`, `native_binary_not_executable`,
+`native_parser_probe_failed`, and `native_parser_probe_invalid`; errors are
+reported as deterministic JSON).
+
+Comparator test coverage (`compat/tests/test_parser_compare.py`) exercises a
+passing dummy probe, injected status/diagnostic/round-trip mismatches with
+deterministic mismatch records, probe crash/invalid output errors, and
+missing/non-executable binary errors.
+
 ## Formatter, parser, linter, coverage, and contract goldens
 
 Generated goldens live under `compat/goldens/`:
@@ -168,7 +245,10 @@ compat/goldens/
   newline, CRLF, UTF-8, unterminated string, invalid characters,
   indentation, keyword tokens, and NUL bytes. Set-valued Lark fields
   (`expected`, `allowed`) and messages are sorted for stable repeat
-  generation; token history order is preserved.
+  generation; token history order is preserved. Its summary covers 487 corpus
+  inputs (461 ok / 26 errors) and 12 edge inputs (5 ok / 7 errors); the
+  `compare-native-parser` comparator checks all 499 observations against a
+  native probe as described above.
 - The formatter baseline also embeds gd-tools snapshot runner observations
   from `gd_tools.format_runner.run_format` in `format`, `check`, and `diff`
   modes over synthetic temp fixtures. These paths and stderr warnings are
@@ -304,7 +384,12 @@ paths.
 compat/.venv/bin/python -m unittest discover -s compat/tests
 ```
 
-Unit tests use the standard library `unittest` module and run offline.
+Unit tests use the standard library `unittest` module and run offline. They
+cover the oracle CLI, environment checks, manifest/corpus integrity, all golden
+generators/verifiers, `compare-native` (including missing/invalid binaries and
+deterministic mismatch records), and `compare-native-parser` (passing dummy
+probe, injected status/diagnostic/round-trip mismatches, probe crash/invalid
+output, and missing/non-executable binary).
 
 ## CI contract job
 
@@ -314,13 +399,18 @@ Unit tests use the standard library `unittest` module and run offline.
   `blood check`, `blood test`, `blood build gdtools.main`, and the `--smoke`
   assertion). It is unchanged and runs without Python.
 - `contract` — a separate `ubuntu-latest` job that provisions Python 3.11 with
-  `actions/setup-python@v5`, runs `bash compat/bootstrap.sh`, and then runs
+  `actions/setup-python@v5`, installs Clang/LLD 18 and pinned Blood 0.0.19,
+  runs `blood pkg fetch` and builds `gdscriptprobe.main`, runs
+  `bash compat/bootstrap.sh`, then runs
   `compat/.venv/bin/python -m gdtools_oracle manifest --check`,
-  `compat/.venv/bin/python -m gdtools_oracle verify`, and
+  `compat/.venv/bin/python -m gdtools_oracle verify`,
+  `compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary
+  blood/.blood/bin/gdscriptprobe`, and
   `compat/.venv/bin/python -m unittest discover -s compat/tests`.
 
-The `contract` job never feeds Python or `compat/` into the Blood job, build,
-or binary.
+The `contract` job never feeds Python or `compat/` into the `linux` job, build,
+or binary. The `linux` (Blood) job stays Python-free; parser parity is enforced
+in the Linux `contract` job with pinned Blood and Python tooling.
 
 **Live-CI limitation:** this repository currently has no git remote, so the
 workflow has not executed on GitHub-hosted runners. The workflow file is
@@ -329,11 +419,16 @@ verified locally on Linux with Python 3.11 and the pinned oracle environment.
 
 ## Downstream native-parity usage
 
-The native Blood config/CLI implementation and future parser, linter, formatter,
-coverage, and diagnostic tracks use `compat/goldens/` as the parity oracle:
+The native Blood parser and config/CLI implementations and future linter,
+formatter, coverage, and diagnostic tracks use `compat/goldens/` as the parity
+oracle:
 
 - Match structured JSON fields (ordering, issue records, diagnostics, hashes)
-  and CLI/library exit codes exactly as committed.
+  and CLI/library exit codes exactly as committed. Parser parity uses
+  `compare-native-parser` over all 487 corpus + 12 edge observations;
+  documented native-only extensions (recovery, explicit `Error` nodes,
+  `LimitExceeded` depth/diagnostic-cap markers, native CST node kinds) are
+  listed in `docs/parser-contract.md`.
 - Match formatter output bytes and coverage plan bytes exactly, including line
   endings, trailing newlines, and compact JSON separators.
 - Match config semantics for the captured default and representative
@@ -366,8 +461,17 @@ implementation or runtime dependency. The native implementation lives under
   rich human rendering, and honors `exit_only` vectors by comparing the exit
   code without comparing human stdout/stderr bytes. Missing or non-executable
   binaries fail with structured errors rather than skipped vectors.
+- **Parser comparison limits:** `compare-native-parser --binary PATH` is a
+  dev-only comparator for strict parser observations over the committed corpus
+  and 12 edge inputs; it does not build Blood, execute recovery-mode comparisons
+  or linter/formatter/coverage surfaces, or normalize parser output. It requires
+  a working `gdscriptprobe` executable and a valid committed baseline/manifest.
+  Missing or non-executable binaries fail with structured errors rather than
+  skipped observations. Native-only recovery and limit behavior is covered by
+  Blood tests and documented in `docs/parser-contract.md`.
 - **No live CI yet:** no git remote exists, so GitHub Actions has not run;
-  evidence is local Linux execution plus YAML validation.
+  evidence is local Linux execution plus YAML validation. The `contract` job's
+  Blood build steps mirror the locally verified parser-parity commands.
 - **Linux only:** Linux is the authoritative platform. Windows is unverified
   and deferred under roadmap item RM-18.
 - **Product boundary:** `compat/` and Python are development/CI-only; Blood

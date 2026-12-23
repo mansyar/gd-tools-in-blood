@@ -80,7 +80,7 @@ jobs:
           fi
 
   contract:
-    name: Compatibility Contract (ubuntu-latest, Python 3.11)
+    name: Compatibility Contract and Parser Parity (ubuntu-latest, Python 3.11 + Blood 0.0.19)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -91,6 +91,47 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Clang/LLD 18
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+          sudo update-alternatives --install /usr/bin/lld lld /usr/bin/lld-18 100
+          clang --version
+
+      - name: Install Blood 0.0.19 (pinned)
+        run: |
+          set -euo pipefail
+          download_dir="$RUNNER_TEMP/blood-download"
+          install_dir="$HOME/.local/blood"
+          asset="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p "$download_dir" "$install_dir"
+          curl -fsSL -o "$download_dir/$asset" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${asset}"
+          curl -fsSL -o "$download_dir/SHA256SUMS.txt" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/SHA256SUMS.txt"
+          (cd "$download_dir" && grep -F "$asset" SHA256SUMS.txt | sha256sum -c -)
+          tar -xzf "$download_dir/$asset" -C "$install_dir"
+          blood_bin_dir="$(dirname "$(find "$install_dir" -type f -name blood -perm -u+x -print -quit)")"
+          test -x "$blood_bin_dir/blood"
+          test -d "$blood_bin_dir/std-store"
+          echo "$blood_bin_dir" >> "$GITHUB_PATH"
+
+      - name: Verify pinned Blood version
+        run: |
+          set -euo pipefail
+          blood --version
+          blood --version | grep -Fq "${BLOOD_VERSION}"
+
+      - name: Fetch pinned Blood packages
+        working-directory: blood
+        run: blood pkg fetch
+
+      - name: Build native parser probe
+        working-directory: blood
+        run: blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe
+
       - name: Bootstrap pinned oracle environment
         run: bash compat/bootstrap.sh
 
@@ -99,6 +140,9 @@ jobs:
 
       - name: Verify committed goldens
         run: compat/.venv/bin/python -m gdtools_oracle verify
+
+      - name: Compare native parser parity
+        run: compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
 
       - name: Run oracle harness tests
         run: compat/.venv/bin/python -m unittest discover -s compat/tests

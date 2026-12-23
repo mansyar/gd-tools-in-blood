@@ -5,8 +5,18 @@ Rebuilding [`gd-tools`](https://github.com/mansyar/gd-tools) and the parts of
 [Blood](https://github.com/anomalyco/blood) — Anomaly's pre-alpha systems
 language.
 
-**Status:** project just created; architecture and port strategy are still to be
-discussed in the project's first thread. No Blood code is written yet.
+**Status:** active implementation (2026-12-23). The pure-Blood lossless
+GDScript lexer/parser (`gdscript`), the shared config/CLI/discovery slice
+(`gdtools`), the dev-only parser observation probe (`gdscriptprobe`) and
+runtime capability probes (`runtimeprobes`) are implemented and tested on Linux.
+The pinned Python/gdtoolkit compatibility harness under `compat/` verifies
+goldens and native parity for the parser (`compare-native-parser`) and CLI
+contract (`compare-native`). The linter, formatter, test runner, and coverage
+planner are the remaining product work; Windows validation is deferred (RM-18).
+
+Authoritative contracts: [`docs/parser-contract.md`](docs/parser-contract.md)
+(parser API, CST/trivia, diagnostics, recovery/limits, probe/comparator) and
+[`docs/cli-contract.md`](docs/cli-contract.md) (shared config/CLI contract).
 
 ## Goal
 
@@ -47,10 +57,15 @@ part**. The plan is to port incrementally and keep a Python sidecar (or
 gd-tools-in-blood/
 ├── README.md        ← this brief
 ├── AGENTS.md        ← notes for agents working in this repo
-├── blood/           ← Blood workspace (workspace.blood; members still empty)
+├── blood/           ← Blood workspace (workspace.blood)
 │   ├── AGENTS.md
 │   ├── workspace.blood
-│   └── .gitignore
+│   ├── packages/    ← gdscript, gdtoolkit, gdtools, gdscriptprobe, runtimeprobes
+│   └── README.md    ← package boundaries, commands, CI status
+├── compat/          ← dev/CI-only Python/gdtoolkit oracle (venv, corpus, goldens, CLI)
+├── docs/            ← parser-contract.md, cli-contract.md, runtime-capabilities.md
+├── conductor/       ← Conductor tracks, specs, plans, verification evidence
+├── .github/workflows/ci.yml  ← Linux Blood job + Python contract/parity job
 └── gd-tools/        ← upstream Python snapshot, unmodified reference
 ```
 
@@ -58,8 +73,13 @@ gd-tools-in-blood/
   `mansyar/gd-tools@1d8cbac3a9b11d8de90f8b698a460575f3c0800d`
   (2026-12-22, main). Its `.git` directory was removed so the whole project is
   one repo; fetch upstream separately if you need newer history.
-- `blood/` is a fresh Blood workspace created with `blood new --workspace`.
-  Package layout under it is deliberately left for the design discussion.
+- `blood/` is the Blood workspace. Product/package boundaries and commands are
+  documented in [`blood/README.md`](blood/README.md); the parser contract is in
+  [`docs/parser-contract.md`](docs/parser-contract.md); the compatibility
+  harness commands, comparator workflow, and limitations are in
+  [`compat/README.md`](compat/README.md).
+- `compat/` is development/CI-only. No product Blood package or shipped binary
+  depends on Python or `compat/`.
 
 ## Environment on this machine (verified 2026-12-23)
 
@@ -111,15 +131,34 @@ Smoke test already passed on this machine: `blood check` (0.6 s),
 ## Working commands
 
 ```bash
-cd /root/projects/gd-tools-in-blood/blood
-blood check        # typecheck + ownership
-blood test         # run tests
-blood new <pkg>    # add a package, then list it in workspace.blood members
-blood map          # workspace tree / module deps
-blood guide        # language + CLI guide
+# Blood workspace (from blood/)
+cd blood
+blood check                                                   # typecheck + ownership
+blood lint                                                    # lint findings
+blood test                                                    # parser/tooling/CLI tests
+blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe    # dev-only parser probe
+blood build gdtools.main -o .blood/bin/gdtools                # standalone native CLI
+.blood/bin/gdtools --smoke                                    # hidden smoke marker
+
+# Compatibility/parity harness (from repository root, after bash compat/bootstrap.sh)
+compat/.venv/bin/python -m gdtools_oracle verify
+compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
+compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
+compat/.venv/bin/python -m unittest discover -s compat/tests
 ```
 
+Parser parity currently checks all 487 corpus files plus 12 declared edge inputs
+(461 corpus ok / 26 corpus errors; 5 edge ok / 7 edge errors). See
+[`docs/parser-contract.md`](docs/parser-contract.md) for the public API,
+grammar/trivia/CST model, spans/locations, diagnostic schema, recovery and
+limits, probe/comparator workflow, and documented divergences.
+
 ## Open questions for the design thread
+
+_Most strategy questions below were resolved during foundation and parser
+tracks; kept as historical context. Current status and contracts are in
+`docs/parser-contract.md`, `docs/cli-contract.md`, `blood/README.md`, and
+`compat/README.md`._
 
 1. **Package layout** in `blood/workspace.blood`: single `gd-tools` package vs
    split (`gdtoolkit`-equivalent parser/linter/formatter packages + `gd-tools`
