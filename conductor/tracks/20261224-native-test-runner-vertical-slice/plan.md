@@ -34,16 +34,19 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, FR-5, FR-6, FR-18, NFR-1, NFR-2, NFR-3
 - **Touches:** `blood/packages/gdtools/test*.blood`, `blood/packages/gdtools/godot*.blood`, `blood/packages/gdtools/package.blood`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b812e13
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-2.md
 
-- [ ] **P2.T1: Implement test command parsing and validation** — covers: FR-1, FR-2, FR-18
-  - [ ] **P2.T1.1: Add test command option parser/model** for `PATHS`, `--runtime`, `--suite`, repeatable `--test`/`--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, `--no-exit-code`, root `-p/--project`, `-v/-q`, `--json`, `--`, attached/`=` values, missing values, unknown options, and unexpected extra arguments.
-  - [ ] **P2.T1.2: Implement config/flag validation** including `--runtime gut` and config `test.runtime="gut"` migration errors, unknown runtime rejection, numeric bounds/defaults (`timeout` default 300, per-test timeout from CLI/config, retries from config), CLI-vs-config tag selection, deferred config fields accepted without changing execution, and deferred RM-9/10/11 flags rejected as unknown unless later explicitly declared.
-- [ ] **P2.T2: Implement path selection, discovery, and filtering** — covers: FR-3, FR-4, FR-5
-  - [ ] **P2.T2.1: Implement test path resolution** (`PATHS` override config, project-root-relative resolution, exact `.gd` vs recursive `*.gd`, ignore missing, dedup/sort by POSIX path) and pinned regex/semantic discovery for suite class/path-stem names, static/normal `test_*` methods, TAGS, isolated/integration declarations, helper ignoring, GutTest migration, missing-base and unreadable/invalid-UTF-8 errors.
-  - [ ] **P2.T2.2: Implement suite/test/tag filtering and no-suite error** preserving `name[case]` selectors for preflight and adding exhaustive pure-Blood unit tests plus oracle-vector alignment for discovery/filter behavior.
-- [ ] **P2.T3: Implement Godot resolution and version gate** — covers: FR-6
-  - [ ] **P2.T3.1: Implement binary resolution priority** (config binary, `GODOT_BIN`/`GODOT4_BIN`/`GODOT_PATH`, PATH `godot`/`godot4`, pinned common locations), version parsing, 4.5.0 minimum, actionable errors/envelopes, and unit tests using executable fake binaries/path fixtures for missing/non-executable/timeout/nonzero/garbage/old/valid versions.
+- [x] **P2.T1: Implement test command parsing and validation** — covers: FR-1, FR-2, FR-18
+  - [x] **P2.T1.1: Add test command option parser/model** for `PATHS`, `--runtime`, `--suite`, repeatable `--test`/`--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, `--no-exit-code`, root `-p/--project`, `-v/-q`, `--json`, `--`, attached/`=` values, missing values, unknown options, and unexpected extra arguments.
+  - [x] **P2.T1.2: Implement config/flag validation** including `--runtime gut` and config `test.runtime="gut"` migration errors, unknown runtime rejection, numeric bounds/defaults (`timeout` default 300, per-test timeout from CLI/config, retries from config), CLI-vs-config tag selection, deferred config fields accepted without changing execution, and deferred RM-9/10/11 flags rejected as unknown unless later explicitly declared.
+- [x] **P2.T2: Implement path selection, discovery, and filtering** — covers: FR-3, FR-4, FR-5
+  - [x] **P2.T2.1: Implement test path resolution** (`PATHS` override config, project-root-relative resolution, exact `.gd` vs recursive `*.gd`, ignore missing, dedup/sort by POSIX path) and pinned regex/semantic discovery for suite class/path-stem names, static/normal `test_*` methods, TAGS, isolated/integration declarations, helper ignoring, GutTest migration, missing-base and unreadable/invalid-UTF-8 errors.
+  - [x] **P2.T2.2: Implement suite/test/tag filtering and no-suite error** preserving `name[case]` selectors for preflight and adding exhaustive pure-Blood unit tests plus oracle-vector alignment for discovery/filter behavior.
+- [x] **P2.T3: Implement Godot resolution and version gate** — covers: FR-6
+  - [x] **P2.T3.1: Implement binary resolution priority** (config binary, `GODOT_BIN`/`GODOT4_BIN`/`GODOT_PATH`, PATH `godot`/`godot4`, pinned common locations), version parsing, 4.5.0 minimum, actionable errors/envelopes, and unit tests using executable fake binaries/path fixtures for missing/non-executable/timeout/nonzero/garbage/old/valid versions.
 
 ## Phase 3: Bundled Addon Assets, Protocol Models, and Result/JUnit Shaping
 
