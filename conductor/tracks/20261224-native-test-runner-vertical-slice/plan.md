@@ -14,15 +14,18 @@
 - **Covers:** FR-19, NFR-6, NFR-8
 - **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/test_runner/**`, `compat/fixtures/native_test_project/**`, `compat/README.md`, `compat/corpus/manifest.json`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle env --check && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code -- compat/goldens && test -x /tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 && /tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 --version`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 345a3e4
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-1.md
 
-- [ ] **P1.T1: Add test-runner oracle vectors, generation, comparison, and tests** — covers: FR-19
-  - [ ] **P1.T1.1: Extend pinned oracle generation/verification** with test-runner baselines derived from the read-only `gd-tools` snapshot: discovery/filter cases, GUT migration/config errors, Godot version parsing/resolution rules, result/error JSON payload and compact-failure shaping, JUnit XML bytes, addon file byte hashes, and flag/config validation behavior. Keep generation deterministic/offline and never edit `gd-tools/`.
-  - [ ] **P1.T1.2: Add a dev-only `compare-native-test-runner --binary PATH` comparator** that runs deterministic contract vectors against the native binary using fake-Godot fixtures where needed (version/import/preflight/runner/error cases) and compares strict JSON/envelopes/JUnit/addon files/exit codes; add comparator/error/determinism unit tests.
-- [ ] **P1.T2: Add real-Godot fixture project and obtain Godot 4.8** — covers: FR-19, NFR-6
-  - [ ] **P1.T2.1: Create a small deterministic Godot project fixture** under `compat/fixtures/native_test_project/` with `project.godot` and `GdToolsTest` suites covering pass/fail/skip, tags, parameterized selector, retry/flaky, per-test timeout, lifecycle hooks, and suite ordering. Integration tests copy it to temp dirs before invoking the native binary so generated addon/artifacts never dirty the repo.
-  - [ ] **P1.T2.2: Download the official Godot 4.8 stable Linux x86_64 build** into `/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` from `https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip`; record asset/binary SHA-256 and `--version` output in `.conductor/evidence/` and ensure it is executable. Do not commit the binary.
-  - [ ] **P1.T2.3: Document oracle test-runner fixtures, comparator strictness, fixture layout, and real-Godot test environment** in `compat/README.md`; update manifest/provenance if any new corpus files are tracked.
+- [x] **P1.T1: Add test-runner oracle vectors, generation, comparison, and tests** — covers: FR-19
+  - [x] **P1.T1.1: Extend pinned oracle generation/verification** with test-runner baselines derived from the read-only `gd-tools` snapshot: discovery/filter cases, GUT migration/config errors, Godot version parsing/resolution rules, result/error JSON payload and compact-failure shaping, JUnit XML bytes, addon file byte hashes, and flag/config validation behavior. Keep generation deterministic/offline and never edit `gd-tools/`.
+  - [x] **P1.T1.2: Add a dev-only `compare-native-test-runner --binary PATH` comparator** that runs deterministic contract vectors against the native binary using fake-Godot fixtures where needed (version/import/preflight/runner/error cases) and compares strict JSON/envelopes/JUnit/addon files/exit codes; add comparator/error/determinism unit tests.
+- [x] **P1.T2: Add real-Godot fixture project and obtain Godot 4.8** — covers: FR-19, NFR-6
+  - [x] **P1.T2.1: Create a small deterministic Godot project fixture** under `compat/fixtures/native_test_project/` with `project.godot` and `GdToolsTest` suites covering pass/fail/skip, tags, parameterized selector, retry/flaky, per-test timeout, lifecycle hooks, and suite ordering. Integration tests copy it to temp dirs before invoking the native binary so generated addon/artifacts never dirty the repo.
+  - [x] **P1.T2.2: Download the official Godot 4.8 stable Linux x86_64 build** into `/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` from `https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip`; record asset/binary SHA-256 and `--version` output in `.conductor/evidence/` and ensure it is executable. Do not commit the binary.
+  - [x] **P1.T2.3: Document oracle test-runner fixtures, comparator strictness, fixture layout, and real-Godot test environment** in `compat/README.md`; update manifest/provenance if any new corpus files are tracked.
 
 ## Phase 2: Test Command Parsing, Discovery/Filtering, and Godot Resolution
 
