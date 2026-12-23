@@ -76,13 +76,16 @@
 - **Covers:** FR-7, FR-8, FR-9, FR-10, FR-16, FR-17, NFR-4, NFR-5
 - **Touches:** `blood/packages/gdtools/test_process*.blood`, `blood/packages/gdtools/test_preflight*.blood`, `blood/packages/gdtools/test_orchestrator*.blood`, `blood/packages/gdtools/main.blood` (capability declarations only if needed)
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 8c9d9f6
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-4.md
 
-- [ ] **P4.T1: Implement process runner and process-tree lifecycle** — covers: FR-7, FR-10, FR-17, NFR-4
-  - [ ] **P4.T1.1: Implement piped Godot child execution** using proven runtime capabilities: own process group, capture/UTF-8 replacement decoding, timeout handling, kill group/SIGKILL + reap/close pipes, SIGINT/SIGTERM interrupt propagation, stale `GD_TOOLS_*` environment clearing/stdout+stderr capture, and sandbox-temp fake-process tests proving no surviving child after timeout/interrupt.
-- [ ] **P4.T2: Implement import, preflight, and sequential suite execution** — covers: FR-7, FR-8, FR-9, FR-10, FR-16
-  - [ ] **P4.T2.1: Implement import and preflight orchestration** in temp/fixture projects: run `--headless --import`, write preflight manifest, set/clear env, invoke preflight script, strictly parse/validate result, verify exit/status consistency, merge preflight suites preserving discovered metadata, and surface bounded diagnostics/errors.
-  - [ ] **P4.T2.2: Implement per-suite sequential execution** in discovery order with manifest/env/argv construction, headless vs windowed integration mode, strict result parsing, status/exit validation, synthetic `<process>` errors for timeout/crash/protocol failures, retry/timeout/flaky forwarding, interruption stop-dispatch behavior, and tests covering every failure mode with fake Godot executables plus real-Godot smoke hooks where possible.
+- [x] **P4.T1: Implement process runner and process-tree lifecycle** — covers: FR-7, FR-10, FR-17, NFR-4
+  - [x] **P4.T1.1: Implement piped Godot child execution** using proven runtime capabilities: own process group, capture/UTF-8 replacement decoding, timeout handling, kill group/SIGKILL + reap/close pipes, SIGINT/SIGTERM interrupt propagation, stale `GD_TOOLS_*` environment clearing/stdout+stderr capture, and sandbox-temp fake-process tests proving no surviving child after timeout/interrupt.
+- [x] **P4.T2: Implement import, preflight, and sequential suite execution** — covers: FR-7, FR-8, FR-9, FR-10, FR-16
+  - [x] **P4.T2.1: Implement import and preflight orchestration** in temp/fixture projects: run `--headless --import`, write preflight manifest, set/clear env, invoke preflight script, strictly parse/validate result, verify exit/status consistency, merge preflight suites preserving discovered metadata, and surface bounded diagnostics/errors.
+  - [x] **P4.T2.2: Implement per-suite sequential execution** in discovery order with manifest/env/argv construction, headless vs windowed integration mode, strict result parsing, status/exit validation, synthetic `<process>` errors for timeout/crash/protocol failures, retry/timeout/flaky forwarding, interruption stop-dispatch behavior, and tests covering every failure mode with fake Godot executables plus real-Godot smoke hooks where possible.
 
 ## Phase 5: Integrate `gdtools test` CLI, Reporting, and End-to-End Verification
 
