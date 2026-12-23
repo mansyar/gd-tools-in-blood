@@ -117,11 +117,15 @@
 - **Covers:** L1, L2, L3, FR-5, FR-8, NFR-3, NFR-4
 - **Touches:** `blood/packages/runtimeprobes/**`, `docs/runtime-capabilities.md`, `blood/README.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes process && .blood/bin/runtimeprobes fs && .blood/bin/runtimeprobes data && .blood/bin/runtimeprobes cli && .blood/bin/runtimeprobes assets && .blood/bin/runtimeprobes watch && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && git diff --exit-code main -- gd-tools .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R2.T1: Replace unmeasured child-process claim** — covers: L1, FR-5, NFR-3
-  - [ ] **R2.T1.1:** Replace `child_processes=0` with an accurate observed invariant (or implement a real check) in the watch probe and update `docs/runtime-capabilities.md`; keep historical phase-R1 evidence correction for the primary agent.
-- [ ] **R2.T2: Align report test summary** — covers: L2, FR-8, NFR-4
-  - [ ] **R2.T2.1:** Align report Phase R1 `blood test` summary with the captured evidence run (`executed=3 ... cached=17`) or record a separately labelled fresh run with command/output.
-- [ ] **R2.T3: Test failure-to-exit mapping** — covers: L3, NFR-4
-  - [ ] **R2.T3.1:** Extract a shared `probe_exit_code(h) -> u8` helper used by all suites and add a test asserting 1 with failures and 0 with gap-only observations.
+- [x] **R2.T1: Replace unmeasured child-process claim** — covers: L1, FR-5, NFR-3
+  - [x] **R2.T1.1:** Replace `child_processes=0` with an accurate observed invariant (or implement a real check) in the watch probe and update `docs/runtime-capabilities.md`; keep historical phase-R1 evidence correction for the primary agent.
+- [x] **R2.T2: Align report test summary** — covers: L2, FR-8, NFR-4
+  - [x] **R2.T2.1:** Align report Phase R1 `blood test` summary with the captured evidence run (`executed=3 ... cached=17`) or record a separately labelled fresh run with command/output.
+- [x] **R2.T3: Test failure-to-exit mapping** — covers: L3, NFR-4
+  - [x] **R2.T3.1:** Extract a shared `probe_exit_code(h) -> u8` helper used by all suites and add a test asserting 1 with failures and 0 with gap-only observations.
+
+**Result:** verified
+**Checkpoint:** 569ecf4
+**Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R2.md
