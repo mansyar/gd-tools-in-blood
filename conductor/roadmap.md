@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 26 -->
+<!-- next-rm-id: 27 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -36,6 +36,7 @@
 | RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-26 | Deploy coverage addon dependency for the native test runner engine preload | bug | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
 
 ## Later
 
