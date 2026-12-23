@@ -2,8 +2,10 @@ namespace runtimeprobes
 
 /// Dev-only capability probe binary for the gd-tools runtime spike.
 ///
-/// Probe-suite modes (implemented by later phases of the spike):
+/// Probe-suite modes:
 ///   process  fs  data  cli  assets  watch
+///
+/// `data`, `cli`, `assets`, and `watch` are implemented by later phases.
 ///
 /// Deterministic self-child fixture modes run in this same binary:
 ///   --helper-stdout <text>      write "<text>\n" to stdout, exit 0
@@ -12,6 +14,9 @@ namespace runtimeprobes
 ///   --helper-exit <code>        exit with <code> (0..255)
 ///   --helper-grandchild <ms>    spawn this binary with --helper-sleep <ms>,
 ///                               wait for it, and exit with its status
+///   --helper-report <env> ...   print cwd, env value, and each extra argument
+///   --helper-io <out> <err> <ms> write non-empty stdout/stderr lines, then sleep
+///   --helper-block-term <ms>    print "ready", block SIGTERM, sleep <ms>, exit 0
 priv const MAX_SLEEP_MS: u64 = 3_600_000
 
 priv enum Invocation {
@@ -23,6 +28,9 @@ priv enum Invocation {
     HelperSleep(u64)
     HelperExit(u8)
     HelperGrandchild(u64)
+    HelperReport(str, Vec<str>)
+    HelperIo(str, str, u64)
+    HelperBlockTerm(u64)
 }
 
 priv fn is_probe_suite(name: str) -> bool {
@@ -95,16 +103,58 @@ priv fn parse_invocation(args: [str]) -> Invocation {
         }
         return Invocation.HelperExit(raw.to_u8())
     }
+    if first == "--helper-report" {
+        if args.len() < 2 {
+            return Invocation.Invalid("--helper-report requires an environment variable name")
+        }
+        let extra: Vec<str> = []
+        for i in 2..args.len() {
+            extra.push(args[i].clone())
+        }
+        return Invocation.HelperReport(args[1].clone(), extra)
+    }
+    if first == "--helper-io" {
+        if args.len() != 4 {
+            return Invocation.Invalid("--helper-io requires stdout, stderr, and millisecond arguments")
+        }
+        let parsed = parse_duration_ms(args[3], "--helper-io")
+        return match parsed {
+            .HelperSleep(ms) => Invocation.HelperIo(args[1].clone(), args[2].clone(), ms),
+            other => other,
+        }
+    }
+    if first == "--helper-block-term" {
+        if args.len() != 2 {
+            return Invocation.Invalid("--helper-block-term requires exactly one millisecond argument")
+        }
+        let parsed = parse_duration_ms(args[1], "--helper-block-term")
+        return match parsed {
+            .HelperSleep(ms) => Invocation.HelperBlockTerm(ms),
+            other => other,
+        }
+    }
     if is_probe_suite(first) {
         if args.len() != 1 {
-            return Invocation.Invalid("probe suites take no arguments in phase 1")
+            return Invocation.Invalid("probe suites take no arguments")
         }
         return Invocation.Probe(first.clone())
     }
     Invocation.Invalid("unknown mode")
 }
 
-priv fn run_probe_suite(name: str) -> u8 needs { std.sys.Stdio } {
+priv fn run_probe_suite(name: str) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    if name == "process" {
+        return run_process_probe()
+    }
+    if name == "fs" {
+        return run_fs_probe()
+    }
     std.sys.Stdio.eprintln("runtimeprobes: probe suite '$name' is implemented in a later phase")
     1
 }
@@ -132,6 +182,85 @@ priv fn sleep_ms(ms: u64) -> u8 needs { std.sys.Clock } {
     0
 }
 
+priv fn run_helper_report(env_name: str, extra: [str]) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Env,
+    std.sys.Fs,
+} {
+    let cwd = try {
+        std.sys.Fs.resolve(".")?
+    } catch {
+        std.sys.IoError { .. } => "<cwd-error>",
+    }
+    let env_value = match std.sys.Env.var(env_name) {
+        .Some(value) => value,
+        .None => "<unset>",
+    }
+    let text: str = ""
+    text.push("cwd=$cwd\n")
+    text.push("env=$env_value\n")
+    for arg in extra {
+        text.push("arg=$arg\n")
+    }
+    try {
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn run_helper_io(out_text: str, err_text: str, ms: u64) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+} {
+    if out_text.len() > 0 {
+        let wrote = write_stdout_line(out_text)
+        if wrote != 0 {
+            return 1
+        }
+    }
+    if err_text.len() > 0 {
+        let wrote = write_stderr_line(err_text)
+        if wrote != 0 {
+            return 1
+        }
+    }
+    sleep_ms(ms)
+}
+
+priv fn run_helper_block_term(ms: u64) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Signals,
+} {
+    let watched: Vec<std.sys.Signal> = [std.sys.Signal.Term]
+    let watcher = try {
+        std.sys.Signals.open(watched)?
+    } catch {
+        std.sys.IoError { .. } => return 1,
+    }
+    let ready = write_stdout_line("ready")
+    if ready != 0 {
+        let closed = try {
+            std.sys.SignalWatcher.close(move watcher)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        let _ = closed
+        return 1
+    }
+    let _ = sleep_ms(ms)
+    let closed = try {
+        std.sys.SignalWatcher.close(move watcher)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if closed { 0 } else { 1 }
+}
+
 /// Spawns this same binary as a child running the sleep fixture, then maps the
 /// child's exit status to this process's status.
 priv fn run_grandchild(ms: u64) -> u8 needs { std.sys.Process } {
@@ -157,7 +286,14 @@ priv fn run_grandchild(ms: u64) -> u8 needs { std.sys.Process } {
     }
 }
 
-priv fn execute(invocation: Invocation) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn execute(invocation: Invocation) -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+    std.sys.Signals,
+    std.sys.Env,
+} {
     match invocation {
         .Usage => {
             std.sys.Stdio.eprintln("usage: runtimeprobes <process|fs|data|cli|assets|watch> | <helper mode> ...")
@@ -173,12 +309,1519 @@ priv fn execute(invocation: Invocation) -> u8 needs { std.sys.Stdio, std.sys.Clo
         .HelperSleep(ms) => sleep_ms(ms)
         .HelperExit(code) => code,
         .HelperGrandchild(ms) => run_grandchild(ms),
+        .HelperReport(env_name, extra) => run_helper_report(env_name, extra),
+        .HelperIo(out_text, err_text, ms) => run_helper_io(out_text, err_text, ms),
+        .HelperBlockTerm(ms) => run_helper_block_term(ms),
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+pub fn main() -> u8 needs {
+    std.sys.Env,
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+    std.sys.Signals,
+} {
     let args = std.os.args()
     execute(parse_invocation(args))
+}
+
+priv struct ProbeCheck {
+    ok: bool
+    detail: str
+}
+
+priv fn probe_emit(suite: str, tag: str, message: str) -> bool needs { std.sys.Stdio } {
+    let line = "$suite: $tag $message\n"
+    try {
+        std.sys.Stdio.write_out(line)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn probe_observe(suite: str, label: str, ok: bool, detail: str) -> bool needs { std.sys.Stdio } {
+    let one_line = std.text.replace(detail, "\n", "\\n")
+    if ok {
+        probe_emit(suite, "PASS", "$label: $one_line")
+    } else {
+        probe_emit(suite, "GAP", "$label: $one_line")
+    }
+}
+
+priv fn io_kind_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "NotFound",
+        .Denied => "Denied",
+        .Exists => "Exists",
+        .NotDir => "NotDir",
+        .IsDir => "IsDir",
+        .Invalid => "Invalid",
+        .Other { code } => "Other($code)",
+        .NotEmpty => "NotEmpty",
+        .TimedOut => "TimedOut",
+        .BrokenPipe => "BrokenPipe",
+        .UnexpectedEof => "UnexpectedEof",
+        .WouldBlock => "WouldBlock",
+    }
+}
+
+priv fn exit_text(exit: std.sys.Exit) -> str {
+    match exit {
+        .Code { code } => "code:$code",
+        .Signal { number } => "signal:$number",
+        .Unknown => "unknown",
+    }
+}
+
+priv fn file_kind_text(kind: std.sys.FileKind) -> str {
+    match kind {
+        .File => "File",
+        .Dir => "Dir",
+        .Symlink => "Symlink",
+        .Other => "Other",
+    }
+}
+
+priv fn command_output(cmd: std.sys.Command) -> Option<std.sys.Output> needs { std.sys.Process } {
+    try {
+        Option.Some(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+}
+
+priv fn run_kind(cmd: std.sys.Command) -> Option<std.sys.IoKind> needs { std.sys.Process } {
+    try {
+        let _ = std.sys.Process.run_status(cmd)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn run_timeout_obs(cmd: std.sys.Command) -> str needs { std.sys.Process } {
+    try {
+        let output = std.sys.Process.run_status(cmd)?
+        if output.timed_out {
+            "output-timed-out:${exit_text(output.status)}"
+        } else {
+            "output-status:${exit_text(output.status)}"
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+    }
+}
+
+priv fn parse_proc_pid(name: str) -> Option<u64> {
+    if name.len() == 0 {
+        return Option.None
+    }
+    try {
+        Option.Some(std.num.parse_u64(name)?)
+    } catch {
+        std.Malformed { .. } => Option.None,
+        std.Overflow { .. } => Option.None,
+    }
+}
+
+/// Finds live `/proc` processes whose command line mentions `runtimeprobes`,
+/// the fixture flag `needle`, and the unique `marker` argument.
+priv fn proc_marker_pids(needle: str, marker: str) -> Vec<u64> needs { std.sys.Fs } {
+    let found: Vec<u64> = []
+    let entries = try {
+        std.sys.Fs.list("/proc")?
+    } catch {
+        std.sys.IoError { .. } => return found,
+    }
+    for entry in entries {
+        let maybe_pid = parse_proc_pid(entry.name)
+        if maybe_pid is .Some(pid) {
+            let path = "/proc/${entry.name}/cmdline"
+            let cmdline = read_optional(path) ?? ""
+            if cmdline.contains("runtimeprobes") && cmdline.contains(needle) && cmdline.contains(marker) {
+                found.push(pid)
+            }
+        }
+    }
+    found
+}
+
+priv fn wait_marker_present(needle: str, marker: str, timeout_ms: u64) -> bool needs {
+    std.sys.Fs,
+    std.sys.Clock,
+} {
+    let waited: u64 = 0
+    while waited <= timeout_ms {
+        if proc_marker_pids(needle, marker).len() > 0 {
+            return true
+        }
+        std.time.sleep(std.time.millis(20))
+        waited += 20
+    }
+    proc_marker_pids(needle, marker).len() > 0
+}
+
+priv fn wait_marker_gone(needle: str, marker: str, timeout_ms: u64) -> bool needs {
+    std.sys.Fs,
+    std.sys.Clock,
+} {
+    let waited: u64 = 0
+    while waited <= timeout_ms {
+        if proc_marker_pids(needle, marker).len() == 0 {
+            return true
+        }
+        std.time.sleep(std.time.millis(20))
+        waited += 20
+    }
+    proc_marker_pids(needle, marker).len() == 0
+}
+
+priv fn kill_proc_pids(pids: Vec<u64>) -> u64 needs { std.sys.Process } {
+    let killed: u64 = 0
+    for pid in pids {
+        let ok = try {
+            std.sys.Process.kill(pid, std.sys.SIGKILL)?
+            true
+        } catch {
+            std.os.Errno { .. } => false,
+        }
+        if ok {
+            killed += 1
+        }
+    }
+    killed
+}
+
+priv fn probe_spawn_context(exe: str, dir: str) -> ProbeCheck needs { std.sys.Process } {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-report")
+    std.sys.arg(mut cmd, "PROBE_ENV")
+    std.sys.arg(mut cmd, "alpha")
+    std.sys.arg(mut cmd, "beta gamma")
+    let env_entries: Vec<str> = ["PROBE_ENV=probe-value", "PATH=/usr/bin:/bin"]
+    cmd.env = Option.Some(env_entries)
+    std.sys.in_dir(mut cmd, dir)
+    try {
+        let output = std.sys.Process.run_status(cmd)?
+        let status_ok = match output.status {
+            .Code { code } => code == 0,
+            _ => false,
+        }
+        let ok = status_ok
+            && output.stdout.contains("cwd=$dir\n")
+            && output.stdout.contains("env=probe-value\n")
+            && output.stdout.contains("arg=alpha\n")
+            && output.stdout.contains("arg=beta gamma\n")
+            && output.stderr == ""
+        if ok {
+            ProbeCheck {
+                ok: true,
+                detail: "status=code:0; observed cwd, env override, and full argv forwarding",
+            }
+        } else {
+            ProbeCheck {
+                ok: false,
+                detail: "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => ProbeCheck {
+            ok: false,
+            detail: "run_error=${io_kind_text(kind)}",
+        },
+    }
+}
+
+priv fn probe_invalid_spawns(exe: str, dir: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "never")
+        std.sys.in_dir(mut cmd, std.path.join(dir, "missing-subdir"))
+        let obs = match run_kind(cmd) {
+            .Some(kind) => "io-error:${io_kind_text(kind)}",
+            .None => "spawned-unexpectedly",
+        }
+        let _ = probe_observe(
+            "process",
+            "invalid cwd rejected",
+            obs == "io-error:NotFound",
+            "observation=$obs, expected=io-error:NotFound",
+        )
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "never")
+        let bad_env: Vec<str> = ["RUNTIMEPROBES_ENV_WITHOUT_EQUALS"]
+        cmd.env = Option.Some(bad_env)
+        let obs = match run_kind(cmd) {
+            .Some(kind) => "io-error:${io_kind_text(kind)}",
+            .None => "spawned-unexpectedly",
+        }
+        let _ = probe_observe(
+            "process",
+            "invalid env entry rejected",
+            obs == "io-error:Invalid",
+            "observation=$obs, expected=io-error:Invalid",
+        )
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "never")
+        cmd.program = "/nonexistent/runtimeprobes-missing-child"
+        let obs = match run_kind(cmd) {
+            .Some(kind) => "io-error:${io_kind_text(kind)}",
+            .None => "spawned-unexpectedly",
+        }
+        let _ = probe_observe(
+            "process",
+            "missing program spawn fails",
+            obs == "io-error:NotFound",
+            "observation=$obs, expected=io-error:NotFound",
+        )
+    }
+    {
+        let cmd = std.sys.command("")
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "never")
+        let obs = match run_kind(cmd) {
+            .Some(kind) => "io-error:${io_kind_text(kind)}",
+            .None => "spawned-unexpectedly",
+        }
+        let _ = probe_observe(
+            "process",
+            "empty argv[0] rejected",
+            obs == "io-error:NotFound",
+            "observation=$obs, expected=io-error:NotFound",
+        )
+    }
+}
+
+priv fn probe_io_capture(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stdout")
+        std.sys.arg(mut cmd, "hello-out")
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = match output.status {
+                    .Code { code } => code == 0,
+                    _ => false,
+                } && output.stdout == "hello-out\n" && output.stderr == ""
+                let _ = probe_observe(
+                    "process",
+                    "stdout captured separately",
+                    ok,
+                    "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+                )
+            }
+            .None => {
+                let _ = probe_observe("process", "stdout captured separately", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-stderr")
+        std.sys.arg(mut cmd, "hello-err")
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = match output.status {
+                    .Code { code } => code == 0,
+                    _ => false,
+                } && output.stdout == "" && output.stderr == "hello-err\n"
+                let _ = probe_observe(
+                    "process",
+                    "stderr captured separately",
+                    ok,
+                    "status=${exit_text(output.status)} stdout=`${output.stdout}` stderr=`${output.stderr}`",
+                )
+            }
+            .None => {
+                let _ = probe_observe("process", "stderr captured separately", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-io")
+        std.sys.arg(mut cmd, "out-line")
+        std.sys.arg(mut cmd, "err-line")
+        std.sys.arg(mut cmd, "0")
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = output.stdout == "out-line\n" && output.stderr == "err-line\n"
+                let _ = probe_observe(
+                    "process",
+                    "simultaneous stdout/stderr captured separately",
+                    ok,
+                    "stdout=`${output.stdout}` stderr=`${output.stderr}`",
+                )
+            }
+            .None => {
+                let _ = probe_observe("process", "simultaneous stdout/stderr captured separately", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-io")
+        std.sys.arg(mut cmd, "merged-out")
+        std.sys.arg(mut cmd, "merged-err")
+        std.sys.arg(mut cmd, "0")
+        cmd.stderr = std.sys.Stream.MergeStdout
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = output.stdout.contains("merged-out\n")
+                    && output.stdout.contains("merged-err\n")
+                    && output.stderr == ""
+                let _ = probe_observe(
+                    "process",
+                    "stderr MergeStdout captures both streams",
+                    ok,
+                    "stdout=`${output.stdout}` stderr=`${output.stderr}`",
+                )
+            }
+            .None => {
+                let _ = probe_observe("process", "stderr MergeStdout captures both streams", false, "run_status failed")
+            }
+        }
+    }
+}
+
+priv fn probe_exit_codes(exe: str) -> () needs { std.sys.Stdio, std.sys.Process } {
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-exit")
+        std.sys.arg(mut cmd, "0")
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = match output.status {
+                    .Code { code } => code == 0,
+                    _ => false,
+                }
+                let _ = probe_observe("process", "exit code 0", ok, "status=${exit_text(output.status)}")
+            }
+            .None => {
+                let _ = probe_observe("process", "exit code 0", false, "run_status failed")
+            }
+        }
+    }
+    {
+        let cmd = std.sys.command(exe)
+        std.sys.arg(mut cmd, "--helper-exit")
+        std.sys.arg(mut cmd, "7")
+        match command_output(cmd) {
+            .Some(output) => {
+                let ok = match output.status {
+                    .Code { code } => code == 7,
+                    _ => false,
+                }
+                let _ = probe_observe("process", "nonzero exit code 7", ok, "status=${exit_text(output.status)}")
+            }
+            .None => {
+                let _ = probe_observe("process", "nonzero exit code 7", false, "run_status failed")
+            }
+        }
+    }
+}
+
+priv fn probe_stream_io(exe: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Process,
+} {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-io")
+    std.sys.arg(mut cmd, "stream-out")
+    std.sys.arg(mut cmd, "stream-err")
+    std.sys.arg(mut cmd, "1500")
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_observe(
+                "process",
+                "streaming stdout/stderr while child runs",
+                false,
+                "spawn_io failed: ${io_kind_text(kind)}",
+            )
+            return
+        }
+    }
+    let out_buf = std.bytes.Bytes.new()
+    let _ = try {
+        std.sys.IoChild.read_stdout_within(mut child, mut out_buf, 1_000_000_000)?
+    } catch {
+        std.sys.IoError { .. } => 0,
+    }
+    let err_buf = std.bytes.Bytes.new()
+    let _ = try {
+        std.sys.IoChild.read_stderr_within(mut child, mut err_buf, 1_000_000_000)?
+    } catch {
+        std.sys.IoError { .. } => 0,
+    }
+    let out_text = std.bytes.Bytes.into_str_lossy(out_buf)
+    let err_text = std.bytes.Bytes.into_str_lossy(err_buf)
+    let still_running = try {
+        match std.sys.IoChild.try_wait(mut child)? {
+            .None => true,
+            .Some(_) => false,
+        }
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    std.sys.IoChild.abort(move child)
+    let ok = out_text.contains("stream-out")
+        && err_text.contains("stream-err")
+        && still_running
+    let _ = probe_observe(
+        "process",
+        "streaming stdout/stderr while child runs",
+        ok,
+        "stdout=`$out_text` stderr=`$err_text` still_running=$still_running",
+    )
+}
+
+priv fn probe_timeout(exe: str, marker: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+} {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-sleep")
+    std.sys.arg(mut cmd, marker)
+    std.sys.timeout(mut cmd, 150_000_000)
+    let obs = run_timeout_obs(cmd)
+    let timed_out_ok = obs.contains("TimedOut") || obs.contains("output-timed-out")
+    let _ = probe_observe(
+        "process",
+        "timeout enforces run budget",
+        timed_out_ok,
+        "observation=$obs budget_ms=150 marker=$marker",
+    )
+    if wait_marker_gone("--helper-sleep", marker, 500) {
+        let _ = probe_observe(
+            "process",
+            "timeout leaves no fixture survivor",
+            true,
+            "no marker $marker in /proc after run_status returned",
+        )
+    } else {
+        let pids = proc_marker_pids("--helper-sleep", marker)
+        let killed = kill_proc_pids(pids)
+        let gone_after = wait_marker_gone("--helper-sleep", marker, 500)
+        let _ = probe_observe(
+            "process",
+            "timeout leaves no fixture survivor",
+            false,
+            "survivor(s) remained; cleanup_killed=$killed gone_after=$gone_after marker=$marker",
+        )
+    }
+}
+
+priv fn probe_term_kill(exe: str, marker: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+} {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-sleep")
+    std.sys.arg(mut cmd, marker)
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_observe("process", "SIGTERM terminates child", false, "spawn_io failed: ${io_kind_text(kind)}")
+            return
+        }
+    }
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let sent_term = try {
+        std.sys.Process.kill(pid, std.sys.Signal.number(std.sys.Signal.Term))?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    let term_obs = try {
+        match std.sys.IoChild.wait_within(mut child, 1_000_000_000)? {
+            .Some(ended) => "exited:${exit_text(ended)}",
+            .None => "still-running",
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+    }
+    std.sys.IoChild.abort(move child)
+    let term_ok = sent_term && term_obs == "exited:signal:15"
+    let _ = probe_observe(
+        "process",
+        "SIGTERM terminates child",
+        term_ok,
+        "pid=$pid sent_term=$sent_term wait=$term_obs",
+    )
+    if wait_marker_gone("--helper-sleep", marker, 500) {
+        let _ = probe_observe(
+            "process",
+            "SIGTERM leaves no fixture survivor",
+            true,
+            "no marker $marker in /proc after abort",
+        )
+    } else {
+        let pids = proc_marker_pids("--helper-sleep", marker)
+        let killed = kill_proc_pids(pids)
+        let gone_after = wait_marker_gone("--helper-sleep", marker, 500)
+        let _ = probe_observe(
+            "process",
+            "SIGTERM leaves no fixture survivor",
+            false,
+            "survivor(s) remained; cleanup_killed=$killed gone_after=$gone_after marker=$marker",
+        )
+    }
+}
+
+priv fn probe_block_term_escalation(exe: str, marker: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+} {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-block-term")
+    std.sys.arg(mut cmd, marker)
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_observe(
+                "process",
+                "SIGTERM blocked, SIGKILL escalation required",
+                false,
+                "spawn_io failed: ${io_kind_text(kind)}",
+            )
+            return
+        }
+    }
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let ready_buf = std.bytes.Bytes.new()
+    let ready_obs = try {
+        let count = std.sys.IoChild.read_stdout_within(mut child, mut ready_buf, 1_000_000_000)?
+        let text = std.bytes.Bytes.into_str_lossy(ready_buf)
+        "bytes=$count text=`$text`"
+    } catch {
+        std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+    }
+    let ready_ok = ready_obs.contains("ready")
+    let sent_term = try {
+        std.sys.Process.kill(pid, std.sys.Signal.number(std.sys.Signal.Term))?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    let after_term = try {
+        match std.sys.IoChild.wait_within(mut child, 250_000_000)? {
+            .Some(ended) => "exited:${exit_text(ended)}",
+            .None => "still-running",
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+    }
+    let term_ignored = after_term == "still-running"
+    let sent_kill = if term_ignored {
+        try {
+            std.sys.Process.kill(pid, std.sys.SIGKILL)?
+            true
+        } catch {
+            std.os.Errno { .. } => false,
+        }
+    } else {
+        false
+    }
+    let after_kill = if sent_kill {
+        try {
+            match std.sys.IoChild.wait_within(mut child, 1_000_000_000)? {
+                .Some(ended) => "exited:${exit_text(ended)}",
+                .None => "still-running",
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+        }
+    } else {
+        "not-attempted"
+    }
+    std.sys.IoChild.abort(move child)
+    let blocked_ok = ready_ok && sent_term && term_ignored
+    let _ = probe_observe(
+        "process",
+        "SIGTERM blocked while signal watcher is active",
+        blocked_ok,
+        "pid=$pid ready=$ready_obs sent_term=$sent_term after_250ms=$after_term",
+    )
+    let escalation_ok = sent_kill && after_kill == "exited:signal:9"
+    let _ = probe_observe(
+        "process",
+        "SIGKILL escalation terminates blocked child",
+        escalation_ok,
+        "sent_kill=$sent_kill after_kill=$after_kill pid=$pid",
+    )
+    if wait_marker_gone("--helper-block-term", marker, 500) {
+        let _ = probe_observe(
+            "process",
+            "kill escalation leaves no fixture survivor",
+            true,
+            "no marker $marker in /proc after abort",
+        )
+    } else {
+        let pids = proc_marker_pids("--helper-block-term", marker)
+        let killed = kill_proc_pids(pids)
+        let gone_after = wait_marker_gone("--helper-block-term", marker, 500)
+        let _ = probe_observe(
+            "process",
+            "kill escalation leaves no fixture survivor",
+            false,
+            "survivor(s) remained; cleanup_killed=$killed gone_after=$gone_after marker=$marker",
+        )
+    }
+}
+
+priv fn probe_tree_cleanup(exe: str, marker: str) -> () needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+} {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd, "--helper-grandchild")
+    std.sys.arg(mut cmd, marker)
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_observe(
+                "process",
+                "process-tree cleanup reaps grandchild",
+                false,
+                "spawn_io failed: ${io_kind_text(kind)}",
+            )
+            return
+        }
+    }
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let grandchild_seen = wait_marker_present("--helper-sleep", marker, 1_000)
+    let sent_term = if grandchild_seen {
+        try {
+            std.sys.Process.kill(pid, std.sys.Signal.number(std.sys.Signal.Term))?
+            true
+        } catch {
+            std.os.Errno { .. } => false,
+        }
+    } else {
+        false
+    }
+    let parent_wait = if sent_term {
+        try {
+            match std.sys.IoChild.wait_within(mut child, 500_000_000)? {
+                .Some(ended) => "exited:${exit_text(ended)}",
+                .None => "still-running",
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => "io-error:${io_kind_text(kind)}",
+        }
+    } else {
+        "not-attempted"
+    }
+    let grandchild_survived_parent = proc_marker_pids("--helper-sleep", marker).len() > 0
+    std.sys.IoChild.abort(move child)
+    let all_gone = wait_marker_gone("runtimeprobes", marker, 1_000)
+    if all_gone {
+        let _ = probe_observe(
+            "process",
+            "process-tree cleanup reaps grandchild",
+            grandchild_seen,
+            "pid=$pid grandchild_seen=$grandchild_seen parent_wait=$parent_wait survived_leader_kill=$grandchild_survived_parent all_gone=$all_gone marker=$marker",
+        )
+    } else {
+        let pids = proc_marker_pids("runtimeprobes", marker)
+        let killed = kill_proc_pids(pids)
+        let gone_after = wait_marker_gone("runtimeprobes", marker, 1_000)
+        let _ = probe_observe(
+            "process",
+            "process-tree cleanup reaps grandchild",
+            false,
+            "survivor(s) remained; pid=$pid grandchild_seen=$grandchild_seen parent_wait=$parent_wait cleanup_killed=$killed gone_after=$gone_after marker=$marker",
+        )
+    }
+}
+
+priv fn run_process_probe() -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Clock,
+    std.sys.Process,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let exe = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("process", "GAP", "self_path failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    let tmp = try {
+        std.test.TempDir.with_prefix("runtimeprobes-process")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("process", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    defer std.test.TempDir.close_quiet(move tmp)
+    let dir = std.test.TempDir.path(tmp)
+    let ctx = probe_spawn_context(exe, dir)
+    let _ = probe_observe("process", "spawn argv/env/cwd", ctx.ok, ctx.detail)
+    probe_invalid_spawns(exe, dir)
+    probe_io_capture(exe)
+    probe_exit_codes(exe)
+    probe_stream_io(exe)
+    probe_timeout(exe, "7421")
+    probe_term_kill(exe, "7441")
+    probe_block_term_escalation(exe, "7451")
+    probe_tree_cleanup(exe, "7461")
+    0
+}
+
+priv fn write_text_checked(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn make_dir_ok(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn symlink_ok(target: str, link: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.symlink(target, link)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn lstat_mode(path: str) -> Option<u16> needs { std.sys.Fs } {
+    try {
+        Option.Some(std.sys.Fs.lstat(path)?.mode)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+}
+
+priv fn lstat_kind_name(path: str) -> str needs { std.sys.Fs } {
+    try {
+        file_kind_text(std.sys.Fs.lstat(path)?.kind)
+    } catch {
+        std.sys.IoError { .. } => "error",
+    }
+}
+
+priv fn resolve_error_kind(path: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.resolve(path)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn read_error_kind(path: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.read_text(path)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+        std.Malformed { .. } => Option.Some(std.sys.IoKind.Invalid),
+    }
+}
+
+priv fn list_error_kind(path: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.list(path)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn lstat_error_kind(path: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn make_dir_error_kind(path: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(path)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn symlink_error_kind(target: str, link: str) -> Option<std.sys.IoKind> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.symlink(target, link)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind),
+    }
+}
+
+priv fn optional_kind_text(kind: Option<std.sys.IoKind>) -> str {
+    match kind {
+        .Some(value) => io_kind_text(value),
+        .None => "none",
+    }
+}
+
+priv fn parent_rejects(path: str) -> bool {
+    try {
+        let _ = std.path.parent(path)?
+        false
+    } catch {
+        std.NotFound { .. } => true,
+    }
+}
+
+priv fn mode_bits(path: str, mask: u16) -> Option<u16> needs { std.sys.Fs } {
+    match lstat_mode(path) {
+        .Some(mode) => Option.Some(mode & mask),
+        .None => Option.None,
+    }
+}
+
+priv fn mode_matches(path: str, expected: u16) -> bool needs { std.sys.Fs } {
+    match mode_bits(path, 511) {
+        .Some(bits) => bits == expected,
+        .None => false,
+    }
+}
+
+priv fn mode_obs(path: str) -> str needs { std.sys.Fs } {
+    match mode_bits(path, 511) {
+        .Some(bits) => "mode=$bits",
+        .None => "mode=unavailable",
+    }
+}
+
+priv fn collect_walk(base: str, rel: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let dir = if rel == "" {
+        base.clone()
+    } else {
+        std.path.join(base, rel)
+    }
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return found,
+    }
+    for entry in entries {
+        let child = if rel == "" {
+            entry.name.clone()
+        } else {
+            std.path.join(rel, entry.name)
+        }
+        found.push(child.clone())
+        if entry.kind == std.sys.FileKind.Dir {
+            let nested = collect_walk(base, child)
+            for item in nested {
+                found.push(item.clone())
+            }
+        }
+    }
+    found
+}
+
+priv fn contains_all(haystack: Vec<str>, needles: Vec<str>) -> bool {
+    let ok = true
+    for needle in needles {
+        if !haystack.contains(needle) {
+            ok = false
+        }
+    }
+    ok
+}
+
+priv fn has_atomic_temp(dir: str) -> bool needs { std.sys.Fs } {
+    let found = false
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return found,
+    }
+    for entry in entries {
+        if entry.name.contains(".blood-tmp-") {
+            found = true
+        }
+    }
+    found
+}
+
+priv fn probe_fs_walk(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let files: Vec<str> = [
+        "root.txt",
+        "a/b.txt",
+        "a/sub/c.txt",
+        ".hidden/secret.txt",
+        ".env",
+        "excluded/skip.txt",
+        "spaced dir/ünïcode/café.txt",
+    ]
+    let content: Vec<str> = ["root\n", "b\n", "c\n", "secret\n", "env\n", "skip\n", "cafe\n"]
+    let dirs: Vec<str> = ["a/sub", ".hidden", "excluded", "spaced dir/ünïcode"]
+    let made = true
+    for dir in dirs {
+        let ok = make_dir_ok(std.path.join(base, dir))
+        if !ok {
+            made = false
+        }
+    }
+    let wrote = true
+    for i in 0..files.len() {
+        if i < content.len() {
+            let ok = write_text_checked(std.path.join(base, files[i]), content[i])
+            if !ok {
+                wrote = false
+            }
+        }
+    }
+    let _ = probe_observe(
+        "fs",
+        "temporary fixture tree created",
+        made && wrote,
+        "dirs=${dirs.len()} files=${files.len()} base=$base",
+    )
+
+    let expected: Vec<str> = [
+        "root.txt",
+        "a",
+        "a/b.txt",
+        "a/sub",
+        "a/sub/c.txt",
+        ".hidden",
+        ".hidden/secret.txt",
+        ".env",
+        "excluded",
+        "excluded/skip.txt",
+        "spaced dir",
+        "spaced dir/ünïcode",
+        "spaced dir/ünïcode/café.txt",
+    ]
+    let walked = collect_walk(base, "")
+    let all_seen = contains_all(walked, expected)
+    let _ = probe_observe(
+        "fs",
+        "recursive walk via Fs.list includes dirs/files",
+        all_seen,
+        "entries=${walked.len()} expected=${expected.len()} unicode_path_seen=${walked.contains("spaced dir/ünïcode/café.txt")}",
+    )
+
+    let hidden_in_walk = walked.contains(".env") && walked.contains(".hidden/secret.txt")
+    let _ = probe_observe(
+        "fs",
+        "walk includes hidden dot entries when unfiltered",
+        hidden_in_walk,
+        "contains .env=${walked.contains(".env")} contains .hidden/secret.txt=${walked.contains(".hidden/secret.txt")}",
+    )
+
+    let top = try {
+        std.sys.Fs.list(base)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    let dot_hidden_flag = true
+    for entry in top {
+        if entry.name == ".env" || entry.name == ".hidden" {
+            if !entry.hidden {
+                dot_hidden_flag = false
+            }
+        }
+    }
+    let _ = probe_observe(
+        "fs",
+        "hidden flag on POSIX dotfiles",
+        dot_hidden_flag,
+        "DirEntry.hidden for .env/.hidden=$dot_hidden_flag; false is expected on POSIX so callers must dot-filter",
+    )
+
+    let excluded_file = std.path.join(base, "excluded/skip.txt")
+    let excluded_dir = std.path.join(base, "excluded")
+    let under = std.path.is_under_in(std.path.host_flavor(), excluded_file, excluded_dir)
+    let rel = std.path.relative(base, excluded_file)
+    let _ = probe_observe(
+        "fs",
+        "caller-side exclusion filter via path.is_under_in",
+        under && rel == "excluded/skip.txt",
+        "is_under_in=$under relative=`$rel`",
+    )
+    let _ = probe_observe(
+        "fs",
+        "built-in hidden/excluded filtering in Fs.list",
+        false,
+        "Fs.list returns every entry; no hidden/exclude predicate; dot-prefix and is_under_in filtering are caller-side workarounds",
+    )
+
+    let unicode_path = std.path.join(base, "spaced dir/ünïcode/café.txt")
+    let unicode_text = read_optional(unicode_path) ?? ""
+    let _ = probe_observe(
+        "fs",
+        "paths with spaces and Unicode round-trip",
+        unicode_text == "cafe\n",
+        "read=`$unicode_text` path=$unicode_path",
+    )
+}
+
+priv fn probe_fs_symlinks(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let link_file = std.path.join(base, "link-file")
+    let link_dir = std.path.join(base, "link-dir")
+    let dangling = std.path.join(base, "dangling-link")
+    let loop_a = std.path.join(base, "loop-a")
+    let loop_b = std.path.join(base, "loop-b")
+    let created = symlink_ok("a/b.txt", link_file)
+        && symlink_ok("a/sub", link_dir)
+        && symlink_ok("missing.txt", dangling)
+        && symlink_ok("loop-b", loop_a)
+        && symlink_ok("loop-a", loop_b)
+    let lstat_kind = lstat_kind_name(link_file)
+    let stat_kind = try {
+        file_kind_text(std.sys.Fs.stat(link_file)?.kind)
+    } catch {
+        std.sys.IoError { .. } => "error",
+    }
+    let _ = probe_observe(
+        "fs",
+        "symlink creation and lstat/stat metadata",
+        created && lstat_kind == "Symlink" && stat_kind == "Symlink",
+        "created=$created lstat_kind=$lstat_kind stat_kind=$stat_kind",
+    )
+
+    let target = try {
+        std.sys.Fs.read_link(link_file)?
+    } catch {
+        std.sys.IoError { .. } => "error",
+    }
+    let followed = read_optional(link_file) ?? ""
+    let dir_listing = try {
+        let entries = std.sys.Fs.list(link_dir)?
+        let names: Vec<str> = []
+        for entry in entries {
+            names.push(entry.name.clone())
+        }
+        names.contains("c.txt")
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = probe_observe(
+        "fs",
+        "symlink target read and file/dir following",
+        target == "a/b.txt" && followed == "b\n" && dir_listing,
+        "read_link=`$target` read_text=`$followed` link_dir_lists_c=$dir_listing",
+    )
+
+    let dangling_exists = path_exists(dangling)
+    let dangling_read_kind = optional_kind_text(read_error_kind(dangling))
+    let _ = probe_observe(
+        "fs",
+        "dangling symlink exists via lstat, read fails NotFound",
+        dangling_exists && dangling_read_kind == "NotFound",
+        "exists=$dangling_exists read_error=$dangling_read_kind",
+    )
+
+    let resolved: Option<str> = try {
+        Option.Some(std.sys.Fs.resolve(link_file)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    let resolved_text = match resolved {
+        .Some(value) => value,
+        .None => "error",
+    }
+    let expected_resolved = std.path.join(base, "a/b.txt")
+    let _ = probe_observe(
+        "fs",
+        "resolve expands symlink target",
+        resolved_text == expected_resolved,
+        "resolved=`$resolved_text` expected=`$expected_resolved`",
+    )
+
+    let loop_kind = resolve_error_kind(loop_a)
+    let loop_is_eloop = match loop_kind {
+        .Some(.Other { code }) => code == 40,
+        _ => false,
+    }
+    let _ = probe_observe(
+        "fs",
+        "symlink loop resolve reports ELOOP",
+        loop_is_eloop,
+        "resolve_error=${optional_kind_text(loop_kind)} expected=Other(40)",
+    )
+
+    let walked = collect_walk(base, "")
+    let symlink_entries = walked.contains("link-file")
+        && walked.contains("link-dir")
+        && walked.contains("dangling-link")
+        && walked.contains("loop-a")
+        && walked.contains("loop-b")
+    let did_not_follow = !walked.contains("link-dir/c.txt") && !walked.contains("loop-a/missing")
+    let _ = probe_observe(
+        "fs",
+        "recursive walk does not follow symlink dirs/loops",
+        symlink_entries && did_not_follow,
+        "symlink_entries=$symlink_entries did_not_follow=$did_not_follow entries=${walked.len()}",
+    )
+}
+
+priv fn probe_fs_paths(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let norm = std.path.normalize("/a/b/../c//d/./")
+    let empty_norm = std.path.normalize("")
+    let _ = probe_observe(
+        "fs",
+        "path.normalize lexical folding",
+        norm == "/a/c/d" && empty_norm == ".",
+        "normalize=`$norm` empty=`$empty_norm`",
+    )
+
+    let joined = std.path.join(base, "a")
+    let abs_child = std.path.join(base, "/absolute/child")
+    let _ = probe_observe(
+        "fs",
+        "path.join base and absolute-child rules",
+        joined == "$base/a" && abs_child == "/absolute/child",
+        "joined=`$joined` abs_child=`$abs_child`",
+    )
+
+    let rel = std.path.relative(base, std.path.join(base, "a/b.txt"))
+    let same = std.path.relative(base, base)
+    let _ = probe_observe(
+        "fs",
+        "path.relative under and equal base",
+        rel == "a/b.txt" && same == ".",
+        "relative=`$rel` same=`$same`",
+    )
+
+    let rejects = parent_rejects("/") && parent_rejects("")
+    let _ = probe_observe(
+        "fs",
+        "path.parent rejects root and empty",
+        rejects,
+        "root_rejects=$rejects empty_rejects=$rejects",
+    )
+
+    let resolved: Option<str> = try {
+        Option.Some(std.path.resolve(".")?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    let resolved_text = match resolved {
+        .Some(value) => value,
+        .None => "error",
+    }
+    let host_resolved: Option<str> = try {
+        Option.Some(std.sys.Fs.resolve(".")?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    let host_text = match host_resolved {
+        .Some(value) => value,
+        .None => "error",
+    }
+    let resolves_abs = resolved_text.len() > 1
+        && resolved_text == host_text
+        && resolved_text != "."
+    let _ = probe_observe(
+        "fs",
+        "path.resolve resolves relative path against current directory",
+        resolves_abs,
+        "resolve_dot=`$resolved_text` host_resolve=`$host_text`",
+    )
+
+    let missing_kind = resolve_error_kind(join_path(base, "missing/../x"))
+    let notdir_kind = resolve_error_kind(std.path.join(base, "root.txt/child"))
+    let _ = probe_observe(
+        "fs",
+        "resolve error mapping (missing.., not-dir, empty)",
+        optional_kind_text(missing_kind) == "NotFound"
+            && optional_kind_text(notdir_kind) == "NotDir"
+            && optional_kind_text(resolve_error_kind("")) == "NotFound",
+        "missing_before_dotdot=${optional_kind_text(missing_kind)} non_dir_parent=${optional_kind_text(notdir_kind)} empty=${optional_kind_text(resolve_error_kind(""))}",
+    )
+}
+
+priv fn join_path(base: str, child: str) -> str {
+    std.path.join(base, child)
+}
+
+priv fn probe_fs_errors(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let missing = std.path.join(base, "does-not-exist")
+    let missing_read = optional_kind_text(read_error_kind(missing))
+    let missing_lstat = optional_kind_text(lstat_error_kind(missing))
+    let list_file_kind = optional_kind_text(list_error_kind(std.path.join(base, "root.txt")))
+    let _ = probe_observe(
+        "fs",
+        "missing/read/list error kinds",
+        missing_read == "NotFound" && missing_lstat == "NotFound" && list_file_kind == "NotDir",
+        "read_missing=$missing_read lstat_missing=$missing_lstat list_file=$list_file_kind",
+    )
+
+    let make_under_file = optional_kind_text(make_dir_error_kind(std.path.join(base, "root.txt/child")))
+    let symlink_over_file = optional_kind_text(symlink_error_kind("target", std.path.join(base, "root.txt")))
+    let _ = probe_observe(
+        "fs",
+        "create/symlink collision errors",
+        make_under_file == "Exists" && symlink_over_file == "Exists",
+        "make_dir_under_file=$make_under_file symlink_over_file=$symlink_over_file",
+    )
+
+    let read_dir_kind = optional_kind_text(read_error_kind(base))
+    let _ = probe_observe(
+        "fs",
+        "reading a directory fails with an IoError",
+        read_dir_kind != "none" && read_dir_kind != "Invalid",
+        "read_dir_error=$read_dir_kind",
+    )
+}
+
+priv fn atomic_commit_file(path: str, text: str, mode: u32) -> ProbeCheck needs { std.sys.Fs } {
+    let handle = try {
+        std.sys.AtomicFile.create(path, mode)?
+    } catch {
+        std.sys.IoError { kind, .. } => return ProbeCheck {
+            ok: false,
+            detail: "create_error=${io_kind_text(kind)}",
+        }
+    }
+    let temp_path = std.sys.AtomicFile.temp_path(handle).to_str_lossy()
+    let temp_seen = path_exists(temp_path)
+    let payload = std.bytes.of_str(text)
+    let wrote = try {
+        std.sys.AtomicFile.write_all(handle, payload.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !wrote {
+        std.sys.AtomicFile.abort(move handle)
+        return ProbeCheck {
+            ok: false,
+            detail: "write_all failed; temp=$temp_path",
+        }
+    }
+    let committed = try {
+        std.sys.AtomicFile.commit(move handle)?
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = kind
+            false
+        }
+    }
+    let temp_gone = !path_exists(temp_path)
+    let content = read_optional(path) ?? ""
+    let expected_mode = mode.to_u16()
+    let mode_ok = mode_matches(path, expected_mode)
+    ProbeCheck {
+        ok: committed && temp_seen && temp_gone && content == text && mode_ok,
+        detail: "committed=$committed temp_seen=$temp_seen temp_gone=$temp_gone content=`$content` ${mode_obs(path)} expected_mode=$expected_mode",
+    }
+}
+
+priv fn atomic_abort_file(path: str, text: str) -> ProbeCheck needs { std.sys.Fs } {
+    let handle = try {
+        std.sys.AtomicFile.create(path, 384)?
+    } catch {
+        std.sys.IoError { kind, .. } => return ProbeCheck {
+            ok: false,
+            detail: "create_error=${io_kind_text(kind)}",
+        }
+    }
+    let temp_path = std.sys.AtomicFile.temp_path(handle).to_str_lossy()
+    let temp_seen = path_exists(temp_path)
+    let payload = std.bytes.of_str(text)
+    let wrote = try {
+        std.sys.AtomicFile.write_all(handle, payload.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    std.sys.AtomicFile.abort(move handle)
+    let temp_gone = !path_exists(temp_path)
+    let content = read_optional(path) ?? ""
+    ProbeCheck {
+        ok: temp_seen && wrote && temp_gone && content == "keep-before\n",
+        detail: "temp_seen=$temp_seen wrote=$wrote temp_gone=$temp_gone target_content=`$content`",
+    }
+}
+
+priv fn probe_fs_atomic(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let target = std.path.join(base, "atomic.txt")
+    let seeded = write_text_checked(target, "before\n")
+    let payload = std.bytes.of_str("after-atomic\n")
+    let replaced = try {
+        std.sys.Fs.write_atomic(target, payload.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let content = read_optional(target) ?? ""
+    let temp_left = has_atomic_temp(base)
+    let _ = probe_observe(
+        "fs",
+        "Fs.write_atomic replaces existing file without temp residue",
+        seeded && replaced && content == "after-atomic\n" && !temp_left,
+        "seeded=$seeded replaced=$replaced content=`$content` temp_left=$temp_left",
+    )
+
+    let abort_target = std.path.join(base, "atomic-abort.txt")
+    let abort_seeded = write_text_checked(abort_target, "keep-before\n")
+    let abort_check = atomic_abort_file(abort_target, "discard-me\n")
+    let _ = probe_observe(
+        "fs",
+        "AtomicFile abort removes temp and preserves target",
+        abort_seeded && abort_check.ok && !has_atomic_temp(base),
+        abort_check.detail,
+    )
+
+    let commit_target = std.path.join(base, "atomic-commit.txt")
+    let commit_check = atomic_commit_file(commit_target, "committed\n", 384)
+    let _ = probe_observe(
+        "fs",
+        "AtomicFile commit installs target with 0600 temp lifecycle",
+        commit_check.ok && !has_atomic_temp(base),
+        commit_check.detail,
+    )
+}
+
+priv fn probe_fs_permissions(base: str) -> () needs { std.sys.Stdio, std.sys.Fs } {
+    let private_dir = std.path.join(base, "private-dir")
+    let created = try {
+        std.sys.Fs.create_dir_mode(private_dir, 448)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let dir_mode_ok = mode_matches(private_dir, 448)
+    let _ = probe_observe(
+        "fs",
+        "create_dir_mode sets 0700 permission bits",
+        created && dir_mode_ok,
+        "created=$created ${mode_obs(private_dir)} expected=448",
+    )
+
+    let zero_target = std.path.join(base, "zero-mode.txt")
+    let zero_check = atomic_commit_file(zero_target, "zero\n", 0)
+    let zero_read = read_optional(zero_target)
+    let zero_obs = match zero_read {
+        .Some(text) => "read_succeeded=`$text` (running as root; EACCES not observable)",
+        .None => "read_failed:${optional_kind_text(read_error_kind(zero_target))}",
+    }
+    let zero_readable = match zero_read {
+        .Some(_) => true,
+        .None => false,
+    }
+    let _ = probe_observe(
+        "fs",
+        "permission-denied read of mode 000 file",
+        !zero_readable && zero_obs.contains("Denied"),
+        "commit=${zero_check.ok} ${zero_check.detail}; $zero_obs",
+    )
+}
+
+priv fn probe_fs_cleanup() -> () needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let tmp = try {
+        std.test.TempDir.with_prefix("runtimeprobes-fs-cleanup")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_observe(
+                "fs",
+                "TempDir cleanup removes private tree",
+                false,
+                "TempDir.with_prefix failed: ${io_kind_text(kind)}",
+            )
+            return
+        }
+    }
+    let dir = std.test.TempDir.path(tmp)
+    let leaf = std.path.join(dir, "leaf.txt")
+    let wrote = write_text_checked(leaf, "leaf\n")
+    let existed = path_exists(dir) && path_exists(leaf)
+    let closed = try {
+        std.test.TempDir.close(move tmp)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let gone = !path_exists(dir)
+    let _ = probe_observe(
+        "fs",
+        "TempDir cleanup removes private tree",
+        wrote && existed && closed && gone,
+        "wrote=$wrote existed=$existed closed=$closed gone_after_close=$gone dir_gone=$gone path=$dir",
+    )
+}
+
+priv fn run_fs_probe() -> u8 needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Env,
+} {
+    let tmp = try {
+        std.test.TempDir.with_prefix("runtimeprobes-fs")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let _ = probe_emit("fs", "GAP", "temp dir setup failed: ${io_kind_text(kind)}")
+            return 0
+        }
+    }
+    defer std.test.TempDir.close_quiet(move tmp)
+    let base = std.test.TempDir.path(tmp)
+    probe_fs_walk(base)
+    probe_fs_symlinks(base)
+    probe_fs_paths(base)
+    probe_fs_errors(base)
+    probe_fs_atomic(base)
+    probe_fs_permissions(base)
+    probe_fs_cleanup()
+    0
 }
 
 priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -302,6 +1945,70 @@ test "dispatcher rejects malformed helper fixtures" {
     }
     let oversized_grandchild: Vec<str> = ["--helper-grandchild", "3600001"]
     assert match parse_invocation(oversized_grandchild) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+}
+
+test "dispatcher parses process and fs helper fixtures" {
+    let report_args: Vec<str> = ["--helper-report", "PROBE_ENV", "alpha", "beta gamma"]
+    assert match parse_invocation(report_args) {
+        .HelperReport(env_name, extra) => env_name == "PROBE_ENV"
+            && extra.len() == 2
+            && extra[0] == "alpha"
+            && extra[1] == "beta gamma",
+        _ => false,
+    }
+    let report_only_env: Vec<str> = ["--helper-report", "PROBE_ENV"]
+    assert match parse_invocation(report_only_env) {
+        .HelperReport(env_name, extra) => env_name == "PROBE_ENV" && extra.len() == 0,
+        _ => false,
+    }
+    let io_args: Vec<str> = ["--helper-io", "out", "err", "120"]
+    assert match parse_invocation(io_args) {
+        .HelperIo(out_text, err_text, ms) => out_text == "out" && err_text == "err" && ms == 120,
+        _ => false,
+    }
+    let block_args: Vec<str> = ["--helper-block-term", "25"]
+    assert match parse_invocation(block_args) {
+        .HelperBlockTerm(ms) => ms == 25,
+        _ => false,
+    }
+}
+
+test "dispatcher rejects malformed process and fs helper fixtures" {
+    let missing_env: Vec<str> = ["--helper-report"]
+    assert match parse_invocation(missing_env) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let bad_io_arity: Vec<str> = ["--helper-io", "out", "err"]
+    assert match parse_invocation(bad_io_arity) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let bad_io_ms: Vec<str> = ["--helper-io", "out", "err", "nope"]
+    assert match parse_invocation(bad_io_ms) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let oversized_io_ms: Vec<str> = ["--helper-io", "out", "err", "3600001"]
+    assert match parse_invocation(oversized_io_ms) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let bad_block_arity: Vec<str> = ["--helper-block-term", "25", "extra"]
+    assert match parse_invocation(bad_block_arity) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let bad_block_ms: Vec<str> = ["--helper-block-term", "-5"]
+    assert match parse_invocation(bad_block_ms) {
+        .Invalid(_) => true,
+        _ => false,
+    }
+    let oversized_block_ms: Vec<str> = ["--helper-block-term", "3600001"]
+    assert match parse_invocation(oversized_block_ms) {
         .Invalid(_) => true,
         _ => false,
     }
