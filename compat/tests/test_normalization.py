@@ -44,6 +44,28 @@ class NormalizationTests(unittest.TestCase):
         expected = f"path={CHECKOUT_PLACEHOLDER}/compat/corpus/file.gd\n"
         self.assertEqual(normalize_text(text, checkout_root=root), expected)
 
+    def test_checkout_root_respects_path_component_boundaries(self) -> None:
+        root = "/repo"
+        text = (
+            "/repository stays\n"
+            "/work/repo stays\n"
+            "/repo\n"
+            "/repo/file.gd\n"
+            '"/repo"\n'
+            "path=/repo:12\n"
+        )
+        expected = (
+            "/repository stays\n"
+            "/work/repo stays\n"
+            f"{CHECKOUT_PLACEHOLDER}\n"
+            f"{CHECKOUT_PLACEHOLDER}/file.gd\n"
+            f'"{CHECKOUT_PLACEHOLDER}"\n'
+            f"path={CHECKOUT_PLACEHOLDER}:12\n"
+        )
+        self.assertEqual(
+            normalize_text(text, checkout_root=root), expected
+        )
+
     def test_temp_dirs_replaced_longest_prefix_first(self) -> None:
         text = "/tmp/run/nested/a.gd and /tmp/run/b.gd and /tmp/run/"
         normalized = normalize_text(

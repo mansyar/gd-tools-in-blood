@@ -15,7 +15,6 @@ from gdtools_oracle.manifest import (
     manifest_counts,
     write_manifest,
 )
-from gdtools_oracle.pipeline import generate_goldens, verify_goldens
 
 
 def _emit(payload: dict[str, Any]) -> None:
@@ -132,11 +131,15 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "generate":
+        from gdtools_oracle.pipeline import generate_goldens
+
         result = generate_goldens(root)
         _emit(result)
         return 0 if result["status"] == "ok" else 1
 
     if args.command == "verify":
+        from gdtools_oracle.pipeline import verify_goldens
+
         result = verify_goldens(root)
         _emit(result)
         return 0 if result["status"] == "ok" else 1

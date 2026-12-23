@@ -10,7 +10,10 @@ from pathlib import Path
 from gdtoolkit.formatter import format_code
 
 from gdtools_oracle import paths
-from gdtools_oracle.goldens import build_golden_files
+from gdtools_oracle.goldens import (
+    build_golden_files,
+    write_golden_files,
+)
 from gdtools_oracle.manifest import write_manifest
 from gdtools_oracle.parser_baselines import PARSER_EDGE_INPUTS
 from gdtools_oracle.pipeline import generate_goldens, verify_goldens
@@ -303,6 +306,31 @@ class GoldenGenerationTests(unittest.TestCase):
                 for item in unexpected["mismatches"]
             }
             self.assertIn("golden_unexpected", codes)
+
+    def test_write_failure_leaves_existing_golden_tree_unchanged(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            write_manifest(root)
+            result = generate_goldens(root)
+            self.assertEqual(result["status"], "ok")
+            unexpected = (
+                root / paths.PARSER_GOLDEN_DIR / "keep.json"
+            )
+            unexpected.write_text("{}\n", encoding="utf-8")
+            before = _golden_tree(root)
+            files = build_golden_files(root)
+            changed = {
+                rel: data + b"\n" for rel, data in files.items()
+            }
+            target_rel = sorted(changed)[-1]
+            changed[target_rel] = None  # type: ignore[assignment]
+            with self.assertRaises(TypeError):
+                write_golden_files(root, changed)
+            self.assertEqual(_golden_tree(root), before)
+            self.assertTrue(unexpected.is_file())
 
     def test_verify_reports_all_built_goldens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

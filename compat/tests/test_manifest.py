@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -171,6 +172,99 @@ class ManifestTests(unittest.TestCase):
             errors = check_manifest(root)
             codes = {error["code"] for error in errors}
             self.assertIn("manifest_invalid", codes)
+
+    def _write_adjusted_manifest(
+        self,
+        root: Path,
+        manifest: dict,
+        source_id: str,
+    ) -> None:
+        """Recompute counts/totals and write a tampered manifest."""
+        source = manifest["sources"][source_id]
+        source["file_count"] = len(source["files"])
+        manifest["totals"][source_id] = source["file_count"]
+        manifest["totals"]["files"] = sum(
+            manifest["totals"][key]
+            for key in (
+                "gd-tools",
+                "upstream-gdtoolkit-4.8.0",
+            )
+        )
+        (root / paths.MANIFEST_PATH).write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+
+    def test_detects_unexpected_existing_file_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            extra_rel = "gd-tools/tests/fixtures/notes.txt"
+            extra = root / extra_rel
+            extra.write_text("not a corpus file\n", encoding="utf-8")
+            data = extra.read_bytes()
+            manifest = write_manifest(root)
+            manifest["sources"]["gd-tools"]["files"].append(
+                {
+                    "path": extra_rel,
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "size": len(data),
+                }
+            )
+            self._write_adjusted_manifest(root, manifest, "gd-tools")
+            errors = check_manifest(root)
+            self.assertEqual(
+                [(error["code"], error["path"]) for error in errors],
+                [("manifest_drift", extra_rel)],
+            )
+
+    def test_detects_cross_source_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            manifest = write_manifest(root)
+            upstream_files = manifest["sources"][
+                "upstream-gdtoolkit-4.8.0"
+            ]["files"]
+            cross_entry = next(
+                entry
+                for entry in upstream_files
+                if entry["path"].endswith("tests/a.gd")
+            )
+            manifest["sources"]["gd-tools"]["files"].append(
+                dict(cross_entry)
+            )
+            self._write_adjusted_manifest(root, manifest, "gd-tools")
+            errors = check_manifest(root)
+            self.assertIn(
+                ("manifest_invalid", cross_entry["path"]),
+                [
+                    (error["code"], error["path"])
+                    for error in errors
+                ],
+            )
+
+    def test_detects_outside_source_path_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            manifest = write_manifest(root)
+            outside_rel = "../outside.gd"
+            manifest["sources"]["gd-tools"]["files"].append(
+                {
+                    "path": outside_rel,
+                    "sha256": "0" * 64,
+                    "size": 0,
+                }
+            )
+            self._write_adjusted_manifest(root, manifest, "gd-tools")
+            errors = check_manifest(root)
+            self.assertIn(
+                ("manifest_invalid", outside_rel),
+                [
+                    (error["code"], error["path"])
+                    for error in errors
+                ],
+            )
 
     def test_real_corpus_counts_and_manifest_valid(self) -> None:
         root = paths.installed_repo_root()

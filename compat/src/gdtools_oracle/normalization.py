@@ -78,6 +78,12 @@ def _path_variants(path: Path | str) -> list[str]:
     return ordered
 
 
+def _path_prefix_pattern(candidate: str) -> re.Pattern[str]:
+    """Build a path-component-boundary regex for one prefix candidate."""
+    escaped = re.escape(candidate)
+    return re.compile(rf"(?<![\w.\-]){escaped}(?![\w.\-])")
+
+
 def _replace_paths(
     text: str, paths: Iterable[Path | str], placeholder: str
 ) -> str:
@@ -90,7 +96,8 @@ def _replace_paths(
         if candidate in seen:
             continue
         seen.add(candidate)
-        text = text.replace(candidate, placeholder)
+        pattern = _path_prefix_pattern(candidate)
+        text = pattern.sub(lambda _match: placeholder, text)
     return text
 
 

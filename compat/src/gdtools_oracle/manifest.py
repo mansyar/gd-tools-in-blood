@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from gdtools_oracle import paths
@@ -276,10 +276,35 @@ def _validate_manifest_counts(
         )
 
 
+def _entry_within_source_root(path: str, source_root: str) -> bool:
+    """Return whether a manifest entry path is inside its source root.
+
+    Args:
+        path: Repo-relative manifest entry path.
+        source_root: Repo-relative source root directory.
+
+    Returns:
+        True when ``path`` is a relative path strictly under ``source_root``
+        without parent traversal.
+    """
+    pure_path = PurePosixPath(path)
+    root = PurePosixPath(source_root)
+    if pure_path.is_absolute() or ".." in pure_path.parts:
+        return False
+    if pure_path == root:
+        return False
+    try:
+        pure_path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
 def _validate_manifest_files(
     root: Path,
     manifest: dict[str, Any],
     source_id: str,
+    source_root: str,
     expected_files: dict[str, dict[str, Any]],
     errors: list[dict],
 ) -> None:
@@ -354,7 +379,33 @@ def _validate_manifest_files(
 
     for path in sorted(listed):
         entry = listed[path]
+        if not _entry_within_source_root(path, source_root):
+            errors.append(
+                error_record(
+                    "manifest_invalid",
+                    (
+                        "manifest entry is outside source root "
+                        f"{source_root}: {path}"
+                    ),
+                    path=path,
+                    source=source_id,
+                )
+            )
+            continue
         disk_path = root / path
+        if path not in expected_files and disk_path.is_file():
+            errors.append(
+                error_record(
+                    "manifest_drift",
+                    (
+                        "manifest entry is not an expected corpus file: "
+                        f"{path}"
+                    ),
+                    path=path,
+                    source=source_id,
+                )
+            )
+            continue
         if not disk_path.is_file():
             errors.append(
                 error_record(
@@ -424,7 +475,12 @@ def check_manifest(root: Path) -> list[dict]:
             for record in expected_source["files"]
         }
         _validate_manifest_files(
-            root, manifest, source_id, expected_files, errors
+            root,
+            manifest,
+            source_id,
+            expected_source["root"],
+            expected_files,
+            errors,
         )
 
     return sort_errors(errors)

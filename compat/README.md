@@ -48,9 +48,11 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `verify` | Verify committed golden baselines offline | 0 ok, 1 mismatch/error |
 
 Output is deterministic JSON. The `manifest --check` command reports
-`error` records with stable codes such as `hash_mismatch`, `missing_file`,
-`unlisted_file`, `manifest_missing_entry`, `manifest_drift`, and
-`manifest_invalid`. `generate` writes deterministic formatter, parser,
+`error` records with stable codes `manifest_missing`, `manifest_invalid`,
+`manifest_drift`, `manifest_missing_entry`, `missing_file`, `hash_mismatch`,
+`license_missing`, `notice_missing`, and `corpus_missing`. Entries outside a
+source root are rejected as `manifest_invalid`, and unexpected entries are
+rejected as `manifest_drift`. `generate` writes deterministic formatter, parser,
 linter, and coverage goldens; `verify` rebuilds expected goldens in memory and
 checks committed bytes, reporting `golden_missing`, `golden_altered`, and
 `golden_unexpected` mismatches with a nonzero exit.

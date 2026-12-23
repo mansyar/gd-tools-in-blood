@@ -41,8 +41,65 @@ def run_cli(
     )
 
 
+_IMPORT_BLOCKER_SCRIPT = """
+import sys
+
+BLOCKED = {"gdtoolkit", "gd_tools", "lark"}
+
+
+class ImportBlocker:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".")[0] in BLOCKED:
+            raise ModuleNotFoundError(
+                f"No module named {fullname!r} (blocked)",
+                name=fullname,
+            )
+        return None
+
+
+sys.meta_path.insert(0, ImportBlocker())
+
+from gdtools_oracle.cli import main
+
+sys.exit(main(sys.argv[1:]))
+"""
+
+
 class CliTests(unittest.TestCase):
     """CLI commands emit deterministic JSON and correct exit codes."""
+
+    def test_import_failure_reports_structured_import_failed(self) -> None:
+        repo_root = paths.installed_repo_root()
+        env = os.environ.copy()
+        env.pop(paths.ROOT_ENV_VAR, None)
+        for args in (
+            ["env", "--check"],
+            ["generate"],
+            ["verify"],
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        _IMPORT_BLOCKER_SCRIPT,
+                        *args,
+                    ],
+                    cwd=repo_root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("Traceback", result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["status"], "error")
+                codes = {
+                    error["code"]
+                    for error in payload["errors"]
+                }
+                self.assertIn("import_failed", codes)
 
     def test_env_check_ok_and_deterministic(self) -> None:
         first = run_cli(["env", "--check"])

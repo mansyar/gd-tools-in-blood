@@ -118,16 +118,10 @@ permissions:
     resource: "cd blood && blood check && blood test *"
     effect: allow
   - action: shell
-    resource: "bash compat/bootstrap.sh *"
+    resource: "bash compat/bootstrap.sh"
     effect: allow
   - action: shell
     resource: "compat/.venv/bin/python *"
-    effect: allow
-  - action: shell
-    resource: "mkdir -p compat/corpus/upstream-gdtoolkit-4.8.0"
-    effect: allow
-  - action: shell
-    resource: "tar -xzf /tmp/opencode/gdtoolkit-4.8.0.tar.gz *"
     effect: allow
 ---
 

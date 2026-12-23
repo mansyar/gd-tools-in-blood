@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +75,13 @@ def write_golden_files(
     root: Path,
     files: dict[str, bytes],
 ) -> int:
-    """Write golden files atomically per file and prune stale files.
+    """Write changed goldens via staged atomic files, then prune stale ones.
+
+    Every changed golden is first written to a temporary file in its target
+    directory. Only after all temporary files are staged successfully are
+    they moved into place with ``os.replace()``, so a failure while writing
+    leaves existing golden files byte-for-byte unchanged. Unexpected files
+    are pruned only after every replacement succeeds.
 
     Args:
         root: Repository root.
@@ -82,17 +90,40 @@ def write_golden_files(
     Returns:
         Number of golden files that were created or changed.
     """
-    changed = 0
+    changed: list[tuple[Path, bytes]] = []
     for rel in sorted(files):
         path = root / rel
         data = files[rel]
         if path.is_file() and path.read_bytes() == data:
             continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        changed += 1
+        changed.append((path, data))
+
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, data in changed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(
+                dir=path.parent,
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+            )
+            temp_path = Path(temp_name)
+            staged.append((temp_path, path))
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        for temp_path, path in staged:
+            os.replace(temp_path, path)
+    except BaseException:
+        for temp_path, _path in staged:
+            try:
+                temp_path.unlink()
+            except FileNotFoundError:
+                pass
+        raise
     _prune_unexpected(root, set(files))
-    return changed
+    return len(changed)
 
 
 def verify_golden_files(
