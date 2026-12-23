@@ -1,0 +1,1380 @@
+{
+  "corpus_errors": [
+    {
+      "error": {
+        "column": 6,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "NAME",
+          "_NL"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('LPAR', '(') at line 3, column 6. Expected one of: NAME, _NL. Previous tokens: Token('FUNC', 'func').",
+        "offset": 19,
+        "previous_tokens": [
+          {
+            "type": "FUNC",
+            "value": "func"
+          }
+        ],
+        "token": {
+          "type": "LPAR",
+          "value": "("
+        }
+      },
+      "path": "gd-tools/tests/fixtures/broken.gd",
+      "source": "gd-tools"
+    },
+    {
+      "error": {
+        "column": 1,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AT",
+          "CLASS",
+          "CLASS_NAME",
+          "CONST",
+          "ENUM",
+          "EXTENDS",
+          "FUNC",
+          "LONG_STRING",
+          "PASS",
+          "REGULAR_STRING",
+          "SIGNAL",
+          "STATIC",
+          "VAR",
+          "_NL"
+        ],
+        "line": 9,
+        "message": "Unexpected token Token('TYPE_HINT', 'xxx') at line 9, column 1. Expected one of: AT, CLASS, CLASS_NAME, CONST, ENUM, EXTENDS, FUNC, LONG_STRING, PASS, REGULAR_STRING, SIGNAL, STATIC, VAR, _NL. Previous tokens: Token('_NL', \"\\n# as this is basically '' 'x' and ''\\n\\n# thus we recognize '''...''' to later convert it to '...' or so\\n\").",
+        "offset": 167,
+        "previous_tokens": [
+          {
+            "type": "_NL",
+            "value": "\n# as this is basically '' 'x' and ''\n\n# thus we recognize '''...''' to later convert it to '...' or so\n"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "xxx"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/apos_docstring.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 9,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "_DEDENT",
+          "_NL"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('__ANON_18', '==') at line 2, column 9. Expected one of: _DEDENT, _NL.",
+        "offset": 20,
+        "token": {
+          "type": "__ANON_18",
+          "value": "=="
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/chained_comparison.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 17,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "EXTENDS",
+          "SEMICOLON",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('COMMA', ',') at line 1, column 17. Expected one of: EXTENDS, SEMICOLON, _NL. Previous tokens: Token('NAME', 'Dummy').",
+        "offset": 16,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "Dummy"
+          }
+        ],
+        "token": {
+          "type": "COMMA",
+          "value": ","
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/class_name2.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 14,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AT",
+          "CLASS",
+          "CLASS_NAME",
+          "COLON",
+          "CONST",
+          "ENUM",
+          "EXTENDS",
+          "FUNC",
+          "LONG_STRING",
+          "PASS",
+          "REGULAR_STRING",
+          "SEMICOLON",
+          "SIGNAL",
+          "STATIC",
+          "VAR",
+          "_NL",
+          "__ANON_0"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('DOT', '.') at line 3, column 14. Expected one of: AT, CLASS, CLASS_NAME, COLON, CONST, ENUM, EXTENDS, FUNC, LONG_STRING, PASS, REGULAR_STRING, SEMICOLON, SIGNAL, STATIC, VAR, _NL, __ANON_0. Previous tokens: Token('RPAR', ')').",
+        "offset": 43,
+        "previous_tokens": [
+          {
+            "type": "RPAR",
+            "value": ")"
+          }
+        ],
+        "token": {
+          "type": "DOT",
+          "value": "."
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/constructor_chain.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 21,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "NAME",
+          "RBRACE",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('REGULAR_STRING', \"'y'\") at line 1, column 21. Expected one of: NAME, RBRACE, _NL. Previous tokens: Token('COMMA', ',').",
+        "offset": 20,
+        "previous_tokens": [
+          {
+            "type": "COMMA",
+            "value": ","
+          }
+        ],
+        "token": {
+          "type": "REGULAR_STRING",
+          "value": "'y'"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/dict.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 25,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "COLON"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('EQUAL', '=') at line 1, column 25. Expected one of: COLON.",
+        "offset": 24,
+        "token": {
+          "type": "EQUAL",
+          "value": "="
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/dict2.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 2,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AT",
+          "BANG",
+          "BIN",
+          "CIRCUMFLEX",
+          "DOLLAR",
+          "HEX",
+          "LBRACE",
+          "LONG_RSTRING",
+          "LONG_STRING",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "NAME",
+          "NUMBER",
+          "PERCENT",
+          "PLUS",
+          "REGULAR_RSTRING",
+          "REGULAR_STRING",
+          "TILDE",
+          "_NL"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('DOT', '.') at line 2, column 2. Expected one of: AMPERSAND, AT, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('_NL', '\\n\\t').",
+        "offset": 23,
+        "previous_tokens": [
+          {
+            "type": "_NL",
+            "value": "\n\t"
+          }
+        ],
+        "token": {
+          "type": "DOT",
+          "value": "."
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/dot_super_call.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 7,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "COLON",
+          "EQUAL",
+          "SEMICOLON",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', 'setget') at line 1, column 7. Expected one of: COLON, EQUAL, SEMICOLON, _NL. Previous tokens: Token('NAME', 'x').",
+        "offset": 6,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "x"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "setget"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/empty_setget.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 14,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "WHEN",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', 'B') at line 1, column 14. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, WHEN, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('NUMBER', '0').",
+        "offset": 13,
+        "previous_tokens": [
+          {
+            "type": "NUMBER",
+            "value": "0"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "B"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/enum_wo_commas.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 9,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('NUMBER', '1') at line 2, column 9. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LPAR, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('NAME', 'assert').",
+        "offset": 20,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "assert"
+          }
+        ],
+        "token": {
+          "type": "NUMBER",
+          "value": "1"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/legacy_assert.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 13,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "IF",
+          "LESSTHAN",
+          "LPAR",
+          "MINUS",
+          "MORETHAN",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "WHEN",
+          "_NL",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('EQUAL', '=') at line 3, column 13. Expected one of: AMPERSAND, AND, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, IF, LESSTHAN, LPAR, MINUS, MORETHAN, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SLASH, STAR, VBAR, WHEN, _NL, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_3, __ANON_4, __ANON_5. Previous tokens: Token('NAME', 'y').",
+        "offset": 35,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "y"
+          }
+        ],
+        "token": {
+          "type": "EQUAL",
+          "value": "="
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/match_w_dict_w_eq.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 7,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "IF",
+          "LESSTHAN",
+          "MINUS",
+          "MORETHAN",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "WHEN",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('EQUAL', '=') at line 3, column 7. Expected one of: AMPERSAND, AND, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, IF, LESSTHAN, MINUS, MORETHAN, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SLASH, STAR, VBAR, WHEN, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_3, __ANON_4, __ANON_5.",
+        "offset": 29,
+        "token": {
+          "type": "EQUAL",
+          "value": "="
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/match_w_dict_w_eq_2.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 1,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AT",
+          "CLASS",
+          "CLASS_NAME",
+          "CONST",
+          "ENUM",
+          "EXTENDS",
+          "FUNC",
+          "LONG_STRING",
+          "PASS",
+          "REGULAR_STRING",
+          "SIGNAL",
+          "STATIC",
+          "VAR",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', 'onready') at line 1, column 1. Expected one of: AT, CLASS, CLASS_NAME, CONST, ENUM, EXTENDS, FUNC, LONG_STRING, PASS, REGULAR_STRING, SIGNAL, STATIC, VAR, _NL. Previous tokens: Token('', '').",
+        "offset": 0,
+        "previous_tokens": [
+          {
+            "type": "",
+            "value": ""
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "onready"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/onready_var.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 7,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "COLON",
+          "EQUAL",
+          "SEMICOLON",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', 'setget') at line 1, column 7. Expected one of: COLON, EQUAL, SEMICOLON, _NL. Previous tokens: Token('NAME', 'x').",
+        "offset": 6,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "x"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "setget"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/setget.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 6,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "BANG",
+          "BIN",
+          "CIRCUMFLEX",
+          "DOLLAR",
+          "HEX",
+          "LBRACE",
+          "LONG_RSTRING",
+          "LONG_STRING",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "NAME",
+          "NUMBER",
+          "PERCENT",
+          "PLUS",
+          "REGULAR_RSTRING",
+          "REGULAR_STRING",
+          "RPAR",
+          "TILDE",
+          "_NL"
+        ],
+        "line": 4,
+        "message": "Unexpected token Token('COMMA', ',') at line 4, column 6. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, RPAR, TILDE, _NL. Previous tokens: Token('LPAR', '(').",
+        "offset": 35,
+        "previous_tokens": [
+          {
+            "type": "LPAR",
+            "value": "("
+          }
+        ],
+        "token": {
+          "type": "COMMA",
+          "value": ","
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/standalone_trailing_comma_in_actual_parameters.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 10,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "NAME",
+          "RPAR",
+          "_NL",
+          "__ANON_1"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('COMMA', ',') at line 1, column 10. Expected one of: NAME, RPAR, _NL, __ANON_1. Previous tokens: Token('LPAR', '(').",
+        "offset": 9,
+        "previous_tokens": [
+          {
+            "type": "LPAR",
+            "value": "("
+          }
+        ],
+        "token": {
+          "type": "COMMA",
+          "value": ","
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/standalone_trailing_comma_in_formal_parameters.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 9,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('VAR', 'var') at line 2, column 9. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LPAR, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('NAME', 'static').",
+        "offset": 20,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "static"
+          }
+        ],
+        "token": {
+          "type": "VAR",
+          "value": "var"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/static_variables.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 25,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('LPAR', '(') at line 2, column 25. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('TYPE_HINT', 'Node . name . size').",
+        "offset": 37,
+        "previous_tokens": [
+          {
+            "type": "TYPE_HINT",
+            "value": "Node . name . size"
+          }
+        ],
+        "token": {
+          "type": "LPAR",
+          "value": "("
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/type_cast_w_attrcall.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 15,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "_DEDENT",
+          "_NL"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('LSQB', '[') at line 2, column 15. Expected one of: _DEDENT, _NL.",
+        "offset": 27,
+        "token": {
+          "type": "LSQB",
+          "value": "["
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/type_cast_w_subscription.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 75,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "COLON",
+          "COMMA",
+          "EQUAL",
+          "RPAR",
+          "_NL"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', 'u') at line 1, column 75. Expected one of: COLON, COMMA, EQUAL, RPAR, _NL. Previous tokens: Token('NAME', 'var').",
+        "offset": 74,
+        "previous_tokens": [
+          {
+            "type": "NAME",
+            "value": "var"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "u"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/invalid-gd-scripts/var_in_func_args.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 9,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "$END",
+          "AT",
+          "CLASS",
+          "CLASS_NAME",
+          "CONST",
+          "ENUM",
+          "EXTENDS",
+          "FUNC",
+          "LONG_STRING",
+          "PASS",
+          "REGULAR_STRING",
+          "SIGNAL",
+          "STATIC",
+          "VAR",
+          "_INDENT",
+          "_NL"
+        ],
+        "line": 4,
+        "message": "Unexpected token Token('SEMICOLON', ';') at line 4, column 9. Expected one of: $END, AT, CLASS, CLASS_NAME, CONST, ENUM, EXTENDS, FUNC, LONG_STRING, PASS, REGULAR_STRING, SIGNAL, STATIC, VAR, _INDENT, _NL.",
+        "offset": 63,
+        "token": {
+          "type": "SEMICOLON",
+          "value": ";"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/potential-godot-bugs/annotation_w_semicolon_corner_case_54280.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 2,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "$END",
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "_DEDENT",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('VAR', 'var') at line 3, column 2. Expected one of: $END, AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, _DEDENT, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9.",
+        "offset": 58,
+        "token": {
+          "type": "VAR",
+          "value": "var"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/potential-godot-bugs/inline_match_in_lambda.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 25,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 3,
+        "message": "Unexpected token Token('LPAR', '(') at line 3, column 25. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('TYPE_HINT', 'Node . name . size').",
+        "offset": 62,
+        "previous_tokens": [
+          {
+            "type": "TYPE_HINT",
+            "value": "Node . name . size"
+          }
+        ],
+        "token": {
+          "type": "LPAR",
+          "value": "("
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/potential-godot-bugs/lowlvl_exprs_mixed_w_type_cast.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 5,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "RPAR"
+        ],
+        "line": 5,
+        "message": "Unexpected token Token('COMMA', ',') at line 5, column 5. Expected one of: RPAR.",
+        "offset": 54,
+        "token": {
+          "type": "COMMA",
+          "value": ","
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/potential-godot-bugs/match_w_multiline_list_85760.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    },
+    {
+      "error": {
+        "column": 6,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "$END",
+          "AT",
+          "CLASS",
+          "CLASS_NAME",
+          "CONST",
+          "ENUM",
+          "EXTENDS",
+          "FUNC",
+          "LONG_STRING",
+          "PASS",
+          "REGULAR_STRING",
+          "SIGNAL",
+          "STATIC",
+          "VAR",
+          "_INDENT",
+          "_NL"
+        ],
+        "line": 2,
+        "message": "Unexpected token Token('SEMICOLON', ';') at line 2, column 6. Expected one of: $END, AT, CLASS, CLASS_NAME, CONST, ENUM, EXTENDS, FUNC, LONG_STRING, PASS, REGULAR_STRING, SIGNAL, STATIC, VAR, _INDENT, _NL.",
+        "offset": 18,
+        "token": {
+          "type": "SEMICOLON",
+          "value": ";"
+        }
+      },
+      "path": "compat/corpus/upstream-gdtoolkit-4.8.0/tests/potential-godot-bugs/weird_class_stmt_chain.gd",
+      "source": "upstream-gdtoolkit-4.8.0"
+    }
+  ],
+  "edge_inputs": [
+    {
+      "content": "",
+      "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "content_size": 0,
+      "id": "empty",
+      "status": "ok"
+    },
+    {
+      "content": "   \n\t\n",
+      "content_sha256": "743b2cb5fa591d164c63c2343e70fde734982cc2314b93fb080ef15760c639b8",
+      "content_size": 6,
+      "id": "whitespace_only",
+      "status": "ok"
+    },
+    {
+      "content": "extends Node",
+      "content_sha256": "c5566e4fbea9cc6dbebd9366b09e523b20870b1d69dc812249fccd766ebce48e",
+      "content_size": 12,
+      "id": "missing_final_newline",
+      "status": "ok"
+    },
+    {
+      "content": "extends Node\r\nfunc _ready():\r\n\tpass\r\n",
+      "content_sha256": "91cece165a130fdb0d49501fb66b307abce2c661af5e08ece4614d2eda25f8c6",
+      "content_size": 37,
+      "id": "crlf_line_endings",
+      "status": "ok"
+    },
+    {
+      "content": "var greeting = \"héllo ✓\"\n",
+      "content_sha256": "78314cf9c441536ae920dd9f1f5c85b8730e0db51496972913cd5c2f2d22066b",
+      "content_size": 28,
+      "id": "non_ascii_utf8",
+      "status": "ok"
+    },
+    {
+      "content": "var x = \"abc\n",
+      "content_sha256": "e4779301cbbada2e6e5b44c302387c0fa5fa7cf04c0c80741201458eff2cb6be",
+      "content_size": 13,
+      "error": {
+        "allowed": [
+          "AMPERSAND",
+          "BANG",
+          "BIN",
+          "CIRCUMFLEX",
+          "DOLLAR",
+          "HEX",
+          "LBRACE",
+          "LONG_RSTRING",
+          "LONG_STRING",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "NAME",
+          "NUMBER",
+          "PERCENT",
+          "PLUS",
+          "REGULAR_RSTRING",
+          "REGULAR_STRING",
+          "TILDE",
+          "_NL"
+        ],
+        "char": "\"",
+        "column": 9,
+        "error_kind": "UnexpectedCharacters",
+        "line": 1,
+        "message": "No terminal matches '\"' in the current parser context, at line 1, column 9. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('EQUAL', '=').",
+        "offset": 8,
+        "previous_tokens": [
+          {
+            "type": "EQUAL",
+            "value": "="
+          }
+        ]
+      },
+      "id": "unterminated_string",
+      "status": "error"
+    },
+    {
+      "content": "func f():\n\tvar x = (1 + 2\n",
+      "content_sha256": "45d7163041ea3b1d5a6a69f846a81f4d9256a7c894782395339c541aa609877c",
+      "content_size": 26,
+      "error": {
+        "column": null,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "RPAR"
+        ],
+        "line": null,
+        "message": "Unexpected token Token('_DEDENT', '') at line None, column None. Expected one of: RPAR.",
+        "offset": null,
+        "token": {
+          "type": "_DEDENT",
+          "value": ""
+        }
+      },
+      "id": "unclosed_parenthesis",
+      "status": "error"
+    },
+    {
+      "content": "var x = `abc`\n",
+      "content_sha256": "4517374a76effdd967c27aefc3cae91ad9c83dd24548cb4f1979bc27733ce5f6",
+      "content_size": 14,
+      "error": {
+        "allowed": [
+          "AMPERSAND",
+          "BANG",
+          "BIN",
+          "CIRCUMFLEX",
+          "DOLLAR",
+          "HEX",
+          "LBRACE",
+          "LONG_RSTRING",
+          "LONG_STRING",
+          "LPAR",
+          "LSQB",
+          "MINUS",
+          "NAME",
+          "NUMBER",
+          "PERCENT",
+          "PLUS",
+          "REGULAR_RSTRING",
+          "REGULAR_STRING",
+          "TILDE",
+          "_NL"
+        ],
+        "char": "`",
+        "column": 9,
+        "error_kind": "UnexpectedCharacters",
+        "line": 1,
+        "message": "No terminal matches '`' in the current parser context, at line 1, column 9. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('EQUAL', '=').",
+        "offset": 8,
+        "previous_tokens": [
+          {
+            "type": "EQUAL",
+            "value": "="
+          }
+        ]
+      },
+      "id": "invalid_character",
+      "status": "error"
+    },
+    {
+      "content": "func f():\n\tpass\n  pass\n",
+      "content_sha256": "d75e8f17f31543aad30b009d2a10febaa0ca1ff32f3005da86e8e5b9c4ee1008",
+      "content_size": 23,
+      "error": {
+        "column": null,
+        "error_kind": "DedentError",
+        "line": null,
+        "message": "Unexpected dedent to column 2. Expected dedent to 0",
+        "offset": null
+      },
+      "id": "invalid_indentation",
+      "status": "error"
+    },
+    {
+      "content": "func f(:\n\tpass\n",
+      "content_sha256": "cf2013889d3438f0a7cd8ce716b03b2e0063dda7008ddb1ef9fff8867ddb5b64",
+      "content_size": 15,
+      "error": {
+        "column": 8,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "NAME",
+          "RPAR",
+          "_NL",
+          "__ANON_1"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('COLON', ':') at line 1, column 8. Expected one of: NAME, RPAR, _NL, __ANON_1. Previous tokens: Token('LPAR', '(').",
+        "offset": 7,
+        "previous_tokens": [
+          {
+            "type": "LPAR",
+            "value": "("
+          }
+        ],
+        "token": {
+          "type": "COLON",
+          "value": ":"
+        }
+      },
+      "id": "keyword_token",
+      "status": "error"
+    },
+    {
+      "content": "var x = $`weird`\n",
+      "content_sha256": "61f52dd395e50338d2cc299c62a88cca0160977c81be7af145be59744cc60500",
+      "content_size": 17,
+      "error": {
+        "allowed": [
+          "LONG_STRING",
+          "NAME",
+          "PERCENT",
+          "REGULAR_STRING",
+          "SLASH",
+          "_NL"
+        ],
+        "char": "`",
+        "column": 10,
+        "error_kind": "UnexpectedCharacters",
+        "line": 1,
+        "message": "No terminal matches '`' in the current parser context, at line 1, column 10. Expected one of: LONG_STRING, NAME, PERCENT, REGULAR_STRING, SLASH, _NL. Previous tokens: Token('DOLLAR', '$').",
+        "offset": 9,
+        "previous_tokens": [
+          {
+            "type": "DOLLAR",
+            "value": "$"
+          }
+        ]
+      },
+      "id": "bad_node_path",
+      "status": "error"
+    },
+    {
+      "content": "var x = 1\u0000\n",
+      "content_sha256": "54c7c28f43b20b21fa5799cee5d31003a1acc06c67f509e034b4f848c6a77ee2",
+      "content_size": 11,
+      "error": {
+        "column": 10,
+        "error_kind": "UnexpectedToken",
+        "expected": [
+          "AMPERSAND",
+          "AND",
+          "AS",
+          "CIRCUMFLEX",
+          "COLON",
+          "COMMA",
+          "DOT",
+          "ELSE",
+          "EQUAL",
+          "IF",
+          "IN",
+          "IS",
+          "LESSTHAN",
+          "LSQB",
+          "MINUS",
+          "MORETHAN",
+          "NOT",
+          "OR",
+          "PERCENT",
+          "PLUS",
+          "RBRACE",
+          "RPAR",
+          "RSQB",
+          "SEMICOLON",
+          "SLASH",
+          "STAR",
+          "VBAR",
+          "WHEN",
+          "_NL",
+          "__ANON_10",
+          "__ANON_11",
+          "__ANON_12",
+          "__ANON_13",
+          "__ANON_14",
+          "__ANON_15",
+          "__ANON_16",
+          "__ANON_17",
+          "__ANON_18",
+          "__ANON_19",
+          "__ANON_2",
+          "__ANON_20",
+          "__ANON_21",
+          "__ANON_22",
+          "__ANON_23",
+          "__ANON_3",
+          "__ANON_4",
+          "__ANON_5",
+          "__ANON_7",
+          "__ANON_8",
+          "__ANON_9"
+        ],
+        "line": 1,
+        "message": "Unexpected token Token('TYPE_HINT', '\\x00') at line 1, column 10. Expected one of: AMPERSAND, AND, AS, CIRCUMFLEX, COLON, COMMA, DOT, ELSE, EQUAL, IF, IN, IS, LESSTHAN, LSQB, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, RBRACE, RPAR, RSQB, SEMICOLON, SLASH, STAR, VBAR, WHEN, _NL, __ANON_10, __ANON_11, __ANON_12, __ANON_13, __ANON_14, __ANON_15, __ANON_16, __ANON_17, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5, __ANON_7, __ANON_8, __ANON_9. Previous tokens: Token('NUMBER', '1').",
+        "offset": 9,
+        "previous_tokens": [
+          {
+            "type": "NUMBER",
+            "value": "1"
+          }
+        ],
+        "token": {
+          "type": "TYPE_HINT",
+          "value": "\u0000"
+        }
+      },
+      "id": "nul_byte",
+      "status": "error"
+    }
+  ],
+  "normalization": {
+    "fields": [
+      "expected (sorted)",
+      "allowed (sorted)",
+      "previous_tokens (history order preserved)"
+    ],
+    "message": "Messages are rendered deterministically from exception fields; expected/allowed set members are sorted.",
+    "volatile_fields": []
+  },
+  "oracle": {
+    "gdtoolkit": "4.8.0",
+    "gdtoolkit_commit": "79bd258d3c048e842403088708f82365e8fefd8f",
+    "parser_api": "gdtoolkit.parser.parser.parse"
+  },
+  "ordering": "corpus_errors: manifest source order (gd-tools, upstream-gdtoolkit-4.8.0) then manifest file order; edge_inputs: declared order in PARSER_EDGE_INPUTS",
+  "schema_version": 1,
+  "summary": {
+    "corpus_errors": 26,
+    "corpus_ok": 461,
+    "corpus_total": 487,
+    "edge_errors": 7,
+    "edge_ok": 5,
+    "edge_total": 12
+  }
+}

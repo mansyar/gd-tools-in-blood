@@ -46,8 +46,10 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes such as `hash_mismatch`, `missing_file`,
 `unlisted_file`, `manifest_missing_entry`, `manifest_drift`, and
-`manifest_invalid`. `generate` and `verify` are Phase 1 skeletons; later
-phases register the formatter, linter, coverage, and parser checks.
+`manifest_invalid`. `generate` writes deterministic formatter and parser
+goldens; `verify` rebuilds expected goldens in memory and checks committed
+bytes, reporting `golden_missing`, `golden_altered`, and
+`golden_unexpected` mismatches with a nonzero exit.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -70,6 +72,38 @@ installed repository environment.
 
 The upstream fixtures are never edited; `gd-tools/` remains an untouched
 read-only snapshot.
+
+## Formatter and parser goldens
+
+Generated goldens live under `compat/goldens/`:
+
+- `compat/goldens/formatter/baseline.json` records every corpus manifest
+  entry in manifest source and file order. Parseable inputs record an exact
+  UTF-8 output file under `compat/goldens/formatter/outputs/<source>/...`
+  with its SHA-256 and size; unparseable or formatter-failing inputs record
+  structured failure observations (`error_kind`, canonical `message`,
+  `line`, `column`, `offset`, token/expected details where present).
+- `compat/goldens/parser/baseline.json` records structured parser failures
+  for invalid corpus inputs in the same manifest order, plus declared edge
+  inputs (`PARSER_EDGE_INPUTS`) covering empty, whitespace, missing final
+  newline, CRLF, UTF-8, unterminated string, invalid characters,
+  indentation, keyword tokens, and NUL bytes. Set-valued Lark fields
+  (`expected`, `allowed`) and messages are sorted for stable repeat
+  generation; token history order is preserved.
+- The formatter baseline also embeds gd-tools snapshot runner observations
+  from `gd_tools.format_runner.run_format` in `format`, `check`, and `diff`
+  modes over synthetic temp fixtures. These paths and stderr warnings are
+  normalized to `<TEMP_DIR>`; corpus output bytes are never normalized.
+  Runner observations explicitly pass explicit paths, set `jobs=1`, disable
+  the format cache, and use an isolated temp `cache_dir`. Godot-dependent
+  execution is recorded as an unavailable surface; default project-root
+  discovery, persistent cache behavior, and CLI terminal/JSON rendering are
+  documented runner limitations rather than captured output.
+
+`generate` is deterministic and idempotent: it writes only changed golden
+files, prunes stale files under the formatter/parser golden roots, and is
+safe to rerun. `verify` works offline against the committed golden bytes
+and fails on missing, altered, or unexpected golden files.
 
 ## Output normalization
 

@@ -109,7 +109,7 @@ class CliTests(unittest.TestCase):
             codes = {error["code"] for error in payload["errors"]}
             self.assertIn("hash_mismatch", codes)
 
-    def test_generate_and_verify_skeletons(self) -> None:
+    def test_generate_and_verify_on_temp_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_corpus(root)
@@ -119,13 +119,44 @@ class CliTests(unittest.TestCase):
             generate_payload = json.loads(generate.stdout)
             self.assertEqual(generate_payload["command"], "generate")
             self.assertEqual(generate_payload["status"], "ok")
-            self.assertEqual(generate_payload["written"], 0)
+            self.assertEqual(
+                generate_payload["generators"],
+                ["formatter", "parser"],
+            )
+            self.assertGreater(generate_payload["written"], 0)
+            self.assertEqual(
+                generate_payload["total"],
+                len(generate_payload["goldens"]),
+            )
             verify = run_cli(["verify"], env_root=root)
             self.assertEqual(verify.returncode, 0, verify.stderr)
             verify_payload = json.loads(verify.stdout)
             self.assertEqual(verify_payload["command"], "verify")
             self.assertEqual(verify_payload["status"], "ok")
-            self.assertEqual(verify_payload["checked"], 0)
+            self.assertEqual(
+                verify_payload["checked"],
+                generate_payload["total"],
+            )
+            self.assertEqual(verify_payload["mismatches"], [])
+
+    def test_verify_nonzero_on_golden_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            write_manifest(root)
+            generate = run_cli(["generate"], env_root=root)
+            self.assertEqual(generate.returncode, 0, generate.stderr)
+            baseline = root / "compat/goldens/formatter/baseline.json"
+            baseline.write_bytes(baseline.read_bytes() + b"\n")
+            result = run_cli(["verify"], env_root=root)
+            self.assertNotEqual(result.returncode, 0)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["command"], "verify")
+            self.assertEqual(payload["status"], "error")
+            codes = {
+                item["code"] for item in payload["mismatches"]
+            }
+            self.assertIn("golden_altered", codes)
 
     def test_verify_nonzero_on_manifest_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
