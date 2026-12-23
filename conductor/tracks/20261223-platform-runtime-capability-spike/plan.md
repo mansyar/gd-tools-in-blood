@@ -94,14 +94,18 @@
 - **Covers:** F1, F2, F3, F4, F5, F6, FR-3, FR-4, FR-5, FR-8, NFR-4, AC-3, AC-4, AC-5
 - **Touches:** `blood/workspace.blood`, `blood/packages/runtimeprobes/**`, `blood/package.lock`, `docs/runtime-capabilities.md`, `blood/README.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes process && .blood/bin/runtimeprobes fs && .blood/bin/runtimeprobes data && .blood/bin/runtimeprobes cli && .blood/bin/runtimeprobes assets && .blood/bin/runtimeprobes watch && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && git diff --exit-code main -- gd-tools .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Enable and probe YAML behavior** — covers: F2, FR-4, AC-4
-  - [ ] **R1.T1.1:** Add `pkg/yaml` dependency and lock entry, then replace YAML GAP stubs with parse/emit round-trip, Unicode, empty/partial, and invalid-input observations matching JSON/TOML probes.
-  - [ ] **R1.T1.2:** Add focused tests/assertions for YAML behavior and ensure data suite exits nonzero on failed assertions.
-- [ ] **R1.T2: Enable and implement watch probe** — covers: F1, FR-5, AC-5
-  - [ ] **R1.T2.1:** Add `pkg/watch` dependency, required workspace grant, and lock entries; implement bounded TempDir probe covering recursive create/modify/delete/rename events.
-  - [ ] **R1.T2.2:** Probe coalescing/debounce, ignored paths, and clean shutdown; verify cleanup leaves no fixture processes or temporary directory artifacts.
-- [ ] **R1.T3: Harden harness and correct report/evidence** — covers: F3, F4, F5, F6, FR-3, FR-8, NFR-4, AC-3
-  - [ ] **R1.T3.1:** Separate expected GAP emission from assertion failure, track failures per suite and return nonzero on failure, add harness failure test, and require both dotfile fixtures before hidden-flag PASS.
-  - [ ] **R1.T3.2:** Correct Blood version wording, replace ellipsized watch evidence commands and abbreviated paths, update capability matrix/README/evidence with observed YAML/watch results and measurements, and rerun full verification.
+- [x] **R1.T1: Enable and probe YAML behavior** — covers: F2, FR-4, AC-4
+  - [x] **R1.T1.1:** Add `pkg/yaml` dependency and lock entry, then replace YAML GAP stubs with parse/emit round-trip, Unicode, empty/partial, and invalid-input observations matching JSON/TOML probes.
+  - [x] **R1.T1.2:** Add focused tests/assertions for YAML behavior and ensure data suite exits nonzero on failed assertions.
+- [x] **R1.T2: Enable and implement watch probe** — covers: F1, FR-5, AC-5
+  - [x] **R1.T2.1:** Add `pkg/watch` dependency, required workspace grant, and lock entries; implement bounded TempDir probe covering recursive create/modify/delete/rename events.
+  - [x] **R1.T2.2:** Probe coalescing/debounce, ignored paths, and clean shutdown; verify cleanup leaves no fixture processes or temporary directory artifacts.
+- [x] **R1.T3: Harden harness and correct report/evidence** — covers: F3, F4, F5, F6, FR-3, FR-8, NFR-4, AC-3
+  - [x] **R1.T3.1:** Separate expected GAP emission from assertion failure, track failures per suite and return nonzero on failure, add harness failure test, and require both dotfile fixtures before hidden-flag PASS.
+  - [x] **R1.T3.2:** Correct Blood version wording, replace ellipsized watch evidence commands and abbreviated paths, update capability matrix/README/evidence with observed YAML/watch results and measurements, and rerun full verification.
+
+**Result:** verified
+**Checkpoint:** 3e5494c
+**Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md
