@@ -2,7 +2,7 @@
   "id": "20261224-native-test-runner-vertical-slice",
   "title": "Implement native test-runner vertical slice",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261223-platform-runtime-capability-spike",
@@ -10,7 +10,7 @@
     "20261223-shared-cli-contract"
   ],
   "created_at": "2026-12-24T03:31:51+07:00",
-  "updated_at": "2026-12-24T03:31:51+07:00",
+  "updated_at": "2026-12-24T03:33:02+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261224-native-test-runner-vertical-slice",
