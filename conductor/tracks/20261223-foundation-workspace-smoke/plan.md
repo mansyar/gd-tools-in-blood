@@ -57,14 +57,18 @@
 - **Covers:** FR-6, NFR-1, NFR-5, AC-3
 - **Touches:** `.github/workflows/ci.yml`
 - **Verification:** `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Author the pinned cross-platform CI workflow** — covers: FR-6
+- [x] **P3.T1: Author the pinned cross-platform CI workflow** — covers: FR-6
   - Pin Blood 0.0.19 and a compatible Clang/LLD toolchain on both `ubuntu-latest` and `windows-latest`.
   - Run check, test, build, and the development-binary smoke step on both platforms without invoking Python.
-- [ ] **P3.T2: Validate workflow structure and document the no-remote limitation** — covers: FR-6, AC-3
+- [x] **P3.T2: Validate workflow structure and document the no-remote limitation** — covers: FR-6, AC-3
   - Validate YAML syntax and confirm both OS entries and all four command stages are present.
   - Record that live GitHub execution is pending until a remote exists.
+
+**Result:** verified
+**Checkpoint:** 0feec33
+**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-3.md
 
 ## Phase 4: Workspace documentation
 

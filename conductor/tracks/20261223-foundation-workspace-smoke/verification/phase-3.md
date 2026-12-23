@@ -45,3 +45,11 @@
 - Live Windows CI depends on a published Blood 0.0.19 Windows archive (or a successfully working installer path); Windows validation for this track is proven via the linked MSI machine in Phase 5.
 - The Windows job uses `ilammy/msvc-dev-cmd@v1` to load the MSVC linking environment; the LLVM install step fails closed if `clang.exe` is not present after Chocolatey installation.
 - Contract-layer verification is not yet applicable (no `compat/` harness exists); static verification passed and live CI execution is unavailable in this environment.
+
+## Primary verification
+
+- **Command:** `python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check`
+- **Exit code:** 0
+- **Result:** Workflow YAML parsed successfully and `git diff --check` reported no whitespace errors.
+- **Scope check:** `git diff --name-only 0215829049a12596b01c3cedd20239ef7ad5a399..HEAD` showed only `.github/workflows/ci.yml` and `conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-3.md`.
+- **Static inspection:** Both `ubuntu-latest` and `windows-latest` jobs pin Blood `0.0.19`, install Clang/LLD 18, and run `blood check`, `blood test`, `blood build gdtools.main -o .blood/bin/gdtools` (`.exe` on Windows), and the `gdtools-dev-smoke-ok` smoke assertion without invoking Python inside workflow steps. Live GitHub Actions execution remains unavailable because the repository has no git remote.
