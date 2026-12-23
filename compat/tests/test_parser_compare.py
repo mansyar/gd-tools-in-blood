@@ -72,7 +72,8 @@ def _write_tiny_parser_root(root: Path) -> Path:
 
 def _write_dummy_probe(root: Path, mode: str) -> Path:
     """Write an executable Python dummy probe binary."""
-    script = f"""#!{sys.executable}
+    script = (
+        f"""#!{sys.executable}
 import hashlib
 import json
 import sys
@@ -107,8 +108,10 @@ for path in paths:
     obs["path"] = path
     if mode == "status" and not mutated:
         obs["status"] = "error" if obs["status"] == "ok" else "ok"
-        obs["error"] = {{"message": "wrong"}} if obs["status"] == "error" else None
-        mutated = True
+"""
+        + '        obs["error"] = {"message": "wrong"} '
+        'if obs["status"] == "error" else None\n'
+        + f"""        mutated = True
     elif mode == "diagnostic" and obs.get("error") is not None and not mutated:
         error = dict(obs["error"])
         error["message"] = str(error.get("message", "")) + " wrong"
@@ -120,6 +123,7 @@ for path in paths:
     inputs.append(obs)
 sys.stdout.write(json.dumps({{"inputs": inputs}}))
 """
+    )
     path = root / "dummy-probe"
     path.write_text(script, encoding="utf-8")
     os.chmod(path, 0o755)

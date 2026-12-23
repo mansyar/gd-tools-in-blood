@@ -529,3 +529,120 @@ test "accepts oracle parser acceptance corners losslessly" {
     assert_parses("func foo():\n\tx.match(y)\n")
     assert_parses("func foo():\n\tfor match: Variant in items:\n\t\tpass\n")
 }
+
+test "review fixes reject invalid assignment targets and annotation casts" {
+    let call_target = assert_rejected("func f():\n\tg() = 1\n", .UnexpectedToken)
+    assert diag_token_type(call_target) == "EQUAL"
+    assert diag_token_value(call_target) == "="
+    assert call_target.location.line == 2 && call_target.location.column == 6 && call_target.location.offset == 15
+    assert call_target.expected.len() == 2
+    assert call_target.has_expected("_DEDENT")
+    assert call_target.has_expected("_NL")
+    assert call_target.previous_tokens.len() == 0
+    assert call_target.message == "Unexpected token Token('EQUAL', '=') at line 2, column 6. Expected one of: _DEDENT, _NL."
+
+    let attr_call_target = assert_rejected("func f():\n\tx.y() = 1\n", .UnexpectedToken)
+    assert diag_token_type(attr_call_target) == "EQUAL"
+    assert attr_call_target.location.line == 2 && attr_call_target.location.column == 8 && attr_call_target.location.offset == 17
+    assert attr_call_target.expected.len() == 2
+    assert attr_call_target.previous_tokens.len() == 0
+
+    assert_parses("func f():\n\tg().x = 1\n\tg()[0] = 1\n\t(g()) = 1\n\t[1][0] = 1\n\tx = 1\n")
+
+    let annotation_cast = assert_rejected("@tool(1 as int)\n", .UnexpectedToken)
+    assert diag_token_type(annotation_cast) == "RPAR"
+    assert diag_token_value(annotation_cast) == ")"
+    assert annotation_cast.location.line == 1 && annotation_cast.location.column == 15 && annotation_cast.location.offset == 14
+    assert annotation_cast.expected.len() == 26
+    assert annotation_cast.previous_tokens.len() == 0
+    assert annotation_cast.message == "Unexpected token Token('RPAR', ')') at line 1, column 15. Expected one of: AMPERSAND, AND, CIRCUMFLEX, IF, IN, IS, LESSTHAN, MINUS, MORETHAN, NOT, OR, PERCENT, PLUS, SLASH, STAR, VBAR, __ANON_18, __ANON_19, __ANON_2, __ANON_20, __ANON_21, __ANON_22, __ANON_23, __ANON_3, __ANON_4, __ANON_5."
+
+    let annotation_comma = assert_rejected("@tool(1 as int, 2)\n", .UnexpectedToken)
+    assert diag_token_type(annotation_comma) == "COMMA"
+    assert annotation_comma.location.column == 15
+    assert annotation_comma.expected.len() == 26
+
+    assert_parses("@tool(1 as int == 2)\n")
+    assert_parses("@tool((1 as int))\n")
+    assert_parses("@tool(1 as int + 2)\n")
+    assert_parses("@tool(1 as int if true else 2)\n")
+}
+
+test "review fixes accept contextual keyword names across name positions" {
+    assert_parses("var match = 1\n")
+    assert_parses("var static = 1\n")
+    assert_parses("func match():\n\tvar get = 2\n\tvar set = 3\n")
+    assert_parses("class match:\n\tpass\n")
+    assert_parses("class_name match\n")
+    assert_parses("signal match\n")
+    assert_parses("const match = 1\n")
+    assert_parses("enum match { match = 1 }\n")
+    assert_parses("extends match\n")
+    assert_parses("func f(match: match = 1) -> match:\n\tpass\n")
+    assert_parses("func f(static):\n\tpass\n")
+    assert_parses("func f():\n\tx.static = 1\n\tx.match(y)\n\t\x24match\n\t\x24Root/match\n")
+    assert_parses("var x: match = 1\nvar y: Array[match] = []\nvar z: get.Sub = 1\n")
+    assert_parses("func f():\n\tfor match in items:\n\t\tpass\n")
+    assert_parses("func f():\n\tmatch x:\n\t\tmatch:\n\t\t\tpass\n")
+    assert_parses("var d = {match = 1}\n")
+    assert_parses("@match\nfunc f():\n\tpass\n")
+
+    let broken_var = assert_rejected("func f(var u := 9):\n\tpass\n", .UnexpectedToken)
+    assert diag_token_type(broken_var) == "TYPE_HINT"
+    assert diag_token_value(broken_var) == "u"
+    assert broken_var.location.line == 1 && broken_var.location.column == 12 && broken_var.location.offset == 11
+    assert broken_var.expected.len() == 5
+    assert broken_var.has_expected("COLON")
+    assert broken_var.has_expected("COMMA")
+    assert broken_var.has_expected("EQUAL")
+    assert broken_var.has_expected("RPAR")
+    assert broken_var.has_expected("_NL")
+    assert broken_var.previous_tokens.len() == 1
+    assert broken_var.previous_tokens[0].token_type == "NAME"
+    assert broken_var.previous_tokens[0].value == "var"
+    assert broken_var.message == "Unexpected token Token('TYPE_HINT', 'u') at line 1, column 12. Expected one of: COLON, COMMA, EQUAL, RPAR, _NL. Previous tokens: Token('NAME', 'var')."
+}
+
+test "review fixes report exact oracle diagnostics for pattern atoms" {
+    let source = "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n"
+    let pattern = assert_rejected(source, .UnexpectedToken)
+    assert diag_token_type(pattern) == "COLON"
+    assert diag_token_value(pattern) == ":"
+    assert pattern.location.line == 3 && pattern.location.column == 3 && pattern.location.offset == 22
+    assert pattern.expected.len() == 20
+    assert pattern.has_expected("__ANON_6")
+    assert pattern.has_expected("_NL")
+    assert pattern.previous_tokens.len() == 1
+    assert pattern.previous_tokens[0].token_type == "_NL"
+    assert pattern.previous_tokens[0].value == "\n\t\t"
+    assert pattern.message == "Unexpected token Token('COLON', ':') at line 3, column 3. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('_NL', '\\n\\t\\t')."
+}
+
+test "review fixes preserve leading and trailing trivia source order" {
+    let location = Location { line: 1, column: 1, offset: 0, byte_offset: 0 }
+    let leaves: Vec<LexItem> = [
+        LexItem.Trivia(Trivia { kind: .Whitespace, span: Span { start: 0, end: 2 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Comment, span: Span { start: 2, end: 6 }, location: location }),
+        LexItem.Token(Token { kind: .Name, span: Span { start: 6, end: 7 }, location: location, synthetic: false }),
+        LexItem.Trivia(Trivia { kind: .Whitespace, span: Span { start: 7, end: 9 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Comment, span: Span { start: 9, end: 14 }, location: location }),
+        LexItem.Trivia(Trivia { kind: .Newline, span: Span { start: 14, end: 15 }, location: location })
+    ]
+    let children: Vec<CstChild> = [
+        CstChild.Leaf(0), CstChild.Leaf(1), CstChild.Leaf(2),
+        CstChild.Leaf(3), CstChild.Leaf(4), CstChild.Leaf(5)
+    ]
+    let nodes: Vec<CstNode> = [
+        CstNode { kind: .SourceFile, span: Span { start: 0, end: 15 }, children: children }
+    ]
+    let cst = Cst { nodes: nodes, leaves: leaves, root: 0, source_len: 15 }
+    let leading = cst.leading_trivia(0)
+    assert leading.len() == 2
+    assert leading[0].span.start == 0
+    assert leading[1].span.start == 2
+    let trailing = cst.trailing_trivia(0)
+    assert trailing.len() == 3
+    assert trailing[0].span.start == 7
+    assert trailing[1].span.start == 9
+    assert trailing[2].span.start == 14
+}

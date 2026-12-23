@@ -369,6 +369,7 @@ pub fn Cst.trailing_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
         return out
     }
     let children = cst.nodes[id].children
+    let reversed: Vec<Trivia> = []
     let i = children.len()
     while i > 0 {
         i -= 1
@@ -376,7 +377,7 @@ pub fn Cst.trailing_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
             CstChild.Leaf(index) => {
                 if index < cst.leaves.len() {
                     if cst.leaves[index] is .Trivia(trivia) {
-                        out.push(trivia)
+                        reversed.push(trivia)
                         continue
                     }
                 }
@@ -384,6 +385,11 @@ pub fn Cst.trailing_trivia(cst: Cst, id: u64) -> Vec<Trivia> {
             }
             CstChild.Node(_) => break
         }
+    }
+    let j = reversed.len()
+    while j > 0 {
+        j -= 1
+        out.push(reversed[j])
     }
     out
 }

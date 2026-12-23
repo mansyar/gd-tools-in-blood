@@ -338,3 +338,42 @@ test "strict options honor diagnostic cap without changing default parity" {
     assert strict_one.diagnostics.len() == 1
     assert recovery_test_diag_matches(strict_default.diagnostics[0], strict_one.diagnostics[0])
 }
+
+test "recovery preserves strict diagnostics for review regression cases" {
+    let cases: Vec<str> = [
+        "func f():\n\tg() = 1\n",
+        "func f():\n\tx.y() = 1\n",
+        "@tool(1 as int)\n",
+        "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n",
+        "func f(var u := 9):\n\tpass\n"
+    ]
+    for i in 0..cases.len() {
+        let source = cases[i].clone()
+        let strict = parse_strict(source)
+        let recovered = parse_recover(source)
+        assert !strict.ok
+        assert !recovered.ok
+        recovery_test_assert_lossless(source, recovered)
+        assert recovered.diagnostics.len() >= 1
+        assert recovery_test_diag_matches(strict.diagnostics[0], recovered.diagnostics[0])
+        assert recovered.has_error_nodes()
+    }
+    let pattern_source = "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n"
+    let pattern = parse_recover(pattern_source)
+    assert pattern.diagnostics[0].expected.len() == 20
+    assert pattern.diagnostics[0].has_expected("__ANON_6")
+    let annotation_source = "@tool(1 as int)\n"
+    let annotation = parse_recover(annotation_source)
+    assert annotation.diagnostics[0].expected.len() == 26
+    assert annotation.diagnostics[0].has_expected("__ANON_23")
+}
+
+test "recovery accepts contextual keyword names losslessly" {
+    let source = "var match = 1\nfunc match():\n\tx.static = 1\n\t\x24match\n"
+    let recovered = parse_recover(source)
+    assert recovered.ok
+    assert recovered.diagnostics.len() == 0
+    assert !recovered.has_error_nodes()
+    recovery_test_assert_lossless(source, recovered)
+}
+

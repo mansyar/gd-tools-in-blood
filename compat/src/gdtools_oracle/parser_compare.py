@@ -238,7 +238,10 @@ def _expected_edges(
         )
     stored_by_id: dict[str, dict[str, Any]] = {}
     for record in stored:
-        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("id"), str)
+        ):
             raise OracleError(
                 "parser_baseline_invalid",
                 "parser baseline edge record is malformed",
