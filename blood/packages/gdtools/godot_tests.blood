@@ -1,0 +1,375 @@
+namespace gdtools;
+
+priv fn godot_check_bool(ok: bool) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, "check")
+}
+
+priv fn godot_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn godot_make_executable(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path.clone(), content.clone())?
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWrite)?
+    let mode_error: Option<std.sys.IoError> = try {
+        std.sys.set_file_mode(fd, 493)?
+        Option.None
+    } catch {
+        err => Option.Some(err)
+    }
+    std.sys.close_quiet(move fd)
+    if mode_error is .Some(err) {
+        fail err
+    }
+}
+
+priv fn godot_script_version(version_line: str) -> str {
+    "#!/bin/sh\nprintf '${version_line}\\n'\n"
+}
+
+priv fn godot_parse_error(output: str) -> Option<str> {
+    let result = try {
+        let _version = parse_godot_version_output(output.clone())?
+        .None
+    } catch {
+        GodotError.Message(message) => .Some(message.clone())
+    }
+    result
+}
+
+priv fn godot_parse_ok(output: str) -> Option<str> {
+    let result = try {
+        .Some(parse_godot_version_output(output.clone())?)
+    } catch {
+        GodotError.Message(_) => .None
+    }
+    result
+}
+
+priv fn godot_probe_error(binary: str, timeout_ns: u64) -> Option<str> needs { std.sys.Process } {
+    let result = try {
+        let _version = probe_godot_version_with_timeout(binary.clone(), timeout_ns)?
+        .None
+    } catch {
+        GodotError.Message(message) => .Some(message.clone())
+    }
+    result
+}
+
+priv fn godot_probe_ok(binary: str, timeout_ns: u64) -> Option<str> needs { std.sys.Process } {
+    let result = try {
+        .Some(probe_godot_version_with_timeout(binary.clone(), timeout_ns)?)
+    } catch {
+        GodotError.Message(_) => .None
+    }
+    result
+}
+
+priv fn godot_find_error(config: GodotConfig, common: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let result = try {
+        let _info = find_godot_with(config, common)?
+        .None
+    } catch {
+        GodotError.Message(message) => .Some(message.clone())
+    }
+    result
+}
+
+priv fn godot_gate_text(info: GodotInfo) -> str {
+    let result = try {
+        require_supported_godot(info)?
+        "ok"
+    } catch {
+        GodotError.Message(message) => message.clone()
+    }
+    result
+}
+
+priv fn godot_find_ok(config: GodotConfig, common: Vec<str>) -> Option<GodotInfo> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let result = try {
+        .Some(find_godot_with(config, common)?)
+    } catch {
+        GodotError.Message(_) => .None
+    }
+    result
+}
+
+priv fn godot_failure_text(error: Option<str>) -> str {
+    match error {
+        .Some(message) => message.clone(),
+        .None => ""
+    }
+}
+
+priv fn godot_text(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.clone(),
+        .None => ""
+    }
+}
+
+priv fn godot_info_or_default(info: Option<GodotInfo>) -> GodotInfo {
+    match info {
+        .Some(value) => value.clone(),
+        .None => GodotInfo { path: "", version: "", is_valid: false }
+    }
+}
+
+priv fn godot_config_with(binary: Option<str>) -> GodotConfig {
+    GodotConfig { binary: binary.clone() }
+}
+
+priv fn godot_empty_common() -> Vec<str> {
+    let common: Vec<str> = []
+    common
+}
+
+priv fn godot_join(root: str, rel: str) -> str {
+    std.path.join(root.clone(), rel.clone())
+}
+
+test "Godot version output parser matches oracle vectors" {
+    godot_check_str(godot_text(godot_parse_ok("4.8.stable.official.6b1d9928d\n")), "4.8.0")
+    godot_check_str(godot_text(godot_parse_ok("4.5.1.stable\n")), "4.5.1")
+    godot_check_str(godot_text(godot_parse_ok("4.4\n")), "4.4.0")
+    godot_check_str(godot_text(godot_parse_ok("  5.0.1\n")), "5.0.1")
+    godot_check_str(
+        godot_failure_text(godot_parse_error("not-a-version\n")),
+        "Could not parse Godot version from output: 'not-a-version'"
+    )
+    godot_check_str(
+        godot_failure_text(godot_parse_error("")),
+        "Could not parse Godot version from output: ''"
+    )
+    godot_check_bool(godot_parse_error("release 4.8").is_some())
+}
+
+test "Godot version compatibility matches oracle vectors" {
+    godot_check_bool(!check_version_compatible("4.4.9"))
+    godot_check_bool(check_version_compatible("4.5.0"))
+    godot_check_bool(check_version_compatible("4.8.0"))
+    godot_check_bool(check_version_compatible("5.0.1"))
+    godot_check_bool(!check_version_compatible("4.5"))
+    godot_check_bool(!check_version_compatible("unknown"))
+    godot_check_bool(check_version_compatible("4.10.0"))
+    godot_check_bool(check_version_compatible("4.5.0.stable"))
+    godot_check_bool(!check_version_compatible("3.9.9"))
+    godot_check_bool(!check_version_compatible(""))
+}
+
+test "Godot version probe runs fake executables and pins failures" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-godot")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let valid = godot_join(tmp.path().clone(), "godot")
+        godot_make_executable(valid.clone(), godot_script_version("4.8.stable.official.6b1d9928d"))?
+
+        godot_check_str(godot_text(godot_probe_ok(valid.clone(), 2_000_000_000)), "4.8.0")
+        godot_check_str(godot_text(godot_probe_ok(valid, 2_000_000_000)), "4.8.0")
+
+        let old = godot_join(tmp.path().clone(), "old_godot")
+        godot_make_executable(old.clone(), godot_script_version("4.4.9.stable"))?
+        godot_check_str(godot_text(godot_probe_ok(old, 2_000_000_000)), "4.4.9")
+
+        let failing = godot_join(tmp.path().clone(), "failing_godot")
+        godot_make_executable(failing.clone(), "#!/bin/sh\nprintf 'boom\\n' >&2\nexit 3\n")?
+        godot_check_str(
+            godot_failure_text(godot_probe_error(failing.clone(), 2_000_000_000)),
+            "Godot binary at $failing exited with code 3: boom"
+        )
+
+        let garbage = godot_join(tmp.path().clone(), "garbage_godot")
+        godot_make_executable(garbage.clone(), godot_script_version("not-a-version"))?
+        godot_check_str(
+            godot_failure_text(godot_probe_error(garbage.clone(), 2_000_000_000)),
+            "Could not parse Godot version from output: 'not-a-version'"
+        )
+
+        let slow = godot_join(tmp.path().clone(), "slow_godot")
+        godot_make_executable(slow.clone(), "#!/bin/sh\nsleep 2\n")?
+        godot_check_str(
+            godot_failure_text(godot_probe_error(slow.clone(), 150_000_000)),
+            "Godot binary at $slow did not respond to --version within 1 seconds"
+        )
+
+        let missing = godot_join(tmp.path().clone(), "missing_godot")
+        let missing_error = godot_failure_text(godot_probe_error(missing.clone(), 2_000_000_000))
+        godot_check_bool(missing_error.starts_with("Failed to execute Godot binary at "))
+        godot_check_bool(missing_error.contains(missing.clone()))
+    }
+}
+
+test "Godot resolution priority prefers config then environment then PATH then common" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-godot")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let config_bin = godot_join(root.clone(), "config_godot")
+        let env_bin = godot_join(root.clone(), "env_godot")
+        let env4_bin = godot_join(root.clone(), "env4_godot")
+        let env_path_bin = godot_join(root.clone(), "envpath_godot")
+        let path_godot = godot_join(root.clone(), "path_godot")
+        let path_godot4 = godot_join(root.clone(), "path_godot4")
+        let common_godot = godot_join(root.clone(), "common_godot")
+        godot_make_executable(config_bin.clone(), godot_script_version("4.8.0"))?
+        godot_make_executable(env_bin.clone(), godot_script_version("4.7.2"))?
+        godot_make_executable(env4_bin.clone(), godot_script_version("4.6.0"))?
+        godot_make_executable(env_path_bin.clone(), godot_script_version("4.5.5"))?
+        godot_make_executable(path_godot.clone(), godot_script_version("4.5.2"))?
+        godot_make_executable(path_godot4.clone(), godot_script_version("4.5.3"))?
+        godot_make_executable(common_godot.clone(), godot_script_version("4.5.1"))?
+
+        let common: Vec<str> = [common_godot.clone()]
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.Some(config_bin.clone())), common.clone())),
+            config_bin.clone()
+        )
+
+        std.sys.Env.Test.set("GODOT_BIN", env_bin.clone())
+        std.sys.Env.Test.set("GODOT4_BIN", env4_bin.clone())
+        std.sys.Env.Test.set("GODOT_PATH", env_path_bin.clone())
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            env_bin.clone()
+        )
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            env_bin.clone()
+        )
+        std.sys.Env.Test.unset("GODOT_BIN")
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            env4_bin.clone()
+        )
+        std.sys.Env.Test.unset("GODOT4_BIN")
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            env_path_bin.clone()
+        )
+        std.sys.Env.Test.unset("GODOT_PATH")
+
+        let path_dir = godot_join(root.clone(), "path_bin")
+        std.sys.Fs.make_dir_all(path_dir.clone())?
+        let path_godot_real = godot_join(path_dir.clone(), "godot")
+        let path_godot4_real = godot_join(path_dir.clone(), "godot4")
+        godot_check_bool(path_dir.len() > 0)
+        godot_make_executable(path_godot_real.clone(), godot_script_version("4.5.2"))?
+        godot_make_executable(path_godot4_real.clone(), godot_script_version("4.5.3"))?
+        std.sys.Env.Test.set("PATH", path_dir.clone())
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            path_godot_real.clone()
+        )
+        std.sys.Fs.remove(path_godot_real.clone())?
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            path_godot4_real.clone()
+        )
+        std.sys.Env.Test.set("PATH", godot_join(root.clone(), "empty_path"))
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), common.clone())),
+            common_godot.clone()
+        )
+
+        let nonexec = godot_join(root.clone(), "nonexec_godot")
+        std.sys.write_text(nonexec.clone(), "#!/bin/sh\nexit 0\n")?
+        godot_check_bool(!is_executable_file(nonexec.clone()))
+        godot_check_bool(is_executable_file(config_bin.clone()))
+        godot_check_bool(!is_executable_file(root.clone()))
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.Some(nonexec.clone())), godot_empty_common())),
+            ""
+        )
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.None), godot_empty_common())),
+            ""
+        )
+        godot_check_str(
+            godot_text(resolve_godot_binary_with(godot_config_with(.Some(path_godot.clone())), godot_empty_common())),
+            path_godot.clone()
+        )
+        godot_check_bool(!path_godot4.is_empty())
+    }
+}
+
+test "Godot resolution returns oracle info and unsupported gate" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-godot")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let config_bin = godot_join(root.clone(), "config_godot")
+        let old_bin = godot_join(root.clone(), "old_godot")
+        let env_bin = godot_join(root.clone(), "env_godot")
+        godot_make_executable(config_bin.clone(), godot_script_version("4.8.stable.official.6b1d9928d"))?
+        godot_make_executable(old_bin.clone(), godot_script_version("4.4.9.stable"))?
+        godot_make_executable(env_bin.clone(), godot_script_version("4.7.2"))?
+
+        let valid = godot_info_or_default(godot_find_ok(godot_config_with(.Some(config_bin.clone())), godot_empty_common()))
+        godot_check_str(valid.path.clone(), config_bin.clone())
+        godot_check_str(valid.version.clone(), "4.8.0")
+        godot_check_bool(valid.is_valid)
+
+        let old = godot_info_or_default(godot_find_ok(godot_config_with(.Some(old_bin.clone())), godot_empty_common()))
+        godot_check_str(old.path.clone(), old_bin.clone())
+        godot_check_str(old.version.clone(), "4.4.9")
+        godot_check_bool(!old.is_valid)
+
+        let old_gate = try {
+            require_supported_godot(old.clone())?
+            ""
+        } catch {
+            GodotError.Message(message) => message.clone()
+        }
+        godot_check_str(
+            old_gate,
+            "Godot 4.4.9 is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml"
+        )
+        godot_check_str(
+            unsupported_godot_message("unknown"),
+            "Godot unknown is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml"
+        )
+        godot_check_str(godot_gate_text(valid), "ok")
+
+        std.sys.Env.Test.set("GODOT_BIN", env_bin.clone())
+        let from_env = godot_info_or_default(godot_find_ok(godot_config_with(.None), godot_empty_common()))
+        godot_check_str(from_env.path.clone(), env_bin.clone())
+        godot_check_str(from_env.version.clone(), "4.7.2")
+        godot_check_bool(from_env.is_valid)
+
+        std.sys.Env.Test.unset("GODOT_BIN")
+        let missing_error = godot_failure_text(godot_find_error(godot_config_with(.None), godot_empty_common()))
+        godot_check_bool(missing_error.starts_with("Godot binary not found."))
+        godot_check_bool(missing_error.contains("1. Config: [godot].binary in gd-tools.toml"))
+        godot_check_bool(missing_error.contains("2. Environment: GODOT_BIN, GODOT4_BIN, GODOT_PATH"))
+        godot_check_bool(godot_not_found_message().contains("Install Godot on Linux"))
+
+        let broken = godot_join(root.clone(), "broken_godot")
+        godot_make_executable(broken.clone(), godot_script_version("not-a-version"))?
+        let unknown = godot_info_or_default(godot_find_ok(godot_config_with(.Some(broken.clone())), godot_empty_common()))
+        godot_check_str(unknown.version.clone(), "unknown")
+        godot_check_bool(!unknown.is_valid)
+    }
+}
+
+test "Godot common locations use HOME local bin and probe real binary when present" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-godot")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        std.sys.Env.Test.set("HOME", home.clone())
+        let locations = common_godot_locations()
+        godot_check_bool(locations.len() == 3)
+        godot_check_str(locations[0].clone(), "$home/.local/bin/godot")
+        godot_check_str(locations[1].clone(), "/usr/bin/godot")
+        godot_check_str(locations[2].clone(), "/usr/local/bin/godot")
+
+        let real = "/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64"
+        if is_executable_file(real.clone()) {
+            let probed = godot_text(godot_probe_ok(real.clone(), 10_000_000_000))
+            godot_check_str(probed, "4.8.0")
+            godot_check_bool(check_version_compatible(probed))
+        } else {
+            godot_check_bool(!is_executable_file(real.clone()))
+        }
+    }
+}

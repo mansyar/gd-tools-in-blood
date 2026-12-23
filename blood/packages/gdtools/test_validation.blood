@@ -1,0 +1,117 @@
+namespace gdtools;
+
+/// Validation failure produced while preparing a `test` invocation.
+priv struct TestValidationError {
+    priv code: str,
+    priv message: str,
+    priv exit_code: u8
+}
+
+/// Effective inputs for one `test` invocation before discovery.
+priv struct EffectiveTestSettings {
+    priv runtime: str,
+    priv process_timeout_seconds: i64,
+    priv test_timeout_seconds: f64,
+    priv retries: i64,
+    priv tags: Vec<str>,
+    priv paths: Vec<str>,
+    priv suite: Option<str>,
+    priv tests: Vec<str>,
+    priv junit_xml: Option<str>,
+    priv no_exit_code: bool
+}
+
+/// The exact human-readable GUT migration message for `--runtime gut`.
+priv fn cli_gut_migration_message() -> str {
+    "GUT runtime support was removed in v0.6.0 (--runtime gut). The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md."
+}
+
+/// The exact no-suites error message.
+priv fn no_suites_message() -> str {
+    "No test suites were found. Add a suite extending GdToolsTest."
+}
+
+priv fn test_validation_error(code: str, message: str) -> TestValidationError {
+    TestValidationError { code: code.clone(), message: message.clone(), exit_code: 2 }
+}
+
+/// Return the no-suites error (exit 2, ConfigError).
+priv fn no_suites_error() -> TestValidationError {
+    test_validation_error("ConfigError", no_suites_message())
+}
+
+/// Map a Godot resolution/probe/version failure to its exit-2 error.
+priv fn test_error_from_godot(err: GodotError) -> TestValidationError {
+    test_validation_error("GdToolsError", godot_error_message(err))
+}
+
+/// Validate `--runtime` and the configured runtime, returning the effective
+/// runtime (`"native"`) or the pinned migration/usage error.
+priv fn validate_runtime_selection(cli_runtime: Option<str>, config_runtime: str) -> str fails { TestValidationError } {
+    if cli_runtime is .Some(chosen) {
+        if chosen == "gut" {
+            fail test_validation_error("CommandError", cli_gut_migration_message())
+        }
+        if chosen != "native" {
+            fail test_validation_error(
+                "BadParameter",
+                "Invalid value for '--runtime': '$chosen' is not one of 'native', 'gut'."
+            )
+        }
+        return "native"
+    }
+    if config_runtime == "gut" {
+        fail test_validation_error("ConfigError", gut_migration_message())
+    }
+    if config_runtime != "native" {
+        fail test_validation_error("ConfigError", "test.runtime: Input should be 'native'")
+    }
+    "native"
+}
+
+/// Validate numeric CLI options and compute effective settings.
+///
+/// Config `test.prefix`/`test.suffix` and deferred fields (`parallel`,
+/// `durations`, `random_order`, `seed`, `strict_orphans`, `snapshot_check`)
+/// are accepted by the config model but do not change these inputs.
+priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOptions) -> EffectiveTestSettings fails { TestValidationError } {
+    let runtime = validate_runtime_selection(options.runtime.clone(), config.r#test.runtime.clone())?
+    let process_timeout = 300
+    if options.timeout is .Some(value) {
+        if value <= 0 {
+            fail test_validation_error("BadParameter", "must be greater than 0.")
+        }
+        process_timeout = value
+    }
+    if config.r#test.timeout_seconds <= 0.0 {
+        fail test_validation_error("ConfigError", "timeout_seconds must be greater than 0.")
+    }
+    let test_timeout = config.r#test.timeout_seconds
+    if options.test_timeout is .Some(value) {
+        if value <= 0.0 {
+            fail test_validation_error("BadParameter", "must be greater than 0.")
+        }
+        test_timeout = value
+    }
+    if config.r#test.retries < 0 {
+        fail test_validation_error("ConfigError", "retries must be greater than or equal to 0.")
+    }
+    let tags: Vec<str> = []
+    if options.tags.len() > 0 {
+        tags = options.tags.clone()
+    } else {
+        tags = config.r#test.tags.clone()
+    }
+    EffectiveTestSettings {
+        runtime: runtime,
+        process_timeout_seconds: process_timeout,
+        test_timeout_seconds: test_timeout,
+        retries: config.r#test.retries,
+        tags: tags,
+        paths: options.paths.clone(),
+        suite: options.suite.clone(),
+        tests: options.tests.clone(),
+        junit_xml: options.junit_xml.clone(),
+        no_exit_code: options.no_exit_code
+    }
+}

@@ -1,0 +1,245 @@
+namespace gdtools;
+
+/// Parsed options for the `test` command front half.
+priv struct TestCommandOptions {
+    priv paths: Vec<str>,
+    priv runtime: Option<str>,
+    priv suite: Option<str>,
+    priv tests: Vec<str>,
+    priv tags: Vec<str>,
+    priv test_timeout: Option<f64>,
+    priv timeout: Option<i64>,
+    priv junit_xml: Option<str>,
+    priv no_exit_code: bool,
+    priv project: Option<str>,
+    priv verbose: bool,
+    priv quiet: bool,
+    priv root_json: bool
+}
+
+/// Result of parsing `test` command arguments.
+priv enum TestParseOutcome {
+    Help,
+    Parsed { options: TestCommandOptions },
+    Failure { failure: EnvelopeError, root_json: bool }
+}
+
+/// Help text for the `test` command.
+priv fn test_help_text() -> str {
+    r##"Usage: cli test [OPTIONS] [PATHS]...
+
+  Run native GdToolsTest suites.
+
+Options:
+  --runtime [native|gut]   Test runtime selection.
+  --suite TEXT             Run only the suite with this class name.
+  --test TEXT              Run only the named test method (repeatable).
+  --tag TEXT               Run only suites with a matching tag (repeatable).
+  --test-timeout FLOAT     Per-test timeout in seconds.
+  --timeout INTEGER        Overall execution timeout in seconds.
+  --junit-xml PATH         Write JUnit XML results to PATH.
+  --no-exit-code           Exit 0 even when tests fail.
+  --help                   Show this message and exit.
+"##
+}
+
+/// Create an empty option model with root-level flags filled in.
+priv fn empty_test_options(project: Option<str>, verbose: bool, quiet: bool, root_json: bool) -> TestCommandOptions {
+    let paths: Vec<str> = []
+    let tests: Vec<str> = []
+    let tags: Vec<str> = []
+    TestCommandOptions {
+        paths: paths,
+        runtime: .None,
+        suite: .None,
+        tests: tests,
+        tags: tags,
+        test_timeout: .None,
+        timeout: .None,
+        junit_xml: .None,
+        no_exit_code: false,
+        project: project.clone(),
+        verbose: verbose,
+        quiet: quiet,
+        root_json: root_json
+    }
+}
+
+/// Extract a long option value from `explicit` or the following argument.
+/// Returns `(consumed_next, value, error)`.
+priv fn take_option_value(args: Vec<str>, index: u64, explicit: Option<str>, name: str) -> (bool, Option<str>, Option<EnvelopeError>) {
+    if explicit is .Some(value) {
+        return (false, .Some(value.clone()), .None)
+    }
+    if index + 1 >= args.len() {
+        return (false, .None, .Some(bad_option_usage_entry("Option '$name' requires an argument.")))
+    }
+    (true, .Some(args[index + 1].clone()), .None)
+}
+
+priv fn parse_timeout_text(raw: str) -> Option<i64> {
+    let parsed = try {
+        std.num.parse_i64(raw.clone())?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    Option.Some(parsed)
+}
+
+priv fn parse_float_text(raw: str) -> Option<f64> {
+    let parsed = try {
+        std.num.parse_f64(raw.clone())?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    Option.Some(parsed)
+}
+
+priv fn set_value_option(
+    name: str,
+    value: str,
+    mut options: TestCommandOptions
+) -> Option<EnvelopeError> {
+    if name == "--runtime" {
+        options.runtime = .Some(value.clone())
+        return .None
+    }
+    if name == "--suite" {
+        options.suite = .Some(value.clone())
+        return .None
+    }
+    if name == "--test" {
+        options.tests.push(value.clone())
+        return .None
+    }
+    if name == "--tag" {
+        options.tags.push(value.clone())
+        return .None
+    }
+    if name == "--junit-xml" {
+        options.junit_xml = .Some(value.clone())
+        return .None
+    }
+    if name == "--timeout" {
+        if parse_timeout_text(value.clone()) is .Some(parsed) {
+            options.timeout = .Some(parsed)
+            return .None
+        }
+        return .Some(bad_parameter_entry("Invalid value for '--timeout': '$value' is not a valid integer."))
+    }
+    if name == "--test-timeout" {
+        if parse_float_text(value.clone()) is .Some(parsed) {
+            options.test_timeout = .Some(parsed)
+            return .None
+        }
+        return .Some(bad_parameter_entry("Invalid value for '--test-timeout': '$value' is not a valid float."))
+    }
+    .None
+}
+
+/// Parse `test` arguments after any root flags and the `test` subcommand.
+priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>, root_json: bool) -> TestParseOutcome {
+    let options = empty_test_options(project.clone(), verbose, quiet, root_json)
+    let end_of_options = false
+    let i: u64 = 0
+    while i < rest.len() {
+        let arg = rest[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--help" {
+            return TestParseOutcome.Help
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return TestParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--help' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                return TestParseOutcome.Help
+            }
+            if name == "--no-exit-code" {
+                if explicit is .Some(_) {
+                    return TestParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--no-exit-code' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                options.no_exit_code = true
+                i = i + 1
+                continue
+            }
+            let value_options: Vec<str> = [
+                "--runtime",
+                "--suite",
+                "--test",
+                "--tag",
+                "--test-timeout",
+                "--timeout",
+                "--junit-xml"
+            ]
+            if value_options.contains(name.clone()) {
+                let taken = take_option_value(rest, i, explicit.clone(), name.clone())
+                if taken.2 is .Some(failure) {
+                    return TestParseOutcome.Failure { failure: failure.clone(), root_json: root_json }
+                }
+                let value = taken.1.unwrap_or("")
+                let assigned = set_value_option(name.clone(), value.clone(), mut options)
+                if assigned is .Some(failure) {
+                    return TestParseOutcome.Failure { failure: failure.clone(), root_json: root_json }
+                }
+                if taken.0 {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+                continue
+            }
+            return TestParseOutcome.Failure {
+                failure: no_such_option_entry(name.clone()),
+                root_json: root_json
+            }
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let ch: str = arg[1..2].clone()
+            return TestParseOutcome.Failure {
+                failure: no_such_option_entry("-$ch"),
+                root_json: root_json
+            }
+        }
+        options.paths.push(arg.clone())
+        i = i + 1
+    }
+    TestParseOutcome.Parsed { options: options }
+}
+
+/// Parse a full argv (without program name) for the `test` command, including
+/// root options before the subcommand.
+priv fn parse_test_command_args(args: Vec<str>) -> TestParseOutcome {
+    let root_json = has_root_json_flag(args.clone())
+    let root = parse_root_args(args.clone())
+    match root {
+        RootAction.Help => TestParseOutcome.Help,
+        RootAction.Failure { failure } => TestParseOutcome.Failure {
+            failure: failure.clone(),
+            root_json: root_json
+        },
+        RootAction.Command { command, project, verbose, quiet, rest } => {
+            if command != "test" {
+                return TestParseOutcome.Failure {
+                    failure: no_such_command_entry(command.clone()),
+                    root_json: root_json
+                }
+            }
+            parse_test_leaf_args(project.clone(), verbose, quiet, rest, root_json)
+        }
+    }
+}

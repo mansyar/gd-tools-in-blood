@@ -1,0 +1,242 @@
+namespace gdtools;
+
+priv fn val_check_bool(ok: bool) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, "check")
+}
+
+priv fn val_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn val_check_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    std.test.assert_eq("eq", got, want)
+}
+
+priv fn validation_success(config: GdToolsConfig, options: TestCommandOptions) -> Option<EffectiveTestSettings> {
+    let result = try {
+        .Some(resolve_effective_settings(config, options)?)
+    } catch {
+        TestValidationError { .. } => .None
+    }
+    result
+}
+
+priv fn validation_failure(config: GdToolsConfig, options: TestCommandOptions) -> Option<TestValidationError> {
+    let result = try {
+        let _settings = resolve_effective_settings(config, options)?
+        .None
+    } catch {
+        err => .Some(err)
+    }
+    result
+}
+
+priv fn validation_config(text: str) -> Option<GdToolsConfig> {
+    match parse_config_text(text) {
+        ConfigParseResult.Parsed { config } => .Some(config),
+        ConfigParseResult.InvalidToml { .. } => .None,
+        ConfigParseResult.InvalidConfig { .. } => .None
+    }
+}
+
+priv fn settings_ok(settings: Option<EffectiveTestSettings>) -> EffectiveTestSettings {
+    match settings {
+        .Some(value) => value.clone(),
+        .None => EffectiveTestSettings {
+            runtime: "",
+            process_timeout_seconds: -1,
+            test_timeout_seconds: -1.0,
+            retries: -1,
+            tags: [],
+            paths: [],
+            suite: .None,
+            tests: [],
+            junit_xml: .None,
+            no_exit_code: false
+        }
+    }
+}
+
+priv fn error_code_of(error: Option<TestValidationError>) -> str {
+    match error {
+        .Some(value) => value.code.clone(),
+        .None => ""
+    }
+}
+
+priv fn error_message_of(error: Option<TestValidationError>) -> str {
+    match error {
+        .Some(value) => value.message.clone(),
+        .None => ""
+    }
+}
+
+priv fn error_exit_of(error: Option<TestValidationError>) -> u8 {
+    match error {
+        .Some(value) => value.exit_code,
+        .None => 0
+    }
+}
+
+priv fn options_with_timeout(timeout: Option<i64>, test_timeout: Option<f64>) -> TestCommandOptions {
+    let options = empty_test_options(.None, false, false, false)
+    options.timeout = timeout
+    options.test_timeout = test_timeout
+    options
+}
+
+test "effective test settings use oracle config defaults" {
+    let options = empty_test_options(.None, false, false, false)
+    let settings = settings_ok(validation_success(default_config(), options))
+    val_check_str(settings.runtime.clone(), "native")
+    val_check_eq(settings.process_timeout_seconds, 300)
+    val_check_eq(settings.test_timeout_seconds, 5.0)
+    val_check_eq(settings.retries, 0)
+    val_check_eq(settings.tags.len(), 0)
+    val_check_eq(settings.paths.len(), 0)
+    val_check_bool(!settings.no_exit_code)
+}
+
+test "runtime gut and unknown runtimes are rejected with pinned messages" {
+    let cli_gut = empty_test_options(.None, false, false, false)
+    cli_gut.runtime = .Some("gut")
+    let cli_error = validation_failure(default_config(), cli_gut)
+    val_check_str(error_code_of(cli_error.clone()), "CommandError")
+    val_check_str(
+        error_message_of(cli_error.clone()),
+        "GUT runtime support was removed in v0.6.0 (--runtime gut). The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md."
+    )
+    val_check_eq(error_exit_of(cli_error), 2)
+
+    let cli_unknown = empty_test_options(.None, false, false, false)
+    cli_unknown.runtime = .Some("bogus")
+    let unknown_error = validation_failure(default_config(), cli_unknown)
+    val_check_str(error_code_of(unknown_error.clone()), "BadParameter")
+    val_check_str(
+        error_message_of(unknown_error),
+        "Invalid value for '--runtime': 'bogus' is not one of 'native', 'gut'."
+    )
+
+    let config_gut = default_config()
+    config_gut.r#test.runtime = "gut"
+    let config_error = validation_failure(config_gut, empty_test_options(.None, false, false, false))
+    val_check_str(error_code_of(config_error.clone()), "ConfigError")
+    val_check_str(
+        error_message_of(config_error.clone()),
+        "test.runtime = \"gut\": GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md."
+    )
+    val_check_eq(error_exit_of(config_error), 2)
+
+    let config_unknown = default_config()
+    config_unknown.r#test.runtime = "other"
+    let other_error = validation_failure(config_unknown, empty_test_options(.None, false, false, false))
+    val_check_str(error_code_of(other_error.clone()), "ConfigError")
+    val_check_bool(error_message_of(other_error).contains("test.runtime"))
+}
+
+test "CLI timeout and per-test timeout bounds and overrides" {
+    let zero_timeout = validation_failure(default_config(), options_with_timeout(.Some(0), .None))
+    val_check_str(error_code_of(zero_timeout.clone()), "BadParameter")
+    val_check_str(error_message_of(zero_timeout), "must be greater than 0.")
+
+    let negative_timeout = validation_failure(default_config(), options_with_timeout(.Some(-5), .None))
+    val_check_str(error_code_of(negative_timeout.clone()), "BadParameter")
+    val_check_str(error_message_of(negative_timeout), "must be greater than 0.")
+
+    let zero_test = validation_failure(default_config(), options_with_timeout(.None, .Some(0.0)))
+    val_check_str(error_code_of(zero_test.clone()), "BadParameter")
+    val_check_str(error_message_of(zero_test), "must be greater than 0.")
+
+    let negative_test = validation_failure(default_config(), options_with_timeout(.None, .Some(-1.0)))
+    val_check_str(error_code_of(negative_test.clone()), "BadParameter")
+
+    let settings = settings_ok(validation_success(default_config(), options_with_timeout(.Some(45), .Some(0.25))))
+    val_check_eq(settings.process_timeout_seconds, 45)
+    val_check_eq(settings.test_timeout_seconds, 0.25)
+}
+
+test "config timeout and retries flow into effective test settings" {
+    let config = validation_config("[test]\ntimeout_seconds = 0.25\nretries = 2\n").unwrap_or(default_config())
+    let settings = settings_ok(validation_success(config.clone(), options_with_timeout(.None, .None)))
+    val_check_eq(settings.test_timeout_seconds, 0.25)
+    val_check_eq(settings.retries, 2)
+    val_check_eq(settings.process_timeout_seconds, 300)
+
+    let overridden = settings_ok(validation_success(config.clone(), options_with_timeout(.Some(90), .Some(0.5))))
+    val_check_eq(overridden.test_timeout_seconds, 0.5)
+    val_check_eq(overridden.process_timeout_seconds, 90)
+    val_check_eq(overridden.retries, 2)
+
+    let bad_timeout = default_config()
+    bad_timeout.r#test.timeout_seconds = 0.0
+    let timeout_error = validation_failure(bad_timeout, options_with_timeout(.None, .None))
+    val_check_str(error_code_of(timeout_error.clone()), "ConfigError")
+    val_check_bool(error_message_of(timeout_error).contains("timeout_seconds"))
+
+    let bad_retries = default_config()
+    bad_retries.r#test.retries = -1
+    let retry_error = validation_failure(bad_retries, options_with_timeout(.None, .None))
+    val_check_str(error_code_of(retry_error.clone()), "ConfigError")
+    val_check_bool(error_message_of(retry_error).contains("retries"))
+}
+
+test "CLI tags replace config tags and filters carry through" {
+    let config = validation_config("[test]\ntags = [\"unit\", \"fast\"]\n").unwrap_or(default_config())
+    let base_options = empty_test_options(.Some("root"), false, false, false)
+    let inherited = settings_ok(validation_success(config.clone(), base_options))
+    val_check_eq(inherited.tags.len(), 2)
+    val_check_str(inherited.tags[0].clone(), "unit")
+    val_check_str(inherited.tags[1].clone(), "fast")
+
+    let cli_options = empty_test_options(.Some("root"), false, false, false)
+    cli_options.tags.push("slow")
+    cli_options.tests.push("test_a")
+    cli_options.suite = .Some("ASuite")
+    cli_options.paths.push("spec/a_suite.gd")
+    cli_options.junit_xml = .Some("results.xml")
+    cli_options.no_exit_code = true
+    let replaced = settings_ok(validation_success(config, cli_options))
+    val_check_eq(replaced.tags.len(), 1)
+    val_check_str(replaced.tags[0].clone(), "slow")
+    val_check_str(replaced.suite.clone().unwrap_or(""), "ASuite")
+    val_check_eq(replaced.tests.len(), 1)
+    val_check_eq(replaced.paths.len(), 1)
+    val_check_str(replaced.junit_xml.clone().unwrap_or(""), "results.xml")
+    val_check_bool(replaced.no_exit_code)
+}
+
+test "deferred config fields are accepted without changing effective settings" {
+    let text = "[test]\nprefix = \"spec_\"\nsuffix = \".spec.gd\"\nparallel = 8\ndurations = 10\nrandom_order = true\nseed = 7\nstrict_orphans = true\nsnapshot_check = true\n"
+    let maybe = validation_config(text)
+    val_check_bool(maybe is .Some(_))
+    let config = maybe.unwrap_or(default_config())
+    val_check_eq(config.r#test.parallel.unwrap_or(-1), 8)
+    val_check_eq(config.r#test.durations.unwrap_or(-1), 10)
+    val_check_bool(config.r#test.random_order)
+    val_check_eq(config.r#test.seed.unwrap_or(-1), 7)
+    val_check_bool(config.r#test.strict_orphans)
+    val_check_bool(config.r#test.snapshot_check)
+    val_check_str(config.r#test.prefix.clone(), "spec_")
+    val_check_str(config.r#test.suffix.clone(), ".spec.gd")
+    let settings = settings_ok(validation_success(config, empty_test_options(.None, false, false, false)))
+    val_check_str(settings.runtime.clone(), "native")
+    val_check_eq(settings.process_timeout_seconds, 300)
+    val_check_eq(settings.test_timeout_seconds, 5.0)
+    val_check_eq(settings.retries, 0)
+    val_check_eq(settings.tags.len(), 0)
+}
+
+test "no suites and Godot failures map to exact error envelopes" {
+    let no_suites = no_suites_error()
+    val_check_str(no_suites.code.clone(), "ConfigError")
+    val_check_str(
+        no_suites.message.clone(),
+        "No test suites were found. Add a suite extending GdToolsTest."
+    )
+    val_check_eq(no_suites.exit_code, 2)
+
+    let godot_error = test_error_from_godot(GodotError.Message("Godot missing"))
+    val_check_str(godot_error.code.clone(), "GdToolsError")
+    val_check_str(godot_error.message.clone(), "Godot missing")
+    val_check_eq(godot_error.exit_code, 2)
+}

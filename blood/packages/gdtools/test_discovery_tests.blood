@@ -1,0 +1,380 @@
+namespace gdtools;
+
+priv fn disc_check_bool(ok: bool) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, "check")
+}
+
+priv fn disc_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn disc_check_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    std.test.assert_eq("eq", got, want)
+}
+
+priv fn native_make_parent(file_path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let parent = std.path.parent(file_path)?
+    std.sys.Fs.make_dir_all(parent)?
+}
+
+priv fn native_write(work: str, rel: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work.clone(), rel.clone())
+    native_make_parent(path.clone())?
+    std.sys.write_text(path, content)?
+}
+
+priv fn native_path(work: str, rel: str) -> str {
+    std.path.join(work.clone(), rel.clone())
+}
+
+priv fn native_options() -> DiscoveryOptions {
+    default_discovery_options()
+}
+
+priv fn native_discover_ok(project_root: str, test_dirs: Vec<str>, options: DiscoveryOptions) -> Option<Vec<DiscoveredSuite>> needs { std.sys.Fs } {
+    let result = try {
+        .Some(discover_native_suites(project_root, test_dirs, options)?)
+    } catch {
+        ConfigError.Message(_) => .None
+    }
+    result
+}
+
+priv fn native_discover_error(project_root: str, test_dirs: Vec<str>, options: DiscoveryOptions) -> Option<str> needs { std.sys.Fs } {
+    let result = try {
+        let _suites = discover_native_suites(project_root, test_dirs, options)?
+        .None
+    } catch {
+        ConfigError.Message(message) => .Some(message.clone())
+    }
+    result
+}
+
+priv fn native_suites_or_empty(found: Option<Vec<DiscoveredSuite>>) -> Vec<DiscoveredSuite> {
+    match found {
+        .Some(suites) => suites.clone(),
+        .None => []
+    }
+}
+
+priv fn native_error_text(error: Option<str>) -> str {
+    match error {
+        .Some(message) => message.clone(),
+        .None => ""
+    }
+}
+
+priv fn native_file_list(items: Vec<str>) -> Vec<str> {
+    let copy: Vec<str> = []
+    for i in 0..items.len() {
+        copy.push(items[i].clone())
+    }
+    copy
+}
+
+test "native discovery matches oracle tags order and suite shape" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/a_suite.gd", "extends GdToolsTest\nclass_name ASuite\nconst TAGS = [\"unit\"]\n\nfunc test_a() -> void:\n\tassert_true(true)\n")?
+        native_write(project.clone(), "test/z_suite.gd", "extends GdToolsTest\nclass_name ZSuite\nconst TAGS = [\"slow\"]\n\nfunc test_z() -> void:\n\tassert_true(true)\n")?
+
+        let files = resolve_test_files(project.clone(), ["test"])
+        let expected_files: Vec<str> = [
+            native_path(project.clone(), "test/a_suite.gd"),
+            native_path(project.clone(), "test/z_suite.gd")
+        ]
+        disc_check_eq(files.len(), 2)
+        disc_check_str(files[0].clone(), expected_files[0].clone())
+        disc_check_str(files[1].clone(), expected_files[1].clone())
+
+        let unit_tags: Vec<str> = ["unit"]
+        let unit_options = discovery_options(.None, .None, unit_tags, 5.0, 0)
+        let filtered = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], unit_options))
+        disc_check_eq(filtered.len(), 1)
+        let suite = filtered[0].clone()
+        disc_check_str(suite.name.clone(), "ASuite")
+        disc_check_str(suite.path.clone(), "res://test/a_suite.gd")
+        disc_check_str(suite.runtime.clone(), "native")
+        disc_check_bool(!suite.isolated)
+        disc_check_bool(!suite.integration_declared)
+        disc_check_bool(!(suite.integration is .Some(_)))
+        disc_check_eq(suite.tags.len(), 1)
+        disc_check_str(suite.tags[0].clone(), "unit")
+        disc_check_eq(suite.tests.len(), 1)
+        let test_case = suite.tests[0].clone()
+        disc_check_str(test_case.name.clone(), "test_a")
+        disc_check_eq(test_case.tags.len(), 0)
+        disc_check_eq(test_case.timeout_seconds, 5.0)
+        disc_check_eq(test_case.retries, 0)
+        disc_check_bool(!(test_case.integration is .Some(_)))
+        disc_check_bool(!(test_case.parameters is .Some(_)))
+
+        let all = native_suites_or_empty(native_discover_ok(project, ["test"], native_options()))
+        disc_check_eq(all.len(), 2)
+        disc_check_str(all[0].name.clone(), "ASuite")
+        disc_check_str(all[1].name.clone(), "ZSuite")
+    }
+}
+
+test "native discovery preserves parameterized selectors and static methods" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/param_suite.gd", "extends GdToolsTest\nclass_name ParamSuite\n\nfunc test_ranked() -> void:\n\tassert_true(true)\n\nstatic func test_plain() -> void:\n\tassert_true(true)\n\nfunc helper() -> void:\n\tpass\n")?
+
+        let selected = discovery_options(.None, .Some("test_ranked[1-admin]"), [], 5.0, 0)
+        let suites = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], selected))
+        disc_check_eq(suites.len(), 1)
+        disc_check_eq(suites[0].tests.len(), 1)
+        disc_check_str(suites[0].tests[0].name.clone(), "test_ranked[1-admin]")
+
+        let exact = discovery_options(.None, .Some("test_ranked"), [], 5.0, 0)
+        let exact_suites = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], exact))
+        disc_check_eq(exact_suites.len(), 1)
+        disc_check_str(exact_suites[0].tests[0].name.clone(), "test_ranked")
+
+        let parameterized_plain = discovery_options(.None, .Some("test_plain[admin]"), [], 5.0, 0)
+        let plain_suites = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], parameterized_plain))
+        disc_check_eq(plain_suites.len(), 1)
+        disc_check_str(plain_suites[0].tests[0].name.clone(), "test_plain[admin]")
+
+        let missing = discovery_options(.None, .Some("does_not_exist"), [], 5.0, 0)
+        let none = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], missing))
+        disc_check_eq(none.len(), 0)
+
+        let all = native_suites_or_empty(native_discover_ok(project, ["test"], native_options()))
+        disc_check_eq(all.len(), 1)
+        disc_check_eq(all[0].tests.len(), 2)
+        disc_check_str(all[0].tests[0].name.clone(), "test_ranked")
+        disc_check_str(all[0].tests[1].name.clone(), "test_plain")
+    }
+}
+
+test "native discovery rejects GUT and non-native suites with pinned errors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/gut_suite.gd", "extends GutTest\nfunc test_old():\n\tpass\n")?
+        let gut_error = native_discover_error(project.clone(), ["test"], native_options())
+        disc_check_str(
+            native_error_text(gut_error),
+            "res://test/gut_suite.gd extends GutTest. GUT runtime support was removed in v0.6.0. Run `gd-tools migrate` or see docs/gut-migration.md."
+        )
+
+        let legacy_project = tmp.join("work/legacy")?
+        native_write(legacy_project.clone(), "test/legacy_suite.gd", "extends Node\nfunc test_old():\n\tpass\n")?
+        let legacy_error = native_discover_error(legacy_project.clone(), ["test"], native_options())
+        disc_check_str(
+            native_error_text(legacy_error),
+            "res://test/legacy_suite.gd declares test methods but extends Node. Suites must extend GdToolsTest (native)."
+        )
+
+        let no_base_project = tmp.join("work/nobase")?
+        native_write(no_base_project.clone(), "test/no_base.gd", "extends \"res://base.gd\"\nfunc test_old():\n\tpass\n")?
+        let no_base_error = native_discover_error(no_base_project.clone(), ["test"], native_options())
+        disc_check_str(
+            native_error_text(no_base_error),
+            "res://test/no_base.gd declares test methods but extends no base class. Suites must extend GdToolsTest (native)."
+        )
+
+        let helper_project = tmp.join("work/helpers")?
+        native_write(helper_project.clone(), "test/helpers.gd", "extends RefCounted\nfunc helper_old():\n\tpass\n")?
+        let helpers = native_suites_or_empty(native_discover_ok(helper_project, ["test"], native_options()))
+        disc_check_eq(helpers.len(), 0)
+    }
+}
+
+test "native discovery flows timeout retries isolated and integration flags" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/timeout_suite.gd", "extends GdToolsTest\nclass_name TimeoutSuite\n\nfunc test_one() -> void:\n\tassert_true(true)\n")?
+        let timeout_options = discovery_options(.None, .None, [], 0.25, 2)
+        let timed = native_suites_or_empty(native_discover_ok(project, ["test"], timeout_options))
+        disc_check_eq(timed.len(), 1)
+        disc_check_eq(timed[0].tests[0].timeout_seconds, 0.25)
+        disc_check_eq(timed[0].tests[0].retries, 2)
+
+        let flags_project = tmp.join("work/flags")?
+        native_write(flags_project.clone(), "test/isolated_suite.gd", "extends GdToolsTest\nclass_name IsolatedSuite\nconst ISOLATED = true\n\nfunc test_one() -> void:\n\tassert_true(true)\n")?
+        native_write(flags_project.clone(), "test/plain_suite.gd", "extends GdToolsTest\nclass_name PlainSuite\nconst ISOLATED = false\n\nfunc test_one() -> void:\n\tassert_true(true)\n")?
+        native_write(flags_project.clone(), "test/integration_suite.gd", "extends GdToolsTest\nclass_name IntegrationSuite\nvar INTEGRATION = \"db\"\n\nfunc test_one() -> void:\n\tassert_true(true)\n")?
+        let suites = native_suites_or_empty(native_discover_ok(flags_project, ["test"], native_options()))
+        disc_check_eq(suites.len(), 3)
+        disc_check_str(suites[0].name.clone(), "IntegrationSuite")
+        disc_check_bool(suites[0].integration_declared)
+        disc_check_bool(!suites[0].isolated)
+        disc_check_str(suites[1].name.clone(), "IsolatedSuite")
+        disc_check_bool(suites[1].isolated)
+        disc_check_bool(!suites[1].integration_declared)
+        disc_check_str(suites[2].name.clone(), "PlainSuite")
+        disc_check_bool(!suites[2].isolated)
+        disc_check_bool(!suites[2].integration_declared)
+    }
+}
+
+test "native discovery parses pinned source declarations" {
+    disc_check_bool(source_extends_native("extends GdToolsTest\nfunc test_a():\n"))
+    disc_check_bool(source_extends_native("class_name X\nextends GdToolsTest # comment\n"))
+    disc_check_bool(!source_extends_native("extends GdToolsTestChild\n"))
+    disc_check_bool(!source_extends_native("extends Node\n# extends GdToolsTest\n"))
+    disc_check_bool(source_extends_gut("extends GutTest\n"))
+    disc_check_str(source_extends_base("extends Node\n").unwrap_or(""), "Node")
+    disc_check_str(source_extends_base("extends \"res://base.gd\"\n").unwrap_or(""), "")
+    disc_check_str(source_class_name("class_name MySuite\n").unwrap_or(""), "MySuite")
+    disc_check_bool(!(source_class_name("extends GdToolsTest\n") is .Some(_)))
+
+    let names = source_test_names("extends GdToolsTest\nfunc test_a():\n\tstatic func test_b () :\nfunc helper():\nfunc test_bad-name():\nfunc test_():\nfunc test_no_paren\nstatic func test_c():\n")
+    disc_check_eq(names.len(), 3)
+    disc_check_str(names[0].clone(), "test_a")
+    disc_check_str(names[1].clone(), "test_b")
+    disc_check_str(names[2].clone(), "test_c")
+
+    let tags = source_tags("extends GdToolsTest\nconst TAGS = [\"unit\", 'slow']\n")
+    disc_check_eq(tags.len(), 2)
+    disc_check_str(tags[0].clone(), "unit")
+    disc_check_str(tags[1].clone(), "slow")
+    let inferred = source_tags("const TAGS := [\"acceptance\"]\n")
+    disc_check_eq(inferred.len(), 1)
+    disc_check_str(inferred[0].clone(), "acceptance")
+    let multiline = source_tags("const TAGS = [\n    \"a\",\n    \"b\",\n]\n")
+    disc_check_eq(multiline.len(), 2)
+    disc_check_str(multiline[1].clone(), "b")
+    disc_check_eq(source_tags("extends GdToolsTest\n").len(), 0)
+
+    disc_check_bool(!source_is_isolated("extends GdToolsTest\n"))
+    disc_check_bool(!source_is_isolated("const ISOLATED = false\n"))
+    disc_check_bool(!source_is_isolated("const ISOLATED = false # comment\n"))
+    disc_check_bool(source_is_isolated("const ISOLATED = true\n"))
+    disc_check_bool(source_is_isolated("var ISOLATED = 1\n"))
+    disc_check_bool(source_is_isolated("ISOLATED = \"yes\"\n"))
+    disc_check_bool(source_is_isolated("const ISOLATED = FALSE\n"))
+    disc_check_bool(source_is_isolated("const ISOLATED\n"))
+    disc_check_bool(source_is_isolated("const ISOLATED =\n"))
+    disc_check_bool(source_is_isolated("const ISOLATED = false\nconst ISOLATED = true\n"))
+    disc_check_bool(source_declares_integration("const INTEGRATION = true\n"))
+    disc_check_bool(source_declares_integration("var INTEGRATION = false\n"))
+    disc_check_bool(!source_declares_integration("extends GdToolsTest\n"))
+}
+
+test "native discovery path resolution follows exact file and recursive directory contract" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/a.gd", "extends GdToolsTest\nfunc test_a():\n")?
+        native_write(project.clone(), "test/nested/b.gd", "extends GdToolsTest\nfunc test_b():\n")?
+        native_write(project.clone(), "test/upper.GD", "extends GdToolsTest\nfunc test_u():\n")?
+        native_write(project.clone(), "test/not_gd.txt", "extends GdToolsTest\n")?
+        native_write(project.clone(), "test/.gd", "extends GdToolsTest\n")?
+        native_write(project.clone(), "tests/c.gd", "extends GdToolsTest\nfunc test_c():\n")?
+
+        let empty: Vec<str> = []
+        let none = resolve_test_files(project.clone(), empty)
+        disc_check_eq(none.len(), 0)
+
+        let from_dir = resolve_test_files(project.clone(), ["test"])
+        disc_check_eq(from_dir.len(), 3)
+        disc_check_str(from_dir[0].clone(), native_path(project.clone(), "test/.gd"))
+        disc_check_str(from_dir[1].clone(), native_path(project.clone(), "test/a.gd"))
+        disc_check_str(from_dir[2].clone(), native_path(project.clone(), "test/nested/b.gd"))
+
+        let mixed: Vec<str> = [
+            "test/a.gd",
+            "test",
+            "missing",
+            "test/upper.GD",
+            "test/not_gd.txt",
+            "test/.gd",
+            native_path(project.clone(), "test/a.gd")
+        ]
+        let deduped = resolve_test_files(project.clone(), mixed)
+        disc_check_eq(deduped.len(), 3)
+        disc_check_str(deduped[0].clone(), native_path(project.clone(), "test/.gd"))
+        disc_check_str(deduped[1].clone(), native_path(project.clone(), "test/a.gd"))
+        disc_check_str(deduped[2].clone(), native_path(project.clone(), "test/nested/b.gd"))
+
+        let explicit_file = resolve_test_files(project.clone(), ["tests/c.gd"])
+        disc_check_eq(explicit_file.len(), 1)
+        disc_check_str(explicit_file[0].clone(), native_path(project.clone(), "tests/c.gd"))
+
+        let config_dirs: Vec<str> = ["test", "tests"]
+        let empty_paths: Vec<str> = []
+        let inherited = effective_test_inputs(empty_paths, config_dirs.clone())
+        disc_check_eq(inherited.len(), 2)
+        disc_check_str(inherited[0].clone(), "test")
+        disc_check_str(inherited[1].clone(), "tests")
+        let overridden = effective_test_inputs(["spec/a.gd"], config_dirs)
+        disc_check_eq(overridden.len(), 1)
+        disc_check_str(overridden[0].clone(), "spec/a.gd")
+    }
+}
+
+test "native discovery filters suites tags tests and omits empty suites" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/a_suite.gd", "extends GdToolsTest\nclass_name AUnit\nconst TAGS = [\"fast\", \"unit\"]\nfunc test_one():\n\tpass\nfunc test_two():\n\tpass\n")?
+        native_write(project.clone(), "test/b_suite.gd", "extends GdToolsTest\nclass_name BSlow\nconst TAGS = [\"slow\"]\nfunc test_three():\n\tpass\n")?
+        native_write(project.clone(), "test/c_suite.gd", "extends GdToolsTest\nclass_name CEmpty\nconst TAGS = [\"unit\"]\nfunc helper():\n\tpass\n")?
+        native_write(project.clone(), "test/d_suite.gd", "extends Node\nfunc helper():\n\tpass\n")?
+
+        let only_b = discovery_options(.Some("BSlow"), .None, [], 5.0, 0)
+        let b_suites = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], only_b))
+        disc_check_eq(b_suites.len(), 1)
+        disc_check_str(b_suites[0].name.clone(), "BSlow")
+
+        let missing_suite = discovery_options(.Some("Nope"), .None, [], 5.0, 0)
+        let none = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], missing_suite))
+        disc_check_eq(none.len(), 0)
+
+        let any_tags: Vec<str> = ["slow", "fast"]
+        let tag_options = discovery_options(.None, .None, any_tags, 5.0, 0)
+        let tagged = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], tag_options))
+        disc_check_eq(tagged.len(), 2)
+        disc_check_str(tagged[0].name.clone(), "AUnit")
+        disc_check_str(tagged[1].name.clone(), "BSlow")
+
+        let no_tags: Vec<str> = ["absent"]
+        let absent = discovery_options(.None, .None, no_tags, 5.0, 0)
+        let absent_suites = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], absent))
+        disc_check_eq(absent_suites.len(), 0)
+
+        let one_test = discovery_options(.None, .Some("test_one"), [], 5.0, 0)
+        let narrowed = native_suites_or_empty(native_discover_ok(project.clone(), ["test"], one_test))
+        disc_check_eq(narrowed.len(), 1)
+        disc_check_str(narrowed[0].name.clone(), "AUnit")
+        disc_check_eq(narrowed[0].tests.len(), 1)
+        disc_check_str(narrowed[0].tests[0].name.clone(), "test_one")
+
+        let all = native_suites_or_empty(native_discover_ok(project, ["test"], native_options()))
+        disc_check_eq(all.len(), 2)
+    }
+}
+
+test "native discovery reports invalid UTF-8 and unreadable files cleanly" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-native")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("work/project")?
+        native_write(project.clone(), "test/bad.gd", "placeholder\n")?
+        let bad_path = native_path(project.clone(), "test/bad.gd")
+        let invalid: Vec<u8> = [255u8, 254u8, 0u8]
+        std.sys.Fs.write(bad_path, invalid)?
+        let error = native_discover_error(project.clone(), ["test"], native_options())
+        disc_check_str(
+            native_error_text(error),
+            "Unable to read test file res://test/bad.gd: invalid UTF-8"
+        )
+
+        let missing = native_discover_error(tmp.join("work/missing")?, ["test"], native_options())
+        disc_check_eq(native_suites_or_empty(native_discover_ok(tmp.join("work/missing")?, ["test"], native_options())).len(), 0)
+        disc_check_bool(native_error_text(missing) == "")
+    }
+}

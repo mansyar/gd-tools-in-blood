@@ -1,0 +1,338 @@
+namespace gdtools;
+
+priv fn opt_check_bool(ok: bool) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, "check")
+}
+
+priv fn opt_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn opt_check_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    std.test.assert_eq("eq", got, want)
+}
+
+priv fn to_angle_args() -> Vec<str> {
+    let args: Vec<str> = ["test"]
+    args
+}
+
+priv fn parsed_options(outcome: TestParseOutcome) -> Option<TestCommandOptions> {
+    match outcome {
+        TestParseOutcome.Parsed { options } => .Some(options.clone()),
+        _ => .None
+    }
+}
+
+priv fn outcome_is_help(outcome: TestParseOutcome) -> bool {
+    match outcome {
+        TestParseOutcome.Help => true,
+        _ => false
+    }
+}
+
+priv fn failure_of(outcome: TestParseOutcome) -> Option<EnvelopeError> {
+    match outcome {
+        TestParseOutcome.Failure { failure, root_json: _ } => .Some(failure.clone()),
+        _ => .None
+    }
+}
+
+priv fn failure_code(outcome: TestParseOutcome) -> str {
+    match failure_of(outcome) {
+        .Some(error) => error.code.clone(),
+        .None => ""
+    }
+}
+
+priv fn failure_message(outcome: TestParseOutcome) -> str {
+    match failure_of(outcome) {
+        .Some(error) => error.message.clone(),
+        .None => ""
+    }
+}
+
+priv fn failure_root_json(outcome: TestParseOutcome) -> bool {
+    match outcome {
+        TestParseOutcome.Failure { failure: _, root_json } => root_json,
+        _ => false
+    }
+}
+
+priv fn option_text(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.clone(),
+        .None => "<none>"
+    }
+}
+
+priv fn option_int(value: Option<i64>) -> i64 {
+    match value {
+        .Some(number) => number,
+        .None => -999
+    }
+}
+
+priv fn option_float(value: Option<f64>) -> f64 {
+    match value {
+        .Some(number) => number,
+        .None => -999.0
+    }
+}
+
+priv fn has_text(value: Option<str>) -> bool {
+    value is .Some(_)
+}
+
+priv fn has_int(value: Option<i64>) -> bool {
+    value is .Some(_)
+}
+
+priv fn has_float(value: Option<f64>) -> bool {
+    value is .Some(_)
+}
+
+test "test options parse empty and expose help text" {
+    let outcome = parse_test_command_args(to_angle_args())
+    let maybe = parsed_options(outcome)
+    opt_check_bool(maybe is .Some(_))
+    let options = match maybe {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(options.paths.len(), 0)
+    opt_check_eq(options.tests.len(), 0)
+    opt_check_eq(options.tags.len(), 0)
+    opt_check_bool(!has_text(options.runtime.clone()))
+    opt_check_bool(!has_text(options.suite.clone()))
+    opt_check_bool(!has_float(options.test_timeout))
+    opt_check_bool(!has_int(options.timeout))
+    opt_check_bool(!has_text(options.junit_xml.clone()))
+    opt_check_bool(!options.no_exit_code)
+    opt_check_bool(!has_text(options.project.clone()))
+    opt_check_bool(!options.verbose)
+    opt_check_bool(!options.quiet)
+    opt_check_bool(!options.root_json)
+
+    let help_args = to_angle_args()
+    help_args.push("--help")
+    opt_check_bool(outcome_is_help(parse_test_command_args(help_args)))
+    let help = test_help_text()
+    opt_check_bool(help.contains("Usage: cli test [OPTIONS] [PATHS]..."))
+    opt_check_bool(help.contains("--runtime [native|gut]"))
+    opt_check_bool(help.contains("--junit-xml PATH"))
+    opt_check_bool(help.contains("--no-exit-code"))
+}
+
+test "test options parse every supported value option attached and separated" {
+    let args = to_angle_args()
+    args.push("--runtime=native")
+    args.push("--suite")
+    args.push("PassSuite")
+    args.push("--test")
+    args.push("test_a")
+    args.push("--test=test_b[1]")
+    args.push("--tag")
+    args.push("unit")
+    args.push("--tag=fast")
+    args.push("--test-timeout")
+    args.push("0.5")
+    args.push("--timeout=45")
+    args.push("--junit-xml")
+    args.push("out.xml")
+    args.push("--no-exit-code")
+    args.push("test/a.gd")
+    args.push("--")
+    args.push("--runtime")
+    args.push("gut")
+    let options = match parsed_options(parse_test_command_args(args)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_str(option_text(options.runtime), "native")
+    opt_check_str(option_text(options.suite), "PassSuite")
+    opt_check_eq(options.tests.len(), 2)
+    opt_check_str(options.tests[0].clone(), "test_a")
+    opt_check_str(options.tests[1].clone(), "test_b[1]")
+    opt_check_eq(options.tags.len(), 2)
+    opt_check_str(options.tags[0].clone(), "unit")
+    opt_check_str(options.tags[1].clone(), "fast")
+    opt_check_eq(option_float(options.test_timeout), 0.5)
+    opt_check_eq(option_int(options.timeout), 45)
+    opt_check_str(option_text(options.junit_xml), "out.xml")
+    opt_check_bool(options.no_exit_code)
+    opt_check_eq(options.paths.len(), 3)
+    opt_check_str(options.paths[0].clone(), "test/a.gd")
+    opt_check_str(options.paths[1].clone(), "--runtime")
+    opt_check_str(options.paths[2].clone(), "gut")
+}
+
+test "test options propagate root flags and json" {
+    let args: Vec<str> = [
+        "-v",
+        "-q",
+        "-p",
+        "proj",
+        "--json",
+        "test",
+        "--suite",
+        "S"
+    ]
+    let options = match parsed_options(parse_test_command_args(args)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_str(option_text(options.project.clone()), "proj")
+    opt_check_bool(options.verbose)
+    opt_check_bool(options.quiet)
+    opt_check_bool(options.root_json)
+    opt_check_str(option_text(options.suite), "S")
+}
+
+test "test options reject missing values and flag values" {
+    let names: Vec<str> = [
+        "--runtime",
+        "--suite",
+        "--test",
+        "--tag",
+        "--test-timeout",
+        "--timeout",
+        "--junit-xml"
+    ]
+    for i in 0..names.len() {
+        let args = to_angle_args()
+        args.push(names[i].clone())
+        let outcome = parse_test_command_args(args)
+        opt_check_str(failure_code(outcome.clone()), "BadOptionUsage")
+        opt_check_str(
+            failure_message(outcome),
+            "Option '${names[i].clone()}' requires an argument."
+        )
+    }
+    let no_exit = to_angle_args()
+    no_exit.push("--no-exit-code=true")
+    let no_exit_outcome = parse_test_command_args(no_exit)
+    opt_check_str(failure_code(no_exit_outcome.clone()), "BadOptionUsage")
+    opt_check_str(
+        failure_message(no_exit_outcome),
+        "Option '--no-exit-code' does not take a value."
+    )
+    let help = to_angle_args()
+    help.push("--help=yes")
+    let help_outcome = parse_test_command_args(help)
+    opt_check_str(failure_code(help_outcome.clone()), "BadOptionUsage")
+    opt_check_str(
+        failure_message(help_outcome),
+        "Option '--help' does not take a value."
+    )
+}
+
+test "test options reject unknown short and long options" {
+    let unknown = to_angle_args()
+    unknown.push("--bogus")
+    let unknown_outcome = parse_test_command_args(unknown)
+    opt_check_str(failure_code(unknown_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(unknown_outcome), "No such option '--bogus'.")
+
+    let short = to_angle_args()
+    short.push("-z")
+    let short_outcome = parse_test_command_args(short)
+    opt_check_str(failure_code(short_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(short_outcome), "No such option '-z'.")
+
+    let wrong_command: Vec<str> = ["config"]
+    let wrong_outcome = parse_test_command_args(wrong_command)
+    opt_check_str(failure_code(wrong_outcome.clone()), "NoSuchCommand")
+    opt_check_str(failure_message(wrong_outcome), "No such command 'config'.")
+
+    let root_bad: Vec<str> = ["--bogus", "test"]
+    let root_outcome = parse_test_command_args(root_bad)
+    opt_check_str(failure_code(root_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(root_outcome), "No such option '--bogus'.")
+}
+
+test "test options reject non-numeric timeout values with BadParameter" {
+    let bad_timeout = to_angle_args()
+    bad_timeout.push("--timeout")
+    bad_timeout.push("abc")
+    let timeout_outcome = parse_test_command_args(bad_timeout)
+    opt_check_str(failure_code(timeout_outcome.clone()), "BadParameter")
+    opt_check_str(
+        failure_message(timeout_outcome),
+        "Invalid value for '--timeout': 'abc' is not a valid integer."
+    )
+
+    let bad_float = to_angle_args()
+    bad_float.push("--test-timeout")
+    bad_float.push("nope")
+    let float_outcome = parse_test_command_args(bad_float)
+    opt_check_str(failure_code(float_outcome.clone()), "BadParameter")
+    opt_check_str(
+        failure_message(float_outcome),
+        "Invalid value for '--test-timeout': 'nope' is not a valid float."
+    )
+
+    let decimal_integer = to_angle_args()
+    decimal_integer.push("--timeout=1.5")
+    let decimal_outcome = parse_test_command_args(decimal_integer)
+    opt_check_str(failure_code(decimal_outcome.clone()), "BadParameter")
+    opt_check_str(
+        failure_message(decimal_outcome),
+        "Invalid value for '--timeout': '1.5' is not a valid integer."
+    )
+}
+
+test "test options reject deferred RM-9 RM-10 RM-11 flags as unknown" {
+    let flags: Vec<str> = [
+        "--parallel",
+        "--durations",
+        "--coverage",
+        "--min",
+        "--min-branch",
+        "--show-uncovered",
+        "--no-cache",
+        "--watch",
+        "--changed",
+        "--base",
+        "--snapshot-check",
+        "--snapshot-update",
+        "--exitfirst",
+        "-x",
+        "--shard",
+        "--random-order",
+        "--no-random-order",
+        "--seed",
+        "--strict-orphans",
+        "--no-strict-orphans",
+        "--isolate",
+        "--compact"
+    ]
+    for i in 0..flags.len() {
+        let args = to_angle_args()
+        args.push(flags[i].clone())
+        let outcome = parse_test_command_args(args)
+        opt_check_str(failure_code(outcome.clone()), "NoSuchOption")
+        opt_check_str(
+            failure_message(outcome),
+            "No such option '${flags[i].clone()}'."
+        )
+    }
+}
+
+test "test options leaf parser preserves dashes after terminator and root json" {
+    let rest: Vec<str> = ["--", "-weird.gd", "--tag"]
+    let outcome = parse_test_leaf_args(.Some("root"), true, false, rest, true)
+    let root_json_args: Vec<str> = ["--json", "test", "--bogus"]
+    opt_check_bool(failure_root_json(parse_test_command_args(root_json_args)))
+    let options = match parsed_options(outcome) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(options.paths.len(), 2)
+    opt_check_str(options.paths[0].clone(), "-weird.gd")
+    opt_check_str(options.paths[1].clone(), "--tag")
+    opt_check_str(option_text(options.project.clone()), "root")
+    opt_check_bool(options.verbose)
+    opt_check_bool(options.root_json)
+    opt_check_bool(!options.quiet)
+}

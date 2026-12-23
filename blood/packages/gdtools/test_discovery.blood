@@ -1,0 +1,604 @@
+namespace gdtools;
+
+/// One discovered native test method.
+priv struct DiscoveredTest {
+    priv name: str,
+    priv tags: Vec<str>,
+    priv timeout_seconds: f64,
+    priv retries: i64,
+    priv integration: Option<str>,
+    priv parameters: Option<str>
+}
+
+/// One discovered native test suite in deterministic file order.
+priv struct DiscoveredSuite {
+    priv name: str,
+    priv path: str,
+    priv runtime: str,
+    priv isolated: bool,
+    priv integration_declared: bool,
+    priv integration: Option<str>,
+    priv tags: Vec<str>,
+    priv tests: Vec<DiscoveredTest>
+}
+
+/// Filters and per-test protocol defaults applied during discovery.
+priv struct DiscoveryOptions {
+    priv suite: Option<str>,
+    priv r#test: Option<str>,
+    priv tags: Vec<str>,
+    priv timeout_seconds: f64,
+    priv retries: i64
+}
+
+priv fn discovery_options(
+    suite: Option<str>,
+    test_selector: Option<str>,
+    tags: Vec<str>,
+    timeout_seconds: f64,
+    retries: i64
+) -> DiscoveryOptions {
+    DiscoveryOptions {
+        suite: suite.clone(),
+        r#test: test_selector.clone(),
+        tags: tags.clone(),
+        timeout_seconds: timeout_seconds,
+        retries: retries
+    }
+}
+
+priv fn default_discovery_options() -> DiscoveryOptions {
+    let tags: Vec<str> = []
+    discovery_options(.None, .None, tags, 5.0, 0)
+}
+
+priv fn is_word_byte(value: u8) -> bool {
+    std.text.is_ascii_alpha(value) || std.text.is_ascii_digit(value) || value == '_'
+}
+
+priv fn is_ident_start(value: u8) -> bool {
+    std.text.is_ascii_alpha(value) || value == '_'
+}
+
+priv fn is_ws_byte(value: u8) -> bool {
+    value == ' ' || value == '\t' || value == '\r' || value == 10 || value == 11 || value == 12
+}
+
+priv fn skip_ws(line: str, start: u64) -> u64 {
+    let i = start
+    while i < line.len() && is_ws_byte(line.byte(i)) {
+        i = i + 1
+    }
+    i
+}
+
+priv fn starts_at(line: str, index: u64, needle: str) -> bool {
+    if index + needle.len() > line.len() {
+        return false
+    }
+    line[index..(index + needle.len())].clone() == needle
+}
+
+priv fn word_boundary(line: str, index: u64) -> bool {
+    index >= line.len() || !is_word_byte(line.byte(index))
+}
+
+priv fn line_extends_named(line: str, class_name: str) -> bool {
+    let i = skip_ws(line.clone(), 0)
+    if !starts_at(line.clone(), i, "extends") {
+        return false
+    }
+    let after_extends = i + 7
+    if after_extends >= line.len() || !is_ws_byte(line.byte(after_extends)) {
+        return false
+    }
+    let name_start = skip_ws(line.clone(), after_extends)
+    if !starts_at(line.clone(), name_start, class_name.clone()) {
+        return false
+    }
+    let after_name = name_start + class_name.len()
+    after_name >= line.len() || is_ws_byte(line.byte(after_name))
+}
+
+/// True when any source line matches the pinned `extends GdToolsTest` regex.
+priv fn source_extends_native(source: str) -> bool {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        if line_extends_named(lines[i].clone(), "GdToolsTest") {
+            return true
+        }
+    }
+    false
+}
+
+/// True when any source line matches the pinned `extends GutTest` regex.
+priv fn source_extends_gut(source: str) -> bool {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        if line_extends_named(lines[i].clone(), "GutTest") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn parse_extends_base_line(line: str) -> Option<str> {
+    let i = skip_ws(line.clone(), 0)
+    if !starts_at(line.clone(), i, "extends") {
+        return .None
+    }
+    let after_extends = i + 7
+    if after_extends >= line.len() || !is_ws_byte(line.byte(after_extends)) {
+        return .None
+    }
+    let start = skip_ws(line.clone(), after_extends)
+    if start >= line.len() || !is_ident_start(line.byte(start)) {
+        return .None
+    }
+    let end = start + 1
+    while end < line.len() && is_word_byte(line.byte(end)) {
+        end = end + 1
+    }
+    Option.Some(line[start..end].clone())
+}
+
+/// The base class identifier after `extends`, or None when no line matches.
+priv fn source_extends_base(source: str) -> Option<str> {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        let parsed = parse_extends_base_line(lines[i].clone())
+        if parsed is .Some(name) {
+            return Option.Some(name)
+        }
+    }
+    Option.None
+}
+
+priv fn parse_class_name_line(line: str) -> Option<str> {
+    let i = skip_ws(line.clone(), 0)
+    if !starts_at(line.clone(), i, "class_name") {
+        return .None
+    }
+    let after = i + 10
+    if after >= line.len() || !is_ws_byte(line.byte(after)) {
+        return .None
+    }
+    let start = skip_ws(line.clone(), after)
+    if start >= line.len() || !is_ident_start(line.byte(start)) {
+        return .None
+    }
+    let end = start + 1
+    while end < line.len() && is_word_byte(line.byte(end)) {
+        end = end + 1
+    }
+    Option.Some(line[start..end].clone())
+}
+
+/// The first `class_name` identifier found in source, if any.
+priv fn source_class_name(source: str) -> Option<str> {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        let parsed = parse_class_name_line(lines[i].clone())
+        if parsed is .Some(name) {
+            return Option.Some(name)
+        }
+    }
+    Option.None
+}
+
+priv fn parse_test_func_line(line: str) -> Option<str> {
+    let start_line = skip_ws(line.clone(), 0)
+    let pos = start_line
+    if starts_at(line.clone(), pos, "static") {
+        let after_static = pos + 6
+        if after_static < line.len() && is_ws_byte(line.byte(after_static)) {
+            pos = skip_ws(line.clone(), after_static)
+        }
+    }
+    if !starts_at(line.clone(), pos, "func") {
+        return .None
+    }
+    let after_func = pos + 4
+    if after_func >= line.len() || !is_ws_byte(line.byte(after_func)) {
+        return .None
+    }
+    let name_start = skip_ws(line.clone(), after_func)
+    if !starts_at(line.clone(), name_start, "test_") {
+        return .None
+    }
+    let end = name_start + 5
+    while end < line.len() && is_word_byte(line.byte(end)) {
+        end = end + 1
+    }
+    if end == name_start + 5 {
+        return .None
+    }
+    let after_name = skip_ws(line.clone(), end)
+    if after_name >= line.len() || line.byte(after_name) != '(' {
+        return .None
+    }
+    Option.Some(line[name_start..end].clone())
+}
+
+/// All `test_*` method names matched by the pinned scanner, in source order.
+priv fn source_test_names(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        let parsed = parse_test_func_line(lines[i].clone())
+        if parsed is .Some(name) {
+            out.push(name)
+        }
+    }
+    out
+}
+
+priv fn find_char(line: str, needle: u8, start: u64) -> Option<u64> {
+    let i = start
+    while i < line.len() {
+        if line.byte(i) == needle {
+            return Option.Some(i)
+        }
+        i = i + 1
+    }
+    Option.None
+}
+
+priv fn extract_quoted_strings(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let byte = text.byte(i)
+        if byte == '"' || byte == '\'' {
+            let end = i + 1
+            let closed = false
+            while end < text.len() {
+                let current = text.byte(end)
+                if current == '"' || current == '\'' {
+                    closed = true
+                    break
+                }
+                end = end + 1
+            }
+            if closed && end > i + 1 {
+                out.push(text[(i + 1)..end].clone())
+                i = end + 1
+                continue
+            }
+            if closed {
+                i = i + 1
+                continue
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+priv fn parse_tags_line(line: str) -> Option<str> {
+    let i = skip_ws(line.clone(), 0)
+    if !starts_at(line.clone(), i, "const") {
+        return .None
+    }
+    let after_const = i + 5
+    if after_const >= line.len() || !is_ws_byte(line.byte(after_const)) {
+        return .None
+    }
+    let tag_pos = skip_ws(line.clone(), after_const)
+    if !starts_at(line.clone(), tag_pos, "TAGS") {
+        return .None
+    }
+    let after_tags = tag_pos + 4
+    if !word_boundary(line.clone(), after_tags) {
+        return .None
+    }
+    let eq = find_char(line.clone(), '=', after_tags)
+    if eq is .None {
+        return .None
+    }
+    let bracket = skip_ws(line.clone(), eq.unwrap_or(0) + 1)
+    if bracket >= line.len() || line.byte(bracket) != '[' {
+        return .None
+    }
+    Option.Some(line[(bracket + 1)..].clone())
+}
+
+/// Parse the first `const TAGS` declaration into its quoted tag strings.
+priv fn source_tags(source: str) -> Vec<str> {
+    let lines = std.text.lines(source.clone())
+    let empty: Vec<str> = []
+    for i in 0..lines.len() {
+        let parsed = parse_tags_line(lines[i].clone())
+        if parsed is .Some(collected) {
+            let group = collected
+            let close = find_char(group.clone(), ']', 0)
+            if close is .Some(index) {
+                return extract_quoted_strings(group[0..index].clone())
+            }
+            let row = i + 1
+            while row < lines.len() {
+                group = "$group\n${lines[row]}"
+                let next_close = find_char(group.clone(), ']', 0)
+                if next_close is .Some(index) {
+                    return extract_quoted_strings(group[0..index].clone())
+                }
+                row = row + 1
+            }
+            return extract_quoted_strings(group.clone())
+        }
+    }
+    empty
+}
+
+priv fn optional_var_keyword_end(line: str, index: u64) -> u64 {
+    if starts_at(line.clone(), index, "const") {
+        let after = index + 5
+        if after < line.len() && is_ws_byte(line.byte(after)) {
+            return skip_ws(line.clone(), after)
+        }
+    }
+    if starts_at(line.clone(), index, "var") {
+        let after = index + 3
+        if after < line.len() && is_ws_byte(line.byte(after)) {
+            return skip_ws(line.clone(), after)
+        }
+    }
+    index
+}
+
+/// True when the pinned ISOLATED declaration semantics say isolated = true.
+///
+/// Only an explicit lowercase `false` value marks the suite non-isolated; any
+/// other declaration (bare or another value) marks it isolated.
+priv fn source_is_isolated(source: str) -> bool {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let start = skip_ws(line.clone(), 0)
+        let keyword = optional_var_keyword_end(line.clone(), start)
+        if !starts_at(line.clone(), keyword, "ISOLATED") {
+            continue
+        }
+        let after = keyword + 8
+        if !word_boundary(line.clone(), after) {
+            continue
+        }
+        let tail = line[after..].clone()
+        let no_comment = match find_char(tail.clone(), '#', 0) {
+            Option.Some(hash) => tail[0..hash].clone(),
+            Option.None => tail.clone()
+        }
+        let trimmed = std.text.trim(no_comment.clone())
+        let eq = find_char(trimmed.clone(), '=', 0)
+        if eq is .None {
+            return true
+        }
+        let value = std.text.trim(trimmed.clone()[(eq.unwrap_or(0) + 1)..].clone())
+        if value != "false" {
+            return true
+        }
+    }
+    false
+}
+
+/// True when any line matches the pinned INTEGRATION declaration regex.
+priv fn source_declares_integration(source: str) -> bool {
+    let lines = std.text.lines(source.clone())
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let start = skip_ws(line.clone(), 0)
+        let keyword = optional_var_keyword_end(line.clone(), start)
+        if starts_at(line.clone(), keyword, "INTEGRATION") && word_boundary(line.clone(), keyword + 11) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn path_last_segment(path: str) -> str {
+    let slashed = std.text.replace(path.clone(), "\\", "/")
+    let last_slash: u64 = slashed.len() + 1
+    let i: u64 = 0
+    while i < slashed.len() {
+        if slashed.byte(i) == '/' {
+            last_slash = i
+        }
+        i = i + 1
+    }
+    if last_slash <= slashed.len() {
+        return slashed[(last_slash + 1)..].clone()
+    }
+    slashed
+}
+
+priv fn path_stem(path: str) -> str {
+    let name = path_last_segment(path.clone())
+    if name.len() > 3 && name.ends_with(".gd") {
+        return name[0..(name.len() - 3)].clone()
+    }
+    name
+}
+
+priv fn path_has_exact_gd_suffix(path: str) -> bool {
+    let name = path_last_segment(path.clone())
+    let last_dot: u64 = name.len() + 1
+    let i: u64 = 0
+    while i < name.len() {
+        if name.byte(i) == '.' {
+            last_dot = i
+        }
+        i = i + 1
+    }
+    if last_dot > name.len() || last_dot == 0 {
+        return false
+    }
+    name[last_dot..].clone() == ".gd"
+}
+
+priv fn resource_path(project_root: str, file_path: str) -> str {
+    let relative = std.path.relative(project_root.clone(), file_path.clone())
+    let slashed = std.text.replace(relative.clone(), "\\", "/")
+    "res://$slashed"
+}
+
+priv fn collect_gd_files_recursive(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = fs_list_entries(dir.clone())
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        let full = std.path.join(dir, entry.name.clone())
+        if entry.kind == std.sys.FileKind.Dir {
+            collect_gd_files_recursive(full.clone(), mut out)
+        } else if entry.name.ends_with(".gd") {
+            if !out.contains(full.clone()) {
+                out.push(full)
+            }
+        }
+    }
+}
+
+/// Resolve test inputs to deterministic de-duplicated `.gd` paths.
+///
+/// Relative paths resolve against `project_root`; a `.gd` file is exact, a
+/// directory is walked recursively for `*.gd`, and missing paths are ignored.
+priv fn resolve_test_files(project_root: str, paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let root = try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => project_root.clone()
+    }
+    let files: Vec<str> = []
+    for i in 0..paths.len() {
+        let raw = paths[i].clone()
+        let candidate = if is_absolute_path(raw.clone()) {
+            raw.clone()
+        } else {
+            std.path.join(root, raw)
+        }
+        if path_is_file_follow(candidate.clone()) {
+            if path_has_exact_gd_suffix(candidate.clone()) && !files.contains(candidate.clone()) {
+                files.push(candidate)
+            }
+        } else if path_is_dir_follow(candidate.clone()) {
+            collect_gd_files_recursive(candidate.clone(), mut files)
+        }
+    }
+    files.sort()
+    files
+}
+
+/// Choose explicit PATHS when supplied, otherwise config `test.test_dirs`.
+priv fn effective_test_inputs(paths: Vec<str>, config_test_dirs: Vec<str>) -> Vec<str> {
+    if paths.len() > 0 {
+        return paths.clone()
+    }
+    config_test_dirs.clone()
+}
+
+priv fn suite_matches_tags(suite_tags: Vec<str>, requested: Vec<str>) -> bool {
+    if requested.len() == 0 {
+        return true
+    }
+    for i in 0..requested.len() {
+        if suite_tags.contains(requested[i].clone()) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn select_test_names(method_names: Vec<str>, selector: Option<str>) -> Vec<str> {
+    let selected: Vec<str> = []
+    if selector is .None {
+        return method_names.clone()
+    }
+    let selector_text = selector.clone().unwrap_or("")
+    for i in 0..method_names.len() {
+        let name = method_names[i].clone()
+        let prefix = "${name}["
+        if selector_text == name {
+            selected.push(name)
+        } else if selector_text.starts_with(prefix.clone()) {
+            selected.push(selector_text.clone())
+        }
+    }
+    selected
+}
+
+/// Discover native suites, reproducing the pinned regex/semantic oracle.
+priv fn discover_native_suites(
+    project_root: str,
+    test_dirs: Vec<str>,
+    options: DiscoveryOptions
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs } fails { ConfigError } {
+    let root = try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => project_root.clone()
+    }
+    let files = resolve_test_files(root.clone(), test_dirs)
+    let suites: Vec<DiscoveredSuite> = []
+    let file_list = files.clone()
+    let root_path = root.clone()
+    for file_path in file_list {
+        let res_path = resource_path(root_path, file_path.clone())
+        let source = try {
+            std.sys.Fs.read_text(file_path.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail ConfigError.Message("Unable to read test file $res_path: ${std.sys.IoKind.message(kind)}"),
+            std.Malformed { .. } => fail ConfigError.Message("Unable to read test file $res_path: invalid UTF-8")
+        }
+        let native = source_extends_native(source.clone())
+        let methods = source_test_names(source.clone())
+        if !native {
+            if source_extends_gut(source.clone()) {
+                fail ConfigError.Message("$res_path extends GutTest. GUT runtime support was removed in v0.6.0. Run `gd-tools migrate` or see docs/gut-migration.md.")
+            }
+            if methods.len() > 0 {
+                let base = match source_extends_base(source.clone()) {
+                    Option.Some(name) => name,
+                    Option.None => "no base class"
+                }
+                fail ConfigError.Message("$res_path declares test methods but extends $base. Suites must extend GdToolsTest (native).")
+            }
+            continue
+        }
+        let suite_name = match source_class_name(source.clone()) {
+            Option.Some(name) => name,
+            Option.None => path_stem(file_path.clone())
+        }
+        if options.suite is .Some(wanted) && wanted != suite_name {
+            continue
+        }
+        let suite_tags = source_tags(source.clone())
+        if !suite_matches_tags(suite_tags, options.tags) {
+            continue
+        }
+        let selected_names = select_test_names(methods, options.r#test)
+        if selected_names.len() == 0 {
+            continue
+        }
+        let tests: Vec<DiscoveredTest> = []
+        for test_index in 0..selected_names.len() {
+            let empty_tags: Vec<str> = []
+            tests.push(DiscoveredTest {
+                name: selected_names[test_index].clone(),
+                tags: empty_tags,
+                timeout_seconds: options.timeout_seconds,
+                retries: options.retries,
+                integration: .None,
+                parameters: .None
+            })
+        }
+        suites.push(DiscoveredSuite {
+            name: suite_name.clone(),
+            path: res_path,
+            runtime: "native",
+            isolated: source_is_isolated(source.clone()),
+            integration_declared: source_declares_integration(source.clone()),
+            integration: .None,
+            tags: suite_tags,
+            tests: tests
+        })
+    }
+    suites
+}
