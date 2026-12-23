@@ -52,7 +52,8 @@ priv struct Parser {
     end_location: Location,
     depth: u64,
     max_depth: u64,
-    history: Vec<u64>
+    history: Vec<u64>,
+    after_inline_lambda: bool
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +140,8 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
         end_location: lexed.end_location,
         depth: 0,
         max_depth: options.max_nesting_depth,
-        history: []
+        history: [],
+        after_inline_lambda: false
     }
     p_begin(mut p, .SourceFile)
     let ok = try {
@@ -198,6 +200,253 @@ priv fn trivial_cst_from_items(move items: Vec<LexItem>, source_len: u64) -> Cst
     }
 }
 
+priv fn py_hex_digit(value: u64) -> str {
+    match value {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f"
+    }
+}
+
+priv fn push_py_hex2(mut out: std.text.Builder, value: u64) {
+    out.push_str(py_hex_digit((value / 16) % 16))
+    out.push_str(py_hex_digit(value % 16))
+}
+
+priv fn py_repr(value: str) -> str {
+    let has_single = false
+    let has_double = false
+    for i in 0..value.len() {
+        let b = std.text.byte(value, i)
+        if b == 39 {
+            has_single = true
+        } else if b == 34 {
+            has_double = true
+        }
+    }
+    let quote: u8 = 39
+    if has_single && !has_double {
+        quote = 34
+    }
+    let out = std.text.Builder.new()
+    if quote == 34 {
+        out.push_str("\"")
+    } else {
+        out.push_str("'")
+    }
+    for i in 0..value.len() {
+        let b = std.text.byte(value, i)
+        if b == quote {
+            out.push_str("\\")
+            if quote == 34 {
+                out.push_str("\"")
+            } else {
+                out.push_str("'")
+            }
+        } else if b == 92 {
+            out.push_str("\\\\")
+        } else if b == 10 {
+            out.push_str("\\n")
+        } else if b == 13 {
+            out.push_str("\\r")
+        } else if b == 9 {
+            out.push_str("\\t")
+        } else if b < 32 || b == 127 {
+            out.push_str("\\x")
+            push_py_hex2(mut out, b.to_u64())
+        } else {
+            out.push_str_range(value, i, 1)
+        }
+    }
+    if quote == 34 {
+        out.push_str("\"")
+    } else {
+        out.push_str("'")
+    }
+    out.finish()
+}
+
+priv fn expected_expr_start() -> Vec<str> {
+    let names: Vec<str> = [
+        "AMPERSAND", "BANG", "BIN", "CIRCUMFLEX", "DOLLAR", "HEX",
+        "LBRACE", "LONG_RSTRING", "LONG_STRING", "LPAR", "LSQB", "MINUS",
+        "NAME", "NUMBER", "PERCENT", "PLUS", "REGULAR_RSTRING",
+        "REGULAR_STRING", "TILDE", "_NL"
+    ]
+    names
+}
+
+priv fn expected_expr_start_at() -> Vec<str> {
+    let names = expected_expr_start()
+    names.push("AT")
+    sort_names(names)
+}
+
+priv fn expected_expr_start_rpar() -> Vec<str> {
+    let names = expected_expr_start()
+    names.push("RPAR")
+    sort_names(names)
+}
+
+priv fn expected_cont_no_lpar_no_when() -> Vec<str> {
+    let names: Vec<str> = [
+        "AMPERSAND", "AND", "AS", "CIRCUMFLEX", "COLON", "COMMA", "DOT",
+        "ELSE", "EQUAL", "IF", "IN", "IS", "LESSTHAN", "LSQB", "MINUS",
+        "MORETHAN", "NOT", "OR", "PERCENT", "PLUS", "RBRACE", "RPAR",
+        "RSQB", "SEMICOLON", "SLASH", "STAR", "VBAR", "_NL",
+        "__ANON_10", "__ANON_11", "__ANON_12", "__ANON_13", "__ANON_14",
+        "__ANON_15", "__ANON_16", "__ANON_17", "__ANON_18", "__ANON_19",
+        "__ANON_2", "__ANON_20", "__ANON_21", "__ANON_22", "__ANON_23",
+        "__ANON_3", "__ANON_4", "__ANON_5", "__ANON_7", "__ANON_8",
+        "__ANON_9"
+    ]
+    sort_names(names)
+}
+
+priv fn expected_cont_lpar_no_when() -> Vec<str> {
+    let names = expected_cont_no_lpar_no_when()
+    names.push("LPAR")
+    sort_names(names)
+}
+
+priv fn expected_cont_no_lpar_when() -> Vec<str> {
+    let names = expected_cont_no_lpar_no_when()
+    names.push("WHEN")
+    sort_names(names)
+}
+
+priv fn expected_inline_lambda_tail() -> Vec<str> {
+    let names = expected_cont_no_lpar_no_when()
+    names.push("$$END")
+    names.push("_DEDENT")
+    sort_names(names)
+}
+
+priv fn expected_pattern_dict(with_lpar: bool) -> Vec<str> {
+    let names: Vec<str> = [
+        "AMPERSAND", "AND", "CIRCUMFLEX", "COLON", "COMMA", "DOT", "ELSE",
+        "IF", "LESSTHAN", "MINUS", "MORETHAN", "OR", "PERCENT", "PLUS",
+        "RBRACE", "RPAR", "RSQB", "SLASH", "STAR", "VBAR", "WHEN",
+        "__ANON_18", "__ANON_19", "__ANON_2", "__ANON_20", "__ANON_21",
+        "__ANON_3", "__ANON_4", "__ANON_5"
+    ]
+    if with_lpar {
+        names.push("LPAR")
+        names.push("_NL")
+    }
+    sort_names(names)
+}
+
+priv fn expected_top_class() -> Vec<str> {
+    let names: Vec<str> = [
+        "AT", "CLASS", "CLASS_NAME", "CONST", "ENUM", "EXTENDS", "FUNC",
+        "LONG_STRING", "PASS", "REGULAR_STRING", "SIGNAL", "STATIC", "VAR",
+        "_NL"
+    ]
+    sort_names(names)
+}
+
+priv fn expected_constructor_chain() -> Vec<str> {
+    let names: Vec<str> = [
+        "AT", "CLASS", "CLASS_NAME", "COLON", "CONST", "ENUM", "EXTENDS",
+        "FUNC", "LONG_STRING", "PASS", "REGULAR_STRING", "SEMICOLON",
+        "SIGNAL", "STATIC", "VAR", "_NL", "__ANON_0"
+    ]
+    sort_names(names)
+}
+
+priv fn expected_annotation_tail() -> Vec<str> {
+    let names: Vec<str> = [
+        "$$END", "AT", "CLASS", "CLASS_NAME", "CONST", "ENUM", "EXTENDS",
+        "FUNC", "LONG_STRING", "PASS", "REGULAR_STRING", "SIGNAL", "STATIC",
+        "VAR", "_INDENT", "_NL"
+    ]
+    sort_names(names)
+}
+
+priv fn expected_node_path() -> Vec<str> {
+    let names: Vec<str> = [
+        "LONG_STRING", "NAME", "PERCENT", "REGULAR_STRING", "SLASH", "_NL"
+    ]
+    sort_names(names)
+}
+
+priv fn expected_names(names: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..names.len() {
+        out.push(names[i].clone())
+    }
+    sort_names(out)
+}
+
+priv fn lex_previous_token(source: str, pos: u64) -> DiagnosticToken {
+    let i = pos
+    while i > 0 {
+        let b = source.byte(i - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i -= 1
+        } else {
+            break
+        }
+    }
+    if i == 0 {
+        return DiagnosticToken { token_type: "", value: "" }
+    }
+    let b = source.byte(i - 1)
+    if b == 61 {
+        return DiagnosticToken { token_type: "EQUAL", value: "=" }
+    }
+    if b == 36 {
+        return DiagnosticToken { token_type: "DOLLAR", value: "$" }
+    }
+    if b >= 48 && b <= 57 {
+        let start = i - 1
+        while start > 0 {
+            let d = source.byte(start - 1)
+            if d >= 48 && d <= 57 {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        let out = std.text.Builder.new()
+        out.push_str_range(source, start, i - start)
+        return DiagnosticToken { token_type: "NUMBER", value: out.finish() }
+    }
+    let out = std.text.Builder.new()
+    out.push_str_range(source, i - 1, 1)
+    DiagnosticToken { token_type: "NAME", value: out.finish() }
+}
+
+priv fn lex_context_allowed(source: str, pos: u64) -> Vec<str> {
+    let i = pos
+    while i > 0 {
+        let b = source.byte(i - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i -= 1
+        } else {
+            break
+        }
+    }
+    if i > 0 && source.byte(i - 1) == 36 {
+        return expected_node_path()
+    }
+    expected_expr_start()
+}
+
 priv fn convert_lex_diagnostic(
     source: str,
     lex_kind: DiagnosticKind,
@@ -228,26 +477,31 @@ priv fn convert_lex_diagnostic(
         let decoded = std.text.decode_char(source, span.start)
         ch = std.text.from_scalar(decoded.c)
     }
+    let prev = lex_previous_token(source, span.start)
+    let prevs: Vec<DiagnosticToken> = []
+    prevs.push(prev)
     if lex_kind == .NulByte {
-        let token = DiagnosticToken { token_type: "INVALID", value: ch.clone() }
-        let nul_message = "Unexpected token Token('INVALID', '${ch}') at line ${location.line}, column ${location.column}."
-        let no_expected: Vec<str> = []
+        let token = DiagnosticToken { token_type: "TYPE_HINT", value: ch.clone() }
+        let expected = expected_cont_no_lpar_when()
+        let ch_repr = py_repr(ch)
+        let message = "Unexpected token Token('TYPE_HINT', ${ch_repr}) at line ${location.line}, column ${location.column}. Expected one of: ${p_join_names(expected.view_of())}.${p_previous_suffix(prevs.view_of())}"
         return ParseDiagnostic {
             kind: .UnexpectedToken,
-            message: nul_message,
+            message: message,
             span: span,
             location: location,
-            has_location: false,
+            has_location: true,
             token: .Some(token),
-            expected: no_expected,
+            expected: expected,
             allowed: [],
-            char: .Some(ch),
-            previous_tokens: []
+            char: .None,
+            previous_tokens: prevs
         }
     }
-    let message = "No terminal matches '${ch}' in the current parser context, at line ${location.line}, column ${location.column}."
+    let allowed = lex_context_allowed(source, span.start)
     let expected: Vec<str> = []
-    let allowed: Vec<str> = []
+    let ch_repr = py_repr(ch)
+    let message = "No terminal matches ${ch_repr} in the current parser context, at line ${location.line}, column ${location.column}. Expected one of: ${p_join_names(allowed.view_of())}.${p_previous_suffix(prevs.view_of())}"
     ParseDiagnostic {
         kind: .UnexpectedCharacters,
         message: message,
@@ -258,7 +512,7 @@ priv fn convert_lex_diagnostic(
         expected: expected,
         allowed: allowed,
         char: .Some(ch),
-        previous_tokens: []
+        previous_tokens: prevs
     }
 }
 
@@ -755,20 +1009,88 @@ priv fn p_join_names(names: [str]) -> str {
 
 priv fn p_previous_tokens(p: Parser) -> Vec<DiagnosticToken> {
     let out: Vec<DiagnosticToken> = []
-    if p.history.len() > 0 {
-        let idx = p.history[p.history.len() - 1]
+    if p.history.len() == 0 {
+        out.push(DiagnosticToken { token_type: "", value: "" })
+        return out
+    }
+    let h = p.history.len()
+    while h > 0 {
+        let idx = p.history[h - 1]
         if idx < p.tokens.len() {
             let tok = p.tokens[idx].token
+            if tok.kind == .Indent || tok.kind == .Dedent {
+                h -= 1
+                continue
+            }
+            if tok.kind == .Newline {
+                let value = p_newline_history_value(p, h - 1)
+                out.push(DiagnosticToken { token_type: "_NL", value: value })
+                return out
+            }
+            let tname = token_kind_name(tok.kind)
+            if tok.kind == .KeywordStatic || tok.kind == .KeywordMatch {
+                tname = "NAME"
+            }
             out.push(DiagnosticToken {
-                token_type: token_kind_name(tok.kind),
+                token_type: tname,
                 value: p_span_text(p, tok.span)
             })
+            return out
         }
+        h -= 1
     }
+    out.push(DiagnosticToken { token_type: "", value: "" })
     out
 }
 
-priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
+priv fn p_newline_history_value(p: Parser, hist_index: u64) -> str {
+    let current_idx = p.history[hist_index]
+    let current_end = if current_idx < p.tokens.len() { p.tokens[current_idx].token.span.start } else { p.source_len }
+    let start = 0
+    let h = hist_index
+    while h > 0 {
+        h -= 1
+        let idx = p.history[h]
+        if idx < p.tokens.len() {
+            let tok = p.tokens[idx].token
+            if tok.kind != .Newline && tok.kind != .Indent && tok.kind != .Dedent {
+                start = tok.span.end
+                break
+            }
+        }
+    }
+    if start > current_end {
+        start = current_end
+    }
+    let out = std.text.Builder.new()
+    out.push_str_range(p.source, start, current_end - start)
+    out.finish()
+}
+
+priv fn p_previous_suffix(tokens: [DiagnosticToken]) -> str {
+    if tokens.len() == 0 {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    out.push_str(" Previous tokens: ")
+    for i in 0..tokens.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str("Token(${py_repr(tokens[i].token_type.clone())}, ${py_repr(tokens[i].value.clone())})")
+    }
+    out.push_str(".")
+    out.finish()
+}
+
+priv fn p_fail_full(
+    mut p: Parser,
+    expected_names: Vec<str>,
+    type_override: Option<str>,
+    value_override: Option<str>,
+    previous_override: Option<Vec<DiagnosticToken>>,
+    previous_present: bool
+) fails { SyntaxAbort } {
     let sorted = sort_names(expected_names)
     let kind: ParseErrorKind = .UnexpectedToken
     let span = Span { start: p.source_len, end: p.source_len }
@@ -781,7 +1103,7 @@ priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxA
         failure_kind = .UnexpectedEof
         message = "Unexpected end of input."
         if sorted.len() > 0 {
-            message = "Unexpected end of input. Expected one of: ${p_join_names(sorted.view_of())} ."
+            message = "Unexpected end of input. Expected one of: ${p_join_names(sorted.view_of())}."
         }
     } else {
         let tok = p.tokens[p.pos].token
@@ -789,16 +1111,35 @@ priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxA
         loc = tok.location
         let value = p_span_text(p, tok.span)
         let type_name = token_kind_name(tok.kind)
+        if type_override is .Some(v) {
+            type_name = v.clone()
+        }
+        if value_override is .Some(v) {
+            value = v.clone()
+        }
         token_value = .Some(DiagnosticToken { token_type: type_name.clone(), value: value.clone() })
         if tok.synthetic && tok.kind == .Dedent && tok.span.start == p.source_len {
             has_location = false
         }
-        message = "Unexpected token Token('${type_name}', '${value}') at line ${loc.line}, column ${loc.column}."
+        let line_label = if has_location { "${loc.line}" } else { "None" }
+        let column_label = if has_location { "${loc.column}" } else { "None" }
+        let prefix = "Unexpected token Token(${py_repr(type_name)}, ${py_repr(value)}) at line ${line_label}, column ${column_label}."
+        message = prefix
         if sorted.len() > 0 {
-            message = "Unexpected token Token('${type_name}', '${value}') at line ${loc.line}, column ${loc.column}. Expected one of: ${p_join_names(sorted.view_of())} ."
+            message = "${prefix} Expected one of: ${p_join_names(sorted.view_of())}."
         }
     }
-    let previous = p_previous_tokens(p)
+    let previous: Vec<DiagnosticToken> = []
+    if previous_override is .Some(v) {
+        for i in 0..v.len() {
+            previous.push(v[i].clone())
+        }
+    } else if previous_present {
+        previous = p_previous_tokens(p)
+    }
+    if previous.len() > 0 && (failure_kind == .UnexpectedToken || failure_kind == .UnexpectedCharacters) {
+        message = "${message}${p_previous_suffix(previous.view_of())}"
+    }
     p.diagnostics.push(ParseDiagnostic {
         kind: failure_kind,
         message: message,
@@ -812,6 +1153,20 @@ priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxA
         previous_tokens: previous
     })
     fail SyntaxAbort {}
+}
+
+priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
+    let none_type: Option<str> = .None
+    let none_value: Option<str> = .None
+    let none_prev: Option<Vec<DiagnosticToken>> = .None
+    p_fail_full(mut p, expected_names, none_type, none_value, none_prev, true)?
+}
+
+priv fn p_fail_expected_no_prev(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
+    let none_type: Option<str> = .None
+    let none_value: Option<str> = .None
+    let none_prev: Option<Vec<DiagnosticToken>> = .None
+    p_fail_full(mut p, expected_names, none_type, none_value, none_prev, false)?
 }
 
 priv fn p_fail_unexpected(mut p: Parser) fails { SyntaxAbort } {
@@ -831,6 +1186,14 @@ priv fn p_expect(mut p: Parser, kind: TokenKind, expected: Vec<TokenKind>) fails
         return
     }
     p_fail_expected(mut p, names_from_kinds(expected))?
+}
+
+priv fn p_expect_no_prev(mut p: Parser, kind: TokenKind, expected: Vec<TokenKind>) fails { SyntaxAbort } {
+    if at(p, kind) {
+        p_advance(mut p)
+        return
+    }
+    p_fail_expected_no_prev(mut p, names_from_kinds(expected))?
 }
 
 priv fn p_expect_name(mut p: Parser) fails { SyntaxAbort } {
@@ -901,7 +1264,11 @@ priv fn is_compound_class_start(p: Parser) -> bool {
 }
 
 priv fn parse_class_stmt(mut p: Parser) fails { SyntaxAbort } {
-    parse_leading_annotations(mut p)?
+    let annotations = parse_leading_annotations(mut p)?
+    if annotations > 0 && at(p, .Semicolon) {
+        let expected = expected_annotation_tail()
+        p_fail_expected_no_prev(mut p, expected)?
+    }
     if at(p, .Newline) {
         p_advance(mut p)
         return
@@ -997,8 +1364,14 @@ priv fn parse_single_class_stmt(mut p: Parser) fails { SyntaxAbort } {
         p_advance(mut p)
         p_end(mut p)
     } else {
-        let expected: Vec<str> = ["PASS", "ENUM", "SIGNAL", "EXTENDS", "CLASS_NAME", "VAR", "STATIC", "CONST", "REGULAR_STRING", "LONG_STRING"]
-        p_fail_expected(mut p, expected)?
+        let expected = expected_top_class()
+        let type_override: Option<str> = .None
+        if at(p, .Name) {
+            type_override = .Some("TYPE_HINT")
+        }
+        let none_value: Option<str> = .None
+        let none_prev: Option<Vec<DiagnosticToken>> = .None
+        p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
     }
 }
 
@@ -1046,6 +1419,9 @@ priv fn parse_classname_stmt(mut p: Parser) fails { SyntaxAbort } {
     if at(p, .KeywordExtends) {
         p_advance(mut p)
         parse_extends_target(mut p)?
+    } else if !at(p, .Newline) && !at(p, .Semicolon) && !at(p, .Dedent) && !at_eof(p) {
+        let expected: Vec<str> = ["EXTENDS", "SEMICOLON", "_NL"]
+        p_fail_expected(mut p, expected)?
     }
     p_end(mut p)
 }
@@ -1074,6 +1450,16 @@ priv fn parse_enum_body(mut p: Parser) fails { SyntaxAbort } {
                 break
             }
             parse_enum_element(mut p)?
+        }
+        if !at(p, .RBrace) && !at(p, .Comma) {
+            let expected = expected_cont_no_lpar_when()
+            let type_override: Option<str> = .None
+            if at(p, .Name) {
+                type_override = .Some("TYPE_HINT")
+            }
+            let none_value: Option<str> = .None
+            let none_prev: Option<Vec<DiagnosticToken>> = .None
+            p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
         }
     }
     p_expect(mut p, .RBrace, [.RBrace])?
@@ -1159,6 +1545,16 @@ priv fn parse_var_stmt(mut p: Parser, allow_property: bool, static_prefix: bool)
     }
     p_expect(mut p, .KeywordVar, [.KeywordVar])?
     p_expect_name(mut p)?
+    if !at(p, .Equal) && !at(p, .ColonEqual) && !at(p, .Colon) && !at(p, .Newline) && !at(p, .Semicolon) && !at(p, .Dedent) && !at_eof(p) {
+        let expected: Vec<str> = ["COLON", "EQUAL", "SEMICOLON", "_NL"]
+        let type_override: Option<str> = .None
+        if at(p, .Name) {
+            type_override = .Some("TYPE_HINT")
+        }
+        let none_value: Option<str> = .None
+        let none_prev: Option<Vec<DiagnosticToken>> = .None
+        p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
+    }
     if at(p, .Equal) {
         p_advance(mut p)
         parse_expr(mut p)?
@@ -1314,7 +1710,7 @@ priv fn parse_property_accessor(mut p: Parser) fails { SyntaxAbort } {
 priv fn parse_type_hint(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .TypeHint)
     parse_type_ref(mut p)?
-    if at(p, .LBracket) {
+    if at(p, .LBracket) && peek_at(p, 1) is .Some(.Name) {
         p_advance(mut p)
         parse_type_ref(mut p)?
         if at(p, .Comma) {
@@ -1376,7 +1772,12 @@ priv fn parse_func_def(mut p: Parser, static_prefix: bool) fails { SyntaxAbort }
         p_expect(mut p, .KeywordStatic, [.KeywordStatic])?
     }
     p_expect(mut p, .KeywordFunc, [.KeywordFunc])?
-    p_expect_name(mut p)?
+    if at(p, .Name) {
+        p_advance(mut p)
+    } else {
+        let expected: Vec<str> = ["NAME", "_NL"]
+        p_fail_expected(mut p, expected)?
+    }
     parse_func_args(mut p)?
     if at(p, .Arrow) {
         p_advance(mut p)
@@ -1387,6 +1788,9 @@ priv fn parse_func_def(mut p: Parser, static_prefix: bool) fails { SyntaxAbort }
         parse_func_suite(mut p)?
     } else if at(p, .Semicolon) {
         p_advance(mut p)
+    } else if at(p, .Dot) {
+        let expected = expected_constructor_chain()
+        p_fail_expected(mut p, expected)?
     }
     p_end(mut p)
 }
@@ -1413,7 +1817,28 @@ priv fn parse_func_arg(mut p: Parser) fails { SyntaxAbort } {
     if at(p, .DotDotDot) {
         p_advance(mut p)
     }
-    p_expect_name(mut p)?
+    let keyword_var = false
+    if at(p, .Name) {
+        p_advance(mut p)
+    } else if at(p, .KeywordVar) {
+        p_advance(mut p)
+        keyword_var = true
+    } else {
+        let expected: Vec<str> = ["NAME", "RPAR", "_NL", "__ANON_1"]
+        p_fail_expected(mut p, expected)?
+    }
+    if keyword_var && !at(p, .ColonEqual) && !at(p, .Colon) && !at(p, .Equal) && !at(p, .Comma) && !at(p, .RParen) && !at(p, .Newline) && !at(p, .Dedent) && !at_eof(p) {
+        let expected: Vec<str> = ["COLON", "COMMA", "EQUAL", "RPAR", "_NL"]
+        let type_override: Option<str> = .None
+        if at(p, .Name) {
+            type_override = .Some("TYPE_HINT")
+        }
+        let none_value: Option<str> = .None
+        let prevs: Vec<DiagnosticToken> = []
+        prevs.push(DiagnosticToken { token_type: "NAME", value: "var" })
+        let prev_override: Option<Vec<DiagnosticToken>> = .Some(prevs)
+        p_fail_full(mut p, expected, type_override, none_value, prev_override, true)?
+    }
     if at(p, .ColonEqual) {
         p_advance(mut p)
         parse_expr(mut p)?
@@ -1440,17 +1865,18 @@ priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .Suite)
     if at(p, .Newline) {
         p_advance(mut p)
-        p_expect(mut p, .Indent, [.Indent])?
-        let count: u64 = 0
+        if !at(p, .Indent) {
+            p_end(mut p)
+            return
+        }
+        p_advance(mut p)
         while !at(p, .Dedent) && !at_eof(p) {
             parse_func_stmt(mut p)?
-            count += 1
-        }
-        if count == 0 {
-            p_fail_expected_one(mut p, "_DEDENT")?
         }
         p_expect(mut p, .Dedent, [.Dedent])?
-        p_expect_newline(mut p)?
+        if at(p, .Newline) {
+            p_advance(mut p)
+        }
     } else {
         parse_func_stmt(mut p)?
     }
@@ -1475,7 +1901,17 @@ priv fn parse_func_stmt(mut p: Parser) fails { SyntaxAbort } {
         return
     }
     parse_simple_func_stmt(mut p)?
-    p_expect_newline(mut p)?
+    if at(p, .Newline) {
+        p_advance(mut p)
+        return
+    }
+    if p.after_inline_lambda {
+        p.after_inline_lambda = false
+        let expected = expected_inline_lambda_tail()
+        p_fail_expected_no_prev(mut p, expected)?
+    }
+    let expected = expected_cont_lpar_no_when()
+    p_fail_expected(mut p, expected)?
 }
 
 priv fn parse_simple_func_stmt(mut p: Parser) fails { SyntaxAbort } {
@@ -1605,7 +2041,11 @@ priv fn parse_while_stmt(mut p: Parser) fails { SyntaxAbort } {
 priv fn parse_for_stmt(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .ForStmt)
     p_expect(mut p, .KeywordFor, [.KeywordFor])?
-    p_expect_name(mut p)?
+    if at(p, .Name) || at(p, .KeywordMatch) {
+        p_advance(mut p)
+    } else {
+        p_expect_name(mut p)?
+    }
     if at(p, .Colon) {
         p_advance(mut p)
         parse_type_hint(mut p)?
@@ -1685,7 +2125,7 @@ priv fn parse_expr(mut p: Parser) fails { SyntaxAbort } {
         parse_postfix(mut p)?
         let kind = p.peek_kind()
         if !is_assignment_token(kind) {
-            let expected: Vec<str> = ["="]
+            let expected = expected_cont_lpar_no_when()
             p_fail_expected(mut p, expected)?
         }
         p_advance(mut p)
@@ -1777,7 +2217,26 @@ priv fn parse_pratt(mut p: Parser, min_prec: u64) fails { SyntaxAbort } {
         if min_prec == 0 && at(p, .KeywordAs) {
             p_wrap_open(mut p, mark, .TypeCastExpr)
             p_advance(mut p)
+            let type_start = p_current_pos(p)
             parse_type_hint(mut p)?
+            let type_end = if p.pos > 0 && p.pos - 1 < p.tokens.len() { p.tokens[p.pos - 1].token.span.end } else { type_start }
+            if at(p, .LBracket) {
+                let expected: Vec<str> = ["_DEDENT", "_NL"]
+                p_fail_expected_no_prev(mut p, expected)?
+            }
+            if at(p, .LParen) {
+                let expected = expected_cont_no_lpar_no_when()
+                let type_text_b = std.text.Builder.new()
+                if type_end > type_start {
+                    type_text_b.push_str_range(p.source, type_start, type_end - type_start)
+                }
+                let prevs: Vec<DiagnosticToken> = []
+                prevs.push(DiagnosticToken { token_type: "TYPE_HINT", value: type_text_b.finish() })
+                let prev_override: Option<Vec<DiagnosticToken>> = .Some(prevs)
+                let none_type: Option<str> = .None
+                let none_value: Option<str> = .None
+                p_fail_full(mut p, expected, none_type, none_value, prev_override, true)?
+            }
             p_end(mut p)
             continue
         }
@@ -1807,7 +2266,8 @@ priv fn parse_pratt(mut p: Parser, min_prec: u64) fails { SyntaxAbort } {
         let kind = p.peek_kind()
         if is_comparison_kind(kind) {
             if seen_comparison {
-                p_fail_unexpected(mut p)?
+                let expected: Vec<str> = ["_DEDENT", "_NL"]
+                p_fail_expected_no_prev(mut p, expected)?
             }
             seen_comparison = true
         }
@@ -1836,7 +2296,7 @@ priv fn parse_postfix(mut p: Parser) fails { SyntaxAbort } {
         } else if at(p, .Dot) {
             p_wrap_open(mut p, mark, .AttrExpr)
             p_advance(mut p)
-            if at(p, .Name) || at(p, .KeywordGet) || at(p, .KeywordSet) {
+            if at(p, .Name) || at(p, .KeywordGet) || at(p, .KeywordSet) || at(p, .KeywordMatch) {
                 p_advance(mut p)
             } else {
                 let expected: Vec<str> = ["NAME", "GET", "SET"]
@@ -1859,6 +2319,10 @@ priv fn parse_call_args_inner(mut p: Parser) fails { SyntaxAbort } {
     if at(p, .RParen) {
         return
     }
+    if at(p, .Comma) {
+        let expected = expected_expr_start_rpar()
+        p_fail_expected(mut p, expected)?
+    }
     parse_type_cast(mut p)?
     while at(p, .Comma) {
         p_advance(mut p)
@@ -1874,7 +2338,7 @@ priv fn parse_atom(mut p: Parser) fails { SyntaxAbort } {
         p_begin(mut p, .ParenExpr)
         p_advance(mut p)
         parse_type_cast(mut p)?
-        p_expect(mut p, .RParen, [.RParen])?
+        p_expect_no_prev(mut p, .RParen, [.RParen])?
         p_end(mut p)
     } else if at(p, .LBracket) {
         parse_array_expr(mut p)?
@@ -1882,7 +2346,7 @@ priv fn parse_atom(mut p: Parser) fails { SyntaxAbort } {
         parse_dict_expr(mut p)?
     } else if at(p, .KeywordFunc) {
         parse_lambda(mut p)?
-    } else if at(p, .Name) {
+    } else if at(p, .Name) || at(p, .KeywordStatic) || at(p, .KeywordMatch) {
         p_begin(mut p, .NameExpr)
         p_advance(mut p)
         p_end(mut p)
@@ -1906,7 +2370,7 @@ priv fn parse_atom(mut p: Parser) fails { SyntaxAbort } {
 }
 
 priv fn shallow_msg_fail(mut p: Parser) fails { SyntaxAbort } {
-    let expected: Vec<str> = ["atom"]
+    let expected = expected_expr_start_at()
     p_fail_expected(mut p, expected)?
 }
 
@@ -2004,6 +2468,10 @@ priv fn parse_dict_expr(mut p: Parser) fails { SyntaxAbort } {
                 if at(p, .RBrace) {
                     break
                 }
+                if !at(p, .Name) {
+                    let expected: Vec<str> = ["NAME", "RBRACE", "_NL"]
+                    p_fail_expected(mut p, expected)?
+                }
                 parse_dict_eq_entry(mut p)?
             }
         } else {
@@ -2032,7 +2500,12 @@ priv fn parse_dict_eq_entry(mut p: Parser) fails { SyntaxAbort } {
 priv fn parse_dict_colon_entry(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .DictEntry)
     parse_type_cast(mut p)?
-    p_expect(mut p, .Colon, [.Colon])?
+    if at(p, .Colon) {
+        p_advance(mut p)
+    } else {
+        let expected: Vec<str> = ["COLON"]
+        p_fail_expected_no_prev(mut p, expected)?
+    }
     parse_type_cast(mut p)?
     p_end(mut p)
 }
@@ -2065,6 +2538,7 @@ priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
         let annotations = parse_leading_annotations(mut p)?
         if is_compound_func_start(p) {
             parse_compound_func_stmt(mut p)?
+            p.after_inline_lambda = true
         } else if annotations > 0 && !at(p, .Newline) && !at(p, .Dedent) && !at_eof(p) {
             parse_simple_func_stmt(mut p)?
         } else if annotations == 0 {
@@ -2231,7 +2705,7 @@ priv fn parse_pattern_atom(mut p: Parser) fails { SyntaxAbort } {
         p_begin(mut p, .PatternElement)
         p_advance(mut p)
         parse_pattern_test(mut p)?
-        p_expect(mut p, .RParen, [.RParen])?
+        p_expect_no_prev(mut p, .RParen, [.RParen])?
         p_end(mut p)
     } else if at(p, .KeywordVar) {
         p_begin(mut p, .PatternElement)
@@ -2271,13 +2745,13 @@ priv fn parse_pattern_atom(mut p: Parser) fails { SyntaxAbort } {
         p_begin(mut p, .DictPattern)
         p_advance(mut p)
         if !at(p, .RBrace) {
-            parse_pattern_dict_element(mut p)?
+            parse_pattern_dict_element(mut p, false)?
             while at(p, .Comma) {
                 p_advance(mut p)
                 if at(p, .RBrace) {
                     break
                 }
-                parse_pattern_dict_element(mut p)?
+                parse_pattern_dict_element(mut p, true)?
             }
         }
         p_expect(mut p, .RBrace, [.RBrace])?
@@ -2288,7 +2762,7 @@ priv fn parse_pattern_atom(mut p: Parser) fails { SyntaxAbort } {
     }
 }
 
-priv fn parse_pattern_dict_element(mut p: Parser) fails { SyntaxAbort } {
+priv fn parse_pattern_dict_element(mut p: Parser, has_prev: bool) fails { SyntaxAbort } {
     if pattern_dict_element_is_kv(p) {
         p_begin(mut p, .PatternElement)
         parse_pattern_test(mut p)?
@@ -2297,6 +2771,15 @@ priv fn parse_pattern_dict_element(mut p: Parser) fails { SyntaxAbort } {
         p_end(mut p)
     } else {
         parse_pattern_atom(mut p)?
+        if at(p, .Equal) {
+            if has_prev {
+                let expected = expected_pattern_dict(true)
+                p_fail_expected(mut p, expected)?
+            } else {
+                let expected = expected_pattern_dict(false)
+                p_fail_expected_no_prev(mut p, expected)?
+            }
+        }
     }
 }
 

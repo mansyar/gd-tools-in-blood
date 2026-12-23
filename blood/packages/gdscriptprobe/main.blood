@@ -1,0 +1,253 @@
+namespace gdscriptprobe;
+
+// Dev-only observation probe for the native GDScript parser.
+//
+// Usage: gdscriptprobe --batch <path>...
+
+priv fn hex_digit(value: u64) -> str {
+    match value {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f"
+    }
+}
+
+priv fn push_hex2(mut out: std.text.Builder, value: u64) {
+    out.push_str(hex_digit((value / 16) % 16))
+    out.push_str(hex_digit(value % 16))
+}
+
+priv fn push_json_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == 34 || b == 10 || b == 13 || b == 9 || b == 8 || b == 12 || b < 32
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else if b == 34 {
+                out.push_str("\\\"")
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 9 {
+                out.push_str("\\t")
+            } else if b == 8 {
+                out.push_str("\\b")
+            } else if b == 12 {
+                out.push_str("\\f")
+            } else {
+                out.push_str("\\u00")
+                push_hex2(mut out, b.to_u64())
+            }
+            i += 1
+            raw_start = i
+        } else {
+            i += 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.push_str("\"")
+}
+
+priv fn push_u64(mut out: std.text.Builder, value: u64) {
+    out.push_str("${value}")
+}
+
+priv fn push_location_field(mut out: std.text.Builder, name: str, value: u64, present: bool) {
+    out.push_str(",\"${name}\":")
+    if present {
+        push_u64(mut out, value)
+    } else {
+        out.push_str("null")
+    }
+}
+
+priv fn push_token_json(mut out: std.text.Builder, token: gdscript.DiagnosticToken) {
+    out.push_str("{\"type\":")
+    push_json_string(mut out, token.token_type)
+    out.push_str(",\"value\":")
+    push_json_string(mut out, token.value)
+    out.push_str("}")
+}
+
+priv fn push_name_array(mut out: std.text.Builder, names: Vec<str>) {
+    out.push_str("[")
+    for i in 0..names.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        push_json_string(mut out, names[i].clone())
+    }
+    out.push_str("]")
+}
+
+priv fn push_history_json(mut out: std.text.Builder, tokens: Vec<gdscript.DiagnosticToken>) {
+    out.push_str("[")
+    for i in 0..tokens.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        push_token_json(mut out, tokens[i])
+    }
+    out.push_str("]")
+}
+
+priv fn push_diagnostic_json(mut out: std.text.Builder, diag: gdscript.ParseDiagnostic) {
+    out.push_str("{\"error_kind\":")
+    push_json_string(mut out, diag.kind.name())
+    out.push_str(",\"message\":")
+    push_json_string(mut out, diag.message)
+    push_location_field(mut out, "line", diag.location.line, diag.has_location)
+    push_location_field(mut out, "column", diag.location.column, diag.has_location)
+    push_location_field(mut out, "offset", diag.location.offset, diag.has_location)
+    if diag.token is .Some(tok) {
+        out.push_str(",\"token\":")
+        push_token_json(mut out, tok)
+    }
+    if diag.expected.len() > 0 {
+        out.push_str(",\"expected\":")
+        push_name_array(mut out, diag.expected)
+    }
+    if diag.char is .Some(ch) {
+        out.push_str(",\"char\":")
+        push_json_string(mut out, ch)
+    }
+    if diag.allowed.len() > 0 {
+        out.push_str(",\"allowed\":")
+        push_name_array(mut out, diag.allowed)
+    }
+    if (diag.kind == .UnexpectedToken || diag.kind == .UnexpectedCharacters) && diag.previous_tokens.len() > 0 {
+        out.push_str(",\"previous_tokens\":")
+        push_history_json(mut out, diag.previous_tokens)
+    }
+    out.push_str("}")
+}
+
+priv struct Observation {
+    path: str,
+    status: str,
+    count: u64,
+    roundtrip_ok: bool,
+    lossless_ok: bool,
+    has_error: bool,
+    error_json: str
+}
+
+priv fn observe(path: str, source: str) -> Observation {
+    let result = gdscript.parse_strict(source)
+    let reconstructed = result.reconstruct(source)
+    let rt_ok = reconstructed == source
+    let lossless = result.is_lossless(source)
+    let status = "error"
+    if result.ok {
+        status = "ok"
+    }
+    let error_json = "null"
+    let has_error = result.diagnostics.len() > 0
+    if has_error {
+        let builder = std.text.Builder.new()
+        let diag = result.diagnostics[0]
+        let mutable_builder = builder
+        push_diagnostic_json(mut mutable_builder, diag)
+        error_json = mutable_builder.finish()
+    }
+    Observation {
+        path: path.clone(),
+        status: status,
+        count: result.diagnostics.len(),
+        roundtrip_ok: rt_ok,
+        lossless_ok: lossless,
+        has_error: has_error,
+        error_json: error_json
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() < 2 || args[0] != "--batch" {
+        std.sys.Stdio.eprintln("usage: gdscriptprobe --batch <path>...")
+        return 2
+    }
+    let observations: Vec<Observation> = []
+    for i in 1..args.len() {
+        let path = args[i].clone()
+        let source = try {
+            std.sys.Fs.read_text(path)?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("gdscriptprobe: failed to read ${path}")
+                return 1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("gdscriptprobe: invalid utf-8 in ${path}")
+                return 1
+            },
+        }
+        observations.push(observe(path, source))
+    }
+    let out = std.text.Builder.new()
+    let builder = out
+    builder.push_str("{\"schema_version\":1,\"inputs\":[")
+    for i in 0..observations.len() {
+        if i > 0 {
+            builder.push_str(",")
+        }
+        let obs = observations[i]
+        builder.push_str("{\"path\":")
+        push_json_string(mut builder, obs.path)
+        builder.push_str(",\"status\":")
+        push_json_string(mut builder, obs.status)
+        builder.push_str(",\"diagnostic_count\":")
+        push_u64(mut builder, obs.count)
+        builder.push_str(",\"roundtrip_ok\":")
+        if obs.roundtrip_ok {
+            builder.push_str("true")
+        } else {
+            builder.push_str("false")
+        }
+        builder.push_str(",\"lossless_ok\":")
+        if obs.lossless_ok {
+            builder.push_str("true")
+        } else {
+            builder.push_str("false")
+        }
+        builder.push_str(",\"error\":")
+        if obs.has_error {
+            builder.push_str(obs.error_json)
+        } else {
+            builder.push_str("null")
+        }
+        builder.push_str("}")
+    }
+    builder.push_str("]}")
+    try {
+        std.sys.Stdio.write_out(builder.finish())?
+        std.sys.Stdio.write_out("\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

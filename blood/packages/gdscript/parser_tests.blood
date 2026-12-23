@@ -84,6 +84,13 @@ priv fn assert_diag_char(diag: ParseDiagnostic, expected: str) {
     }
 }
 
+priv fn diag_token_value(diag: ParseDiagnostic) -> str {
+    match diag.token {
+        .Some(tok) => tok.value.clone(),
+        .None => ""
+    }
+}
+
 test "parses class declarations annotations enums signals and constants" {
     let source = r##"@tool
 extends Node
@@ -328,8 +335,8 @@ test "rejects grammar-specific malformed constructs" {
     let d4 = assert_rejected("var x = {\"a\": 1, b = 2}\n", .UnexpectedToken)
     assert d4.has_token()
 
-    let d5 = assert_rejected("func f():\n", .UnexpectedEof)
-    assert d5.error_kind() == "UnexpectedEOF"
+    assert_parses("func f():\n")
+    assert_parses("func foo():\n\t# comment-only body\n")
 }
 
 test "cst exposes traversal trivia bytes and deterministic output" {
@@ -418,4 +425,107 @@ test "inline declaration corners reject like the strict grammar" {
     assert diag_token_type(annotation_semicolon) == "SEMICOLON"
     let attrcall_cast = assert_rejected("func foo(x):\n\tx as Node . name . size()\n", .UnexpectedToken)
     assert diag_token_type(attrcall_cast) == "LPAR"
+}
+
+test "matches oracle exact strict diagnostics on declared parser edges" {
+    let unterminated = assert_rejected("var x = \"abc\n", .UnexpectedCharacters)
+    assert unterminated.message == "No terminal matches '\"' in the current parser context, at line 1, column 9. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('EQUAL', '=')."
+    assert unterminated.allowed.len() == 20
+    assert unterminated.previous_tokens[0].token_type == "EQUAL"
+    assert unterminated.previous_tokens[0].value == "="
+
+    let invalid = assert_rejected("var x = `abc`\n", .UnexpectedCharacters)
+    assert invalid.char is .Some(ch) && ch == "`"
+
+    let node_path = assert_rejected("var x = $`weird`\n", .UnexpectedCharacters)
+    assert node_path.message == "No terminal matches '`' in the current parser context, at line 1, column 10. Expected one of: LONG_STRING, NAME, PERCENT, REGULAR_STRING, SLASH, _NL. Previous tokens: Token('DOLLAR', '$$')."
+
+    let keyword = assert_rejected("func f(:\n\tpass\n", .UnexpectedToken)
+    assert keyword.expected.len() == 4
+    assert keyword.has_expected("__ANON_1")
+    assert keyword.previous_tokens[0].token_type == "LPAR"
+    assert keyword.previous_tokens[0].value == "("
+
+    let unclosed = assert_rejected("func f():\n\tvar x = (1 + 2\n", .UnexpectedToken)
+    assert !unclosed.has_location
+    assert diag_token_type(unclosed) == "_DEDENT"
+    assert diag_token_value(unclosed) == ""
+    assert unclosed.message == "Unexpected token Token('_DEDENT', '') at line None, column None. Expected one of: RPAR."
+    assert unclosed.previous_tokens.len() == 0
+
+    let nul = assert_rejected("var x = 1\x00\n", .UnexpectedToken)
+    assert diag_token_type(nul) == "TYPE_HINT"
+    assert diag_token_value(nul) == "\x00"
+    assert nul.char.is_none()
+    assert nul.expected.len() == 50
+    assert nul.previous_tokens[0].token_type == "NUMBER"
+    assert nul.previous_tokens[0].value == "1"
+    assert nul.message.contains("Token('TYPE_HINT', '\\x00')")
+    assert nul.message.contains("Previous tokens: Token('NUMBER', '1').")
+
+    let dedent = assert_rejected("func f():\n\tpass\n  pass\n", .DedentError)
+    assert !dedent.has_location
+    assert dedent.message == "Unexpected dedent to column 2. Expected dedent to 0"
+}
+
+test "matches oracle exact strict diagnostics on corpus corners" {
+    let broken = assert_rejected("func ():\n\tpass\n", .UnexpectedToken)
+    assert broken.message == "Unexpected token Token('LPAR', '(') at line 1, column 6. Expected one of: NAME, _NL. Previous tokens: Token('FUNC', 'func')."
+    assert broken.location.line == 1 && broken.location.column == 6 && broken.location.offset == 5
+
+    let docstring = assert_rejected("\"\"\"doc\"\"\"\n# first\n# second\nxxx\n", .UnexpectedToken)
+    assert diag_token_type(docstring) == "TYPE_HINT"
+    assert diag_token_value(docstring) == "xxx"
+    assert docstring.expected.len() == 14
+    assert docstring.has_expected("EXTENDS")
+    assert docstring.previous_tokens[0].token_type == "_NL"
+    assert docstring.previous_tokens[0].value.contains("# first")
+
+    let onready = assert_rejected("onready var x\n", .UnexpectedToken)
+    assert diag_token_type(onready) == "TYPE_HINT"
+    assert onready.previous_tokens.len() == 1
+    assert onready.previous_tokens[0].token_type == ""
+    assert onready.previous_tokens[0].value == ""
+
+    let mixed = assert_rejected("var x = {x = 2, 'y': 1}\n", .UnexpectedToken)
+    assert diag_token_type(mixed) == "REGULAR_STRING"
+    assert diag_token_value(mixed) == "'y'"
+    assert mixed.message.contains(r##"Token('REGULAR_STRING', "'y'")"##)
+    assert mixed.expected.len() == 3
+
+    let chained = assert_rejected("func f():\n\t1 == 1 == 1\n", .UnexpectedToken)
+    assert diag_token_type(chained) == "__ANON_18"
+    assert diag_token_value(chained) == "=="
+    assert chained.expected.len() == 2
+    assert chained.has_expected("_DEDENT")
+    assert chained.previous_tokens.len() == 0
+
+    let dict_colon = assert_rejected("var x = {'y': 1, x = 2}\n", .UnexpectedToken)
+    assert diag_token_type(dict_colon) == "EQUAL"
+    assert dict_colon.expected.len() == 1
+    assert dict_colon.has_expected("COLON")
+    assert dict_colon.previous_tokens.len() == 0
+
+    let cast = assert_rejected("func foo(x):\n\tx as Node . name . size()\n", .UnexpectedToken)
+    assert cast.previous_tokens[0].token_type == "TYPE_HINT"
+    assert cast.previous_tokens[0].value == "Node . name . size"
+    assert cast.expected.len() == 49
+
+    let static_var = assert_rejected("func foo():\n\tstatic var x = 1\n", .UnexpectedToken)
+    assert diag_token_type(static_var) == "VAR"
+    assert static_var.previous_tokens[0].token_type == "NAME"
+    assert static_var.previous_tokens[0].value == "static"
+    assert static_var.expected.len() == 50
+
+    let annotation = assert_rejected("@onready;var y;pass\n", .UnexpectedToken)
+    assert diag_token_type(annotation) == "SEMICOLON"
+    assert annotation.previous_tokens.len() == 0
+    assert annotation.expected.len() == 16
+    assert annotation.has_expected("$$END")
+}
+
+test "accepts oracle parser acceptance corners losslessly" {
+    assert_parses("func foo():\n\t# comment-only body\n")
+    assert_parses("func foo():\n\tx.match(y)\n")
+    assert_parses("func foo():\n\tfor match: Variant in items:\n\t\tpass\n")
 }

@@ -73,6 +73,20 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accepted for symmetry; report output is always JSON",
     )
+    parser_compare_parser = subparsers.add_parser(
+        "compare-native-parser",
+        help="compare native parser observations against parser goldens",
+    )
+    parser_compare_parser.add_argument(
+        "--binary",
+        required=True,
+        help="path to the native probe executable to compare",
+    )
+    parser_compare_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="accepted for symmetry; report output is always JSON",
+    )
     return parser
 
 
@@ -149,6 +163,13 @@ def _dispatch(args: argparse.Namespace) -> int:
         from gdtools_oracle.compare_native import compare_native
 
         result = compare_native(Path(args.binary), root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "compare-native-parser":
+        from gdtools_oracle.parser_compare import compare_native_parser
+
+        result = compare_native_parser(Path(args.binary), root)
         _emit(result)
         return 0 if result["status"] == "ok" else 1
 
