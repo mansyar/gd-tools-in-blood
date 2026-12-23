@@ -1,0 +1,180 @@
+"""Command-line interface for the compatibility oracle harness."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Any
+
+from gdtools_oracle import paths
+from gdtools_oracle.environment import check_environment
+from gdtools_oracle.errors import OracleError
+from gdtools_oracle.manifest import (
+    check_manifest,
+    load_manifest,
+    manifest_counts,
+    write_manifest,
+)
+from gdtools_oracle.pipeline import generate_goldens, verify_goldens
+
+
+def _emit(payload: dict[str, Any]) -> None:
+    """Write deterministic JSON to stdout."""
+    print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
+
+
+def _parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="gdtools_oracle",
+        description="Pinned gdtoolkit 4.8.0 compatibility oracle harness",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    env_parser = subparsers.add_parser(
+        "env",
+        help="verify the pinned Python oracle environment",
+    )
+    env_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify pins and imports (default behavior)",
+    )
+
+    manifest_parser = subparsers.add_parser(
+        "manifest",
+        help="generate or check the pinned corpus manifest",
+    )
+    manifest_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the committed manifest without writing",
+    )
+
+    subparsers.add_parser(
+        "generate",
+        help="generate deterministic golden baselines",
+    )
+    subparsers.add_parser(
+        "verify",
+        help="verify committed golden baselines",
+    )
+    return parser
+
+
+def _environment_failure(command: str) -> int:
+    """Emit environment errors and return a nonzero exit code."""
+    report = check_environment()
+    if report["status"] == "ok":
+        return 0
+    _emit(
+        {
+            "command": command,
+            "status": "error",
+            "errors": report["errors"],
+        }
+    )
+    return 1
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    """Execute one parsed CLI command."""
+    if args.command == "env":
+        report = check_environment()
+        payload: dict[str, Any] = {
+            "command": "env",
+            "mode": "check",
+            **report,
+        }
+        _emit(payload)
+        return 0 if report["status"] == "ok" else 1
+
+    env_exit = _environment_failure(args.command)
+    if env_exit != 0:
+        return env_exit
+
+    root = paths.resolve_root()
+    if args.command == "manifest":
+        if args.check:
+            errors = check_manifest(root)
+            if errors:
+                _emit(
+                    {
+                        "command": "manifest",
+                        "mode": "check",
+                        "status": "error",
+                        "errors": errors,
+                        "manifest": paths.MANIFEST_PATH.as_posix(),
+                    }
+                )
+                return 1
+            manifest = load_manifest(root)
+            _emit(
+                {
+                    "command": "manifest",
+                    "mode": "check",
+                    "status": "ok",
+                    "manifest": paths.MANIFEST_PATH.as_posix(),
+                    "counts": manifest_counts(manifest),
+                }
+            )
+            return 0
+        manifest = write_manifest(root)
+        _emit(
+            {
+                "command": "manifest",
+                "mode": "write",
+                "status": "ok",
+                "manifest": paths.MANIFEST_PATH.as_posix(),
+                "counts": manifest_counts(manifest),
+            }
+        )
+        return 0
+
+    if args.command == "generate":
+        result = generate_goldens(root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "verify":
+        result = verify_goldens(root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    _emit(
+        {
+            "command": str(args.command),
+            "status": "error",
+            "errors": [
+                {
+                    "code": "unknown_command",
+                    "message": f"unknown command: {args.command}",
+                }
+            ],
+        }
+    )
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the oracle CLI.
+
+    Args:
+        argv: Optional argument list, defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Process exit code.
+    """
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except OracleError as exc:
+        _emit(
+            {
+                "command": args.command,
+                "status": "error",
+                "errors": [exc.to_record()],
+            }
+        )
+        return 1

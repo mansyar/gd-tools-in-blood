@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gdtools-oracle"
+version = "0.1.0"
+description = "Pinned gdtoolkit 4.8.0 compatibility oracle harness"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "gd-tools-in-blood" }]
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
