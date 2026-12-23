@@ -345,7 +345,14 @@ test "recovery preserves strict diagnostics for review regression cases" {
         "func f():\n\tx.y() = 1\n",
         "@tool(1 as int)\n",
         "func f():\n\tmatch x:\n\t\t:\n\t\t\tpass\n",
-        "func f(var u := 9):\n\tpass\n"
+        "func f(var u := 9):\n\tpass\n",
+        "func f():\n\treturn if\n",
+        "func f():\n\treturn if = 1\n",
+        "func f():\n\tif g() = 1:\n\t\tpass\n",
+        "var x = (g() = 1)\n",
+        "func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n",
+        "func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n",
+        "func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n"
     ]
     for i in 0..cases.len() {
         let source = cases[i].clone()
@@ -362,10 +369,28 @@ test "recovery preserves strict diagnostics for review regression cases" {
     let pattern = parse_recover(pattern_source)
     assert pattern.diagnostics[0].expected.len() == 20
     assert pattern.diagnostics[0].has_expected("__ANON_6")
+    let op_pattern = parse_recover("func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n")
+    assert op_pattern.diagnostics[0].expected.len() == 19
+    assert !op_pattern.diagnostics[0].has_expected("BANG")
+    let list_pattern = parse_recover("func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n")
+    assert list_pattern.diagnostics[0].expected.len() == 21
+    assert list_pattern.diagnostics[0].has_expected("RSQB")
+    let dict_pattern = parse_recover("func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n")
+    assert dict_pattern.diagnostics[0].expected.len() == 21
+    assert dict_pattern.diagnostics[0].has_expected("RBRACE")
     let annotation_source = "@tool(1 as int)\n"
     let annotation = parse_recover(annotation_source)
     assert annotation.diagnostics[0].expected.len() == 26
     assert annotation.diagnostics[0].has_expected("__ANON_23")
+}
+
+test "recovery accepts generic property type hints losslessly" {
+    let source = "class Inner:\n\tvar z: get[match] = []\n\tvar y: set.Sub[match] = []\n"
+    let recovered = parse_recover(source)
+    assert recovered.ok
+    assert recovered.diagnostics.len() == 0
+    assert !recovered.has_error_nodes()
+    recovery_test_assert_lossless(source, recovered)
 }
 
 test "recovery accepts contextual keyword names losslessly" {

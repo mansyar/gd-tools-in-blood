@@ -618,6 +618,107 @@ test "review fixes report exact oracle diagnostics for pattern atoms" {
     assert pattern.message == "Unexpected token Token('COLON', ':') at line 3, column 3. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('_NL', '\\n\\t\\t')."
 }
 
+test "review fixes accept generic property-name type hints at class scope" {
+    assert_parses("class Inner:\n\tvar z: get[match] = []\n")
+    assert_parses("class Inner:\n\tvar z: get.Sub[match] = []\n")
+    assert_parses("class Inner:\n\tvar z: set[match] = []\n")
+    assert_parses("var z: get[match] = []\n")
+    assert_parses("var z: get.Sub[match] = []\n")
+    assert_parses("class Inner:\n\tvar getter: get = __get\n\tvar setter: set = __set\n")
+}
+
+test "review fixes reject keyword atoms in return expressions" {
+    let keywords: Vec<str> = ["if", "and", "or", "in", "is", "as", "else"]
+    let token_types: Vec<str> = ["IF", "AND", "OR", "IN", "IS", "AS", "ELSE"]
+    for i in 0..keywords.len() {
+        let source = "func f():\n\treturn ${keywords[i]}\n"
+        let diag = assert_rejected(source, .UnexpectedToken)
+        assert diag_token_type(diag) == token_types[i]
+        assert diag_token_value(diag) == keywords[i]
+        assert diag.location.line == 2 && diag.location.column == 9 && diag.location.offset == 18
+        assert diag.expected.len() == 2
+        assert diag.has_expected("_DEDENT")
+        assert diag.has_expected("_NL")
+        assert diag.previous_tokens.len() == 0
+    }
+
+    let return_if = assert_rejected("func f():\n\treturn if\n", .UnexpectedToken)
+    assert return_if.message == "Unexpected token Token('IF', 'if') at line 2, column 9. Expected one of: _DEDENT, _NL."
+
+    let assigned_if = assert_rejected("func f():\n\treturn if = 1\n", .UnexpectedToken)
+    assert diag_token_type(assigned_if) == "IF"
+    assert diag_token_value(assigned_if) == "if"
+    assert assigned_if.location.line == 2 && assigned_if.location.column == 9 && assigned_if.location.offset == 18
+    assert assigned_if.expected.len() == 2
+    assert assigned_if.previous_tokens.len() == 0
+    assert assigned_if.message == "Unexpected token Token('IF', 'if') at line 2, column 9. Expected one of: _DEDENT, _NL."
+
+    assert_parses("var x = if\nvar y = and\n")
+    assert_parses("func f():\n\tif if:\n\t\tpass\n")
+    assert_parses("func f():\n\treturn when\n\treturn 1 + if\n")
+}
+
+test "review fixes report context-aware assignment target diagnostics" {
+    let condition = assert_rejected("func f():\n\tif g() = 1:\n\t\tpass\n", .UnexpectedToken)
+    assert diag_token_type(condition) == "EQUAL"
+    assert diag_token_value(condition) == "="
+    assert condition.location.line == 2 && condition.location.column == 9 && condition.location.offset == 18
+    assert condition.expected.len() == 1
+    assert condition.has_expected("COLON")
+    assert condition.previous_tokens.len() == 0
+    assert condition.message == "Unexpected token Token('EQUAL', '=') at line 2, column 9. Expected one of: COLON."
+
+    let parenthesized = assert_rejected("var x = (g() = 1)\n", .UnexpectedToken)
+    assert diag_token_type(parenthesized) == "EQUAL"
+    assert diag_token_value(parenthesized) == "="
+    assert parenthesized.location.line == 1 && parenthesized.location.column == 14 && parenthesized.location.offset == 13
+    assert parenthesized.expected.len() == 1
+    assert parenthesized.has_expected("RPAR")
+    assert parenthesized.previous_tokens.len() == 0
+    assert parenthesized.message == "Unexpected token Token('EQUAL', '=') at line 1, column 14. Expected one of: RPAR."
+
+    let while_condition = assert_rejected("func f():\n\twhile g() = 1:\n\t\tpass\n", .UnexpectedToken)
+    assert while_condition.expected.len() == 1
+    assert while_condition.has_expected("COLON")
+
+    assert_parses("func f():\n\tif g() == 1:\n\t\tpass\n")
+}
+
+test "review fixes report pattern atom diagnostics from context" {
+    let op_source = "func f():\n\tmatch x:\n\t\t1 + :\n\t\t\tpass\n"
+    let op = assert_rejected(op_source, .UnexpectedToken)
+    assert diag_token_type(op) == "COLON"
+    assert diag_token_value(op) == ":"
+    assert op.location.line == 3 && op.location.column == 7 && op.location.offset == 26
+    assert op.expected.len() == 19
+    assert op.has_expected("MINUS")
+    assert !op.has_expected("BANG")
+    assert op.previous_tokens.len() == 1
+    assert op.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('PLUS', '+')."
+
+    let list_source = "func f():\n\tmatch x:\n\t\t[1, :]\n\t\t\tpass\n"
+    let list_diag = assert_rejected(list_source, .UnexpectedToken)
+    assert diag_token_type(list_diag) == "COLON"
+    assert list_diag.location.line == 3 && list_diag.location.column == 7 && list_diag.location.offset == 26
+    assert list_diag.expected.len() == 21
+    assert list_diag.has_expected("BANG")
+    assert list_diag.has_expected("RSQB")
+    assert !list_diag.has_expected("RBRACE")
+    assert list_diag.previous_tokens.len() == 1
+    assert list_diag.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, RSQB, TILDE, _NL, __ANON_6. Previous tokens: Token('COMMA', ',')."
+
+    let dict_source = "func f():\n\tmatch x:\n\t\t{: 1}\n\t\t\tpass\n"
+    let dict_diag = assert_rejected(dict_source, .UnexpectedToken)
+    assert diag_token_type(dict_diag) == "COLON"
+    assert dict_diag.location.line == 3 && dict_diag.location.column == 4 && dict_diag.location.offset == 23
+    assert dict_diag.expected.len() == 21
+    assert dict_diag.has_expected("BANG")
+    assert dict_diag.has_expected("RBRACE")
+    assert !dict_diag.has_expected("RSQB")
+    assert dict_diag.previous_tokens.len() == 1
+    assert dict_diag.message == "Unexpected token Token('COLON', ':') at line 3, column 4. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, RBRACE, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LBRACE', '{')."
+}
+
 test "review fixes preserve leading and trailing trivia source order" {
     let location = Location { line: 1, column: 1, offset: 0, byte_offset: 0 }
     let leaves: Vec<LexItem> = [
