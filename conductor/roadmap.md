@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 18 -->
+<!-- next-rm-id: 19 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -34,6 +34,7 @@
 | RM-11 | Implement watch mode and combined check workflow | feature | high | RM-4, RM-7, RM-8, RM-9, RM-10 | — | user |
 | RM-12 | Implement project lifecycle commands and version/doctor contract | feature | high | RM-2, RM-3, RM-4 | — | user |
 | RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | chore | high | RM-7, RM-8, RM-11, RM-12 | — | user |
+| RM-18 | Add Windows CI and MSI validation once a Blood Windows archive is available | chore | medium | 20261223-foundation-workspace-smoke | — | implement:20261223-foundation-workspace-smoke |
 
 ## Later
 
