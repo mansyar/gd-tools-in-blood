@@ -236,7 +236,8 @@ sync. Findings F1–F7 require a Phase R1 review-fix round.
 
 ## Doc sync
 
-`pending`
+`updated` — `conductor/tech-stack.md` updated the package test count after review
+fixes; `docs/parser-contract.md` contract unchanged.
 
 ## History
 

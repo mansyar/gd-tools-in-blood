@@ -9,7 +9,7 @@
     "20261223-gdtoolkit-compatibility-oracle-harness"
   ],
   "created_at": "2026-12-23T12:35:26Z",
-  "updated_at": "2026-12-23T15:50:00Z",
+  "updated_at": "2026-12-24T00:10:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261223-lossless-gdscript-parser",
@@ -24,7 +24,7 @@
   "last_checkpoint": "37adced",
   "review_verdict": "PASS WITH FINDINGS",
   "review_rounds": 3,
-  "doc_sync": "pending",
+  "doc_sync": "updated",
   "pr_url": null,
   "reverted_at": null,
   "revert_commit": null,
