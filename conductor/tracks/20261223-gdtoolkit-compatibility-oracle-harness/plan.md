@@ -14,17 +14,21 @@
 - **Covers:** FR-1, FR-2, partial FR-3, FR-8, AC-1, AC-2, partial AC-3/AC-7
 - **Touches:** `.gitignore`, `compat/bootstrap.sh`, `compat/requirements.lock`, `compat/pyproject.toml`, `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/corpus/**`, `compat/README.md`
 - **Verification:** `bash compat/bootstrap.sh && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Isolated bootstrap and pinned oracle dependencies** — covers: FR-1
-  - [ ] **P1.T1.1:** Add `compat/bootstrap.sh` that requires `python3.11` (system 3.10 stays default), creates gitignored `compat/.venv`, installs hash-pinned gdtoolkit `4.8.0` and dependencies from a locked requirements file, and installs the read-only gd-tools snapshot for oracle use; fail clearly on missing/wrong Python or version mismatch.
-  - [ ] **P1.T1.2:** Add exact-pin/version/import checks and document that network is needed only for bootstrap, while `verify` is offline.
-- [ ] **P1.T2: Pinned corpus and provenance manifest** — covers: FR-2
-  - [ ] **P1.T2.1:** Vendor all 380 gdtoolkit 4.8.0 `.gd` fixtures under `compat/corpus/upstream-gdtoolkit-4.8.0/` with upstream MIT license/notice and commit provenance; never modify `gd-tools/`.
-  - [ ] **P1.T2.2:** Implement manifest generation/check covering all 107 gd-tools snapshot `.gd` files in place and 380 vendored fixtures with relative paths, SHA-256 hashes, and provenance; tests detect missing/corrupt inputs.
-- [ ] **P1.T3: Harness CLI, errors, and normalization framework** — covers: partial FR-3, FR-8, partial AC-3/AC-7
-  - [ ] **P1.T3.1:** Build `gdtools_oracle` package entry point with `manifest --check`, `generate`, and `verify` command surfaces, deterministic JSON output, structured failures, and nonzero exits for drift/corruption/missing environment.
-  - [ ] **P1.T3.2:** Implement documented normalization helpers for volatile fields only (temp/checkout paths, timestamps, Python version banners) and unit tests proving exact bytes/order are preserved elsewhere.
+- [x] **P1.T1: Isolated bootstrap and pinned oracle dependencies** — covers: FR-1
+  - [x] **P1.T1.1:** Add `compat/bootstrap.sh` that requires `python3.11` (system 3.10 stays default), creates gitignored `compat/.venv`, installs hash-pinned gdtoolkit `4.8.0` and dependencies from a locked requirements file, and installs the read-only gd-tools snapshot for oracle use; fail clearly on missing/wrong Python or version mismatch.
+  - [x] **P1.T1.2:** Add exact-pin/version/import checks and document that network is needed only for bootstrap, while `verify` is offline.
+- [x] **P1.T2: Pinned corpus and provenance manifest** — covers: FR-2
+  - [x] **P1.T2.1:** Vendor all 380 gdtoolkit 4.8.0 `.gd` fixtures under `compat/corpus/upstream-gdtoolkit-4.8.0/` with upstream MIT license/notice and commit provenance; never modify `gd-tools/`.
+  - [x] **P1.T2.2:** Implement manifest generation/check covering all 107 gd-tools snapshot `.gd` files in place and 380 vendored fixtures with relative paths, SHA-256 hashes, and provenance; tests detect missing/corrupt inputs.
+- [x] **P1.T3: Harness CLI, errors, and normalization framework** — covers: partial FR-3, FR-8, partial AC-3/AC-7
+  - [x] **P1.T3.1:** Build `gdtools_oracle` package entry point with `manifest --check`, `generate`, and `verify` command surfaces, deterministic JSON output, structured failures, and nonzero exits for drift/corruption/missing environment.
+  - [x] **P1.T3.2:** Implement documented normalization helpers for volatile fields only (temp/checkout paths, timestamps, Python version banners) and unit tests proving exact bytes/order are preserved elsewhere.
+
+**Result:** verified
+**Checkpoint:** a40a913
+**Evidence:** conductor/tracks/20261223-gdtoolkit-compatibility-oracle-harness/verification/phase-1.md
 
 ## Phase 2: Formatter and Parser Diagnostic Baselines
 
