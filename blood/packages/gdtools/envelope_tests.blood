@@ -1,0 +1,63 @@
+namespace gdtools;
+
+test "envelope serialization preserves key order and escaping" {
+    let warnings: Vec<str> = []
+    warnings.push("first warning")
+    let errors: Vec<EnvelopeError> = []
+    let success = serialize_envelope(build_envelope("config", 0, "{\"a\": 1}", warnings, errors))
+    assert success == r##"{"schema_version": 1, "command": "config", "ok": true, "exit_code": 0, "data": {"a": 1}, "warnings": ["first warning"], "errors": []}
+"##
+
+    let failures: Vec<EnvelopeError> = []
+    failures.push(envelope_error("BadParameter", "bad \"x\"\n", .Some("try tëst")))
+    let empty_warnings: Vec<str> = []
+    let failed = serialize_envelope(build_envelope("cli", 2, "", empty_warnings, failures))
+    assert failed == r##"{"schema_version": 1, "command": "cli", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "BadParameter", "message": "bad \"x\"\n", "hint": "try tëst"}]}
+"##
+}
+
+test "envelope error entries and source exit mapping match oracle" {
+    let config_error = config_error_entry("boom")
+    assert config_error.code == "ConfigError"
+    assert config_error.message == "boom"
+    assert serialize_error(config_error) == r##"{"code": "ConfigError", "message": "boom", "hint": null}"##
+    assert command_error_entry("config", 2).code == "CommandError"
+    assert command_error_entry("config", 2).message == "Command 'config' exited with status 2."
+    assert no_such_command_entry("bogus").message == "No such command 'bogus'."
+    assert no_such_option_entry("--bogus").message == "No such option '--bogus'."
+    assert bad_option_usage_entry("Option '--project' requires an argument.").code == "BadOptionUsage"
+    assert bad_parameter_entry("Directory 'missing' does not exist.").code == "BadParameter"
+
+    assert source_exit_code("ConfigError") == 2
+    assert source_exit_code("NoSuchCommand") == 2
+    assert source_exit_code("NoSuchOption") == 2
+    assert source_exit_code("BadOptionUsage") == 2
+    assert source_exit_code("BadParameter") == 2
+    assert source_exit_code("NativeInterruptError") == 130
+    assert source_exit_code("TestFailureError") == 1
+    assert source_exit_code("CommandError") == 1
+}
+
+test "compact json serializer preserves strings and adds python separators" {
+    let pretty = r##"{
+  "a": "b, c: d",
+  "e": [
+    "x",
+    "y"
+  ],
+  "u": "tëst_✓"
+}"##
+    assert compact_json_from_pretty(pretty) == r##"{"a": "b, c: d", "e": ["x", "y"], "u": "tëst_✓"}"##
+
+    let escaped = r##"{
+  "q": "line\nquote\"end",
+  "empty": {}
+}"##
+    assert compact_json_from_pretty(escaped) == r##"{"q": "line\nquote\"end", "empty": {}}"##
+
+    let values: Vec<str> = []
+    values.push("a")
+    values.push("b\"c")
+    values.push("tëst")
+    assert json_string_array(values) == r##"["a", "b\"c", "tëst"]"##
+}

@@ -1,0 +1,206 @@
+namespace gdtools;
+
+/// One structured error entry in a v1 CLI envelope.
+pub struct EnvelopeError {
+    pub code: str,
+    pub message: str,
+    pub hint: Option<str>
+}
+
+/// A v1 CLI envelope ready for serialization.
+pub struct Envelope {
+    pub command: str,
+    pub exit_code: u8,
+    pub data_json: str,
+    pub warnings: Vec<str>,
+    pub errors: Vec<EnvelopeError>
+}
+
+/// Map a source exception-class error code to its process exit code.
+priv fn source_exit_code(code: str) -> u8 {
+    if code == "NativeInterruptError" {
+        return 130
+    }
+    if code == "ConfigError" || code == "NoSuchCommand" || code == "NoSuchOption" || code == "BadOptionUsage" || code == "BadParameter" {
+        return 2
+    }
+    1
+}
+
+/// JSON-escape a string with Python `json.dumps(..., ensure_ascii=False)` style.
+priv fn envelope_json_escape(value: str) -> str {
+    let out = std.text.replace(value, "\\", "\\\\")
+    out = std.text.replace(out, "\"", "\\\"")
+    out = std.text.replace(out, "\n", "\\n")
+    out = std.text.replace(out, "\r", "\\r")
+    out = std.text.replace(out, "\t", "\\t")
+    out
+}
+
+priv fn envelope_push_json_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    out.push_str(envelope_json_escape(value.clone()))
+    out.push_str("\"")
+}
+
+priv fn envelope_push_bool(mut out: std.text.Builder, value: bool) {
+    if value {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+}
+
+/// Serialize a list of strings as a compact JSON array.
+priv fn json_string_array(values: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    for i in 0..values.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        envelope_push_json_string(mut out, values[i].clone())
+    }
+    out.push_str("]")
+    out.finish()
+}
+
+/// Convert pretty JSON text into Python `json.dumps` default compact form:
+/// one line with `", "` and `": "` separators, preserving key order and
+/// string escapes byte-for-byte.
+priv fn compact_json_from_pretty(pretty: str) -> str {
+    let out = std.text.Builder.new()
+    let n = pretty.len()
+    let i: u64 = 0
+    let start: u64 = 0
+    let in_string = false
+    while i < n {
+        let b = std.text.byte(pretty, i)
+        if in_string {
+            if b == 92 {
+                if i + 1 < n {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+            } else if b == 34 {
+                in_string = false
+                i = i + 1
+            } else {
+                i = i + 1
+            }
+        } else if b == 34 {
+            in_string = true
+            i = i + 1
+        } else if b == 32 || b == 10 || b == 13 || b == 9 {
+            if start < i {
+                out.push_str_range(pretty, start, i - start)
+            }
+            i = i + 1
+            start = i
+        } else if b == 44 {
+            if start < i {
+                out.push_str_range(pretty, start, i - start)
+            }
+            out.push_str(", ")
+            i = i + 1
+            start = i
+        } else if b == 58 {
+            if start < i {
+                out.push_str_range(pretty, start, i - start)
+            }
+            out.push_str(": ")
+            i = i + 1
+            start = i
+        } else {
+            i = i + 1
+        }
+    }
+    if start < n {
+        out.push_str_range(pretty, start, n - start)
+    }
+    out.finish()
+}
+
+priv fn envelope_error(code: str, message: str, hint: Option<str>) -> EnvelopeError {
+    EnvelopeError {
+        code: code.clone(),
+        message: message.clone(),
+        hint: hint.clone()
+    }
+}
+
+priv fn config_error_entry(message: str) -> EnvelopeError {
+    envelope_error("ConfigError", message, .None)
+}
+
+priv fn command_error_entry(command: str, exit_code: u8) -> EnvelopeError {
+    envelope_error("CommandError", "Command '$command' exited with status $exit_code.", .None)
+}
+
+priv fn no_such_command_entry(name: str) -> EnvelopeError {
+    envelope_error("NoSuchCommand", "No such command '$name'.", .None)
+}
+
+priv fn no_such_option_entry(option: str) -> EnvelopeError {
+    envelope_error("NoSuchOption", "No such option '$option'.", .None)
+}
+
+priv fn bad_option_usage_entry(message: str) -> EnvelopeError {
+    envelope_error("BadOptionUsage", message, .None)
+}
+
+priv fn bad_parameter_entry(message: str) -> EnvelopeError {
+    envelope_error("BadParameter", message, .None)
+}
+
+priv fn build_envelope(command: str, exit_code: u8, data_json: str, warnings: Vec<str>, errors: Vec<EnvelopeError>) -> Envelope {
+    Envelope {
+        command: command.clone(),
+        exit_code: exit_code,
+        data_json: data_json.clone(),
+        warnings: warnings.clone(),
+        errors: errors.clone()
+    }
+}
+
+priv fn serialize_error(error: EnvelopeError) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"code\": ")
+    envelope_push_json_string(mut out, error.code.clone())
+    out.push_str(", \"message\": ")
+    envelope_push_json_string(mut out, error.message.clone())
+    out.push_str(", \"hint\": ")
+    if error.hint is .Some(hint) {
+        envelope_push_json_string(mut out, hint.clone())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str("}")
+    out.finish()
+}
+
+priv fn serialize_envelope(env: Envelope) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"schema_version\": 1, \"command\": ")
+    envelope_push_json_string(mut out, env.command.clone())
+    out.push_str(", \"ok\": ")
+    envelope_push_bool(mut out, env.exit_code == 0)
+    out.push_str(", \"exit_code\": ${env.exit_code}, \"data\": ")
+    if env.data_json.len() == 0 {
+        out.push_str("{}")
+    } else {
+        out.push_str(env.data_json.clone())
+    }
+    out.push_str(", \"warnings\": ")
+    out.push_str(json_string_array(env.warnings.clone()))
+    out.push_str(", \"errors\": [")
+    for i in 0..env.errors.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(serialize_error(env.errors[i].clone()))
+    }
+    out.push_str("]}\n")
+    out.finish()
+}

@@ -9,8 +9,8 @@ pub fn smoke_message() -> str {
     }
 }
 
-/// Temporary development entrypoint; replaced by the real CLI in later tracks.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+/// CLI entrypoint.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let args = std.os.args()
     if args.len() >= 1 && args[0] == "--smoke" {
         try {
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
             std.sys.IoError { .. } => 1,
         }
     } else {
-        1
+        run_cli(args)
     }
 }
 

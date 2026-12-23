@@ -1,0 +1,174 @@
+namespace gdtools;
+
+priv fn argv1(a: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out
+}
+
+priv fn argv2(a: str, b: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out
+}
+
+priv fn argv3(a: str, b: str, c: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out
+}
+
+priv fn argv4(a: str, b: str, c: str, d: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out.push(d.clone())
+    out
+}
+
+priv fn argv5(a: str, b: str, c: str, d: str, e: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out.push(d.clone())
+    out.push(e.clone())
+    out
+}
+
+priv fn argv6(a: str, b: str, c: str, d: str, e: str, f: str) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out.push(d.clone())
+    out.push(e.clone())
+    out.push(f.clone())
+    out
+}
+
+test "root json flag detection and command extraction" {
+    assert has_root_json_flag(argv3("--json", "config", "show"))
+    assert !has_root_json_flag(argv3("config", "show", "--json"))
+    assert has_root_json_flag(argv4("--project", "dir", "--json", "config"))
+    assert !has_root_json_flag(argv3("--project", "--json", "config"))
+    assert has_root_json_flag(argv3("--bogus", "--json", "config"))
+    assert has_root_json_flag(argv2("--json", "--help"))
+    assert !has_root_json_flag(argv1("config"))
+
+    assert parse_error_command(argv2("--json", "bogus")) == "cli"
+    assert parse_error_command(argv3("--json", "--bogus", "config")) == "config"
+    assert parse_error_command(argv2("--json", "--project")) == "cli"
+    assert parse_error_command(argv5("--json", "--project", "missing", "config", "show")) == "config"
+}
+
+test "root option parsing recognizes flags help and conflicts" {
+    let parsed = parse_root_args(argv6("-v", "--json", "--project", "proj", "config", "show"))
+    match parsed {
+        RootAction.Command { command: cmd, project: proj, verbose: v, quiet: q, rest: rest } => {
+            assert cmd == "config"
+            assert v
+            assert !q
+            assert rest.len() == 1
+            assert rest[0] == "show"
+            if proj is .Some(path) {
+                assert path == "proj"
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    let conflict = parse_root_args(argv4("-v", "-q", "config", "show"))
+    match conflict {
+        RootAction.Command { verbose: v, quiet: q, .. } => {
+            assert v
+            assert q
+        }
+        _ => assert false
+    }
+
+    match parse_root_args(argv2("--json", "--help")) {
+        RootAction.Help => assert true,
+        _ => assert false
+    }
+}
+
+test "root parse errors produce committed envelopes" {
+    let unknown_args = argv3("--json", "--bogus", "config")
+    match parse_root_args(unknown_args.clone()) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "NoSuchOption"
+            assert err.message == "No such option '--bogus'."
+            assert root_failure_envelope(unknown_args.clone(), err.clone(), 2) == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchOption", "message": "No such option '--bogus'.", "hint": null}]}
+"##
+        }
+        _ => assert false
+    }
+
+    let missing_args = argv2("--json", "--project")
+    match parse_root_args(missing_args.clone()) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == "BadOptionUsage"
+            assert err.message == "Option '--project' requires an argument."
+            assert root_failure_envelope(missing_args.clone(), err.clone(), 2) == r##"{"schema_version": 1, "command": "cli", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "BadOptionUsage", "message": "Option '--project' requires an argument.", "hint": null}]}
+"##
+        }
+        _ => assert false
+    }
+
+    assert single_failure_envelope("cli", 2, "{}", no_such_command_entry("bogus")) == r##"{"schema_version": 1, "command": "cli", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchCommand", "message": "No such command 'bogus'.", "hint": null}]}
+"##
+
+    assert single_failure_envelope("config", 2, "{}", no_such_command_entry("bogus")) == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchCommand", "message": "No such command 'bogus'.", "hint": null}]}
+"##
+
+    assert single_failure_envelope("config", 2, "{}", command_error_entry("config", 2)) == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "CommandError", "message": "Command 'config' exited with status 2.", "hint": null}]}
+"##
+}
+
+test "root project path validation messages match vectors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdclipaths")?
+        defer std.test.TempDir.close_quiet(move tmp)
+
+        let project_file = tmp.join("projectfile")?
+        std.sys.write_text(project_file.clone(), "x")?
+        let file_err = validate_project_option(.Some(project_file.clone()))
+        if file_err is .Some(err) {
+            assert err.code == "BadParameter"
+            assert err.message == "Directory '$project_file' is a file."
+        } else {
+            assert false
+        }
+
+        let missing_path = tmp.join("missing")?
+        let missing_err = validate_project_option(.Some(missing_path.clone()))
+        if missing_err is .Some(err) {
+            assert err.code == "BadParameter"
+            assert err.message == "Directory '$missing_path' does not exist."
+        } else {
+            assert false
+        }
+
+        let dir_path = tmp.join("somedir")?
+        std.sys.Fs.make_dir_all(dir_path.clone())?
+        let ok = validate_project_option(.Some(dir_path.clone()))
+        if ok is .Some(_) {
+            assert false
+        } else {
+            assert true
+        }
+    }
+}
+
+test "hidden smoke option is absent from help" {
+    assert !std.text.contains(root_help_text(), "--smoke")
+    assert !std.text.contains(config_help_text(), "--smoke")
+    assert smoke_message() == "gdtools-dev-smoke-ok\n"
+}

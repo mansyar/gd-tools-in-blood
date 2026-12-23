@@ -1,0 +1,503 @@
+namespace gdtools;
+
+priv fn root_help_text() -> str {
+    r##"Usage: cli [OPTIONS] COMMAND [ARGS]...
+
+  gd-tools: A modern development workflow CLI for GDScript.
+
+Options:
+  -v, --verbose            Show verbose output including underlying commands and
+                           timing.
+  -q, --quiet              Suppress non-essential output (update checks,
+                           progress info).
+  -p, --project DIRECTORY  Path to the Godot project root. Defaults to discovery
+                           from the current working directory.
+  --json                   Emit one JSON envelope on stdout; send human output
+                           to stderr.
+  --help                   Show this message and exit.
+
+Commands:
+  config         Configuration management commands.
+"##
+}
+
+priv fn config_help_text() -> str {
+    r##"Usage: cli config [OPTIONS] COMMAND [ARGS]...
+
+  Configuration management commands.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  schema    Print the JSON Schema for gd-tools.toml.
+  show      Show the resolved configuration.
+  validate  Validate the configuration file.
+"##
+}
+
+priv fn show_help_text() -> str {
+    r##"Usage: cli config show [OPTIONS]
+
+  Show the resolved configuration.
+
+Options:
+  --format [toml]
+  --json
+  --help          Show this message and exit.
+"##
+}
+
+priv fn validate_help_text() -> str {
+    r##"Usage: cli config validate [OPTIONS]
+
+  Validate the configuration file.
+
+Options:
+  --help  Show this message and exit.
+"##
+}
+
+priv fn schema_help_text() -> str {
+    r##"Usage: cli config schema [OPTIONS]
+
+  Print the JSON Schema for gd-tools.toml.
+
+Options:
+  -o, --output PATH
+  --help             Show this message and exit.
+"##
+}
+
+priv fn write_stdout(text: str) -> bool needs { std.sys.Stdio } {
+    let ok = try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+priv fn write_stderr(text: str) -> bool needs { std.sys.Stdio } {
+    let ok = try {
+        std.sys.Stdio.write_err_bytes(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    ok
+}
+
+/// True when the first positional subcommand is preceded by a root `--json`.
+/// Values of `--project` / `-p` are skipped without being treated as the
+/// subcommand.
+priv fn has_root_json_flag(args: Vec<str>) -> bool {
+    let i: u64 = 0
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg == "--json" {
+            return true
+        }
+        if arg.starts_with("-") {
+            i = i + 1
+            continue
+        }
+        return false
+    }
+    false
+}
+
+/// Best-effort `command` field for a root parse failure, matching the
+/// committed CLI vectors: `config` for a known config command, otherwise
+/// `cli`.
+priv fn parse_error_command(args: Vec<str>) -> str {
+    let i: u64 = 0
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("-") {
+            i = i + 1
+            continue
+        }
+        if arg == "config" {
+            return "config"
+        }
+        return "cli"
+    }
+    "cli"
+}
+
+enum RootAction {
+    Help,
+    Failure { failure: EnvelopeError },
+    Command { command: str, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str> }
+}
+
+priv fn parse_root_args(args: Vec<str>) -> RootAction {
+    let i: u64 = 0
+    let verbose = false
+    let quiet = false
+    let project: Option<str> = .None
+    let command: Option<str> = .None
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" || arg == "-h" {
+            return RootAction.Help
+        }
+        if arg == "--json" {
+            i = i + 1
+            continue
+        }
+        if arg == "--verbose" || arg == "-v" {
+            verbose = true
+            i = i + 1
+            continue
+        }
+        if arg == "--quiet" || arg == "-q" {
+            quiet = true
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            if i + 1 >= args.len() {
+                let option = if arg == "-p" { "-p" } else { "--project" }
+                return RootAction.Failure { failure: bad_option_usage_entry("Option '$option' requires an argument.") }
+            }
+            project = .Some(args[i + 1].clone())
+            i = i + 2
+            continue
+        }
+        if arg.starts_with("-") {
+            return RootAction.Failure { failure: no_such_option_entry(arg.clone()) }
+        }
+        command = .Some(arg)
+        i = i + 1
+        break
+    }
+    if command is .Some(chosen) {
+        let rest: Vec<str> = []
+        while i < args.len() {
+            rest.push(args[i].clone())
+            i = i + 1
+        }
+        return RootAction.Command {
+            command: chosen.clone(),
+            project: project.clone(),
+            verbose: verbose,
+            quiet: quiet,
+            rest: rest
+        }
+    }
+    if args.len() == 0 {
+        return RootAction.Help
+    }
+    RootAction.Failure { failure: envelope_error("UsageError", "Missing command.", .None) }
+}
+
+priv fn validate_project_option(project: Option<str>) -> Option<EnvelopeError> needs { std.sys.Fs } {
+    if project is .Some(raw) {
+        let path = raw.clone()
+        if path_is_file(path.clone()) {
+            return .Some(bad_parameter_entry("Directory '$path' is a file."))
+        }
+        if !path_is_dir(path.clone()) {
+            return .Some(bad_parameter_entry("Directory '$path' does not exist."))
+        }
+    }
+    .None
+}
+
+priv fn single_failure_envelope(command: str, exit_code: u8, data_json: str, failure: EnvelopeError) -> str {
+    let errors: Vec<EnvelopeError> = []
+    errors.push(failure.clone())
+    let warnings: Vec<str> = []
+    serialize_envelope(build_envelope(command, exit_code, data_json, warnings, errors))
+}
+
+priv fn root_failure_envelope(args: Vec<str>, failure: EnvelopeError, exit_code: u8) -> str {
+    let command = parse_error_command(args)
+    single_failure_envelope(command, exit_code, "{}", failure)
+}
+
+priv fn current_directory() -> str needs { std.sys.Fs } {
+    let cwd = try {
+        std.path.resolve(".")?
+    } catch {
+        std.sys.IoError { .. } => ".",
+    }
+    cwd
+}
+
+priv fn config_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
+    write_stderr("Error: $message\n")
+    if root_json {
+        let failure = envelope_error(code.clone(), message.clone(), .None)
+        write_stdout(single_failure_envelope("config", exit_code, "{}", failure))
+    }
+    exit_code
+}
+
+priv fn dispatch_config_show(project: Option<str>, args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let format: Option<str> = .None
+    let json_flag = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" || arg == "-h" {
+            write_stdout(show_help_text())
+            return 0
+        }
+        if arg == "--json" {
+            json_flag = true
+            i = i + 1
+            continue
+        }
+        if arg == "--format" {
+            if i + 1 >= args.len() {
+                return config_failure(root_json, "BadOptionUsage", "Option '--format' requires an argument.", 2)
+            }
+            let chosen = args[i + 1].clone()
+            if chosen != "toml" {
+                return config_failure(root_json, "BadParameter", "Invalid value for '--format': '$chosen' is not one of 'toml'.", 2)
+            }
+            format = .Some(chosen)
+            i = i + 2
+            continue
+        }
+        if arg.starts_with("-") {
+            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        }
+        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+    }
+
+    let cwd = current_directory()
+    let result = config_show_handler(project, .Some(cwd), format, json_flag, root_json)
+    let exit_code = result.exit_code
+    let stdout_text = result.stdout.clone()
+    let stderr_text = result.stderr.clone()
+    let has_data = result.has_data
+    let output_format = result.format.clone()
+    let config_opt = result.config.clone()
+    let error_opt = result.error.clone()
+    if stdout_text.len() > 0 {
+        write_stdout(stdout_text)
+    }
+    if stderr_text.len() > 0 {
+        write_stderr(stderr_text)
+    }
+    if root_json {
+        let data = config_show_data_json(has_data, output_format, config_opt, error_opt.clone())
+        let errors: Vec<EnvelopeError> = []
+        if error_opt is .Some(message) {
+            errors.push(config_error_entry(message.clone()))
+        } else if exit_code != 0 {
+            errors.push(command_error_entry("config", exit_code))
+        }
+        let warnings: Vec<str> = []
+        write_stdout(serialize_envelope(build_envelope("config", exit_code, data, warnings, errors)))
+    }
+    exit_code
+}
+
+priv fn dispatch_config_validate(project: Option<str>, args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" || arg == "-h" {
+            write_stdout(validate_help_text())
+            return 0
+        }
+        if arg.starts_with("-") {
+            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        }
+        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+    }
+
+    let cwd = current_directory()
+    let result = config_validate_handler(project, .Some(cwd), root_json)
+    let exit_code = result.exit_code
+    let stdout_text = result.stdout.clone()
+    let stderr_text = result.stderr.clone()
+    let config_file = result.config_file.clone()
+    let valid = result.valid
+    let schema_errors = result.schema_errors.clone()
+    let path_warnings = result.path_warnings.clone()
+    let using_defaults = result.using_defaults
+    if stdout_text.len() > 0 {
+        write_stdout(stdout_text)
+    }
+    if stderr_text.len() > 0 {
+        write_stderr(stderr_text)
+    }
+    if root_json {
+        let data = config_validate_data_json(config_file.clone(), valid, schema_errors.clone(), path_warnings, using_defaults)
+        let errors: Vec<EnvelopeError> = []
+        if exit_code == 2 && config_file is .None && schema_errors.len() > 0 {
+            errors.push(config_error_entry(schema_errors[0].clone()))
+        } else if exit_code != 0 {
+            errors.push(command_error_entry("config", exit_code))
+        }
+        let warnings: Vec<str> = []
+        write_stdout(serialize_envelope(build_envelope("config", exit_code, data, warnings, errors)))
+    }
+    exit_code
+}
+
+priv fn dispatch_config_schema(args: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let output: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" || arg == "-h" {
+            write_stdout(schema_help_text())
+            return 0
+        }
+        if arg == "--output" || arg == "-o" {
+            if i + 1 >= args.len() {
+                return config_failure(root_json, "BadOptionUsage", "Option '$arg' requires an argument.", 2)
+            }
+            output = .Some(args[i + 1].clone())
+            i = i + 2
+            continue
+        }
+        if arg.starts_with("-") {
+            return config_failure(root_json, "NoSuchOption", "No such option '$arg'.", 2)
+        }
+        return config_failure(root_json, "UsageError", "Got unexpected extra argument ($arg)", 2)
+    }
+
+    let result = config_schema_handler(output, root_json)
+    let exit_code = result.exit_code
+    let stdout_text = result.stdout.clone()
+    let stderr_text = result.stderr.clone()
+    let has_data = result.has_data
+    let result_output = result.output.clone()
+    let schema_text = result.schema_text.clone()
+    if stdout_text.len() > 0 {
+        write_stdout(stdout_text)
+    }
+    if stderr_text.len() > 0 {
+        write_stderr(stderr_text)
+    }
+    if root_json {
+        let data = config_schema_data_json(has_data, result_output, schema_text)
+        let errors: Vec<EnvelopeError> = []
+        if exit_code != 0 {
+            errors.push(command_error_entry("config", exit_code))
+        }
+        let warnings: Vec<str> = []
+        write_stdout(serialize_envelope(build_envelope("config", exit_code, data, warnings, errors)))
+    }
+    exit_code
+}
+
+priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if rest.len() == 0 {
+        write_stderr(config_help_text())
+        if root_json {
+            let failure = command_error_entry("config", 2)
+            write_stdout(single_failure_envelope("config", 2, "{}", failure))
+        }
+        return 2
+    }
+    let first = rest[0].clone()
+    if first == "--help" || first == "-h" {
+        write_stdout(config_help_text())
+        return 0
+    }
+    if first.starts_with("-") {
+        return config_failure(root_json, "NoSuchOption", "No such option '$first'.", 2)
+    }
+    if first != "show" && first != "validate" && first != "schema" {
+        return config_failure(root_json, "NoSuchCommand", "No such command '$first'.", 2)
+    }
+    let subargs: Vec<str> = []
+    let i: u64 = 1
+    while i < rest.len() {
+        subargs.push(rest[i].clone())
+        i = i + 1
+    }
+    if first == "show" {
+        return dispatch_config_show(project, subargs, root_json)
+    }
+    if first == "validate" {
+        return dispatch_config_validate(project, subargs, root_json)
+    }
+    dispatch_config_schema(subargs, root_json)
+}
+
+priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let root_json = has_root_json_flag(args.clone())
+    match parse_root_args(args.clone()) {
+        RootAction.Help => {
+            write_stdout(root_help_text())
+            0
+        }
+        RootAction.Failure { failure: err } => {
+            let code = err.code.clone()
+            let exit_code = source_exit_code(code)
+            let message = err.message.clone()
+            write_stderr("Error: $message\n")
+            if root_json {
+                write_stdout(root_failure_envelope(args.clone(), err.clone(), exit_code))
+            }
+            exit_code
+        }
+        RootAction.Command { command: cmd, project: proj, verbose: v, quiet: q, rest: tail } => {
+            let project_err = validate_project_option(proj.clone())
+            if project_err is .Some(err) {
+                let code = err.code.clone()
+                let exit_code = source_exit_code(code)
+                let message = err.message.clone()
+                write_stderr("Error: $message\n")
+                if root_json {
+                    write_stdout(root_failure_envelope(args.clone(), err.clone(), exit_code))
+                }
+                return exit_code
+            }
+            if v && q {
+                let invoked = if cmd == "config" { "config" } else { "cli" }
+                write_stderr("Error: --verbose and --quiet are mutually exclusive.\n")
+                if root_json {
+                    let failure = command_error_entry(invoked, 2)
+                    write_stdout(single_failure_envelope(invoked, 2, "{}", failure))
+                }
+                return 2
+            }
+            if cmd == "config" {
+                return dispatch_config(proj, tail, root_json)
+            }
+            let message = "No such command '$cmd'."
+            if root_json {
+                write_stderr("Error: $message\n")
+                let failure = no_such_command_entry(cmd.clone())
+                write_stdout(single_failure_envelope("cli", 2, "{}", failure))
+            } else {
+                write_stderr("Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: $message\n")
+            }
+            2
+        }
+    }
+}

@@ -1,0 +1,49 @@
+namespace gdtools;
+
+test "config show data payloads match envelope contract" {
+    let cfg = default_config()
+    let compact = format_config_compact_json(cfg.clone())
+    assert std.text.starts_with(compact.clone(), "{\"godot\": {\"binary\": null}, \"test\": {\"test_dirs\": [\"test\", \"tests\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"runtime\": \"native\",")
+    assert std.text.ends_with(compact.clone(), "}}")
+    assert !std.text.contains(compact.clone(), "\n")
+
+    let success = config_show_data_json(true, "table", .Some(cfg.clone()), .None)
+    assert success == "{\"format\": \"table\", \"config\": ${compact}}"
+    let toml_success = config_show_data_json(true, "toml", .Some(cfg.clone()), .None)
+    assert std.text.starts_with(toml_success, "{\"format\": \"toml\", \"config\": {\"godot\": {\"binary\": null},")
+
+    let no_config: Option<GdToolsConfig> = .None
+    let load_error: Option<str> = .Some("Invalid TOML in /p/gd-tools.toml: Invalid value (at end of document)")
+    assert config_show_data_json(true, "table", no_config.clone(), load_error) == r##"{"format": "table", "config": null, "error": "Invalid TOML in /p/gd-tools.toml: Invalid value (at end of document)"}"##
+    let no_error: Option<str> = .None
+    assert config_show_data_json(false, "table", no_config.clone(), no_error) == "{}"
+}
+
+test "config validate data payloads match envelope contract" {
+    let no_errors: Vec<str> = []
+    let no_warnings: Vec<str> = []
+    let missing_errors: Vec<str> = []
+    missing_errors.push("project.godot not found in any parent directory starting from /tmp/work")
+    let missing = config_validate_data_json(.None, false, missing_errors, no_warnings, false)
+    assert missing == r##"{"config_file": null, "valid": false, "schema_errors": ["project.godot not found in any parent directory starting from /tmp/work"], "path_warnings": [], "using_defaults": false}"##
+
+    let warnings: Vec<str> = []
+    warnings.push("w1")
+    warnings.push("tëst_✓")
+    let valid = config_validate_data_json(.Some("/p/gd-tools.toml"), true, no_errors, warnings, false)
+    assert valid == r##"{"config_file": "/p/gd-tools.toml", "valid": true, "schema_errors": [], "path_warnings": ["w1", "tëst_✓"], "using_defaults": false}"##
+}
+
+test "config schema data preserves compact schema object order" {
+    let schema_text = config_schema_text()
+    let output: Option<str> = .Some("out/schema.json")
+    let data = config_schema_data_json(true, output, schema_text.clone())
+    assert std.text.starts_with(data.clone(), r##"{"output": "out/schema.json", "schema": {"$defs": {"CoverageConfig": {"##)
+    assert std.text.ends_with(data.clone(), "}}")
+    assert !std.text.contains(data.clone(), "\n")
+
+    let no_output: Option<str> = .None
+    let stdout_data = config_schema_data_json(true, no_output.clone(), schema_text.clone())
+    assert std.text.starts_with(stdout_data.clone(), r##"{"output": null, "schema": {"$defs": {"##)
+    assert config_schema_data_json(false, no_output, schema_text) == "{}"
+}

@@ -1,0 +1,66 @@
+namespace gdtools;
+
+priv fn format_config_compact_json(config: GdToolsConfig) -> str {
+    compact_json_from_pretty(format_config_json(config))
+}
+
+/// Data payload for `config show` in root JSON mode.
+priv fn config_show_data_json(has_data: bool, output_format: str, config: Option<GdToolsConfig>, error: Option<str>) -> str {
+    if !has_data {
+        return "{}"
+    }
+    let out = std.text.Builder.new()
+    out.push_str("{\"format\": ")
+    envelope_push_json_string(mut out, output_format.clone())
+    out.push_str(", \"config\": ")
+    if config is .Some(cfg) {
+        out.push_str(format_config_compact_json(cfg.clone()))
+    } else {
+        out.push_str("null")
+    }
+    if error is .Some(message) {
+        out.push_str(", \"error\": ")
+        envelope_push_json_string(mut out, message.clone())
+    }
+    out.push_str("}")
+    out.finish()
+}
+
+/// Data payload for `config validate` in root JSON mode.
+priv fn config_validate_data_json(config_file: Option<str>, valid: bool, schema_errors: Vec<str>, path_warnings: Vec<str>, using_defaults: bool) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"config_file\": ")
+    if config_file is .Some(file) {
+        envelope_push_json_string(mut out, file.clone())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(", \"valid\": ")
+    envelope_push_bool(mut out, valid)
+    out.push_str(", \"schema_errors\": ")
+    out.push_str(json_string_array(schema_errors.clone()))
+    out.push_str(", \"path_warnings\": ")
+    out.push_str(json_string_array(path_warnings.clone()))
+    out.push_str(", \"using_defaults\": ")
+    envelope_push_bool(mut out, using_defaults)
+    out.push_str("}")
+    out.finish()
+}
+
+/// Data payload for `config schema` in root JSON mode.
+priv fn config_schema_data_json(has_data: bool, output: Option<str>, schema_text: str) -> str {
+    if !has_data {
+        return "{}"
+    }
+    let out = std.text.Builder.new()
+    out.push_str("{\"output\": ")
+    if output is .Some(destination) {
+        envelope_push_json_string(mut out, destination.clone())
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(", \"schema\": ")
+    out.push_str(compact_json_from_pretty(schema_text.clone()))
+    out.push_str("}")
+    out.finish()
+}

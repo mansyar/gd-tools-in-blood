@@ -307,11 +307,12 @@ def compare_native(
     """
     baseline = load_contract_baseline(root)
     _validate_binary(binary)
+    resolved_binary = binary.resolve()
     checked = 0
     mismatches: list[dict[str, Any]] = []
     for vector in baseline["cli_vectors"]:
         checked += 1
-        mismatches.extend(_run_vector(binary, vector, timeout))
+        mismatches.extend(_run_vector(resolved_binary, vector, timeout))
     return {
         "command": "compare-native",
         "status": "ok" if not mismatches else "mismatch",
