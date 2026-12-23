@@ -105,6 +105,23 @@
 - [x] **P5.T3: Final scope, license, and artifact audit** — covers: NFR-1..6, AC-9
   - [x] **P5.T3.1:** Confirm venv/download artifacts are ignored, no Python/`compat` dependency exists in Blood packages, `gd-tools/` and product files are untouched, and workflow/docs are accurate; record live-CI no-remote limitation.
 
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F6 from round 1.
+- **Depends on:** Phase 5
+- **Covers:** F1, F2, F3, F4, F5, F6
+- **Touches:** `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/README.md`, `.opencode/agents/conductor-phase.md`
+- **Verification:** `compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood && git diff --exit-code -- compat/goldens`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1–F3** — covers: F1, F2, F3
+- [ ] **R1.T2: Resolve F4 and F6** — covers: F4, F6
+- [ ] **R1.T3: Resolve F5** — covers: F5
+
+## Deviations
+
+- **Track-wide (F5):** commit `a68c87d` extended `.opencode/agents/conductor-phase.md` shell allowlist outside phase Touches to let phase subagents run `compat` bootstrap/python/mkdir/tar commands; retained only in narrowed form for oracle verification and recorded here after review finding F5.
+
 <!--
 The primary appends after acceptance:
 **Result:** verified
