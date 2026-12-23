@@ -151,7 +151,7 @@ Only the normal post-review doc sync remains before completion/archive.
 
 ## Doc sync
 
-`pending`
+`updated` — `conductor/tech-stack.md` now records proven YAML/watch packages and lock/grant details; historical `verification/phase-R1.md` notes the Phase R2 watch-field correction. No product or API documentation gaps remain.
 
 ## History
 

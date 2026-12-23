@@ -7,6 +7,11 @@
 - **Toolchain:** `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)` (Linux-only evidence)
 - **Result:** verified — exit code 0, all 6 probe suites exited 0, 0 FAIL observations.
 
+> Historical correction (2026-12-23, after Phase R2): the `child_processes=0`
+> watch shutdown field recorded in this file was not a measured census and was
+> replaced in Phase R2 by `in_process_watch=true no_child_processes_spawned=true`.
+> The Phase R1 test summary above is unchanged and matches the durable report.
+
 ## Review findings resolved
 
 | Finding | Resolution |
