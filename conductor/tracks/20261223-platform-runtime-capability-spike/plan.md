@@ -54,27 +54,25 @@
 - **Covers:** FR-4, FR-6, FR-7, NFR-1, NFR-4, AC-4, AC-6, AC-7
 - **Touches:** `blood/packages/runtimeprobes/**`, `blood/package.lock`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes data && .blood/bin/runtimeprobes cli && .blood/bin/runtimeprobes assets`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Implement JSON/TOML/YAML data probes** — covers: FR-4
-  - [ ] **P3.T1.1:** Probe JSON parse/serialize and invalid-input behavior.
-  - [ ] **P3.T1.2:** Probe TOML (`gd-tools.toml` table/array/comment shapes) and YAML availability/round-trip/invalid-input behavior, adding any required Blood package dependency and lock entry.
-- [ ] **P3.T2: Implement CLI/stdio, asset, and diagnostics probes** — covers: FR-6, FR-7
-  - [ ] **P3.T2.1:** Probe argument/subcommand/option parsing, help/error exit behavior, and UTF-8 stdout/stderr.
-  - [ ] **P3.T2.2:** Probe standalone-binary asset embedding availability and explicit error/exit mapping.
+- [x] **P3.T1: Implement JSON/TOML/YAML data probes** — covers: FR-4
+  - [x] **P3.T1.1:** Probe JSON parse/serialize and invalid-input behavior.
+  - [x] **P3.T1.2:** Probe TOML (`gd-tools.toml` table/array/comment shapes) and YAML availability/round-trip/invalid-input behavior, adding any required Blood package dependency and lock entry.
+- [x] **P3.T2: Implement CLI/stdio, asset, and diagnostics probes** — covers: FR-6, FR-7
+  - [x] **P3.T2.1:** Probe argument/subcommand/option parsing, help/error exit behavior, and UTF-8 stdout/stderr.
+  - [x] **P3.T2.2:** Probe standalone-binary asset embedding availability and explicit error/exit mapping.
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 2b59f75
 **Evidence:** conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-3.md
--->
 
 ## Phase 4: Capability report, metrics, and workspace docs
 
 - **Goal:** Publish the watch probe result, per-capability ratings, measurements, Windows deferral, go/no-go gate, and workspace documentation.
 - **Depends on:** Phase 3
 - **Covers:** FR-5, FR-7, FR-8, FR-9, NFR-2, NFR-4, NFR-5, AC-5, AC-7, AC-8, AC-9
-- **Touches:** `docs/runtime-capabilities.md`, `blood/README.md`, `blood/packages/runtimeprobes/**`
+- **Touches:** `docs/runtime-capabilities.md`, `blood/README.md`, `blood/packages/runtimeprobes/**`, `blood/package.lock`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build runtimeprobes.main -o .blood/bin/runtimeprobes && .blood/bin/runtimeprobes watch && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && git diff --exit-code main -- gd-tools .github/workflows/ci.yml`
 - **Status:** pending
 
