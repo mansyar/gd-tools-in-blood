@@ -100,8 +100,11 @@
 - **Covers:** F1, F2, F3, F4, F5, F6, F7, F8, F9, F10
 - **Touches:** `blood/packages/gdtools/config*.blood`, `blood/packages/gdtools/project_root*.blood`, `blood/packages/gdtools/envelope*.blood`, `blood/packages/gdtools/cli*.blood`, `blood/packages/gdtools/discovery*.blood`, `compat/src/gdtools_oracle/**`, `compat/tests/**`, `compat/goldens/contract/**`, `docs/cli-contract.md`, `blood/README.md`, `compat/README.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && python3 -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))" && git diff --check && git diff --exit-code main -- gd-tools blood/packages/gdscript blood/packages/gdtoolkit .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** ff0ea36
+- **Evidence:** conductor/tracks/20261223-shared-cli-contract/verification/phase-R1.md
 
-- [ ] **R1.T1: Resolve F1–F5 and F8 config/root parity findings** — covers: F1, F2, F3, F4, F5, F8
-- [ ] **R1.T2: Resolve F6 CLI option-syntax parity finding** — covers: F6
-- [ ] **R1.T3: Resolve F7 ordering contract/test and F9/F10 documentation findings** — covers: F7, F9, F10
+- [x] **R1.T1: Resolve F1–F5 and F8 config/root parity findings** — covers: F1, F2, F3, F4, F5, F8
+- [x] **R1.T2: Resolve F6 CLI option-syntax parity finding** — covers: F6
+- [x] **R1.T3: Resolve F7 ordering contract/test and F9/F10 documentation findings** — covers: F7, F9, F10
