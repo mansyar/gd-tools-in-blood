@@ -88,11 +88,14 @@
   `blood/packages/gdscript/recovery_tests.blood`,
   `blood/packages/gdscript/gdscript.blood`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 24a99f1
+- **Evidence:** conductor/tracks/20261223-lossless-gdscript-parser/verification/phase-4.md
 
-- [ ] **P4.T1: Implement recovering parse mode** with error nodes, strict-compatible first diagnostic, ordered multi-error reporting, synchronization at newline/indent/declaration/statement boundaries, guaranteed progress, and lossless reconstruction — covers: FR-6, AC-4, NFR-4
-- [ ] **P4.T2: Implement configurable `max_nesting_depth` and `max_diagnostics` options** with generous defaults, structured limit diagnostics, diagnostic truncation, and reconstructible trees — covers: FR-7, AC-5
-- [ ] **P4.T3: Add recovery, multi-error, fuzz-like malformed-input, and limit tests** proving no traps/hangs, deterministic diagnostics, trivia preservation, and reconstructibility — covers: FR-6, FR-7, AC-4, AC-5, NFR-4
+- [x] **P4.T1: Implement recovering parse mode** with error nodes, strict-compatible first diagnostic, ordered multi-error reporting, synchronization at newline/indent/declaration/statement boundaries, guaranteed progress, and lossless reconstruction — covers: FR-6, AC-4, NFR-4
+- [x] **P4.T2: Implement configurable `max_nesting_depth` and `max_diagnostics` options** with generous defaults, structured limit diagnostics, diagnostic truncation, and reconstructible trees — covers: FR-7, AC-5
+- [x] **P4.T3: Add recovery, multi-error, fuzz-like malformed-input, and limit tests** proving no traps/hangs, deterministic diagnostics, trivia preservation, and reconstructibility — covers: FR-6, FR-7, AC-4, AC-5, NFR-4
 
 ## Phase 5: Parser Contract Docs, CI Parity, and Scope Audit
 
