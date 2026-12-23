@@ -10,7 +10,7 @@
     "20261223-gdtoolkit-compatibility-oracle-harness"
   ],
   "created_at": "2026-12-23T15:00:48+07:00",
-  "updated_at": "2026-12-23T15:59:00+07:00",
+  "updated_at": "2026-12-23T16:19:07+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261223-shared-cli-contract",
@@ -18,11 +18,11 @@
   "base_sha": "80fa19ffe41407c4152c69f9259e32cd7fd87795",
   "progress": {
     "phases_total": 5,
-    "phases_verified": 2,
+    "phases_verified": 3,
     "tasks_total": 21,
-    "tasks_done": 8
+    "tasks_done": 13
   },
-  "last_checkpoint": "3846a4d",
+  "last_checkpoint": "bb404a7",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

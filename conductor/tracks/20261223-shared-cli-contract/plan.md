@@ -51,10 +51,13 @@
 - **Covers:** FR-6, AC-4, NFR-2, NFR-4
 - **Touches:** `blood/packages/gdtools/discovery*.blood`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** bb404a7
+- **Evidence:** conductor/tracks/20261223-shared-cli-contract/verification/phase-3.md
 
-- [ ] **P3.T1: Implement single/multi-root discovery and exclusion matching** — covers: FR-6, AC-4
-  - [ ] **P3.T1.1: Implement directory walk/prevention of excluded basenames, relative path-prefix excludes, single-file cwd/segment matching, mixed separators, case-insensitive `.gd`, missing/non-`.gd` empty results, first-seen deduplication, source traversal order, no `.gitignore` honoring, and no symlink-directory following; add pure Blood tests covering the declared oracle discovery fixture matrix.**
+- [x] **P3.T1: Implement single/multi-root discovery and exclusion matching** — covers: FR-6, AC-4
+  - [x] **P3.T1.1: Implement directory walk/prevention of excluded basenames, relative path-prefix excludes, single-file cwd/segment matching, mixed separators, case-insensitive `.gd`, missing/non-`.gd` empty results, first-seen deduplication, source traversal order, no `.gitignore` honoring, and no symlink-directory following; add pure Blood tests covering the declared oracle discovery fixture matrix.**
 
 ## Phase 4: Native CLI Framing, JSON Envelope, Exit Mapping, and Command Integration
 
