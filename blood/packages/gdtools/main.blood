@@ -1,0 +1,29 @@
+namespace gdtools
+
+/// Temporary internal smoke marker proving startup and workspace linkage.
+pub fn smoke_message() -> str {
+    if gdscript.marker() == "gdscript" && gdtoolkit.marker() == "gdscript" {
+        "gdtools-dev-smoke-ok\n"
+    } else {
+        "gdtools-dev-smoke-mismatch\n"
+    }
+}
+
+/// Temporary development entrypoint; replaced by the real CLI in later tracks.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() >= 1 && args[0] == "--smoke" {
+        try {
+            std.sys.Stdio.write_out(smoke_message())?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    } else {
+        1
+    }
+}
+
+test "smoke message" {
+    assert smoke_message() == "gdtools-dev-smoke-ok\n"
+}

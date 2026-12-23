@@ -1,6 +1,7 @@
 Package {
     name: "gdtools"
     version: "0.1.0"
+    entry: "gdtools.main"
     deps: [
         Dep { name: "gdscript" },
         Dep { name: "gdtoolkit" }
