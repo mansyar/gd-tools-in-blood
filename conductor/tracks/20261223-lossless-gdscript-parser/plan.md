@@ -114,3 +114,24 @@
 - [x] **P5.T1: Write `docs/parser-contract.md` and update `README.md`/`blood/README.md`/`compat/README.md`** with public API, grammar/trivia/CST model, spans/locations, diagnostic schema, recovery/limits, parity/divergence policy, probe/comparator workflow, and Linux/RM-18 limits; tech-stack dated note is recorded in primary doc sync — covers: FR-9, NFR-6, AC-7
 - [x] **P5.T2: Add native parser parity to CI** with pinned Blood/Python tooling, keeping the Linux Blood job Python-free and preserving existing contract checks — covers: FR-10, AC-8
 - [x] **P5.T3: Run the full Blood, probe/comparator, contract, CI-YAML, git-diff, and scope audit** confirming no product Python/`compat` dependency, unchanged `gd-tools/`, unchanged goldens, and recorded evidence — covers: FR-10, NFR-1, NFR-5, AC-8, AC-9
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F7 from `review.md`.
+- **Depends on:** Phase 5
+- **Covers:** F1, F2, F3, F4, F5, F6, F7
+- **Touches:** `blood/packages/gdscript/parser.blood`,
+  `blood/packages/gdscript/cst.blood`,
+  `blood/packages/gdscript/parser_tests.blood`,
+  `blood/packages/gdscript/recovery_tests.blood`,
+  `compat/src/gdtools_oracle/parser_compare.py`,
+  `compat/tests/test_parser_compare.py`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m unittest discover -s compat/tests`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 assignment target accepts top-level call expression** — covers: F1
+- [ ] **R1.T2: Resolve F2 annotation argument accepts bare `as` cast** — covers: F2
+- [ ] **R1.T3: Resolve F3 keyword-as-name handling** — covers: F3
+- [ ] **R1.T4: Resolve F4 trailing trivia ordering** — covers: F4
+- [ ] **R1.T5: Resolve F5 pattern expected terminal names** — covers: F5
+- [ ] **R1.T6: Resolve F6/F7 Python line-length style findings** — covers: F6, F7
