@@ -77,10 +77,14 @@
 - **Covers:** FR-9, NFR-2, NFR-4, AC-6
 - **Touches:** `blood/README.md`
 - **Verification:** `cd blood && blood check && blood test && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Document workspace layout and development workflow** — covers: FR-9
+- [x] **P4.T1: Document workspace layout and development workflow** — covers: FR-9
   - Explain package boundaries, dependency direction, minimal capabilities, local commands, build output path, and toolchain version.
   - Document that the development binary is temporary, CI is not live without a remote, and Windows validation is deferred until Blood publishes a Windows archive.
-- [ ] **P4.T2: Document limitations and repository hygiene** — covers: FR-9, NFR-4
+- [x] **P4.T2: Document limitations and repository hygiene** — covers: FR-9, NFR-4
   - Note that parser/linter/formatter/test-runner behaviour are out of scope for this track, and confirm generated artifacts stay ignored and `gd-tools/` is unchanged.
+
+**Result:** verified
+**Checkpoint:** d6c0a0c
+**Evidence:** conductor/tracks/20261223-foundation-workspace-smoke/verification/phase-4.md
