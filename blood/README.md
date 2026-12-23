@@ -1,10 +1,11 @@
 # Blood workspace
 
 This directory is the Blood workspace for the native `gd-tools` replacement.
-It currently contains a minimal, verified foundation: three product packages,
-a dev-only runtime probe member, a temporary development binary, and a pinned
-Linux CI workflow. Feature work (parser, linter, formatter, test runner) is
-tracked by later tracks.
+It contains three product packages (including `gdtools`, which implements the
+shared config/CLI contract), a dev-only runtime probe member, and pinned Linux
+CI. Remaining feature work (parser, linter, formatter, test runner, coverage)
+is tracked by later tracks. The authoritative shared CLI contract reference is
+[`../docs/cli-contract.md`](../docs/cli-contract.md).
 
 ## Layout and package boundaries
 
@@ -15,20 +16,22 @@ tracked by later tracks.
 | --- | --- | --- | --- |
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser and diagnostics | none |
 | `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
-| `gdtools` | `packages/gdtools` | CLI, config/discovery, filesystem, process, JSON, watch | `gdscript`, `gdtoolkit` |
+| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON | `gdscript`, `gdtoolkit`, `toml` |
 | `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
 `gdtools`. `gdtools` is the only product package with an entry point
 (`entry: "gdtools.main"`); `runtimeprobes` has a dev-only entry point
 (`entry: "runtimeprobes.main"`). No product package depends on `runtimeprobes`.
-Each package currently exposes a minimal public marker and at least one
-runnable test so workspace test discovery covers all four members, including
-the cross-package edges.
+Each package exposes tested public surface (including the shared config/CLI
+contract in `gdtools`) so workspace test discovery covers all four members,
+including the cross-package edges.
 
 Capabilities are declared explicitly and kept minimal for the code present.
-The temporary `gdtools.main` entry point uses just `std.sys.Env` (for
-`std.os.args()`) and `std.sys.Stdio`. The dev-only `runtimeprobes.main` harness
+The `gdtools.main` entry point uses only `std.sys.Env` (for `std.os.args()`),
+`std.sys.Stdio`, and `std.sys.Fs` (for project/config discovery and schema
+output), plus the locked pure-Blood `pkg/toml` dependency. The dev-only
+`runtimeprobes.main` harness
 declares only the capabilities its probes use (`std.sys.Env`,
 `std.sys.Stdio`, `std.sys.Clock`, `std.sys.Process`, `std.sys.Fs`,
 `std.sys.Signals`, `std.os.Libc` for watch), and its tests use explicit
@@ -49,20 +52,39 @@ cd blood
 blood check                                            # typecheck + ownership
 blood lint                                             # lint findings
 blood test                                             # package tests
-blood build gdtools.main -o .blood/bin/gdtools         # standalone development binary
+blood build gdtools.main -o .blood/bin/gdtools         # standalone native binary
 .blood/bin/gdtools --smoke                             # prints gdtools-dev-smoke-ok, exits 0
 ```
 
 The build output path is `blood/.blood/bin/gdtools`. Build caches and binaries
 under `blood/.blood/` are disposable and gitignored.
 
-## Temporary development binary
+## Native CLI (`gdtools`)
 
-The `gdtools` executable is a temporary internal development artifact, not a
-release artifact. Its only behaviour is the internal `--smoke` path, which
-proves startup and workspace linkage and prints the marker
-`gdtools-dev-smoke-ok` with exit status 0. It exposes no gd-tools compatibility
-command or CLI contract and will be replaced by the real CLI in later tracks.
+The `gdtools` executable implements the shared config/CLI contract documented
+in [docs/cli-contract.md](../docs/cli-contract.md):
+
+```bash
+.blood/bin/gdtools config show                    # resolved config (table)
+.blood/bin/gdtools config show --format toml      # exact normalized TOML
+.blood/bin/gdtools config show --json             # pretty config JSON
+.blood/bin/gdtools config validate                # schema + advisory path checks
+.blood/bin/gdtools config schema -o schema.json   # exact JSON Schema output
+.blood/bin/gdtools --json config validate         # one JSON envelope on stdout
+```
+
+Run it from any directory inside a Godot project (a directory tree containing
+`project.godot`), or pass `--project/-p DIRECTORY`. Root flags include
+`--verbose/-v`, `--quiet/-q`, `--json`, and `--help`; `config show` also
+accepts `--format toml|json` (mutually exclusive with its own `--json`).
+Exit codes are 0 for success/warnings-only, 1 for schema/validation failures,
+and 2 for config/usage/root contract exits (see the contract doc for the full
+table, envelope shape, config defaults, and discovery rules).
+
+The binary still accepts the hidden internal `--smoke` flag, which prints
+`gdtools-dev-smoke-ok` with exit 0 for startup/linkage/CI smoke checks. It is
+absent from help and is not a user-facing command. `version`, `doctor`, and
+release packaging are deferred (RM-12).
 
 ## Dev-only runtime probes (`runtimeprobes`)
 
@@ -106,8 +128,8 @@ Linux-only evidence, workarounds, go/no-go gate, and Windows deferral are in
 
 `runtimeprobes` is retained as a dev-only revalidation asset, especially for
 RM-18's future Windows validation once a Blood Windows release archive exists.
-It is not part of the product CLI contract, and `gdtools --smoke` remains the
-only development binary contract.
+It is not part of the product CLI contract; `gdtools` and its contract doc are
+the product surface, while `gdtools --smoke` remains a hidden smoke/CI marker.
 
 ## Toolchain pin
 
@@ -120,9 +142,15 @@ releases.
 
 ## Linux CI status
 
-`.github/workflows/ci.yml` defines a single `ubuntu-latest` job pinned to Blood
-0.0.19 and Clang/LLD 18. It runs `blood check`, `blood test`, the build command
-above, and the `--smoke` step, without invoking Python.
+`.github/workflows/ci.yml` defines two independent `ubuntu-latest` jobs:
+
+- `linux` (unchanged): pinned to Blood 0.0.19 and Clang/LLD 18, it runs
+  `blood check`, `blood test`, the build command above, and the `--smoke` step,
+  without invoking Python.
+- `contract`: provisions Python 3.11, runs `bash compat/bootstrap.sh`, then
+  checks the oracle manifest, verifies committed goldens, and runs the oracle
+  unit tests. It never feeds Python or `compat/` into the `linux` job or the
+  shipped binary.
 
 - The repository currently has no git remote, so live GitHub Actions execution
   is pending. Local Linux verification provides the current evidence.
@@ -135,19 +163,24 @@ above, and the `--smoke` step, without invoking Python.
 - Builds stay scoped to this workspace. On the memory-constrained development
   machine, prefer `blood check` and `blood test`; do not clone or build the full
   Blood compiler.
-- Shipped code and tests are pure Blood; Python appears only in the future
-  development/CI compatibility oracle and is never invoked by the Blood build,
-  tests, CI smoke steps, or development binary.
+- Shipped code and tests are pure Blood using only `std.sys.Env`,
+  `std.sys.Stdio`, `std.sys.Fs` (plus the std library and locked `pkg/toml`);
+  there is no Python, subprocess fallback, network, or FFI in product code.
+  Python appears only in the development/CI compatibility oracle and is never
+  invoked by the Blood build, tests, CI smoke steps, or native binary.
 
 ## Limitations and repository hygiene
 
-Out of scope for this foundation track:
+Out of scope for the current native config/CLI implementation:
 
-- Parser, linter, formatter, test-runner, coverage, and watch behaviour, and any
-  gd-tools command behaviour.
-- The compatibility oracle harness and fixtures.
-- `version`/`doctor` contracts and lifecycle commands.
-- Release packaging and signing, and Windows/macOS validation.
+- Parser, linter, formatter, test-runner, coverage, and watch behaviour, and
+  their gd-tools commands.
+- `version`/`doctor` contracts, release identity, and lifecycle/packaging
+  commands (deferred under RM-12).
+- Network update/addon checks (intentionally never performed; equivalent to
+  `GD_TOOLS_NO_UPDATE_CHECK=1`).
+- Release packaging and signing, and Windows/macOS validation. Linux is the
+  authoritative platform; Windows validation is deferred under RM-18.
 
 Repository hygiene:
 

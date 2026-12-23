@@ -5,7 +5,10 @@
 compares it against the read-only `gd-tools/` snapshot and a pinned fixture
 corpus.
 
-It is a reference oracle for future native Blood parity tracks only. No Blood
+It is the reference oracle for the native Blood implementation. The shared
+config/CLI contract is now implemented by `blood/packages/gdtools` and compared
+against these goldens with `compare-native`; remaining native parser, linter,
+formatter, and coverage parity work builds on the same goldens. No Blood
 package depends on `compat/` or Python, and no shipped Blood binary invokes
 Python or reads `compat/` at build or runtime.
 
@@ -60,7 +63,9 @@ memory and checks committed bytes, reporting `golden_missing`,
 `compare-native --binary PATH` is dev-only: it runs the committed CLI contract
 vectors against a supplied native executable and reports deterministic JSON
 with `checked` and `mismatches`; it exits nonzero on mismatches or a
-missing/non-executable binary.
+missing/non-executable binary. `PATH` may be relative or absolute; the oracle
+resolves it to an absolute path before changing into each vector's temporary
+working directory.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -244,8 +249,10 @@ compat/goldens/
   Each CLI vector declares a `compare` strictness per surface: `exact` for
   JSON/TOML/schema/envelope/error bytes, `exit_only` for permitted simpler
   human output, or `ignore` where a surface is intentionally not compared.
-  `compare-native --binary PATH` materializes each vector fixture in an
-  isolated temporary directory, executes the supplied executable with
+  `compare-native --binary PATH` resolves the supplied path (relative or
+  absolute) before entering per-vector temporary directories, materializes each
+  vector fixture in an isolated temporary directory, executes the supplied
+  executable with
   `GD_TOOLS_NO_UPDATE_CHECK=1`, `PYTHONDONTWRITEBYTECODE=1`, `NO_COLOR=1`, and
   a pinned 10000-column console, normalizes only temporary paths to
   `<TEMP_DIR>`, and reports `{command, status, binary, checked, mismatches}`
@@ -318,8 +325,8 @@ verified locally on Linux with Python 3.11 and the pinned oracle environment.
 
 ## Downstream native-parity usage
 
-Future native Blood parser, linter, formatter, coverage, and diagnostic tracks
-use `compat/goldens/` as the parity oracle:
+The native Blood config/CLI implementation and future parser, linter, formatter,
+coverage, and diagnostic tracks use `compat/goldens/` as the parity oracle:
 
 - Match structured JSON fields (ordering, issue records, diagnostics, hashes)
   and CLI/library exit codes exactly as committed.
@@ -332,8 +339,9 @@ use `compat/goldens/` as the parity oracle:
 - Treat any divergence as a defect unless it is explicitly documented as an
   intended divergence for a clear oracle/product defect.
 
-This repository contains only the Python oracle and its goldens; it adds no
-Blood implementation or runtime dependency.
+`compat/` contains only the Python oracle and its goldens; it adds no Blood
+implementation or runtime dependency. The native implementation lives under
+`blood/` and does not depend on this harness or on Python.
 
 ## Limitations
 
@@ -347,7 +355,9 @@ Blood implementation or runtime dependency.
   limitations rather than goldens (see each baseline description above).
 - **Contract comparison limits:** `compare-native --binary PATH` is a dev-only
   helper for committed contract vectors. It requires a standalone executable
-  that accepts the same argv and environment contract as the snapshot; it does
+  (given as a relative or absolute path, resolved before per-vector cwd
+  changes) that accepts the same argv and environment contract as the snapshot;
+  it does
   not build Blood, infer alternate flags, normalize terminal styling, CRLF, or
   rich human rendering, and honors `exit_only` vectors by comparing the exit
   code without comparing human stdout/stderr bytes. Missing or non-executable

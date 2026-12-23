@@ -1,0 +1,345 @@
+# Shared CLI Contract
+
+This document is the authoritative reference for the shared native `gdtools`
+CLI contract implemented by `blood/packages/gdtools`. It covers the command
+surface, project-root resolution, `gd-tools.toml` config model, JSON envelope
+v1, exit codes, `.gd` discovery/exclusions, the hidden `--smoke` path, and the
+documented intentional divergences from the pinned Python `gd-tools` snapshot.
+
+The contract goldens under `compat/goldens/contract/` are the compatibility
+oracle. Everything described as exact (JSON envelopes, config JSON/TOML,
+schema bytes, error payloads, and exit codes) is byte-verified against those
+goldens by `compare-native`.
+
+## Scope and command surface
+
+Implemented commands:
+
+| Command | Purpose |
+| --- | --- |
+| `config show` | Show the resolved configuration (human table, `--format toml`, or `--json`). |
+| `config validate` | Load and validate `gd-tools.toml`, reporting schema errors and advisory path warnings. |
+| `config schema` | Print the deterministic JSON Schema for `gd-tools.toml`, or write it with `--output/-o PATH`. |
+
+Root usage:
+
+```text
+Usage: cli [OPTIONS] COMMAND [ARGS]...
+
+Options:
+  -v, --verbose            Show verbose output including underlying commands and timing.
+  -q, --quiet              Suppress non-essential output.
+  -p, --project DIRECTORY  Path to the Godot project root.
+  --json                   Emit one JSON envelope on stdout; send human output to stderr.
+  --help                   Show this message and exit.
+
+Commands:
+  config         Configuration management commands.
+```
+
+Command-local options:
+
+- `config show`: `--format toml`, `--json`, `--help`. `--format` and `--json`
+  are mutually exclusive; combining them exits 2.
+- `config validate`: `--help`.
+- `config schema`: `-o/--output PATH`, `--help`.
+
+Root flags conflict/parse behavior:
+
+- `--verbose`/`-v` and `--quiet`/`-q` are mutually exclusive; using both exits 2
+  with `Error: --verbose and --quiet are mutually exclusive.`
+- `--project`/`-p` without a value exits 2 with
+  `Option '--project' requires an argument.` (`BadOptionUsage`).
+- An unknown root option exits 2 (`NoSuchOption`), an unknown root command exits
+  2 (`NoSuchCommand`), and a missing command when args are non-empty/only global
+  flags exits 2 (`UsageError`). No arguments (or `--help`) prints root help and
+  exits 0.
+- `--project` is validated before the command runs: a file path yields
+  `BadParameter` `Directory '<arg>' is a file.`; a missing path yields
+  `BadParameter` `Directory '<arg>' does not exist.`; a directory without
+  `project.godot` yields `ConfigError` from root resolution.
+- `config` without a subcommand prints config help to stderr and exits 2. An
+  unknown config subcommand exits 2 (`NoSuchCommand`), and a config-level
+  unknown option exits 2 (`NoSuchOption`).
+- Root `--json` is recognized only in root position (before the first
+  positional subcommand, skipping `--project`/`-p` values). It enables the root
+  envelope. `config show --json` is command-local and never emits a root
+  envelope; on other config subcommands `--json` is an unknown option (exit 2).
+
+### Exit-code table
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config). |
+| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures. |
+| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"` validation, missing project root, option conflicts, `config schema --output` write failures. |
+| `130` | Reserved for interrupt (`NativeInterruptError`); no current command raises it. |
+
+Error codes map to exits in the envelope layer: `NativeInterruptError` → 130;
+`ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`,
+`BadParameter` → 2; everything else → 1.
+
+## Project-root resolution
+
+`gd-tools.toml` is read from the resolved project root (not from cwd).
+
+1. If explicit `--project` is supplied, the path is resolved and must be a
+   directory. A file or missing path fails during root option validation with
+   `BadParameter`/exit 2. A valid directory must contain `project.godot` at its
+   top level, otherwise `ConfigError` exit 2 with
+   `--project directory does not contain project.godot: <resolved>`.
+2. Otherwise the search starts at cwd and walks upward, returning the first
+   directory containing a `project.godot` file. If none is found, `ConfigError`
+   exit 2 with `project.godot not found in any parent directory starting from
+   <start>`.
+
+`config show` and `config validate` apply this resolution. `config schema` does
+not require a project root.
+
+## Config model (`gd-tools.toml`)
+
+Sections and defaults:
+
+| Section | Key | Default | Constraints / notes |
+| --- | --- | --- | --- |
+| `godot` | `binary` | `None` | Optional string. |
+| `test` | `test_dirs` | `["test", "tests"]` | String list. |
+| `test` | `prefix` | `"test_"` | String. |
+| `test` | `suffix` | `".gd"` | String. |
+| `test` | `runtime` | `"native"` | Only `"native"` is valid; `"gut"` is a special migration error (exit 2 in validate / load failure in show). |
+| `test` | `timeout_seconds` | `5.0` | Number > 0. |
+| `test` | `retries` | `0` | Integer >= 0. |
+| `test` | `tags` | `[]` | String list. |
+| `test` | `parallel` | `None` | Optional integer 1–32. |
+| `test` | `durations` | `None` | Optional integer >= 0. |
+| `test` | `random_order` | `false` | Boolean. |
+| `test` | `seed` | `None` | Optional integer >= 0. |
+| `test` | `strict_orphans` | `false` | Boolean. |
+| `test` | `snapshot_check` | `false` | Boolean. |
+| `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list. |
+| `lint` | `jobs` | `None` | Optional integer >= 1. |
+| `lint` | `cache` | `true` | Boolean. |
+| `format` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list. |
+| `format` | `max_line_length` | `100` | Integer. |
+| `format` | `jobs` | `None` | Optional integer >= 1. |
+| `format` | `cache` | `true` | Boolean. |
+| `coverage` | `enabled` | `false` | Boolean. |
+| `coverage` | `min_percent` | `0` | Integer 0–100. |
+| `coverage` | `format` | `"html"` | One of `html`, `lcov`, `cobertura`, `text`, `json`, `github-actions`. |
+| `coverage` | `output_dir` | `".gd-tools/coverage"` | String. |
+| `coverage` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list. |
+| `coverage` | `test_dirs` | `["test", "tests"]` | String list. |
+
+Load and validation rules (matching the pinned Pydantic behavior):
+
+- A missing `gd-tools.toml` yields the defaults. Empty/partial TOML fills the
+  remaining fields from defaults.
+- Invalid TOML is distinguished from invalid config. TOML parse errors are
+  reported as `Invalid TOML in <file>: <detail>` (e.g.
+  `Invalid value (at end of document)` for an unterminated array).
+- Unknown keys are rejected with `extra_forbidden`/`Extra inputs are not
+  permitted`, including nested section keys. Top-level `"$schema"` is the one
+  allowed extra key and is ignored. A section that is not a table is rejected
+  with `model_type`.
+- Coercions: integers accept integral floats, booleans (true→1/false→0), and
+  whitespace-trimmed integer strings; fractional floats and unparseable strings
+  fail. Numbers accept integers, booleans, and numeric strings. Booleans accept
+  case-insensitive trimmed `true|1|yes|on|t|y` and `false|0|no|off|f|n`.
+  Strings must be strings, and string lists must be arrays of strings.
+- `test.runtime = "gut"` is a special `value_error` carrying the GUT migration
+  message. `config validate` reports it as exit 2 with the migration message;
+  `config show` treats it as a load failure (exit 2).
+- Coverage validates `format` against the allowed set, then `min_percent`
+  against 0–100; violations are `value_error` issues attached to `coverage`.
+- Coercion edges, type errors, fractional integers, unknown nested/top-level
+  keys, `$schema`, and `tags` string rejection are covered by oracle vectors.
+
+`config show` options: default human table; `--format toml` emits exact
+normalized TOML including section ordering and 4-space array indentation,
+omitting `None` optional values (`godot.binary`, `test.parallel`,
+`test.durations`, `test.seed`, `lint.jobs`, `format.jobs`); `--json` emits
+pretty 2-space config JSON on stdout. Load/root failures print `Error: ...` to
+stderr and exit 2; in root `--json` mode they also emit an error envelope.
+
+`config schema` emits deterministic Pydantic-compatible JSON Schema (draft
+2020-12, title/description/defaults/constraints, `$id`, `$defs`). Stdout text is
+the schema plus a trailing newline; `--output/-o PATH` writes the exact schema
+text bytes (8621 bytes, matching `compat/goldens/contract/schema.json`),
+creating missing parent directories. Write failures (e.g. a parent path that is
+a file, or an unwritable destination) exit 2 with an
+`Error: cannot write schema file: ...` message.
+
+`config validate` reports:
+
+- missing config: exit 0, `using_defaults: true`, status on stdout (or stderr
+  with root `--json`);
+- valid config with or without advisory path warnings: exit 0;
+- invalid TOML or schema errors other than `gut`: exit 1, `schema_errors`
+  populated;
+- `test.runtime = "gut"`: exit 2 with the migration `schema_errors` entry;
+- missing/invalid root: exit 2, `config_file: null`, root message in
+  `schema_errors`.
+
+Path warnings are advisory and never fail validation. They cover missing
+`test.test_dirs` directories, missing `godot.binary` files, a missing parent
+directory for `coverage.output_dir`, and missing `lint.exclude`,
+`format.exclude`, and `coverage.exclude` directories (relative paths resolve
+against the project root). `config_validate` data key order is
+`config_file, valid, schema_errors, path_warnings, using_defaults`.
+
+## JSON envelope v1
+
+`--json` in root position makes the CLI emit exactly one JSON envelope on
+stdout; human output (tables, status lines, errors) is routed to stderr.
+
+Exact serialization (`envelope.blood`):
+
+- One compact line, UTF-8 with non-ASCII characters unescaped, Python
+  `json.dumps`-style separators `", "` and `": "`, fixed key order
+  `schema_version, command, ok, exit_code, data, warnings, errors`, terminated
+  by a single `\n`.
+- `schema_version` is `1`. `ok` is `exit_code == 0`. `warnings` is an array of
+  strings (currently always `[]` in root envelopes; validate path warnings live
+  in `data.path_warnings`). `errors` is an array of
+  `{"code": ..., "message": ..., "hint": ...}` (`hint` is `null` when absent).
+- `data` is `{}` when there is no payload.
+
+Error entries use these codes: `ConfigError`, `CommandError`,
+`NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, and
+`UsageError`. `CommandError` is the generic wrapper for nonzero command exits
+(`Command '<command>' exited with status <code>.`), except where a more
+specific error is constructed.
+
+Root parse-error envelopes are best-effort: `command` is `config` when the
+first positional argument is `config` (even if a later option is invalid), and
+`cli` otherwise or when no command is present. Root `--project` validation
+errors and `-v`/`-q` conflicts also emit envelopes when root `--json` is set.
+
+`config show` root-`--json` data payload is
+`{"format": "table"|"toml"|"json", "config": <compact config or null>, "error": <message>}`
+(`error` is present only on load/root failure; `config` is `null` then; the
+`--format`/`--json` conflict payload is `{}`). With root `--json` plus
+command-local `--json`, the pretty JSON config is routed to stderr and the
+envelope carries the config object in `data.config`.
+
+Command-local `config show --json` emits pretty 2-space config JSON on stdout
+(not an envelope) and still prints load/root errors to stderr only.
+
+`config validate` root-`--json` data uses the key order above.
+
+`config schema` root-`--json` data is
+`{"output": <path or null>, "schema": <compact schema object>}`; `output` is
+the supplied `--output` value (or `null` when printing), and the schema object
+preserves key order compactly.
+
+## Discovery and exclusion contract
+
+The native discovery module (`discovery.blood`) mirrors the Python oracle
+algorithm:
+
+- Recursively walks directories top-down. Directories matching a bare exclude
+  name are pruned at any depth. Default excludes are `["addons", ".godot",
+  ".gd-tools", ".git"]`.
+- Excludes containing `/` or `\` are path prefixes: normalized to `/` and
+  matched relative to the search root at path boundaries (`prefix` or
+  `prefix/...`). Mixed separators are accepted. On a single-file path, prefix
+  excludes are anchored to cwd (relative-path segments must start with the
+  prefix; absolute paths outside cwd match a contiguous directory segment
+  sequence).
+- Bare-name excludes also exclude a single file when any parent directory
+  segment matches the bare name.
+- The `.gd` suffix match is ASCII case-insensitive. Hidden files/directories
+  are included unless explicitly excluded. `.gitignore` is not honored.
+- Missing paths and directories without `.gd` files yield an empty list. A
+  non-`.gd` single file yields an empty list.
+- Multiple roots/files deduplicate by exact path string, preserving first-seen
+  order.
+- Symlinked directories are not followed for recursion (classification of the
+  entry follows symlinks only to avoid treating links as files).
+
+Note on traversal order: native directory listing uses `std.sys.Fs.list`, which
+on Linux returns entries name-sorted. The Python source preserves raw
+`os.walk`/`os.scandir` listing order. The algorithm and pure-Blood tests accept
+an injected listing order, and three oracle discovery goldens
+(`path_prefix_relative_search_root`, `hidden_paths_included`,
+`hidden_dir_excluded_when_listed`) preserve that raw source order. Native
+output therefore has a documented deterministic sorted-order divergence for
+directory entries, while contents, exclusions, and dedup match all 20 oracle
+discovery cases.
+
+## Hidden `--smoke`
+
+`gdtools --smoke` is a temporary internal development/CI marker. It prints
+`gdtools-dev-smoke-ok\n` and exits 0 (or 1 on stdout I/O failure). It is
+absent from root/config help and is not a gd-tools compatibility command. It
+remains solely for startup/linkage/smoke checks.
+
+There is no release identity, `version`, or `doctor` surface yet; those are
+deferred (see divergences below).
+
+## Intentional divergences and limits
+
+- **No network update/addon checks.** The native binary never performs network
+  update checks or addon-version notices. This is equivalent to running the
+  Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
+  network capability is declared or used.
+- **Deferred lifecycle surface.** `version`, `doctor`, parser, linter,
+  formatter, test-runner, coverage, watch, `init`, `addons`, `clean`,
+  `install-hooks`, `completion`, `migrate`, and `check` are not implemented in
+  this track. `version --json`, doctor checks, and release identity remain
+  deferred (RM-12).
+- **Linux-first; Windows deferred.** Linux is the authoritative platform and
+  is what is verified. Windows path behavior is written with portable
+  primitives in mind, but Windows runtime validation is deferred under RM-18.
+- **Discovery traversal order.** As described above, native lists entries in
+  sorted name order on Linux versus raw `os.walk`/`os.scandir` order in the
+  source for three goldens; all 20 discovery cases' contents/exclusions match.
+- **Simplified human output.** Help text and human tables may be simpler where
+  contract vectors use `exit_only`/`ignore`. All exact JSON, TOML, schema,
+  envelope, error, and data payload surfaces are byte-compatible.
+- **Pure-Blood product.** Product code uses only Blood with
+  `std.sys.Env`, `std.sys.Stdio`, and `std.sys.Fs` capabilities (plus the std
+  library and the locked `pkg/toml` dependency). There is no Python, subprocess
+  fallback, network, telemetry, or FFI in shipped code. `compat/` and Python
+  are development/CI-only.
+
+## Development and verification workflow
+
+From `blood/`:
+
+```bash
+blood check
+blood lint
+blood test
+blood build gdtools.main -o .blood/bin/gdtools
+.blood/bin/gdtools --smoke
+```
+
+From the repository root:
+
+```bash
+compat/.venv/bin/python -m gdtools_oracle manifest
+compat/.venv/bin/python -m gdtools_oracle generate
+compat/.venv/bin/python -m gdtools_oracle verify
+compat/.venv/bin/python -m unittest discover -s compat/tests
+compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
+```
+
+- `manifest` regenerates `compat/corpus/manifest.json`; `manifest --check`
+  verifies it offline.
+- `generate` writes deterministic goldens (repeat-clean); `verify` checks
+  committed bytes offline and fails on missing/altered/unexpected goldens.
+- `compare-native --binary PATH` runs the 56 committed CLI contract vectors
+  against a supplied executable in isolated temporary fixtures. `PATH` may be
+  relative or absolute; the oracle resolves it before changing into each
+  vector's temporary working directory. It prints deterministic
+  `{command, status, binary, checked, mismatches}` JSON and exits nonzero on
+  any mismatch, or on a missing/non-executable binary. Strict surfaces
+  (exit code, `exact` stdout/stderr, expected files) are compared byte-exact
+  after documented temp-path normalization; `exit_only` human surfaces compare
+  exit code only.
+- CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
+  0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
+  `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,
+  `manifest --check`, `verify`, and oracle unit tests). `compat/` never feeds
+  Python or dependencies into the `linux` job or the shipped binary.
