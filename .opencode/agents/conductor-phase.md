@@ -121,7 +121,13 @@ permissions:
     resource: "bash compat/bootstrap.sh"
     effect: allow
   - action: shell
-    resource: "compat/.venv/bin/python *"
+    resource: "compat/.venv/bin/python -m gdtools_oracle *"
+    effect: allow
+  - action: shell
+    resource: "compat/.venv/bin/python -m unittest discover -s compat/tests"
+    effect: allow
+  - action: shell
+    resource: "compat/.venv/bin/python -m unittest discover -s compat/tests *"
     effect: allow
 ---
 

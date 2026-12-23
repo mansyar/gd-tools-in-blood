@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -331,6 +333,45 @@ class GoldenGenerationTests(unittest.TestCase):
                 write_golden_files(root, changed)
             self.assertEqual(_golden_tree(root), before)
             self.assertTrue(unexpected.is_file())
+
+    def test_replacement_preserves_existing_golden_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            write_manifest(root)
+            result = generate_goldens(root)
+            self.assertEqual(result["status"], "ok")
+            target_rel = sorted(build_golden_files(root))[0]
+            target = root / target_rel
+            os.chmod(target, 0o640)
+            files = build_golden_files(root)
+            files[target_rel] = files[target_rel] + b"\n"
+            written = write_golden_files(root, files)
+            self.assertEqual(written, 1)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+            self.assertEqual(target.read_bytes(), files[target_rel])
+
+    def test_new_golden_respects_current_umask(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            write_manifest(root)
+            result = generate_goldens(root)
+            self.assertEqual(result["status"], "ok")
+            target_rel = (
+                paths.FORMATTER_GOLDEN_DIR / "new_mode_check.txt"
+            ).as_posix()
+            target = root / target_rel
+            self.assertFalse(target.exists())
+            files = build_golden_files(root)
+            files[target_rel] = b"mode\n"
+            previous_umask = os.umask(0o027)
+            try:
+                written = write_golden_files(root, files)
+            finally:
+                os.umask(previous_umask)
+            self.assertEqual(written, 1)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
 
     def test_verify_reports_all_built_goldens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,15 @@ def _prune_unexpected(root: Path, expected: set[str]) -> None:
                 path.rmdir()
 
 
+def _default_file_mode() -> int:
+    """Return the umask-derived default mode for a new file."""
+    previous_umask = os.umask(0)
+    try:
+        return 0o666 & ~previous_umask
+    finally:
+        os.umask(previous_umask)
+
+
 def write_golden_files(
     root: Path,
     files: dict[str, bytes],
@@ -78,10 +88,12 @@ def write_golden_files(
     """Write changed goldens via staged atomic files, then prune stale ones.
 
     Every changed golden is first written to a temporary file in its target
-    directory. Only after all temporary files are staged successfully are
-    they moved into place with ``os.replace()``, so a failure while writing
-    leaves existing golden files byte-for-byte unchanged. Unexpected files
-    are pruned only after every replacement succeeds.
+    directory. Staged files receive an existing target's permission bits, or
+    a umask-derived mode for new targets, before ``os.replace()`` applies
+    them to the golden path. Only after all temporary files are staged
+    successfully are they moved into place with ``os.replace()``, so a failure
+    while writing leaves existing golden files byte-for-byte unchanged.
+    Unexpected files are pruned only after every replacement succeeds.
 
     Args:
         root: Repository root.
@@ -99,9 +111,16 @@ def write_golden_files(
         changed.append((path, data))
 
     staged: list[tuple[Path, Path]] = []
+    default_mode: int | None = None
     try:
         for path, data in changed:
             path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file():
+                mode = stat.S_IMODE(path.stat().st_mode)
+            else:
+                if default_mode is None:
+                    default_mode = _default_file_mode()
+                mode = default_mode
             fd, temp_name = tempfile.mkstemp(
                 dir=path.parent,
                 prefix=f".{path.name}.",
@@ -113,6 +132,7 @@ def write_golden_files(
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
+            os.chmod(temp_path, mode)
         for temp_path, path in staged:
             os.replace(temp_path, path)
     except BaseException:
