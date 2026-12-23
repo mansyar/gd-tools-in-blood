@@ -68,8 +68,8 @@ noted otherwise.
 | CLI and stdio | **Pass** | Same Phase 3 command. `cli` suite: **21 PASS, 0 GAP** — manual and derived specs, subcommands/options/positionals, help to stdout/exit 0, usage errors to stderr/exit 2, UTF-8 argv/stdout/stderr, `parse_versioned`, and entrypoint exit behavior. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-3.md`. | Use `std.cli` derived/manual specs and `cli.report`; follow observed stdout/stderr exit contracts. |
 | Embedded assets | **Pass with workaround** | Same Phase 3 command. `assets` suite: **1 PASS, 1 GAP** — a source-literal string constant embedded in the standalone binary runs from a clean temporary cwd; no first-class compile-time asset embedding API exists in public docs/signatures. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-3.md`. | Workaround: generate Blood source string/byte constants at build time, or ship sidecar files resolved relative to the executable. Design implication: addon/template distribution needs codegen or an install-layout strategy. |
 | Diagnostics and exit mapping | **Pass** | Same Phase 3 command. `cli` observations PASS for explicit error categories (`usage`/`config` → exit 2, `runtime` → exit 1), TOML parse failure → config exit 2, no globals/exceptions, and main entrypoint no-args/unknown-mode exit 2. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-3.md`. | Map usage/config failures to 2 and runtime failures to 1 in product CLI; centralize error rendering. |
-| Watch | **Pass** | Phase R1 command above. `watch` suite: **4 PASS, 0 GAP, 0 FAIL** — recursive create/modify/delete/rename events (create=true modify=true delete=true rename=true count=4), debounce/coalescing (coalesce_ms=60 writes=5 events=1 update=true window_ms=350), ignored-path handling (ignored_written=true filtered=true real_create=true watch_count=4), clean shutdown (watch_closed=true temp_closed=true temp_gone_after_close=true child_processes=0). Dependency `watch` (with transitive `walk`) is pinned in `blood/package.lock`, workspace grant `Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }` is in `blood/workspace.blood`, and `runtimeprobes/package.blood` declares `ffi: Ffi {}`. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md`. |
-| Build time and binary size | **Pass** | Phase 4 measurement commands in "Measurements" below; cold/warm `blood check`/`blood test`/`blood build` timings and `stat` sizes recorded. Phase R1 current binary sizes: `runtimeprobes` 2,558,336 bytes; `gdtools` 121,400 bytes. Phase R1 `blood test`: `ok listed=0 picked=20 executed=4 passed=20 failed=0 skipped=0 refused=0 cached=16`. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md` and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-4.md`. | Observations are informational, not pass/fail thresholds; cold builds rebuild `blood/.blood` and can take tens of seconds on the constrained 4-core machine. Prefer scoped `blood check`/`blood test` while developing. |
+| Watch | **Pass** | Phase R1 command above. `watch` suite: **4 PASS, 0 GAP, 0 FAIL** — recursive create/modify/delete/rename events (create=true modify=true delete=true rename=true count=4), debounce/coalescing (coalesce_ms=60 writes=5 events=1 update=true window_ms=350), ignored-path handling (ignored_written=true filtered=true real_create=true watch_count=4), clean shutdown (watch_closed=true temp_closed=true temp_gone_after_close=true in_process_watch=true no_child_processes_spawned=true). Dependency `watch` (with transitive `walk`) is pinned in `blood/package.lock`, workspace grant `Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }` is in `blood/workspace.blood`, and `runtimeprobes/package.blood` declares `ffi: Ffi {}`. `in_process_watch=true` records that `pkg/watch` operates in-process; `no_child_processes_spawned=true` records that the watch probe spawns no child processes. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R2.md` (current output) and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md` (probe implementation). |
+| Build time and binary size | **Pass** | Phase 4 measurement commands in "Measurements" below; cold/warm `blood check`/`blood test`/`blood build` timings and `stat` sizes recorded. Phase R1 current binary sizes: `runtimeprobes` 2,558,336 bytes; `gdtools` 121,400 bytes. Phase R1 `blood test`: `ok listed=0 picked=20 executed=3 passed=20 failed=0 skipped=0 refused=0 cached=17`. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md` and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-4.md`. | Observations are informational, not pass/fail thresholds; cold builds rebuild `blood/.blood` and can take tens of seconds on the constrained 4-core machine. Prefer scoped `blood check`/`blood test` while developing. |
 | Windows | **Unverified** | No Windows execution occurred; all evidence is Linux-only on Blood 0.0.19 with Clang/LLD 18.1.8. There is no git remote, so live GitHub Actions CI has not run; `.github/workflows/ci.yml` was not changed by this track. Evidence: this report and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md`. | Windows is `Unverified` on Blood 0.0.19 (Linux-only evidence) and deferred to RM-18 until a Blood Windows release archive exists. Retain `runtimeprobes` for future Windows revalidation; do not infer Windows behavior from Linux probes. |
 
 ## Phase R1 YAML and watch probe results
@@ -98,13 +98,16 @@ Watch dependency and observations (exact command:
 watch: PASS recursive create/modify/delete/rename events: create=true modify=true delete=true rename=true count=4 root=/tmp/.runtimeprobes-watch.blood-tmp-798421-10571569280116804397/root
 watch: PASS debounce and coalescing observations: coalesce_ms=60 writes=5 events=1 update=true window_ms=350
 watch: PASS ignored path handling: ignored_written=true filtered=true real_create=true watch_count=4
-watch: PASS clean shutdown: watch_closed=true temp_closed=true temp_gone_after_close=true child_processes=0 temp_dir=/tmp/.runtimeprobes-watch.blood-tmp-798421-10571569280116804397
+watch: PASS clean shutdown: watch_closed=true temp_closed=true temp_gone_after_close=true in_process_watch=true no_child_processes_spawned=true temp_dir=/tmp/.runtimeprobes-watch.blood-tmp-798421-10571569280116804397
 ```
 
 The temp-directory path in the captured watch lines is ephemeral per run; the
 observations to reproduce are the boolean fields, event count (`events=1` for
 five writes inside the 60 ms coalesce window and 350 ms bounded drain), and
-`temp_gone_after_close=true` clean-shutdown checks.
+`temp_gone_after_close=true` clean-shutdown checks. `in_process_watch=true`
+and `no_child_processes_spawned=true` are statements about the watch runtime
+(`pkg/watch` is in-process) and probe implementation (the watch probe spawns no
+child processes).
 
 ## Measurements (informational, not thresholds)
 
@@ -116,7 +119,7 @@ bash `TIMEFORMAT='elapsed_seconds=%3R'` and `time`; sizes used `stat -c '%s'`.
 | Operation | Cold | Warm | Cold output/summary | Size |
 | --- | ---: | ---: | --- | ---: |
 | `blood check` | 4.682 s | 0.012 s | `ok: check` | — |
-| `blood test` | 13.298 s | 3.431 s | Phase 4: cold `ok listed=0 picked=16 executed=16 passed=16 failed=0 skipped=0 refused=0`; warm summary reported `passed=16 failed=0 skipped=0 refused=0 cached=14`. Phase R1: `ok listed=0 picked=20 executed=4 passed=20 failed=0 skipped=0 refused=0 cached=16` | — |
+| `blood test` | 13.298 s | 3.431 s | Phase 4: cold `ok listed=0 picked=16 executed=16 passed=16 failed=0 skipped=0 refused=0`; warm summary reported `passed=16 failed=0 skipped=0 refused=0 cached=14`. Phase R1: `ok listed=0 picked=20 executed=3 passed=20 failed=0 skipped=0 refused=0 cached=17` | — |
 | `blood build runtimeprobes.main -o .blood/bin/runtimeprobes` | 54.257 s | 0.020 s | `ok: built runtimeprobes.main -> .blood/bin/runtimeprobes` | Phase R1: 2,558,336 bytes (Phase 4: 2,003,296 bytes) |
 | `blood build gdtools.main -o .blood/bin/gdtools` | 1.190 s | 0.012 s | `ok: built gdtools.main -> .blood/bin/gdtools` | 121,400 bytes |
 
@@ -153,8 +156,12 @@ Exact Phase R1 verification command (from repository root):
 - Phase 4 baseline watch/measurement evidence (superseded for YAML/watch status and Blood-version wording by Phase R1):
   `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-4.md`
 - Phase R1 review-fix evidence (YAML/watch probes, harness failure separation,
-  dotfile fixture gating, and current verification):
+  dotfile fixture gating, and round 1 verification):
   `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md`
+- Phase R2 review-fix evidence (watch in-process/no-child-process invariant,
+  aligned test summary, shared `probe_exit_code` helper and test, and current
+  verification):
+  `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R2.md`
 
 No product CLI/command behavior was added, `gdtools --smoke` still prints
 `gdtools-dev-smoke-ok`, and `gd-tools/` plus `.github/workflows/ci.yml` remain

@@ -1162,7 +1162,7 @@ priv fn run_data_probe() -> u8 needs { std.sys.Stdio } {
     probe_data_json(mut h)
     probe_data_toml(mut h)
     probe_data_yaml(mut h)
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn watch_event_has(out: Vec<watch.Event>, path: str, kind: watch.Kind) -> bool {
@@ -1408,9 +1408,9 @@ priv fn run_watch_probe() -> u8 needs {
         "watch",
         "clean shutdown",
         watcher_closed && temp_closed && temp_gone,
-        "watch_closed=$watcher_closed temp_closed=$temp_closed temp_gone_after_close=$temp_gone child_processes=0 temp_dir=$base",
+        "watch_closed=$watcher_closed temp_closed=$temp_closed temp_gone_after_close=$temp_gone in_process_watch=true no_child_processes_spawned=true temp_dir=$base",
     )
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn cli_probe_spec() -> cli.Spec {
@@ -1864,13 +1864,13 @@ priv fn run_cli_probe() -> u8 needs { std.sys.Stdio, std.sys.Process } {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "cli", "self_path", "self_path failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     probe_cli_self_behavior(mut h, exe)
     probe_cli_utf8_stdio(mut h, exe)
     probe_cli_diagnostics(mut h, exe)
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn run_assets_probe() -> u8 needs {
@@ -1885,7 +1885,7 @@ priv fn run_assets_probe() -> u8 needs {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "assets", "self_path", "self_path failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     let tmp = try {
@@ -1893,7 +1893,7 @@ priv fn run_assets_probe() -> u8 needs {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "assets", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
@@ -1924,7 +1924,7 @@ priv fn run_assets_probe() -> u8 needs {
         "compile-time asset embedding API",
         "no user-facing asset/include API found in blood guide packages, blood build --help, skill references, or public signatures; only compiler-internal blood_core.AssetSpec/WorkspaceImage.assets store metadata exists; standalone binary embeds compiled code only; workaround: generate Blood source byte constants at build time or ship sidecar files resolved relative to the executable; implication: gd-tools addons/templates need codegen or an install-layout strategy",
     )
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn execute(invocation: Invocation) -> u8 needs {
@@ -1993,6 +1993,10 @@ priv struct ProbeHarness {
 
 priv fn ProbeHarness.new() -> ProbeHarness {
     ProbeHarness { failures: 0u64 }
+}
+
+priv fn probe_exit_code(h: ProbeHarness) -> u8 {
+    if h.failures > 0u64 { 1u8 } else { 0u8 }
 }
 
 priv fn probe_observe(mut h: ProbeHarness, suite: str, label: str, ok: bool, detail: str) -> bool needs { std.sys.Stdio } {
@@ -2736,7 +2740,7 @@ priv fn run_process_probe() -> u8 needs {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "process", "self_path", "self_path failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     let tmp = try {
@@ -2744,7 +2748,7 @@ priv fn run_process_probe() -> u8 needs {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "process", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
@@ -2759,7 +2763,7 @@ priv fn run_process_probe() -> u8 needs {
     probe_term_kill(mut h, exe, "7441")
     probe_block_term_escalation(mut h, exe, "7451")
     probe_tree_cleanup(mut h, exe, "7461")
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn write_text_checked(path: str, text: str) -> bool needs { std.sys.Fs } {
@@ -3519,7 +3523,7 @@ priv fn run_fs_probe() -> u8 needs {
     } catch {
         std.sys.IoError { kind, .. } => {
             probe_fail(mut h, "fs", "temp dir setup", "temp dir setup failed: ${io_kind_text(kind)}")
-            return if h.failures > 0u64 { 1u8 } else { 0u8 }
+            return probe_exit_code(h)
         }
     }
     defer std.test.TempDir.close_quiet(move tmp)
@@ -3531,7 +3535,7 @@ priv fn run_fs_probe() -> u8 needs {
     probe_fs_atomic(mut h, base)
     probe_fs_permissions(mut h, base)
     probe_fs_cleanup(mut h)
-    if h.failures > 0u64 { 1u8 } else { 0u8 }
+    probe_exit_code(h)
 }
 
 priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -3884,14 +3888,18 @@ test "harness tracks failures separately from expected gaps" {
         let passed = probe_observe(mut h, "selftest", "passing assertion", true, "detail")
         assert passed
         assert h.failures == 0u64
+        assert probe_exit_code(h) == 0u8
         let gapped = probe_gap("selftest", "expected gap", "detail")
         assert gapped
         assert h.failures == 0u64
+        assert probe_exit_code(h) == 0u8
         let failed = probe_observe(mut h, "selftest", "failing assertion", false, "detail")
         assert !failed
         assert h.failures == 1u64
+        assert probe_exit_code(h) == 1u8
         let _ = probe_fail(mut h, "selftest", "direct failure", "detail")
         assert h.failures == 2u64
+        assert probe_exit_code(h) == 1u8
     }
 }
 
