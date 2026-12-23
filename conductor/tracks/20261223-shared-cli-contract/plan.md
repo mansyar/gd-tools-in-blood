@@ -33,13 +33,16 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, FR-5, AC-1, AC-2, AC-3, NFR-1, NFR-2, NFR-4
 - **Touches:** `blood/packages/gdtools/package.blood`, `blood/packages/gdtools/config*.blood`, `blood/packages/gdtools/project_root*.blood`, `blood/package.lock`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3846a4d
+- **Evidence:** `conductor/tracks/20261223-shared-cli-contract/verification/phase-2.md`
 
-- [ ] **P2.T1: Implement config model, validation, serialization, and schema data** — covers: FR-2, FR-3, FR-4, FR-5
-  - [ ] **P2.T1.1: Add `pkg/toml` dependency/lock and implement all config sections/defaults**, `$schema`, unknown-key/extra-field rejection, Pydantic-compatible coercions and messages, `test.runtime="gut"` handling, coverage format/range rules, and source-compatible schema/load error classification and path warnings.
-  - [ ] **P2.T1.2: Implement deterministic JSON/TOML/schema serializers and `config schema --output/-o` file behavior**, with pure Blood tests verified against the oracle contract vectors.
-- [ ] **P2.T2: Implement project root and config command handlers** — covers: FR-1, FR-3, FR-4, FR-5, AC-1, AC-2, AC-3
-  - [ ] **P2.T2.1: Implement explicit/upward `project.godot` root resolution with source-compatible errors**, and `config show`/`validate`/`schema` handler results including option conflicts, data payloads, warnings, and exit codes; test all oracle config/root vectors in pure Blood.
+- [x] **P2.T1: Implement config model, validation, serialization, and schema data** — covers: FR-2, FR-3, FR-4, FR-5
+  - [x] **P2.T1.1: Add `pkg/toml` dependency/lock and implement all config sections/defaults**, `$schema`, unknown-key/extra-field rejection, Pydantic-compatible coercions and messages, `test.runtime="gut"` handling, coverage format/range rules, and source-compatible schema/load error classification and path warnings.
+  - [x] **P2.T1.2: Implement deterministic JSON/TOML/schema serializers and `config schema --output/-o` file behavior**, with pure Blood tests verified against the oracle contract vectors.
+- [x] **P2.T2: Implement project root and config command handlers** — covers: FR-1, FR-3, FR-4, FR-5, AC-1, AC-2, AC-3
+  - [x] **P2.T2.1: Implement explicit/upward `project.godot` root resolution with source-compatible errors**, and `config show`/`validate`/`schema` handler results including option conflicts, data payloads, warnings, and exit codes; test all oracle config/root vectors in pure Blood.
 
 ## Phase 3: Native File Discovery and Exclusions
 
