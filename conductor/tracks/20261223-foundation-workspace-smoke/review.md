@@ -5,7 +5,7 @@
 - **Branch:** `chore/20261223-foundation-workspace-smoke`
 - **Range:** `7858a5f15ccc71a51d85032aa9e85c27fcf5dbfc..2c3a9fcb064051d0e1029310685c0a9f5f20aa18`
 - **Date:** `2026-12-23T11:15:00+07:00`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Verdict:** `PASS` (after trivial fast-path fixes to F1/F2)
 
 ## Summary
 
@@ -73,6 +73,7 @@ Since `9aaaf30`, only `conductor/tech-stack.md` changed; no application or test 
   - **Fix:** Move lines 74-79 into their own "Build scope and runtime constraints" subsection (or under Development workflow) and remove the stray blank line.
   - **Requirement:** FR-9, NFR-1, NFR-2
   - **Test gap:** none
+  - **Status:** resolved (fast-path fix; see `verification/phase-R1.md`)
 
 - **F2 — README command block omits `blood lint`**
   - **File:** `blood/README.md:33-40`
@@ -81,6 +82,7 @@ Since `9aaaf30`, only `conductor/tech-stack.md` changed; no application or test 
   - **Fix:** Add `blood lint # lint findings` to the command block in the Development workflow section.
   - **Requirement:** FR-9
   - **Test gap:** none
+  - **Status:** resolved (fast-path fix; see `verification/phase-R1.md`)
 
 ## Overrides
 
@@ -109,3 +111,4 @@ All five phases are verified, all 12 tasks are checked, and checkpoints `a4e5a0f
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PASS WITH FINDINGS | 0 | 0 | 0 | 2 | 0 |
+| 2 | PASS (fast-path fix) | 0 | 0 | 0 | 0 | 2 |

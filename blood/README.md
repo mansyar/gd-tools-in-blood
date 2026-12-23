@@ -34,6 +34,7 @@ Run commands from `blood/`:
 cd blood
 
 blood check                                            # typecheck + ownership
+blood lint                                             # lint findings
 blood test                                             # package tests
 blood build gdtools.main -o .blood/bin/gdtools         # standalone development binary
 .blood/bin/gdtools --smoke                             # prints gdtools-dev-smoke-ok, exits 0
@@ -70,6 +71,8 @@ above, and the `--smoke` step, without invoking Python.
 - CI is Linux-only. Windows validation is deferred until Blood publishes a
   Windows release archive (roadmap item RM-18); there is no Windows job in the
   workflow yet.
+
+## Build scope and runtime constraints
 
 - Builds stay scoped to this workspace. On the memory-constrained development
   machine, prefer `blood check` and `blood test`; do not clone or build the full
