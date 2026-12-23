@@ -386,9 +386,18 @@ priv fn protocol_str_value(raw: std.json.Value, label: str) -> str fails { Proto
 }
 
 /// Convert a raw JSON value into a required integer.
+///
+/// JSON has one number type, so the native addon re-serializes integers it
+/// parsed from our manifest as floats (`1.0`); the pinned oracle accepts those
+/// through pydantic's lax integer coercion, and the protocol does the same.
 priv fn protocol_i64_value(raw: std.json.Value, label: str) -> i64 fails { ProtocolError } {
     if raw.clone().as_i64() is .Some(number) {
         return number
+    }
+    if raw.clone().as_f64() is .Some(value) {
+        if std.f64.trunc(value) == value {
+            return std.f64.to_i64(value)
+        }
     }
     fail protocol_error("$label: expected an integer")
 }

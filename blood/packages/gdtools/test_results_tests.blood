@@ -231,7 +231,7 @@ test "junit xml is written atomically next to its parent directory" {
 test "human output keeps upstream wording and bounds captured streams" {
     let details = results_payload_fixture()?
     let summary = native_result_summary(details.clone())
-    let compact = native_human_result_lines(summary.clone(), .None, details.clone(), "out", "err", true, 0)
+    let compact = native_human_result_lines(summary.clone(), .None, details.clone(), "out", "err", true, 0, false)
     std.test.assert_eq_str("compact summary", compact[0].clone(), "Tests: 3 total, 1 passed, 1 failed, 1 skipped, 0.03s")
     std.test.assert_eq_str("compact failure line", compact[1].clone(), "MixedSuite.test_fail: expected 2, got 1")
     std.test.assert_eq_str("compact footer", compact[2].clone(), "1 failed, 1 passed, 1 skipped")
@@ -239,18 +239,30 @@ test "human output keeps upstream wording and bounds captured streams" {
     let passing: Vec<NativeResultDetail> = []
     passing.push(native_result_detail("S", "a", "passed", "", 0.1, 1, "", results_no_diagnostics()))
     let passing_summary = native_result_summary(passing.clone())
-    let table = native_human_result_lines(passing_summary.clone(), .Some("/project/artifacts.json"), passing.clone(), "", "", false, 5)
+    let table = native_human_result_lines(passing_summary.clone(), .Some("/project/artifacts.json"), passing.clone(), "", "", false, 5, false)
     std.test.assert_eq_str("table title", table[0].clone(), "Test Results")
     std.test.assert_eq_str("artifact line", table[3].clone(), "Run artifacts: /project/artifacts.json")
     let last_table = table.clone().len() - 1
-    std.test.assert_eq_str("success line", table[last_table].clone(), "All 1 test(s) passed.")
+    std.test.assert_eq_str("success line", table[last_table].clone(), "[OK] All 1 test(s) passed.")
+
+    let no_table = native_human_result_lines(passing_summary.clone(), .None, passing.clone(), "", "", false, 0, true)
+    std.test.assert_eq_str("json mode hides the table", no_table[0].clone(), "[OK] All 1 test(s) passed.")
+
+    let flaky: Vec<NativeResultDetail> = []
+    flaky.push(native_result_detail("FlakySuite", "test_flaky", "passed", "", 0.05, 2, "first attempt fails", results_no_diagnostics()))
+    let flaky_summary = native_result_summary(flaky.clone())
+    let flaky_lines = native_human_result_lines(flaky_summary.clone(), .None, flaky.clone(), "", "", false, 0, true)
+    std.test.assert_eq_str("flaky header", flaky_lines[0].clone(), "Flaky tests (1):")
+    std.test.assert_eq_str("flaky detail", flaky_lines[1].clone(), "  FlakySuite.test_flaky passed on attempt 2")
+    std.test.assert_eq_str("flaky reason", flaky_lines[2].clone(), "    first attempt fails")
+    std.test.assert_eq_str("flaky success line", flaky_lines[3].clone(), "[OK] All 1 test(s) passed.")
 
     let long_out = results_repeat("y", 6000)
-    let failed = native_human_result_lines(summary.clone(), .None, details.clone(), long_out.clone(), "", false, 0)
+    let failed = native_human_result_lines(summary.clone(), .None, details.clone(), long_out.clone(), "", false, 0, false)
     std.test.assert_eq_str("failure line", failed[3].clone(), "✗ MixedSuite.test_fail: ${results_fail_message()}")
     std.test.assert_eq_str("diagnostics line", failed[4].clone(), "Diagnostics: {\"actual\": \"1\", \"expected\": \"2\"}")
     std.test.assert_msg(std.text.ends_with(failed[5].clone(), "\n... (truncated)"), "stdout truncated")
-    std.test.assert_eq_str("stderr header", failed[6].clone(), "\n--- Godot stderr ---\n")
+    std.test.assert_eq_str("empty stderr section omitted", failed[6].clone(), "1 failed, 1 passed, 1 skipped")
 
     std.test.assert_eq_str("short output untouched", native_truncate_output("tiny"), "tiny")
     std.test.assert_eq_str("json routes to stderr", native_results_stream(true), "stderr")

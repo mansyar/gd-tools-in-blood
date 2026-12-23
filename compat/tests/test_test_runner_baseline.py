@@ -66,24 +66,30 @@ class TestRunnerBaselineTests(unittest.TestCase):
             self.assertIsInstance(vector["fixture"]["files"], dict)
             if "expected_files" in vector:
                 self.assertTrue(vector["expected_files"])
-        init_vector = next(
+            if "divergence" in vector:
+                self.assertIsInstance(vector["divergence"], str)
+                self.assertTrue(vector["divergence"])
+        addon_vector = next(
             vector
             for vector in vectors
-            if vector["id"] == "cli_init_deploys_native_addon"
+            if vector["id"] == "cli_test_deploys_native_addon"
         )
-        self.assertTrue(init_vector["verify_addon"])
-        self.assertEqual(init_vector["expected"]["exit_code"], 0)
+        self.assertTrue(addon_vector["verify_addon"])
+        self.assertEqual(addon_vector["expected"]["exit_code"], 0)
 
         expectations = {
             "cli_test_json_pass_junit": (0, {"passed": 2}),
-            "cli_test_json_fail_compact": (1, {"failed": 1}),
+            "cli_test_json_fail": (1, {"failed": 1}),
             "cli_test_json_skip_flaky_junit": (0, {"skipped": 1}),
             "cli_test_no_exit_code_failure": (
                 0,
                 {"status": "failed"},
             ),
             "cli_test_suite_filter": (0, {"total": 2}),
+            "cli_test_deploys_native_addon": (0, {"passed": 2}),
+            "cli_test_error_suite_status": (2, {"status": "error"}),
             "cli_test_error_no_suites": (2, {}),
+            "cli_test_tag_filter_no_match": (2, {"status": "error"}),
             "cli_test_error_gut_runtime_flag": (2, {"status": "error"}),
             "cli_test_error_gut_runtime_config": (
                 2,
@@ -109,6 +115,27 @@ class TestRunnerBaselineTests(unittest.TestCase):
                 )
                 for key, value in data_subset.items():
                     self.assertEqual(envelope["data"][key], value)
+
+        deferred_flags = (
+            "cli_test_flag_base_unknown",
+            "cli_test_flag_watch_unknown",
+            "cli_test_flag_shard_unknown",
+            "cli_test_flag_parallel_unknown",
+            "cli_test_flag_compact_unknown",
+        )
+        for vector_id in deferred_flags:
+            with self.subTest(vector_id=vector_id):
+                vector = by_id[vector_id]
+                self.assertEqual(vector["expected"]["exit_code"], 2)
+                envelope = json.loads(vector["expected"]["stdout"])
+                self.assertEqual(envelope["data"], {})
+                self.assertEqual(len(envelope["errors"]), 1)
+                self.assertEqual(
+                    envelope["errors"][0]["code"], "NoSuchOption"
+                )
+                self.assertIn(
+                    "No such option", envelope["errors"][0]["message"]
+                )
 
         discovery = baseline["discovery"]
         discovery_by_id = {

@@ -828,12 +828,46 @@ priv fn native_durations_lines(details: Vec<NativeResultDetail>, limit: u64) -> 
     return lines
 }
 
+/// Details that passed only after a retry, in result order.
+priv fn native_flaky_details(details: Vec<NativeResultDetail>) -> Vec<NativeResultDetail> {
+    let out: Vec<NativeResultDetail> = []
+    for detail in details.clone() {
+        if native_detail_bucket(detail.clone()) == "pass" && detail.clone().attempts > 1 {
+            out.push(detail.clone())
+        }
+    }
+    return out
+}
+
+/// `Flaky tests` panel lines, empty when nothing was retried.
+priv fn native_flaky_lines(details: Vec<NativeResultDetail>) -> Vec<str> {
+    let lines: Vec<str> = []
+    let flaky = native_flaky_details(details.clone())
+    if flaky.len() == 0 {
+        return lines
+    }
+    lines.push("Flaky tests (${flaky.clone().len()}):")
+    for detail in flaky.clone() {
+        let attempts = detail.clone().attempts
+        lines.push("  ${detail.clone().suite}.${detail.clone().name} passed on attempt ${attempts}")
+        let message = native_collapse_message(detail.clone().first_failure_message)
+        if message.len() > 0 {
+            lines.push("    ${message.clone()}")
+        }
+    }
+    return lines
+}
+
 /// Full human-readable result report.
-priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: u64) -> Vec<str> {
+///
+/// The oracle suppresses the summary table in JSON mode and prints the Godot
+/// stream sections only when they captured something; the flaky panel and the
+/// `[OK] ` success prefix are part of the report in both modes.
+priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: u64, json_mode: bool) -> Vec<str> {
     let lines: Vec<str> = []
     if compact {
         lines.push(native_human_summary_line(summary.clone()))
-    } else {
+    } else if !json_mode {
         let table = native_human_table_lines(summary.clone())
         let i: u64 = 0
         while i < table.len() {
@@ -844,6 +878,12 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
     if artifact_index_path is .Some(path) {
         lines.push("Run artifacts: ${path.clone()}")
     }
+    let flaky = native_flaky_lines(details.clone())
+    let f: u64 = 0
+    while f < flaky.len() {
+        lines.push(flaky[f].clone())
+        f = f + 1
+    }
     if summary.failed == 0 {
         let durations = native_durations_lines(details.clone(), duration_limit)
         let d: u64 = 0
@@ -852,9 +892,9 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
             d = d + 1
         }
         if summary.skipped > 0 {
-            lines.push("All ${summary.passed} test(s) passed, ${summary.skipped} skipped.")
+            lines.push("[OK] All ${summary.passed} test(s) passed, ${summary.skipped} skipped.")
         } else {
-            lines.push("All ${summary.total} test(s) passed.")
+            lines.push("[OK] All ${summary.total} test(s) passed.")
         }
         return lines
     }
@@ -870,15 +910,23 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
         while i < details.len() {
             let detail = details[i].clone()
             if native_detail_bucket(detail.clone()) == "fail" {
-                lines.push("✗ ${detail.suite.clone()}.${detail.name.clone()}: ${detail.message.clone()}")
+                let label = "✗ ${detail.clone().suite}.${detail.clone().name}"
+                if detail.clone().message.len() > 0 {
+                    label = "${label}: ${detail.clone().message}"
+                }
+                lines.push(label.clone())
                 if detail.diagnostics.clone().is_object() && std.json.Value.len(detail.diagnostics.clone()) > 0 {
                     lines.push("Diagnostics: ${native_json_value(detail.diagnostics.clone())}")
                 }
             }
             i = i + 1
         }
-        lines.push("\n--- Godot stdout ---\n${native_truncate_output(godot_stdout.clone())}")
-        lines.push("\n--- Godot stderr ---\n${native_truncate_output(godot_stderr.clone())}")
+        if godot_stdout.len() > 0 {
+            lines.push("\n--- Godot stdout ---\n${native_truncate_output(godot_stdout.clone())}")
+        }
+        if godot_stderr.len() > 0 {
+            lines.push("\n--- Godot stderr ---\n${native_truncate_output(godot_stderr.clone())}")
+        }
         let durations = native_durations_lines(details.clone(), duration_limit)
         let d: u64 = 0
         while d < durations.len() {

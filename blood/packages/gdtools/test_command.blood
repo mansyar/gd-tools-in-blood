@@ -1,0 +1,498 @@
+namespace gdtools;
+
+// ---------------------------------------------------------------------------
+// `gdtools test`: wiring for the native test runner (FR-1, FR-2, FR-7..FR-17).
+//
+// The pipeline follows the pinned oracle: runtime and config validation, Godot
+// resolution with the 4.5+ gate, addon sync, discovery and filtering, the
+// protocol v4 preflight, sequential per-suite execution, aggregation, the JUnit
+// report, then the human or JSON report. The documented divergences are the
+// addon auto-sync before the import, the unpublished artifact index
+// (`artifact_index_path` is always null), the rejection of the deferred
+// RM-9/10/11 flags, and the non-byte-exact human table.
+// ---------------------------------------------------------------------------
+
+/// Exit code for an interrupted run.
+priv fn test_interrupt_exit_code() -> u8 { 130 }
+
+/// Error code reported for infrastructure failures after the preflight.
+priv fn test_infrastructure_code() -> str { "GdToolsError" }
+
+/// Error text for an infrastructure failure that carries no message.
+priv fn test_infrastructure_message() -> str {
+    return "Native test runtime encountered an infrastructure error"
+}
+
+/// Run id for one native run; a monotonic clock reading, unique per process.
+priv fn test_run_id() -> str needs { std.sys.Clock } {
+    let stamp = std.sys.Clock.now()
+    return "native-${stamp}"
+}
+
+/// Run directory for one run: `<project_root>/.gd-tools/artifacts/<run_id>`.
+priv fn test_run_dir(project_root: str, run_id: str) -> str {
+    let base = std.path.join(project_root.clone(), ".gd-tools")
+    let artifacts = std.path.join(base, "artifacts")
+    return std.path.join(artifacts, run_id.clone())
+}
+
+/// Resolved JUnit path: `--junit-xml` against the CWD, else the project default.
+priv fn test_junit_path(requested: Option<str>, project_root: str) -> str needs { std.sys.Fs } {
+    if requested is .Some(wanted) {
+        let resolved = try {
+            std.path.resolve(wanted.clone())?
+        } catch {
+            std.sys.IoError { .. } => wanted.clone()
+        }
+        return resolved
+    }
+    let gd_tools_dir = std.path.join(project_root.clone(), ".gd-tools")
+    return std.path.join(gd_tools_dir, "results.xml")
+}
+
+// ---------------------------------------------------------------------------
+// Failure reporting
+// ---------------------------------------------------------------------------
+
+/// Emit `Error: <message>` on stderr; every failure path prints this line.
+priv fn test_error_line(message: str) needs { std.sys.Stdio } {
+    let _ = write_stderr("Error: $message\n")
+}
+
+/// Failure before a run result exists: root discovery, config loading,
+/// discovery, Godot resolution, import and preflight.
+priv fn test_infrastructure_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
+    test_error_line(message.clone())
+    if root_json {
+        let entry = envelope_error(code.clone(), message.clone(), Option.None)
+        write_stdout(single_failure_envelope("test", exit_code, native_error_payload_json("error"), entry))
+    }
+    return exit_code
+}
+
+/// `--runtime gut`: the pinned migration text with the oracle's generic entry.
+priv fn test_gut_runtime_failure(root_json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    test_error_line(message.clone())
+    if root_json {
+        let entry = command_error_entry("test", 2)
+        write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), entry))
+    }
+    return 2
+}
+
+/// Argument failure: `data` stays empty exactly like the oracle's usage errors.
+priv fn test_usage_failure(root_json: bool, failure: EnvelopeError, exit_code: u8) -> u8 needs { std.sys.Stdio } {
+    test_error_line(failure.clone().message)
+    if root_json {
+        write_stdout(single_failure_envelope("test", exit_code, "{}", failure.clone()))
+    }
+    return exit_code
+}
+
+/// Route one validation failure to its envelope shape.
+priv fn test_validation_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
+    if code == "CommandError" {
+        return test_gut_runtime_failure(root_json, message.clone())
+    }
+    if code == "ConfigError" {
+        return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code)
+    }
+    let failure = envelope_error(code.clone(), message.clone(), Option.None)
+    return test_usage_failure(root_json, failure, exit_code)
+}
+
+/// Interrupted run: the pinned message, `interrupted` status and exit 130.
+priv fn test_interrupt_failure(root_json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    write_stderr("$message\n")
+    if root_json {
+        let entry = command_error_entry("test", test_interrupt_exit_code())
+        write_stdout(single_failure_envelope("test", test_interrupt_exit_code(), native_error_payload_json("interrupted"), entry))
+    }
+    return test_interrupt_exit_code()
+}
+
+/// Failure raised by the `test` argument parser itself.
+priv fn test_parse_failure(root_json: bool, failure: EnvelopeError) -> u8 needs { std.sys.Stdio } {
+    let exit_code = source_exit_code(failure.clone().code)
+    return test_usage_failure(root_json, failure, exit_code)
+}
+
+// ---------------------------------------------------------------------------
+// Validation probes
+// ---------------------------------------------------------------------------
+
+/// `--runtime` rejected before the project is resolved.
+priv fn test_cli_runtime_failure(root_json: bool, options: TestCommandOptions) -> Option<u8> needs { std.sys.Stdio } {
+    if options.clone().runtime is .None {
+        return .None
+    }
+    let selected = options.clone().runtime.unwrap_or("")
+    let failure: Option<u8> = try {
+        validate_runtime_selection(Option.Some(selected.clone()), "native")?
+        .None
+    } catch {
+        TestValidationError { code, message, exit_code } => .Some(test_validation_failure(root_json, code.clone(), message.clone(), exit_code))
+    }
+    return failure
+}
+
+/// Configured `test.runtime` rejected once the config is loaded.
+priv fn test_config_runtime_failure(root_json: bool, config: GdToolsConfig) -> Option<u8> needs { std.sys.Stdio } {
+    let failure: Option<u8> = try {
+        validate_runtime_selection(Option.None, config.clone().r#test.runtime)?
+        .None
+    } catch {
+        TestValidationError { code, message, exit_code } => .Some(test_validation_failure(root_json, code.clone(), message.clone(), exit_code))
+    }
+    return failure
+}
+
+// ---------------------------------------------------------------------------
+// Manifest shaping
+// ---------------------------------------------------------------------------
+
+/// Integration spec for one discovered suite (headless unless asked otherwise).
+priv fn test_suite_integration(suite: DiscoveredSuite) -> Option<NativeSuiteIntegration> {
+    if suite.clone().integration is .Some(scene) {
+        return .Some(NativeSuiteIntegration { scene: .Some(scene.clone()), resources: [], mode: NativeExecutionMode.Headless })
+    }
+    return .None
+}
+
+/// Integration spec for one discovered test.
+priv fn test_case_integration(source: DiscoveredTest) -> Option<NativeTestIntegration> {
+    if source.clone().integration is .Some(scene) {
+        return .Some(NativeTestIntegration { scene: .Some(scene.clone()), resources: [] })
+    }
+    return .None
+}
+
+/// Protocol suites for the preflight request, built from discovered metadata.
+priv fn test_suite_manifest(discovered: Vec<DiscoveredSuite>) -> Vec<NativeSuite> {
+    let suites: Vec<NativeSuite> = []
+    for suite in discovered.clone() {
+        let tests: Vec<NativeTest> = []
+        for case in suite.clone().tests {
+            tests.push(NativeTest {
+                name: case.clone().name,
+                tags: case.clone().tags,
+                timeout_seconds: case.clone().timeout_seconds,
+                retries: case.clone().retries,
+                integration: test_case_integration(case.clone()),
+                parameters: .None
+            })
+        }
+        suites.push(NativeSuite {
+            name: suite.clone().name,
+            path: suite.clone().path,
+            tests: tests,
+            tags: suite.clone().tags,
+            integration: test_suite_integration(suite.clone()),
+            runtime: NativeRuntimeMode.Native,
+            isolated: suite.clone().isolated,
+            integration_declared: suite.clone().integration_declared
+        })
+    }
+    return suites
+}
+
+// ---------------------------------------------------------------------------
+// Reporting
+// ---------------------------------------------------------------------------
+
+/// Write report lines to stdout (human) or stderr (JSON mode).
+priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio } {
+    let out = std.text.Builder.new()
+    for line in lines.clone() {
+        out.push_str(line.clone())
+        out.push_str("\n")
+    }
+    let rendered = out.finish()
+    if rendered.len() == 0 {
+        return
+    }
+    if json_mode {
+        let _ = write_stderr(rendered)
+    } else {
+        let _ = write_stdout(rendered)
+    }
+}
+
+/// Human report lines for one finished run (no artifact index is published).
+priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool) -> Vec<str> {
+    return native_human_result_lines(summary.clone(), Option.None, details.clone(), executed.clone().stdout, executed.clone().stderr, false, 0, json_mode)
+}
+
+/// Oracle text for a failing run.
+priv fn test_failure_message(summary: NativeResultSummary) -> str {
+    return "${summary.clone().failed} test(s) failed"
+}
+
+/// Exit code for a finished run, with `--no-exit-code` suppressing exit 1 only.
+priv fn test_run_exit_code(status: NativeRunStatus, no_exit_code: bool) -> u8 {
+    let code = native_run_status_exit_code(status.clone())
+    if no_exit_code && code == 1 {
+        return 0
+    }
+    return code
+}
+
+/// First `remedy` string found in the synthetic suite diagnostics.
+priv fn test_first_remedy(details: Vec<NativeResultDetail>) -> Option<str> {
+    for detail in details.clone() {
+        let found = protocol_field(detail.clone().diagnostics, "remedy")
+        if found is .Some(value) {
+            let text = native_location_text(value.clone())
+            if text is .Some(rendered) {
+                return .Some(rendered.clone())
+            }
+        }
+    }
+    return .None
+}
+
+/// Oracle infrastructure detail: every non-empty message joined with `; ` and
+/// the first remedy appended when one is known.
+priv fn test_infrastructure_detail(details: Vec<NativeResultDetail>) -> str {
+    let out = std.text.Builder.new()
+    let written = false
+    for detail in details.clone() {
+        let message = detail.clone().message
+        if message.len() > 0 {
+            if written {
+                out.push_str("; ")
+            }
+            out.push_str(message.clone())
+            written = true
+        }
+    }
+    let base = out.finish()
+    if base.len() == 0 {
+        base = test_infrastructure_message()
+    }
+    let remedy = test_first_remedy(details.clone())
+    if remedy is .Some(found) {
+        return "${base.clone()} Remedy: ${found.clone()}"
+    }
+    return base.clone()
+}
+
+/// The `--test` selector the run applies, when the caller supplied one.
+///
+/// The pinned oracle declares `--test` as a single (non-multiple) option, so repeating it
+/// keeps the last value; the repeatable parse here reports that same effective selector.
+priv fn test_test_selector(options: TestCommandOptions) -> Option<str> {
+    let count = options.clone().tests.len()
+    if count == 0 {
+        return .None
+    }
+    return .Some(options.clone().tests[count - 1].clone())
+}
+
+// ---------------------------------------------------------------------------
+// Setup and pipeline
+// ---------------------------------------------------------------------------
+
+/// What setup resolved, or the exit code of the failure it reported.
+priv enum TestSetupOutcome {
+    Ready {
+        root: str,
+        config: GdToolsConfig,
+        settings: EffectiveTestSettings,
+        godot: GodotInfo
+    },
+    Failed {
+        code: u8
+    }
+}
+
+/// Resolve the project, validate the runtime and the settings, find Godot.
+priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOutcome needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let runtime_failure = test_cli_runtime_failure(root_json, options.clone())
+    if runtime_failure is .Some(code) {
+        return TestSetupOutcome.Failed { code: code }
+    }
+    let root = match resolve_root(options.clone().project, Option.Some(current_directory())) {
+        RootOutcome.Found(found) => found,
+        RootOutcome.Failed(message) => {
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2) }
+        }
+    }
+    let config = match load_config(root.clone()) {
+        ConfigLoadResult.Missing { config_file: _, config: loaded } => loaded,
+        ConfigLoadResult.Loaded { config_file: _, config: loaded } => loaded,
+        ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", "Invalid TOML in ${file.clone()}: ${message.clone()}", 2) }
+        }
+        ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+            let detail = format_pydantic_issues(list)
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", "Invalid configuration in ${file.clone()}: ${detail.clone()}", 2) }
+        }
+    }
+    let config_failure = test_config_runtime_failure(root_json, config.clone())
+    if config_failure is .Some(code) {
+        return TestSetupOutcome.Failed { code: code }
+    }
+    let settings = try {
+        resolve_effective_settings(config.clone(), options.clone())?
+    } catch {
+        TestValidationError { code, message, exit_code } => {
+            return TestSetupOutcome.Failed { code: test_validation_failure(root_json, code.clone(), message.clone(), exit_code) }
+        }
+    }
+    let godot = try {
+        find_godot(config.clone().godot)?
+    } catch {
+        GodotError.Message(message) => {
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()) }
+        }
+    }
+    if !godot.clone().is_valid {
+        let message = unsupported_godot_message(godot.clone().version)
+        return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()) }
+    }
+    return TestSetupOutcome.Ready { root: root.clone(), config: config.clone(), settings: settings.clone(), godot: godot.clone() }
+}
+
+/// Execute the pipeline: addon sync, discovery, import, preflight, suites,
+/// aggregation, the JUnit report and the result report.
+priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    // Addon auto-sync (FR-13): a documented divergence from upstream `test`.
+    let sync = try {
+        install_native_test_addon(root.clone())?
+    } catch {
+        AddonError.Message(message) => {
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+        }
+    }
+    if !root_json {
+        for warning in sync.clone().warnings {
+            write_stdout("[WARN] ${warning.clone()}\n")
+        }
+    }
+    // Discovery and filtering (FR-4, FR-5, FR-6).
+    let inputs = effective_test_inputs(options.clone().paths, config.clone().r#test.test_dirs)
+    let discovery = discovery_options(options.clone().suite, test_test_selector(options.clone()), settings.clone().tags, settings.clone().test_timeout_seconds, settings.clone().retries)
+    let discovered = try {
+        discover_native_suites(root.clone(), inputs.clone(), discovery.clone())?
+    } catch {
+        ConfigError.Message(message) => {
+            return test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2)
+        }
+    }
+    if discovered.len() == 0 {
+        return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
+    }
+    // Project import (FR-7): a completed nonzero exit is not fatal on its own.
+    let import_failure: Option<str> = try {
+        native_import_project(root.clone(), godot.clone().path, settings.clone().process_timeout_seconds)?
+        .None
+    } catch {
+        PreflightError { message, .. } => .Some(message.clone())
+    }
+    if import_failure is .Some(detail) {
+        return test_infrastructure_failure(root_json, test_infrastructure_code(), detail.clone(), 2)
+    }
+    // Protocol v4 preflight (FR-8).
+    let run_id = test_run_id()
+    let run_dir = test_run_dir(root.clone(), run_id.clone())
+    let manifest = NativeManifest {
+        protocol_version: native_protocol_version(),
+        project_root: root.clone(),
+        runtime: NativeRuntimeMode.Native,
+        suites: test_suite_manifest(discovered.clone()),
+        coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
+    }
+    let manifest_path = std.path.join(run_dir.clone(), native_preflight_manifest_name())
+    let result_path = std.path.join(run_dir.clone(), native_preflight_result_name())
+    let log_path = std.path.join(run_dir.clone(), native_preflight_log_name())
+    let prepared = native_prepare_preflight_files(run_dir.clone(), manifest_path.clone(), manifest.clone(), result_path.clone(), log_path.clone())
+    if prepared is .Some(detail) {
+        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
+    }
+    let preflight = try {
+        native_run_preflight(root.clone(), manifest.clone(), godot.clone().path, run_dir.clone(), settings.clone().process_timeout_seconds)?
+    } catch {
+        PreflightError { message, .. } => {
+            return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
+        }
+    }
+    if native_preflight_status_text(preflight.clone().result.status) != "ok" {
+        let detail = preflight.clone().result.error.unwrap_or("Godot integration preflight failed")
+        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
+    }
+    // Sequential suite execution (FR-9, FR-10, FR-17).
+    let suites = native_merge_preflight_suites(preflight.clone().result.suites, discovered.clone())
+    let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds, "0")
+    let executed = try {
+        native_run_suites(suites.clone(), ctx.clone())?
+    } catch {
+        NativeInterruptError { message } => {
+            return test_interrupt_failure(root_json, message.clone())
+        }
+    }
+    // Aggregation and the JUnit report (FR-11, FR-14).
+    let details: Vec<NativeResultDetail> = []
+    for outcome in executed.clone().tests {
+        details.push(native_result_detail_from_test(outcome))
+    }
+    let summary = native_result_summary(details.clone())
+    let junit_path = test_junit_path(options.clone().junit_xml, root.clone())
+    let junit_failure: Option<str> = try {
+        native_write_junit_xml(junit_path.clone(), details.clone(), summary.clone().duration, Option.None)?
+        .None
+    } catch {
+        std.sys.IoError { kind, path } => .Some("${path.clone()}: ${std.sys.IoKind.message(kind)}")
+    }
+    if junit_failure is .Some(detail) {
+        return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not write the JUnit report: ${detail.clone()}", 2)
+    }
+    // Report (FR-15, FR-16). Infrastructure outranks a test failure, and the
+    // oracle renders the report before the infrastructure failure.
+    if native_run_status_text(executed.clone().status) == "error" {
+        test_write_lines(test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json), root_json)
+        let detail = test_infrastructure_detail(details.clone())
+        test_error_line(detail.clone())
+        if root_json {
+            let entry = envelope_error(test_infrastructure_code(), detail.clone(), Option.None)
+            write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), entry))
+        }
+        return 2
+    }
+    let exit_code = test_run_exit_code(executed.clone().status, settings.clone().no_exit_code)
+    test_write_lines(test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json), root_json)
+    let failure_raised = summary.clone().failed > 0 && !settings.clone().no_exit_code
+    if failure_raised {
+        test_error_line(test_failure_message(summary.clone()))
+    }
+    if root_json {
+        let errors: Vec<EnvelopeError> = []
+        if failure_raised {
+            errors.push(envelope_error("TestFailureError", test_failure_message(summary.clone()), Option.None))
+        }
+        let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), Option.None, Option.None, details.clone())
+        write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync.clone().warnings, errors.clone())))
+    }
+    return exit_code
+}
+
+/// Options are parsed: resolve the project and execute the pipeline.
+priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    let root_json = options.clone().root_json
+    match test_setup(root_json, options.clone()) {
+        TestSetupOutcome.Failed { code } => code,
+        TestSetupOutcome.Ready { root, config, settings, godot } => test_execute(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone())
+    }
+}
+
+/// The `test` command: parse the leaf arguments, then run the pipeline.
+priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    match parse_test_leaf_args(project.clone(), verbose, quiet, rest.clone(), root_json) {
+        TestParseOutcome.Help => {
+            write_stdout(test_help_text())
+            0
+        }
+        TestParseOutcome.Failure { failure, root_json: failure_json } => test_parse_failure(failure_json, failure.clone()),
+        TestParseOutcome.Parsed { options } => run_test_pipeline(options.clone())
+    }
+}

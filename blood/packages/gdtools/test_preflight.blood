@@ -56,8 +56,12 @@ priv struct PreflightError {
     priv stderr: str
 }
 
+/// Error code reported for preflight failures.
+///
+/// The oracle raises `NativePreflightError` (a `GdToolsError` subclass), and
+/// the envelope reports the concrete class name as the code.
 priv fn native_preflight_error_code() -> str {
-    return "GdToolsError"
+    return "NativePreflightError"
 }
 
 priv fn native_preflight_error_exit_code() -> u8 {

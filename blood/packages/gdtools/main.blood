@@ -10,7 +10,7 @@ pub fn smoke_message() -> str {
 }
 
 /// CLI entrypoint.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() >= 1 && args[0] == "--smoke" {
         try {

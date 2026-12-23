@@ -271,6 +271,11 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
         files={"project/test/skip_suite.gd": skip_suite},
     )
     pass_exact = {"stdout": "exact", "stderr": "exact"}
+    artifact_divergence = (
+        "the artifact index is never published: `artifact_index_path` stays "
+        "null, no `Run artifacts:` line is printed, and the JUnit report "
+        "omits the `artifact_index` property (RM-9)"
+    )
     return (
         {
             "id": "cli_test_json_pass_junit",
@@ -288,17 +293,19 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             ],
             "compare": pass_exact,
             "expected_files": ["project/results.xml"],
+            "divergence": artifact_divergence,
         },
         {
-            "id": "cli_test_json_fail_compact",
+            "id": "cli_test_json_fail",
             "category": "runner",
             "description": (
-                "Failing native run emits compact failure shaping."
+                "Failing native run reports a compact failure shape."
             ),
             "fixture": fail_fixture,
             "cwd": "project",
-            "argv": ["--json", "test", "--compact"],
+            "argv": ["--json", "test"],
             "compare": pass_exact,
+            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_json_skip_flaky_junit",
@@ -316,6 +323,7 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             ],
             "compare": pass_exact,
             "expected_files": ["project/results.xml"],
+            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_no_exit_code_failure",
@@ -327,6 +335,7 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test", "--no-exit-code"],
             "compare": pass_exact,
+            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_suite_filter",
@@ -336,6 +345,7 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test", "--suite", "PassSuite"],
             "compare": pass_exact,
+            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_tag_filter_no_match",
@@ -448,51 +458,101 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "compare": pass_exact,
         },
         {
-            "id": "cli_test_flag_base_requires_changed",
+            "id": "cli_test_error_suite_status",
+            "category": "runner",
+            "description": (
+                "A suite-level engine error exits 2 with a zeroed payload."
+            ),
+            "fixture": _project_fixture(
+                fake={
+                    "runner": {
+                        "status": "error",
+                        "tests": {
+                            "test_one": {
+                                "status": "error",
+                                "message": "runner exploded",
+                            }
+                        },
+                    }
+                },
+                files={
+                    "project/test/error_suite.gd": _suite_source(
+                        "ErrorSuite", ["test_one"]
+                    )
+                },
+            ),
+            "cwd": "project",
+            "argv": ["--json", "test"],
+            "compare": pass_exact,
+            "divergence": artifact_divergence,
+        },
+        {
+            "id": "cli_test_flag_base_unknown",
             "category": "flag_validation",
-            "description": "--base without --changed is rejected.",
+            "description": "--base is deferred and rejected as an unknown option.",
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--base", "main"],
             "compare": pass_exact,
+            "native_expected": _native_unknown_option("--base"),
         },
         {
-            "id": "cli_test_flag_watch_changed",
+            "id": "cli_test_flag_watch_unknown",
             "category": "flag_validation",
-            "description": "--watch and --changed conflict.",
+            "description": "--watch is deferred and rejected as an unknown option.",
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--watch", "--changed"],
             "compare": pass_exact,
+            "native_expected": _native_unknown_option("--watch"),
         },
         {
-            "id": "cli_test_flag_shard_invalid",
+            "id": "cli_test_flag_shard_unknown",
             "category": "flag_validation",
-            "description": "Invalid --shard K/N is rejected by click.",
+            "description": "--shard is deferred and rejected as an unknown option.",
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--shard", "0/2"],
             "compare": pass_exact,
+            "native_expected": _native_unknown_option("--shard"),
         },
         {
-            "id": "cli_test_flag_parallel_out_of_range",
+            "id": "cli_test_flag_parallel_unknown",
             "category": "flag_validation",
-            "description": "--parallel outside 1..32 is rejected.",
+            "description": (
+                "--parallel is deferred and rejected as an unknown option."
+            ),
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--parallel", "33"],
             "compare": pass_exact,
+            "native_expected": _native_unknown_option("--parallel"),
         },
         {
-            "id": "cli_init_deploys_native_addon",
-            "category": "addon_files",
+            "id": "cli_test_flag_compact_unknown",
+            "category": "flag_validation",
             "description": (
-                "init deploys native addon files whose hashes are checked."
+                "--compact is deferred and rejected as an unknown option."
             ),
             "fixture": _project_fixture(),
             "cwd": "project",
-            "argv": ["--json", "init", "--no-agent-setup"],
+            "argv": ["--json", "test", "--compact"],
             "compare": pass_exact,
+            "native_expected": _native_unknown_option("--compact"),
+        },
+        {
+            "id": "cli_test_deploys_native_addon",
+            "category": "addon_files",
+            "description": (
+                "test syncs the native addon and writes the default JUnit "
+                "report."
+            ),
+            "fixture": pass_fixture,
+            "cwd": "project",
+            "argv": ["--json", "test"],
+            "compare": pass_exact,
+            "expected_files": ["project/.gd-tools/results.xml"],
+            "divergence": artifact_divergence,
             "verify_addon": True,
         },
     )
@@ -537,6 +597,59 @@ def _invoke_snapshot_cli(
     }
 
 
+def _native_unknown_option(name: str) -> dict[str, Any]:
+    """Author the native contract for a rejected deferred flag."""
+    message = f"No such option '{name}'."
+    envelope = {
+        "schema_version": TEST_RUNNER_SCHEMA_VERSION,
+        "command": "test",
+        "ok": False,
+        "exit_code": 2,
+        "data": {},
+        "warnings": [],
+        "errors": [
+            {"code": "NoSuchOption", "message": message, "hint": None}
+        ],
+    }
+    return {
+        "exit_code": 2,
+        "stdout": json.dumps(envelope) + "\n",
+        "stderr": f"Error: {message}\n",
+    }
+
+
+_ARTIFACT_INDEX_VALUE_RE = re.compile(r'"artifact_index_path": "[^"]*"')
+_RUN_ARTIFACTS_LINE_RE = re.compile(r"^Run artifacts: .*\n", re.MULTILINE)
+_ARTIFACT_INDEX_PROPERTY_RE = re.compile(
+    r"<properties><property name=\"artifact_index\" value=\"[^\"]*\" />"
+    r"</properties>"
+)
+
+
+def _project_native_expectation(
+    divergence: bool, expected: dict[str, Any]
+) -> dict[str, Any]:
+    """Project a pinned upstream capture onto the native contract."""
+    if not divergence:
+        return expected
+    stdout = _ARTIFACT_INDEX_VALUE_RE.sub(
+        '"artifact_index_path": null', expected["stdout"]
+    )
+    stderr = _RUN_ARTIFACTS_LINE_RE.sub("", expected["stderr"])
+    return {
+        "exit_code": expected["exit_code"],
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+
+
+def _project_expected_file(divergence: bool, text: str) -> str:
+    """Project a pinned upstream artifact file onto the native contract."""
+    if not divergence:
+        return text
+    return _ARTIFACT_INDEX_PROPERTY_RE.sub("", text)
+
+
 def _capture_cli_vector(spec: dict[str, Any]) -> dict[str, Any]:
     """Capture one CLI vector from the pinned snapshot."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -549,7 +662,19 @@ def _capture_cli_vector(spec: dict[str, Any]) -> dict[str, Any]:
             os.chmod(work / rel, 0o755)
         cwd_rel = spec.get("cwd", ".")
         cwd = work if cwd_rel == "." else work / cwd_rel
-        expected = _invoke_snapshot_cli(spec["argv"], cwd, temp_base)
+        divergence = bool(spec.get("divergence"))
+        native_expected = spec.get("native_expected")
+        if native_expected is None:
+            expected = _project_native_expectation(
+                divergence,
+                _invoke_snapshot_cli(spec["argv"], cwd, temp_base),
+            )
+        else:
+            expected = {
+                "exit_code": native_expected["exit_code"],
+                "stdout": native_expected["stdout"],
+                "stderr": native_expected["stderr"],
+            }
         expected_files: dict[str, str] = {}
         for rel in spec.get("expected_files", []):
             path = work / rel
@@ -559,7 +684,9 @@ def _capture_cli_vector(spec: dict[str, Any]) -> dict[str, Any]:
                     f"expected={expected!r}"
                 )
             data = path.read_bytes()
-            expected_files[rel] = normalize_runner_output(data, temp_base)
+            expected_files[rel] = _project_expected_file(
+                divergence, normalize_runner_output(data, temp_base)
+            )
         record: dict[str, Any] = {
             "id": spec["id"],
             "category": spec["category"],
@@ -572,6 +699,8 @@ def _capture_cli_vector(spec: dict[str, Any]) -> dict[str, Any]:
         }
         if expected_files:
             record["expected_files"] = expected_files
+        if divergence:
+            record["divergence"] = spec["divergence"]
         if spec.get("verify_addon"):
             record["verify_addon"] = True
         return record
