@@ -132,15 +132,18 @@
 - **Covers:** F1 (FR-17, AC-8), F2 (NFR-3, NFR-5, FR-19), F3 (protocol parity)
 - **Touches:** `blood/packages/gdtools/test_preflight.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_preflight_tests.blood`, `blood/packages/gdtools/test_command_tests.blood`, `blood/packages/gdtools/test_orchestrator_tests.blood`, `blood/packages/gdtools/test_results_tests.blood`, `compat/tests/test_native_test_runner_integration.py`, `docs/native-test-runner.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle generate && compat/.venv/bin/python -m gdtools_oracle verify && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && git diff --exit-code -- compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 4b2d89e
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-r1.md
 
-- [ ] **R1.T1: Propagate interrupts during import and preflight (F1)** — covers: F1, FR-17, AC-8
-  - [ ] **R1.T1.1: Surface an interrupted `ProcessOutcome` from `native_import_project` and `native_run_preflight`** (check `interrupted` before the timeout/result paths), and route it in `test_command.blood` to the interrupt failure path (exit 130, pinned interrupt message, no JUnit written) before any further Godot process is dispatched.
-  - [ ] **R1.T1.2: Add coverage for the interrupted import/preflight paths**: Blood unit tests that the interrupted outcome is surfaced rather than swallowed, plus compat integration scenarios that SIGINT a fake Godot during `--import` and during preflight, asserting exit 130, an `interrupted` envelope, no `results.xml`, and no surviving engine process.
-- [ ] **R1.T2: Truncate by characters on a UTF-8 boundary (F2)** — covers: F2, NFR-3, NFR-5, FR-19
-  - [ ] **R1.T2.1: Implement a shared character-based truncation helper** used by the 120/200 compact limits and the 5000-character stream limit, cutting only at a character boundary and never trapping on non-ASCII input.
-  - [ ] **R1.T2.2: Add non-ASCII regression tests** for compact message/snippet truncation and the bounded captured stream, asserting no trap and oracle-equal character limits; document the behaviour in `docs/native-test-runner.md` if the divergence list needs the clarification.
-- [ ] **R1.T3: Align the synthetic `<process>` result with the protocol bound (F3)** — covers: F3
-  - [ ] **R1.T3.1: Set `attempts: 1` on the synthetic `<process>` result** and extend the orchestrator engine-failure test to assert it.
-- [ ] **R1.T4: Re-run the full verification chain and record evidence** — covers: F1, F2, F3, NFR-8
-  - [ ] **R1.T4.1: Run the Phase R1 verification command end to end** (static/unit/contract/integration incl. real Godot 4.8), confirm no golden drift, and record evidence in `conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-r1.md`.
+- [x] **R1.T1: Propagate interrupts during import and preflight (F1)** — covers: F1, FR-17, AC-8
+  - [x] **R1.T1.1: Surface an interrupted `ProcessOutcome` from `native_import_project` and `native_run_preflight`** (check `interrupted` before the timeout/result paths), and route it in `test_command.blood` to the interrupt failure path (exit 130, pinned interrupt message, no JUnit written) before any further Godot process is dispatched.
+  - [x] **R1.T1.2: Add coverage for the interrupted import/preflight paths**: Blood unit tests that the interrupted outcome is surfaced rather than swallowed, plus compat integration scenarios that SIGINT a fake Godot during `--import` and during preflight, asserting exit 130, an `interrupted` envelope, no `results.xml`, and no surviving engine process.
+- [x] **R1.T2: Truncate by characters on a UTF-8 boundary (F2)** — covers: F2, NFR-3, NFR-5, FR-19
+  - [x] **R1.T2.1: Implement a shared character-based truncation helper** used by the 120/200 compact limits and the 5000-character stream limit, cutting only at a character boundary and never trapping on non-ASCII input.
+  - [x] **R1.T2.2: Add non-ASCII regression tests** for compact message/snippet truncation and the bounded captured stream, asserting no trap and oracle-equal character limits; document the behaviour in `docs/native-test-runner.md` if the divergence list needs the clarification.
+- [x] **R1.T3: Align the synthetic `<process>` result with the protocol bound (F3)** — covers: F3
+  - [x] **R1.T3.1: Set `attempts: 1` on the synthetic `<process>` result** and extend the orchestrator engine-failure test to assert it.
+- [x] **R1.T4: Re-run the full verification chain and record evidence** — covers: F1, F2, F3, NFR-8
+  - [x] **R1.T4.1: Run the Phase R1 verification command end to end** (static/unit/contract/integration incl. real Godot 4.8), confirm no golden drift, and record evidence in `conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-r1.md`.
