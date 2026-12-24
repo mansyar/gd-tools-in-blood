@@ -16,7 +16,7 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-26 | Deploy coverage addon dependency for the native test runner engine preload | bug | high | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
+| RM-26 | Deploy coverage addon dependency for the native test runner engine preload | bug | high | 20261224-native-test-runner-vertical-slice | 20261224-deploy-coverage-addon-preload | implement:20261224-native-test-runner-vertical-slice |
 
 ## Next
 
