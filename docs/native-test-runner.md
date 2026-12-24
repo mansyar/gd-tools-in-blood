@@ -275,7 +275,10 @@ artifact-index publication is deferred (see
 - Interactive SIGINT/SIGTERM is handled by a `std.sys.Signals` watcher: the run
   is cancelled, the human report prints the pinned interrupt message to stderr,
   a `command`/`interrupted` error is reported, the process exits 130, and **no
-  JUnit report is written**.
+  JUnit report is written**. This covers every phase, not only suite execution:
+  an interrupt during the Godot project import or during the protocol preflight
+  stops the run at that point, before the run directory is created or any suite
+  is dispatched.
 - The protocol integer fields accept integral floats (Godot's JSON parser types
   all numbers as float); non-integral numbers are rejected.
 

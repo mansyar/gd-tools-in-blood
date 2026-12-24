@@ -164,7 +164,13 @@ modules (`envelope.blood`, config/root parsing) and the generated
 
 ## Doc sync
 
-`pending`
+`updated` — the post-review sync added one clarification to
+`docs/native-test-runner.md` ("Process and interrupt behavior"): the interrupt
+contract covers the Godot import and protocol preflight phases as well as suite
+execution, which is what the round-1 fix made true. No spec, product,
+product-guideline or tech-stack change was needed (the review fixes removed a
+divergence rather than adding one, so the divergence list is unchanged and no
+new surface exists).
 
 ## History
 
