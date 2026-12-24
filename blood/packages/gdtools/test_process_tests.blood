@@ -1,0 +1,263 @@
+namespace gdtools;
+
+// Process-runner tests (FR-7, FR-10, FR-17, NFR-4). A deterministic shell
+// fixture plays the part of Godot so capture, decoding, timeouts, process-tree
+// cleanup, interrupts, and environment handling are exercised without a real
+// engine.
+
+priv fn process_test_check(ok: bool, label: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, label.clone())
+}
+
+/// Writes an executable fixture script.
+priv fn process_test_script(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path.clone(), content.clone())?
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadWrite)?
+    let mode_error: Option<std.sys.IoError> = try {
+        std.sys.set_file_mode(fd, 493)?
+        Option.None
+    } catch {
+        err => Option.Some(err)
+    }
+    std.sys.close_quiet(move fd)
+    if mode_error is .Some(err) {
+        fail err
+    }
+}
+
+/// The replacement text one invalid UTF-8 byte decodes to, repeated `count`
+/// times, built the same way the runner decodes captured bytes.
+priv fn process_test_lossy_byte(byte: u8, count: u64) -> str {
+    let buffer = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < count {
+        std.bytes.Bytes.push_byte(mut buffer, byte)
+        i = i + 1
+    }
+    return std.bytes.Bytes.into_str_lossy(move buffer)
+}
+
+/// Reads the pid a fixture recorded, or 0 when it is missing or malformed.
+priv fn process_test_read_pid(path: str) -> u64 needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text_os(std.path.OsPath.from_str(path.clone())) ?? ""
+    return std.text.parse_u64(std.text.trim(raw.clone())) ?? 0
+}
+
+priv fn process_test_env_starts_with(entries: [str], prefix: str) -> bool {
+    let found = false
+    let i: u64 = 0
+    while i < entries.len() {
+        if entries[i].clone().starts_with(prefix) {
+            found = true
+        }
+        i = i + 1
+    }
+    return found
+}
+
+priv fn process_test_io_kind_text(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "NotFound",
+        .Denied => "Denied",
+        .Exists => "Exists",
+        .NotDir => "NotDir",
+        .IsDir => "IsDir",
+        .Invalid => "Invalid",
+        .Other { .. } => "Other",
+        .NotEmpty => "NotEmpty",
+        .TimedOut => "TimedOut",
+        .BrokenPipe => "BrokenPipe",
+        .UnexpectedEof => "UnexpectedEof",
+        .WouldBlock => "WouldBlock"
+    }
+}
+
+/// Runs a fixture and reports the failure kind instead of propagating it.
+priv fn process_test_run_error(
+    program: str,
+    cwd: str,
+    timeout_ns: u64
+) -> Option<std.sys.IoKind> needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals } {
+    let env = process_child_env([], [])
+    let result: Option<std.sys.IoKind> = try {
+        let _outcome = process_run_captured(program.clone(), [], Option.Some(cwd.clone()), env.clone(), timeout_ns)?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, .. } => Option.Some(kind)
+    }
+    return result
+}
+
+test "native process captures streams separately and reports the exit code" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-capture")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let binary = std.path.join(root.clone(), "fake_godot")
+        process_test_script(
+            binary.clone(),
+            "#!/bin/sh\nprintf 'out-line\\n'\nprintf 'err-line\\n' 1>&2\nexit 3\n"
+        )?
+        let env = process_child_env([], [])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 30_000_000_000)?
+        process_test_check(outcome.clone().timed_out == false, "capture did not time out")
+        process_test_check(outcome.clone().interrupted == false, "capture was not interrupted")
+        process_test_check(process_outcome_code(outcome.clone()) == 3, "exit code is reported")
+        process_test_check(process_outcome_succeeded(outcome.clone()) == false, "nonzero exit is not success")
+        std.test.assert_eq_str("stdout", outcome.clone().stdout.clone(), "out-line\n")
+        std.test.assert_eq_str("stderr", outcome.clone().stderr.clone(), "err-line\n")
+    }
+}
+
+test "native process decodes invalid UTF-8 with replacement characters" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-utf8")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let binary = std.path.join(root.clone(), "fake_godot")
+        process_test_script(binary.clone(), "#!/bin/sh\nprintf '\\377\\377'\n")?
+        let env = process_child_env([], [])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 30_000_000_000)?
+        let expected = process_test_lossy_byte(255, 2)
+        std.test.assert_eq_str("replaced bytes", outcome.clone().stdout.clone(), expected.clone())
+        process_test_check(process_outcome_succeeded(outcome.clone()), "decoded run succeeded")
+    }
+}
+
+test "native process reports a spawn failure as an IO error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-spawn")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let missing = std.path.join(root.clone(), "no-such-godot")
+        let kind = process_test_run_error(missing.clone(), root.clone(), 1_000_000_000)
+        match kind {
+            Option.Some(io_kind) => std.test.assert_eq_str("missing program", process_test_io_kind_text(io_kind), "NotFound"),
+            Option.None => process_test_check(false, "spawn of a missing program fails")
+        }
+    }
+}
+
+test "native process timeout kills the child process tree" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-timeout")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let pid_path = std.path.join(root.clone(), "child.pid")
+        let binary = std.path.join(root.clone(), "fake_godot")
+        process_test_script(binary.clone(), "#!/bin/sh\necho $$$$ > '${pid_path}'\nsleep 30\n")?
+        let env = process_child_env([], [])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 300_000_000)?
+        process_test_check(outcome.clone().timed_out, "run reported a timeout")
+        process_test_check(outcome.clone().interrupted == false, "timeout is not an interrupt")
+        let child_pid = process_test_read_pid(pid_path.clone())
+        process_test_check(child_pid > 0, "fixture recorded its pid")
+        if child_pid > 0 {
+            let survivor = process_pid_alive(child_pid)
+            process_test_check(survivor == false, "no surviving child after a timeout")
+            process_test_check(process_wait_pid_gone(child_pid, 1_000_000_000), "timed-out child is reaped")
+        }
+    }
+}
+
+test "native process interrupt kills the child process tree" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-interrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let pid_path = std.path.join(root.clone(), "child.pid")
+        let binary = std.path.join(root.clone(), "fake_godot")
+        let parent_pid = ""
+        parent_pid.push_u64(std.sys.Process.pid().to_u64())
+        let script = "#!/bin/sh\necho $$$$ > '${pid_path}'\nsleep 1\nkill -INT \"$$GD_TOOLS_TEST_PARENT\"\nsleep 30\n"
+        process_test_script(binary.clone(), script)?
+        let env = process_child_env([], [process_env_entry("GD_TOOLS_TEST_PARENT", parent_pid.clone())])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 30_000_000_000)?
+        process_test_check(outcome.clone().interrupted, "run reported the interrupt")
+        process_test_check(outcome.clone().timed_out == false, "interrupt is not a timeout")
+        let child_pid = process_test_read_pid(pid_path.clone())
+        process_test_check(child_pid > 0, "fixture recorded its pid")
+        if child_pid > 0 {
+            process_test_check(process_wait_pid_gone(child_pid, 1_000_000_000), "interrupted child is stopped and reaped")
+        }
+    }
+}
+
+test "native process escalates to SIGKILL when the child ignores SIGTERM" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-sigkill")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let pid_path = std.path.join(root.clone(), "child.pid")
+        let binary = std.path.join(root.clone(), "fake_godot")
+        process_test_script(binary.clone(), "#!/bin/sh\ntrap '' TERM\necho $$$$ > '${pid_path}'\nsleep 30\n")?
+        let env = process_child_env([], [])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 200_000_000)?
+        process_test_check(outcome.clone().timed_out, "run reported a timeout")
+        let child_pid = process_test_read_pid(pid_path.clone())
+        process_test_check(child_pid > 0, "fixture recorded its pid")
+        if child_pid > 0 {
+            process_test_check(process_wait_pid_gone(child_pid, 1_000_000_000), "SIGTERM-immune child is killed and reaped")
+        }
+    }
+}
+
+test "native process drains large streams from both pipes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-process-large")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let binary = std.path.join(root.clone(), "fake_godot")
+        let script = "#!/bin/sh\nyes abcdefghij | head -c 200000 1>&2\nyes klmnopqrst | head -c 200000\nexit 0\n"
+        process_test_script(binary.clone(), script)?
+        let env = process_child_env([], [])
+        let outcome = process_run_captured(binary.clone(), [], Option.Some(root.clone()), env.clone(), 20_000_000_000)?
+        process_test_check(outcome.clone().timed_out == false, "large streams drained without stalling")
+        process_test_check(process_outcome_succeeded(outcome.clone()), "large-stream run succeeded")
+        std.test.assert_eq("stdout bytes", outcome.clone().stdout.clone().len(), 200000)
+        std.test.assert_eq("stderr bytes", outcome.clone().stderr.clone().len(), 200000)
+    }
+}
+
+test "native process child environment clears stale protocol keys" {
+    provide { std.sys.Env.Test } {
+        let removals = process_runner_env_keys()
+        let snapshot_keys = process_snapshot_env_keys()
+        let i: u64 = 0
+        while i < snapshot_keys.len() {
+            removals.push(snapshot_keys[i].clone())
+            i = i + 1
+        }
+        std.sys.Env.Test.set("GD_TOOLS_NATIVE_MANIFEST", "/stale/manifest.json")
+        std.sys.Env.Test.set("GD_TOOLS_NATIVE_RESULT", "/stale/result.json")
+        std.sys.Env.Test.set("GD_TOOLS_SNAPSHOT_CHECK", "1")
+        std.sys.Env.Test.set("GD_TOOLS_UNRELATED", "keep-me")
+        let env = process_child_env(
+            removals.clone(),
+            [
+                process_env_entry("GD_TOOLS_NATIVE_RESULT", "/fresh/result.json"),
+                process_env_entry("GD_TOOLS_SUITE_NAME", "demo")
+            ]
+        )
+        process_test_check(process_name_in(env.clone(), "GD_TOOLS_UNRELATED=keep-me"), "unrelated key is preserved")
+        process_test_check(process_name_in(env.clone(), "GD_TOOLS_NATIVE_RESULT=/fresh/result.json"), "set key overrides inherited value")
+        process_test_check(process_name_in(env.clone(), "GD_TOOLS_SUITE_NAME=demo"), "new key is appended")
+        process_test_check(process_test_env_starts_with(env.clone(), "GD_TOOLS_NATIVE_MANIFEST=") == false, "stale manifest is cleared")
+        process_test_check(process_test_env_starts_with(env.clone(), "GD_TOOLS_SNAPSHOT_CHECK=") == false, "stale snapshot key is cleared")
+    }
+}
+
+test "native process outcome helpers map statuses to codes" {
+    let succeeded = process_outcome(std.sys.Exit.Code { code: 0 }, "out\n", "err\n", false, false)
+    process_test_check(process_outcome_code(succeeded.clone()) == 0, "clean exit is zero")
+    process_test_check(process_outcome_succeeded(succeeded.clone()), "clean exit succeeded")
+    process_test_check(succeeded.clone().stdout.clone() == "out\n", "stdout is carried")
+    let failed = process_outcome(std.sys.Exit.Code { code: 1 }, "", "", false, false)
+    process_test_check(process_outcome_code(failed.clone()) == 1, "test failure is one")
+    process_test_check(process_outcome_succeeded(failed.clone()) == false, "test failure is not success")
+    let signalled = process_outcome(std.sys.Exit.Signal { number: 9 }, "", "", false, false)
+    process_test_check(process_outcome_code(signalled.clone()) == -9, "signal death is negative")
+    let unknown = process_outcome(std.sys.Exit.Unknown, "", "", true, false)
+    process_test_check(process_outcome_code(unknown.clone()) == -1, "unknown status is negative one")
+    process_test_check(unknown.clone().timed_out, "timeout flag is carried")
+}

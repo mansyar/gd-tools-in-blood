@@ -18,6 +18,7 @@ Options:
 
 Commands:
   config         Configuration management commands.
+  test           Run the native test suites.
 "##
 }
 
@@ -120,8 +121,8 @@ priv fn has_root_json_flag(args: Vec<str>) -> bool {
 }
 
 /// Best-effort `command` field for a root parse failure, matching the
-/// committed CLI vectors: `config` for a known config command, otherwise
-/// `cli`.
+/// committed CLI vectors: the known subcommand name when one is present,
+/// otherwise `cli`.
 priv fn parse_error_command(args: Vec<str>) -> str {
     let i: u64 = 0
     let skip_next = false
@@ -143,6 +144,9 @@ priv fn parse_error_command(args: Vec<str>) -> str {
         }
         if arg == "config" {
             return "config"
+        }
+        if arg == "test" {
+            return "test"
         }
         return "cli"
     }
@@ -763,7 +767,7 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
     dispatch_config_schema(subargs, root_json)
 }
 
-priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let root_json = has_root_json_flag(args.clone())
     match parse_root_args(args.clone()) {
         RootAction.Help => {
@@ -793,7 +797,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
                 return exit_code
             }
             if v && q {
-                let invoked = if cmd == "config" { "config" } else { "cli" }
+                let invoked = if cmd == "config" { "config" } else if cmd == "test" { "test" } else { "cli" }
                 write_stderr("Error: --verbose and --quiet are mutually exclusive.\n")
                 if root_json {
                     let failure = command_error_entry(invoked, 2)
@@ -803,6 +807,9 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             }
             if cmd == "config" {
                 return dispatch_config(proj, tail, root_json)
+            }
+            if cmd == "test" {
+                return run_test_command(root_json, proj, v, q, tail)
             }
             let message = "No such command '$cmd'."
             if root_json {

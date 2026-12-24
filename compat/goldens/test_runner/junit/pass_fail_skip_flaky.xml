@@ -1,0 +1,3 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="gd-tools-native" tests="4" failures="1" skipped="1" time="0.035000"><testcase classname="MixedSuite" name="test_pass" time="0.010000" /><testcase classname="MixedSuite" name="test_fail" time="0.020000"><failure message="expected 2, got 1">expected 2, got 1
+Diagnostics: {"actual": "1", "expected": "2"}</failure></testcase><testcase classname="MixedSuite" name="test_skip" time="0.000000"><skipped message="not today" /></testcase><testcase classname="MixedSuite" name="test_flaky" time="0.005000"><properties><property name="flaky" value="true" /><property name="attempts" value="2" /></properties></testcase></testsuite></testsuites>

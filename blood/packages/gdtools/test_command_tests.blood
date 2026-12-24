@@ -1,0 +1,156 @@
+namespace gdtools;
+
+// ---------------------------------------------------------------------------
+// `gdtools test` wiring tests (FR-1, FR-2, FR-6, FR-11, FR-15, FR-16, FR-18).
+//
+// The end-to-end command contract is pinned by the oracle vectors under
+// `compat/` and by the GODOT_BIN-gated integration tests there. These tests
+// cover the mapping decisions the pipeline makes in isolation: paths, exit
+// codes, the failure message, the infrastructure detail and the manifest shape.
+// ---------------------------------------------------------------------------
+
+priv fn cmd_check_bool(ok: bool) needs { std.r#test.Asserts } {
+    std.r#test.assert_msg(ok, "check")
+}
+
+priv fn cmd_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn cmd_check_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    std.test.assert_eq("eq", got, want)
+}
+
+/// Diagnostics object used to exercise the remedy lookup.
+priv fn cmd_diagnostics(text: str) -> std.json.Value {
+    return std.json.Value.parse(text.clone()) ?? std.json.object().finish()
+}
+
+priv fn cmd_detail(name: str, message: str, diagnostics: std.json.Value) -> NativeResultDetail {
+    return native_result_detail("Suite", name.clone(), "error", message.clone(), 0.01, 1, "", diagnostics.clone())
+}
+
+priv fn cmd_failed_detail(name: str) -> NativeResultDetail {
+    return native_result_detail("Suite", name.clone(), "failed", "boom", 0.01, 1, "", cmd_diagnostics("{}"))
+}
+
+priv fn cmd_passed_detail(name: str) -> NativeResultDetail {
+    return native_result_detail("Suite", name.clone(), "passed", "", 0.01, 1, "", cmd_diagnostics("{}"))
+}
+
+/// Options built by the real leaf parser, so the selectors are the parsed ones.
+priv fn cmd_options(args: Vec<str>) -> Option<TestCommandOptions> {
+    match parse_test_leaf_args(Option.None, false, false, args.clone(), false) {
+        TestParseOutcome.Parsed { options } => .Some(options.clone()),
+        _ => .None
+    }
+}
+
+priv fn cmd_discovered_test(name: str, tags: Vec<str>, integration: Option<str>) -> DiscoveredTest {
+    return DiscoveredTest {
+        name: name.clone(),
+        tags: tags.clone(),
+        timeout_seconds: 0.5,
+        retries: 1,
+        integration: integration.clone(),
+        parameters: Option.None
+    }
+}
+
+priv fn cmd_discovered_suite(tests: Vec<DiscoveredTest>) -> DiscoveredSuite {
+    return DiscoveredSuite {
+        name: "RankedSuite",
+        path: "res://test/ranked_suite.gd",
+        runtime: "native",
+        isolated: true,
+        integration_declared: false,
+        integration: Option.None,
+        tags: ["parameterized"],
+        tests: tests.clone()
+    }
+}
+
+test "run dirs and junit paths follow the documented layout" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        cmd_check_str(test_run_dir("/project", "native-7"), "/project/.gd-tools/artifacts/native-7");
+        cmd_check_str(test_junit_path(Option.None, "/project"), "/project/.gd-tools/results.xml");
+        cmd_check_str(test_junit_path(Option.Some("/tmp/out.xml"), "/project"), "/tmp/out.xml");
+        let relative = test_junit_path(Option.Some("out/results.xml"), "/project");
+        cmd_check_str(relative.clone(), std.path.join(current_directory(), "out/results.xml"));
+    }
+}
+
+test "exit codes map run statuses and honour --no-exit-code" {
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, false), 0);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, true), 0);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Failed, false), 1);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Failed, true), 0);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Errored, true), 2);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Errored, false), 2);
+    cmd_check_eq(test_run_exit_code(NativeRunStatus.Cancelled, false), 1);
+    cmd_check_eq(test_interrupt_exit_code(), 130);
+    cmd_check_str(test_infrastructure_code(), "GdToolsError");
+}
+
+test "the failure message counts only failed tests" {
+    let details: Vec<NativeResultDetail> = [cmd_failed_detail("test_one"), cmd_failed_detail("test_two"), cmd_passed_detail("test_three")];
+    let summary = native_result_summary(details.clone());
+    cmd_check_eq(summary.clone().total, 3);
+    cmd_check_eq(summary.clone().failed, 2);
+    cmd_check_str(test_failure_message(summary.clone()), "2 test(s) failed");
+}
+
+test "infrastructure details follow the oracle text" {
+    let none: Vec<NativeResultDetail> = [];
+    cmd_check_str(test_infrastructure_detail(none), test_infrastructure_message());
+    let single: Vec<NativeResultDetail> = [cmd_detail("test_one", "import blew up", cmd_diagnostics("{}"))];
+    cmd_check_str(test_infrastructure_detail(single.clone()), "import blew up");
+    let many: Vec<NativeResultDetail> = [cmd_detail("test_one", "import blew up", cmd_diagnostics("{}")), cmd_detail("test_two", "preflight blew up", cmd_diagnostics("{}"))];
+    cmd_check_str(test_infrastructure_detail(many.clone()), "import blew up; preflight blew up");
+    let remedied: Vec<NativeResultDetail> = [cmd_detail("test_one", "", cmd_diagnostics("{\"kind\": \"process\", \"remedy\": \"raise --timeout\"}"))];
+    cmd_check_str(test_infrastructure_detail(remedied.clone()), "${test_infrastructure_message()} Remedy: raise --timeout");
+}
+
+test "the last --test selector is applied" {
+    let parsed = cmd_options(["--test", "test_ranked[1-admin]", "--test", "test_other"]) ?? empty_test_options(Option.None, false, false, false);
+    cmd_check_eq(parsed.clone().tests.len(), 2);
+    match test_test_selector(parsed.clone()) {
+        .Some(name) => cmd_check_str(name.clone(), "test_other"),
+        .None => cmd_check_bool(false)
+    }
+    let bare = empty_test_options(Option.None, false, false, false);
+    cmd_check_bool(test_test_selector(bare.clone()) is .None);
+}
+
+test "discovered suites are mapped into a native manifest" {
+    let tests: Vec<DiscoveredTest> = [
+        cmd_discovered_test("test_ranked[1-admin]", ["parameterized"], Option.None),
+        cmd_discovered_test("test_scene", [], Option.Some("res://scene.tscn"))
+    ];
+    let discovered: Vec<DiscoveredSuite> = [cmd_discovered_suite(tests.clone())];
+    let suites = test_suite_manifest(discovered.clone());
+    cmd_check_eq(suites.clone().len(), 1);
+    let suite = suites[0].clone();
+    cmd_check_str(suite.clone().name, "RankedSuite");
+    cmd_check_str(suite.clone().path, "res://test/ranked_suite.gd");
+    cmd_check_str(native_runtime_mode_text(suite.clone().runtime), "native");
+    cmd_check_bool(suite.clone().isolated);
+    cmd_check_bool(!suite.clone().integration_declared);
+    cmd_check_eq(suite.clone().tags.len(), 1);
+    cmd_check_bool(suite.clone().integration is .None);
+    cmd_check_eq(suite.clone().tests.len(), 2);
+    let mapped = suite.clone().tests;
+    cmd_check_str(mapped[0].clone().name, "test_ranked[1-admin]");
+    cmd_check_eq(mapped[0].clone().tags.len(), 1);
+    cmd_check_eq(mapped[0].clone().timeout_seconds, 0.5);
+    cmd_check_eq(mapped[0].clone().retries, 1);
+    cmd_check_bool(mapped[0].clone().parameters is .None);
+    cmd_check_bool(mapped[1].clone().integration is .Some);
+    match mapped[1].clone().integration {
+        .Some(spec) => {
+            cmd_check_str(spec.clone().scene ?? "", "res://scene.tscn");
+            cmd_check_eq(spec.clone().resources.len(), 0);
+        },
+        .None => cmd_check_bool(false)
+    }
+}

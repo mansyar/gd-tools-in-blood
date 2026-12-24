@@ -87,6 +87,32 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accepted for symmetry; report output is always JSON",
     )
+    runner_compare = subparsers.add_parser(
+        "compare-native-test-runner",
+        help=(
+            "compare native test-runner contract vectors against a "
+            "native binary"
+        ),
+    )
+    runner_compare.add_argument(
+        "--binary",
+        required=True,
+        help="path to the native executable to compare",
+    )
+    runner_compare.add_argument(
+        "--json",
+        action="store_true",
+        help="accepted for symmetry; report output is always JSON",
+    )
+    addon_parser = subparsers.add_parser(
+        "addon-assets",
+        help="generate or check the bundled native-test addon module",
+    )
+    addon_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the committed module without writing",
+    )
     return parser
 
 
@@ -170,6 +196,28 @@ def _dispatch(args: argparse.Namespace) -> int:
         from gdtools_oracle.parser_compare import compare_native_parser
 
         result = compare_native_parser(Path(args.binary), root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "compare-native-test-runner":
+        from gdtools_oracle.test_runner_compare import (
+            compare_native_runner,
+        )
+
+        result = compare_native_runner(Path(args.binary), root)
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "addon-assets":
+        from gdtools_oracle.addon_assets import (
+            verify_addon_assets,
+            write_addon_assets_module,
+        )
+
+        if args.check:
+            result = verify_addon_assets(root)
+        else:
+            result = write_addon_assets_module(root)
         _emit(result)
         return 0 if result["status"] == "ok" else 1
 

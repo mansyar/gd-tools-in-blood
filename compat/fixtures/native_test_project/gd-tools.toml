@@ -1,0 +1,4 @@
+[test]
+test_dirs = ["test"]
+timeout_seconds = 0.5
+retries = 1

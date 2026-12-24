@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites><testsuite name="gd-tools-native" tests="1" failures="1" skipped="0" time="0.500000"><properties><property name="artifact_index" value="/project/.gd-tools/artifacts/run-123/artifacts.json" /></properties><testcase classname="FailingSuite" name="test_fail" time="0.500000"><failure message="Test failed" /></testcase></testsuite></testsuites>

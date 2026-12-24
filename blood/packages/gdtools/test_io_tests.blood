@@ -1,0 +1,60 @@
+namespace gdtools;
+
+// Atomic IO tests (FR-14, NFR-2, NFR-5): parent creation, replace
+// semantics, byte fidelity and temp-file hygiene.
+
+test "parent and base name helpers split paths" {
+    std.test.assert_eq_str("nested parent", io_parent_dir("a/b/c.txt"), "a/b")
+    std.test.assert_eq_str("flat parent", io_parent_dir("c.txt"), "")
+    std.test.assert_eq_str("base name", io_base_name("a/b/c.txt"), "c.txt")
+    std.test.assert_eq_str("bare base name", io_base_name("c.txt"), "c.txt")
+}
+
+test "atomic text writes create parents and replace content" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-io")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("out")?
+        let deep = std.path.join(root.clone(), "nested/deeper/results.json")
+        atomic_write_text(deep.clone(), "one")?
+        let written = std.sys.Fs.read_text_os(std.path.OsPath.from_str(deep.clone()))?
+        std.test.assert_eq_str("first write", written.clone(), "one")
+        atomic_write_text(deep.clone(), "two")?
+        let replaced = std.sys.Fs.read_text_os(std.path.OsPath.from_str(deep.clone()))?
+        std.test.assert_eq_str("replaced", replaced.clone(), "two")
+        let parent = std.path.join(root.clone(), "nested/deeper")
+        let entries = std.sys.Fs.list(parent.clone())?
+        std.test.assert_eq("single entry after replace", entries.len(), 1)
+        std.test.assert_eq_str("entry name", entries[0].clone().name.clone(), "results.json")
+    }
+}
+
+test "atomic byte writes keep payloads byte exact" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-io-bytes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let target = tmp.join("payload.bin")?
+        let payload = std.bytes.of_str("gd\ttools\n")
+        atomic_write_bytes(target.clone(), payload.clone())?
+        let reloaded = std.sys.Fs.read_os(std.path.OsPath.from_str(target.clone()))?
+        std.test.assert_eq("byte length", reloaded.clone().len(), payload.clone().len())
+        std.test.assert_msg(std.bytes.eq(reloaded.clone().view_of(), payload.clone().view_of()), "payload bytes match")
+    }
+}
+
+test "durable writes publish UTF-8 content" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-io-durable")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let target = tmp.join("report.txt")?
+        durable_write_text(target.clone(), "durable\n")?
+        let reloaded = std.sys.Fs.read_text_os(std.path.OsPath.from_str(target.clone()))?
+        std.test.assert_eq_str("durable content", reloaded.clone(), "durable\n")
+        let dir = tmp.join("durable-out")?
+        let nested = std.path.join(dir.clone(), "report.txt")
+        durable_write_text(nested.clone(), "durable\n")?
+        let entries = std.sys.Fs.list(dir.clone())?
+        std.test.assert_eq("temp file cleaned up", entries.len(), 1)
+        std.test.assert_eq_str("only the target remains", entries[0].clone().name.clone(), "report.txt")
+    }
+}

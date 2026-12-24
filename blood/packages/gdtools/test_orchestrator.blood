@@ -1,0 +1,517 @@
+namespace gdtools;
+
+// ---------------------------------------------------------------------------
+// Sequential suite orchestration for the native test runtime
+// (FR-9, FR-10, FR-16, FR-17, NFR-4, NFR-5).
+//
+// Suites run one process at a time, in discovery order, each with its own
+// manifest, result, event stream, log and screenshot paths passed through the
+// environment. A suite that hangs, crashes, or writes a document the protocol
+// cannot read becomes a synthetic `<process>` error result instead of taking
+// the whole run down, and an interrupt stops dispatch and reports exit 130.
+// ---------------------------------------------------------------------------
+
+/// Everything the suites of one run share.
+priv struct NativeRunContext {
+    priv project_root: str,
+    priv godot_binary: str,
+    priv run_dir: str,
+    priv run_id: str,
+    priv process_timeout_seconds: i64,
+    priv worker_slot: str
+}
+
+/// Builds a run context.
+priv fn native_run_context(
+    project_root: str,
+    godot_binary: str,
+    run_dir: str,
+    run_id: str,
+    process_timeout_seconds: i64,
+    worker_slot: str
+) -> NativeRunContext {
+    return NativeRunContext {
+        project_root: project_root.clone(),
+        godot_binary: godot_binary.clone(),
+        run_dir: run_dir.clone(),
+        run_id: run_id.clone(),
+        process_timeout_seconds: process_timeout_seconds,
+        worker_slot: worker_slot.clone()
+    }
+}
+
+/// What one suite execution produced.
+priv struct NativeSuiteOutcome {
+    priv tests: Vec<NativeTestResult>,
+    priv has_failure: bool,
+    priv has_error: bool,
+    priv interrupted: bool,
+    priv stdout: str,
+    priv stderr: str
+}
+
+/// Builds a suite outcome.
+priv fn native_suite_outcome(
+    tests: Vec<NativeTestResult>,
+    has_failure: bool,
+    has_error: bool,
+    interrupted: bool,
+    stdout: str,
+    stderr: str
+) -> NativeSuiteOutcome {
+    return NativeSuiteOutcome {
+        tests: tests.clone(),
+        has_failure: has_failure,
+        has_error: has_error,
+        interrupted: interrupted,
+        stdout: stdout.clone(),
+        stderr: stderr.clone()
+    }
+}
+
+/// Interrupt raised when the user stops a run with SIGINT or SIGTERM.
+priv struct NativeInterruptError {
+    priv message: str
+}
+
+/// Message reported for an interrupted run.
+priv fn native_interrupt_message() -> str {
+    return "Test run interrupted. In-flight Godot processes were killed."
+}
+
+/// Exit code for an interrupted run.
+priv fn native_interrupt_exit_code() -> u8 {
+    return 130
+}
+
+/// Builds the interrupt error.
+priv fn native_interrupt_error() -> NativeInterruptError {
+    return NativeInterruptError { message: native_interrupt_message() }
+}
+
+// ---------------------------------------------------------------------------
+// Status contract (FR-16)
+// ---------------------------------------------------------------------------
+
+/// Exit code the protocol requires for a suite run result.
+priv fn native_run_status_exit_code(status: NativeRunStatus) -> u8 {
+    let code = match status {
+        NativeRunStatus.Passed => 0,
+        NativeRunStatus.Failed => 1,
+        NativeRunStatus.Errored => 2,
+        NativeRunStatus.Cancelled => 1
+    }
+    return code
+}
+
+/// Aggregate status of a whole run: an infrastructure error outranks a test
+/// failure, which outranks a clean pass.
+priv fn native_run_aggregate_status(has_error: bool, has_failure: bool) -> NativeRunStatus {
+    if has_error {
+        return NativeRunStatus.Errored
+    }
+    if has_failure {
+        return NativeRunStatus.Failed
+    }
+    return NativeRunStatus.Passed
+}
+
+// ---------------------------------------------------------------------------
+// Suite run artifacts (FR-9)
+// ---------------------------------------------------------------------------
+
+/// Four-digit suite index used to name that suite's run artifacts.
+priv fn native_suite_slug(index: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("suite-")
+    if index < 10 {
+        out.push_str("000")
+    } else if index < 100 {
+        out.push_str("00")
+    } else if index < 1000 {
+        out.push_str("0")
+    }
+    out.push_u64(index)
+    return out.finish()
+}
+
+/// Base path (no extension) of one suite's run artifacts.
+priv fn native_suite_file_base(ctx: NativeRunContext, index: u64) -> str {
+    return std.path.join(ctx.clone().run_dir, native_suite_slug(index))
+}
+
+/// True when the suite runs without a window.
+///
+/// An integration suite can ask for a window; everything else is headless so a
+/// test run never steals focus on a developer's machine.
+priv fn native_suite_headless(suite: NativeSuite) -> bool {
+    let integration = suite.clone().integration
+    if integration is .Some(spec) {
+        match spec.mode {
+            NativeExecutionMode.Windowed => return false,
+            _ => {}
+        }
+    }
+    return true
+}
+
+/// Argument vector for one suite run.
+priv fn native_suite_argv(ctx: NativeRunContext, suite: NativeSuite, log_path: str) -> Vec<str> {
+    let args: Vec<str> = []
+    if native_suite_headless(suite.clone()) {
+        args.push("--headless")
+    }
+    let project_root = ctx.clone().project_root
+    args.push("--path")
+    args.push(project_root)
+    args.push("--script")
+    args.push(native_runner_script())
+    args.push("--log-file")
+    args.push(log_path.clone())
+    return args
+}
+
+/// Environment for one suite run.
+///
+/// Snapshot and strict-orphan switches are always cleared: neither feature is
+/// part of this runtime, and inheriting a stale switch would change what the
+/// bundled script does.
+priv fn native_suite_env(
+    ctx: NativeRunContext,
+    suite: NativeSuite,
+    manifest_path: str,
+    result_path: str,
+    events_path: str,
+    log_path: str,
+    screenshot_base: str
+) -> Vec<str> needs { std.sys.Env } {
+    let entries: Vec<ProcessEnvEntry> = [
+        process_env_entry("GD_TOOLS_NATIVE_MANIFEST", manifest_path.clone()),
+        process_env_entry("GD_TOOLS_NATIVE_RESULT", result_path.clone()),
+        process_env_entry("GD_TOOLS_NATIVE_EVENTS", events_path.clone()),
+        process_env_entry("GD_TOOLS_NATIVE_LOG", log_path.clone()),
+        process_env_entry("GD_TOOLS_NATIVE_SCREENSHOT", screenshot_base.clone()),
+        process_env_entry("GD_TOOLS_NATIVE_RUN_ID", ctx.clone().run_id),
+        process_env_entry("GD_TOOLS_SUITE_NAME", suite.clone().name),
+        process_env_entry("GD_TOOLS_WORKER_SLOT", ctx.clone().worker_slot)
+    ]
+    return process_child_env(process_snapshot_env_keys(), entries)
+}
+
+/// Manifest handed to one suite: that suite alone, at the run's root.
+priv fn native_suite_manifest(ctx: NativeRunContext, suite: NativeSuite) -> NativeManifest {
+    let suites: Vec<NativeSuite> = [suite.clone()]
+    return NativeManifest {
+        protocol_version: native_protocol_version(),
+        project_root: ctx.clone().project_root,
+        runtime: suite.clone().runtime,
+        suites: suites,
+        coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic process results (FR-10)
+// ---------------------------------------------------------------------------
+
+/// Builds the diagnostics object attached to a synthetic process failure.
+priv fn native_diagnostics_json(kind: str, expected: str, found: str, remedy: str) -> std.json.Value {
+    let out = std.text.Builder.new()
+    out.push_str("{\"kind\": ")
+    out.push_str(native_json_string(kind))
+    out.push_str(", \"expected\": ")
+    out.push_str(native_json_string(expected))
+    out.push_str(", \"found\": ")
+    out.push_str(native_json_string(found))
+    out.push_str(", \"remedy\": ")
+    out.push_str(native_json_string(remedy))
+    out.push_str("}")
+    let value = std.json.Value.parse(out.finish()) ?? std.json.object().finish()
+    return value
+}
+
+/// Diagnostics for a process-level failure (timeout, crash, or spawn failure).
+priv fn native_process_diagnostics(expected: str, found: str, remedy: str) -> std.json.Value {
+    return native_diagnostics_json("process", expected, found, remedy)
+}
+
+/// Diagnostics for a protocol-level failure.
+priv fn native_protocol_diagnostics(expected: str, found: str, remedy: str) -> std.json.Value {
+    return native_diagnostics_json("protocol", expected, found, remedy)
+}
+
+/// Diagnostics for an engine-level failure.
+priv fn native_engine_diagnostics(expected: str, found: str, remedy: str) -> std.json.Value {
+    return native_diagnostics_json("engine", expected, found, remedy)
+}
+
+/// Builds the synthetic `<process>` result that stands in for a suite whose
+/// process never produced a usable document. The native protocol declares
+/// `attempts` with a default of 1 and requires it to be at least 1, so the
+/// synthetic result mirrors a single attempted run (F3).
+priv fn native_process_error(suite_name: str, message: str, diagnostics: std.json.Value) -> NativeTestResult {
+    return NativeTestResult {
+        suite: suite_name.clone(),
+        name: "<process>",
+        status: NativeTestStatus.Errored,
+        duration_seconds: 0.0,
+        attempts: 1,
+        message: message.clone(),
+        first_failure_message: "",
+        diagnostics: diagnostics.clone(),
+        started_at: .None,
+        finished_at: .None,
+        engine_errors: [],
+        engine_warnings: []
+    }
+}
+
+/// Wraps one synthetic process failure as a suite outcome.
+priv fn native_suite_error_outcome(suite_name: str, message: str, diagnostics: std.json.Value) -> NativeSuiteOutcome {
+    let tests: Vec<NativeTestResult> = [native_process_error(suite_name, message, diagnostics)]
+    return native_suite_outcome(tests, false, true, false, "", "")
+}
+
+/// Outcome of a suite stopped by an interrupt.
+priv fn native_suite_interrupted_outcome() -> NativeSuiteOutcome {
+    let tests: Vec<NativeTestResult> = []
+    return native_suite_outcome(tests, false, false, true, "", "")
+}
+
+/// Joins the captured engine streams onto a synthetic failure message.
+priv fn native_append_suite_output(message: str, stdout: str, stderr: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str(message)
+    let out_text = std.text.trim(stdout)
+    if out_text.len() > 0 {
+        out.push_str("; ")
+        out.push_str(native_bounded_output(out_text))
+    }
+    let err_text = std.text.trim(stderr)
+    if err_text.len() > 0 {
+        out.push_str("; ")
+        out.push_str(native_bounded_output(err_text))
+    }
+    return out.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Suite execution (FR-9)
+// ---------------------------------------------------------------------------
+
+/// Writes the suite manifest and clears stale artifacts so an old result can
+/// never be read as this run's.
+priv fn native_prepare_suite_files(
+    manifest_path: str,
+    manifest: NativeManifest,
+    result_path: str,
+    events_path: str,
+    log_path: str
+) -> Option<str> needs { std.sys.Fs } {
+    let failure: Option<str> = try {
+        atomic_write_text(manifest_path.clone(), native_manifest_json(manifest.clone()))?
+        native_remove_file(result_path.clone())?
+        native_remove_file(events_path.clone())?
+        native_remove_file(log_path.clone())?
+        Option.None
+    } catch {
+        std.sys.IoError { kind, path } => Option.Some("Unable to prepare the suite run files in '${path}': ${std.sys.IoKind.message(kind)}")
+    }
+    return failure
+}
+
+/// Reads a suite run result, or nothing when it is missing or unreadable.
+priv fn native_read_suite_result(result_path: str) -> Option<NativeRunResult> needs { std.sys.Fs } {
+    if std.sys.Fs.exists(result_path.clone()) ?? false {
+        let text = std.sys.Fs.read_text_os(std.path.OsPath.from_str(result_path.clone())) ?? ""
+        let parsed: Option<NativeRunResult> = try {
+            Option.Some(parse_native_run_result(text.clone())?)
+        } catch {
+            ProtocolError { .. } => Option.None
+        }
+        return parsed
+    }
+    return .None
+}
+
+/// Builds the synthetic failure for a suite that produced no usable result.
+priv fn native_suite_unparsed_outcome(
+    suite_name: str,
+    exit_code: i64,
+    result_path: str,
+    run_dir: str,
+    outcome: ProcessOutcome
+) -> NativeSuiteOutcome needs { std.sys.Fs } {
+    let present = std.sys.Fs.exists(result_path.clone()) ?? false
+    let found = if present {
+        "unparseable result.json"
+    } else {
+        "no result.json"
+    }
+    let kind = if present {
+        "protocol"
+    } else {
+        "engine"
+    }
+    let remedy = if present {
+        "the runner wrote an unreadable result.json; verify the gd-tools addon version matches the CLI protocol and re-run"
+    } else {
+        "inspect the engine log under ${run_dir} and re-run the suite directly"
+    }
+    let message = native_append_suite_output(
+        "Godot process exited with code ${exit_code} (${found})",
+        outcome.clone().stdout,
+        outcome.clone().stderr
+    )
+    return native_suite_error_outcome(
+        suite_name,
+        message,
+        native_diagnostics_json(kind, "a parseable native protocol result.json", found, remedy)
+    )
+}
+
+/// Runs one suite in its own Godot process.
+priv fn native_execute_suite(
+    index: u64,
+    suite: NativeSuite,
+    ctx: NativeRunContext
+) -> NativeSuiteOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } {
+    let suite_name = suite.clone().name
+    let base = native_suite_file_base(ctx.clone(), index)
+    let manifest_path = "${base}.manifest.json"
+    let result_path = "${base}.result.json"
+    let events_path = "${base}.events.ndjson"
+    let log_path = "${base}.log"
+    let manifest = native_suite_manifest(ctx.clone(), suite.clone())
+    let prepared = native_prepare_suite_files(manifest_path.clone(), manifest, result_path.clone(), events_path.clone(), log_path.clone())
+    if prepared is .Some(failure) {
+        return native_suite_error_outcome(
+            suite_name.clone(),
+            failure,
+            native_engine_diagnostics(
+                "a writable run directory",
+                "an unwritable run directory",
+                "check the run directory permissions and re-run"
+            )
+        )
+    }
+    let env = native_suite_env(ctx.clone(), suite.clone(), manifest_path.clone(), result_path.clone(), events_path.clone(), log_path.clone(), base.clone())
+    let args = native_suite_argv(ctx.clone(), suite.clone(), log_path.clone())
+    let outcome = try {
+        process_run_captured(ctx.clone().godot_binary, args, Option.None, env, native_timeout_ns(ctx.clone().process_timeout_seconds))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return native_suite_error_outcome(
+                suite_name.clone(),
+                "Unable to start the Godot process '${ctx.clone().godot_binary}': ${std.sys.IoKind.message(kind)}",
+                native_engine_diagnostics(
+                    "a runnable Godot process",
+                    "an unrunnable Godot process",
+                    "verify the configured Godot binary and re-run"
+                )
+            )
+        }
+    }
+    if outcome.clone().interrupted {
+        return native_suite_interrupted_outcome()
+    }
+    let timeout_text = native_timeout_text(ctx.clone().process_timeout_seconds)
+    if outcome.clone().timed_out {
+        return native_suite_error_outcome(
+            suite_name.clone(),
+            "Godot process timed out after ${timeout_text}s running suite '${suite_name}'",
+            native_process_diagnostics(
+                "completion within ${timeout_text}s",
+                "timeout",
+                "increase the timeout (--timeout or [test].timeout_seconds) and re-run"
+            )
+        )
+    }
+    let exit_code = process_outcome_code(outcome.clone())
+    let parsed = native_read_suite_result(result_path.clone())
+    if parsed is .Some(result) {
+        let status_text = native_run_status_text(result.clone().status)
+        let expected = native_run_status_exit_code(result.clone().status).to_i64()
+        if exit_code != expected {
+            return native_suite_error_outcome(
+                suite_name.clone(),
+                "Native result status ${status_text} disagrees with process exit code ${exit_code}",
+                native_protocol_diagnostics(
+                    "exit code ${expected} for status '${status_text}'",
+                    "exit code ${exit_code}",
+                    "re-run the suite directly to reproduce; report this if it persists"
+                )
+            )
+        }
+        let result_tests = result.clone().tests
+        let has_failure = status_text == "failed"
+        let has_error = status_text == "error"
+        return native_suite_outcome(result_tests, has_failure, has_error, false, outcome.clone().stdout, outcome.clone().stderr)
+    }
+    return native_suite_unparsed_outcome(suite_name.clone(), exit_code, result_path.clone(), ctx.clone().run_dir, outcome.clone())
+}
+
+// ---------------------------------------------------------------------------
+// Run execution (FR-16, FR-17)
+// ---------------------------------------------------------------------------
+
+/// Runs every suite in discovery order and aggregates the result.
+///
+/// An interrupt during one suite kills that suite's process tree and stops
+/// dispatch: no further suite is started, and the caller sees a clean
+/// interrupt rather than a half-written document.
+priv fn native_run_suites(
+    suites: Vec<NativeSuite>,
+    ctx: NativeRunContext
+) -> NativeRunResult needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { NativeInterruptError } {
+    let tests: Vec<NativeTestResult> = []
+    let out_parts: Vec<str> = []
+    let err_parts: Vec<str> = []
+    let has_error = false
+    let has_failure = false
+    let index: u64 = 0
+    while index < suites.len() {
+        let outcome = native_execute_suite(index, suites[index].clone(), ctx)
+        if outcome.clone().interrupted {
+            fail native_interrupt_error()
+        }
+        let outcome_tests = outcome.clone().tests
+        let test_index: u64 = 0
+        while test_index < outcome_tests.len() {
+            tests.push(outcome_tests[test_index].clone())
+            test_index = test_index + 1
+        }
+        if outcome.clone().has_error {
+            has_error = true
+        }
+        if outcome.clone().has_failure {
+            has_failure = true
+        }
+        if outcome.clone().stdout.len() > 0 {
+            let suite_out = outcome.clone().stdout
+            out_parts.push(suite_out)
+        }
+        if outcome.clone().stderr.len() > 0 {
+            let suite_err = outcome.clone().stderr
+            err_parts.push(suite_err)
+        }
+        index = index + 1
+    }
+    let diagnostics = std.json.object().finish()
+    return NativeRunResult {
+        protocol_version: native_protocol_version(),
+        run_id: ctx.clone().run_id,
+        status: native_run_aggregate_status(has_error, has_failure),
+        tests: tests,
+        coverage_data_path: .None,
+        artifact_index_path: .None,
+        fail_fast: .None,
+        diagnostics: diagnostics,
+        started_at: .None,
+        finished_at: .None,
+        engine_errors: [],
+        engine_warnings: [],
+        stdout: std.text.join(out_parts, "\n"),
+        stderr: std.text.join(err_parts, "\n")
+    }
+}

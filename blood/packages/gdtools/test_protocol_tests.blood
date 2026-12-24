@@ -1,0 +1,363 @@
+namespace gdtools;
+
+// Unit tests for the strict native test protocol codecs (FR-11, FR-14,
+// NFR-5). Each failure case asserts the pinned validation message so the
+// port stays comparable with the pinned upstream wording.
+
+/// Fail a test with `message` while keeping the error type intact.
+priv fn protocol_assert_error(message: str) -> ProtocolError needs { std.test.Asserts } {
+    std.test.assert_msg(false, message.clone())
+    return protocol_error(message)
+}
+
+priv fn protocol_json_ok(text: str) -> std.json.Value needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        parse_protocol_json(text.clone(), "fixture")?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn manifest_ok(text: str) -> NativeManifest needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        parse_native_manifest(text.clone())?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn preflight_ok(text: str) -> NativePreflightResult needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        parse_native_preflight_result(text.clone())?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn run_result_ok(text: str) -> NativeRunResult needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        parse_native_run_result(text.clone())?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn suite_ok(text: str) -> NativeSuite needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        decode_native_suite(protocol_json_ok(text.clone())?, "s")?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn test_ok(text: str) -> NativeTest needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        decode_native_test(protocol_json_ok(text.clone())?, "t")?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn params_ok(text: str) -> NativeTestParameters needs { std.test.Asserts } fails { ProtocolError } {
+    let outcome = try {
+        decode_native_parameters(protocol_json_ok(text.clone())?, "params")?
+    } catch {
+        ProtocolError { message, .. } => fail protocol_assert_error(message)
+    }
+    return outcome
+}
+
+priv fn manifest_outcome(text: str) -> str {
+    let outcome = try {
+        parse_native_manifest(text.clone())?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+priv fn preflight_outcome(text: str) -> str {
+    let outcome = try {
+        parse_native_preflight_result(text.clone())?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+priv fn run_result_outcome(text: str) -> str {
+    let outcome = try {
+        parse_native_run_result(text.clone())?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+priv fn suite_outcome(text: str) -> str {
+    let outcome = try {
+        decode_native_suite(parse_protocol_json(text.clone(), "fixture")?, "s")?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+priv fn test_outcome(text: str) -> str {
+    let outcome = try {
+        decode_native_test(parse_protocol_json(text.clone(), "fixture")?, "t")?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+priv fn parameters_outcome(text: str) -> str {
+    let outcome = try {
+        decode_native_parameters(parse_protocol_json(text.clone(), "fixture")?, "params")?
+        "ok"
+    } catch {
+        ProtocolError { message, .. } => message
+    }
+    return outcome
+}
+
+test "manifest applies protocol defaults and rejects foreign versions" {
+    let parsed = manifest_ok("{\"project_root\": \"/p\", \"runtime\": \"native\"}")?
+    std.test.assert_eq("protocol version", parsed.clone().protocol_version, 4)
+    std.test.assert_eq("suite count", parsed.clone().suites.len(), 0)
+    std.test.assert_eq("coverage disabled", parsed.clone().coverage.enabled, false)
+    std.test.assert_eq_str("root", parsed.clone().project_root, "/p")
+    std.test.assert_eq_str("runtime text", native_runtime_mode_text(parsed.clone().runtime), "native")
+    std.test.assert_eq_str(
+        "version error",
+        manifest_outcome("{\"protocol_version\": 3, \"project_root\": \"/p\", \"runtime\": \"native\"}"),
+        "native manifest: unsupported protocol_version 3"
+    )
+}
+
+test "manifest rejects unknown keys and unknown runtimes" {
+    std.test.assert_eq_str(
+        "unknown key",
+        manifest_outcome("{\"project_root\": \"/p\", \"runtime\": \"native\", \"surprise\": 1}"),
+        "native manifest: unexpected field \"surprise\""
+    )
+    std.test.assert_eq_str(
+        "unknown runtime",
+        manifest_outcome("{\"project_root\": \"/p\", \"runtime\": \"gutx\"}"),
+        "native manifest.runtime: runtime must be one of native, gut"
+    )
+    std.test.assert_eq_str(
+        "missing root",
+        manifest_outcome("{\"runtime\": \"native\"}"),
+        "native manifest: missing required field \"project_root\""
+    )
+    std.test.assert_eq_str("not an object", manifest_outcome("[]"), "native manifest: expected a JSON object")
+    std.test.assert_eq_str("not json", manifest_outcome("not json"), "native manifest: invalid JSON document")
+}
+
+test "suite decodes integration defaults and rejects foreign keys" {
+    let parsed = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"resources\": {\"main\": \"res://scene.tscn\"}}}")?
+    std.test.assert_eq_str("name", parsed.clone().name, "a")
+    std.test.assert_eq("integration present", parsed.clone().integration is .Some(_), true)
+    let integration = parsed.clone().integration ?? NativeSuiteIntegration { scene: .None, resources: [], mode: .Headless }
+    std.test.assert_eq_str("mode", native_execution_mode_text(integration.clone().mode), "headless")
+    std.test.assert_eq("resource count", integration.clone().resources.len(), 1)
+    std.test.assert_eq_str("resource name", integration.clone().resources[0].clone().name, "main")
+    std.test.assert_eq_str("resource path", integration.clone().resources[0].clone().path, "res://scene.tscn")
+    std.test.assert_eq("no tests", parsed.clone().tests.len(), 0)
+    std.test.assert_eq_str(
+        "unknown integration key",
+        suite_outcome("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"mode\": \"headless\", \"timers\": 2}}"),
+        "s.integration: unexpected field \"timers\""
+    )
+    std.test.assert_eq_str(
+        "unknown suite key",
+        suite_outcome("{\"name\": \"a\", \"path\": \"res://a.gd\", \"gpu\": true}"),
+        "s: unexpected field \"gpu\""
+    )
+}
+
+test "resource paths reject relative segments and foreign schemes" {
+    std.test.assert_eq("dot segment", native_resource_path_has_relative_segment("res://a/./b"), true)
+    std.test.assert_eq("dotdot segment", native_resource_path_has_relative_segment("res://a/../b"), true)
+    std.test.assert_eq("trailing dotdot", native_resource_path_has_relative_segment("res://a/.."), true)
+    std.test.assert_eq("clean path", native_resource_path_has_relative_segment("res://a/b.c"), false)
+    std.test.assert_eq("empty body", is_native_resource_path("res://"), false)
+    std.test.assert_eq("user scheme", is_native_resource_path("user://a"), false)
+    std.test.assert_eq_str(
+        "relative path error",
+        suite_outcome("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"scene\": \"res://a/../b.tscn\"}}"),
+        "s.integration.scene: path segments must not be '.' or '..': \"res://a/../b.tscn\""
+    )
+    std.test.assert_eq_str(
+        "scheme error",
+        suite_outcome("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"scene\": \"scene.tscn\"}}"),
+        "s.integration.scene: expected a res:// path"
+    )
+}
+
+test "tests enforce timeout and retry bounds" {
+    std.test.assert_eq_str("zero timeout", test_outcome("{\"name\": \"a\", \"timeout_seconds\": 0}"), "t: timeout_seconds must be greater than 0.")
+    std.test.assert_eq_str("negative retries", test_outcome("{\"name\": \"a\", \"retries\": -1}"), "t: retries must be greater than or equal to 0.")
+    std.test.assert_eq_str("missing name", test_outcome("{\"timeout_seconds\": 1}"), "t: missing required field \"name\"")
+    std.test.assert_eq_str("bad tags", test_outcome("{\"name\": \"a\", \"tags\": [3]}"), "t.tags[0]: expected a string")
+    let parsed = test_ok("{\"name\": \"a\", \"tags\": [\"fast\"], \"timeout_seconds\": 2.5, \"retries\": 2}")?
+    std.test.assert_eq_str("name", parsed.clone().name, "a")
+    std.test.assert_msg(parsed.clone().timeout_seconds == 2.5, "timeout 2.5")
+    std.test.assert_eq("retries", parsed.clone().retries, 2)
+    std.test.assert_eq_str("tag", parsed.clone().tags[0].clone(), "fast")
+}
+
+test "parameters validate names, rows and indices" {
+    std.test.assert_eq_str("blank name", parameters_outcome("{\"names\": [\"\"]}"), "params: parameter names must be non-empty strings")
+    std.test.assert_eq_str("no names", parameters_outcome("{\"names\": []}"), "params: parameter names must be non-empty strings")
+    std.test.assert_eq_str("duplicate name", parameters_outcome("{\"names\": [\"a\", \"a\"]}"), "params: parameter names must be unique")
+    std.test.assert_eq_str(
+        "row shape",
+        parameters_outcome("{\"names\": [\"a\", \"b\"], \"values\": [[1]]}"),
+        "params: parameter value set 0 has 1 values; expected 2"
+    )
+    std.test.assert_eq_str(
+        "index count",
+        parameters_outcome("{\"names\": [\"a\"], \"values\": [[1], [2]], \"indices\": [0]}"),
+        "params: parameter indices must supply one original index per value set; got 1 indices for 2 value sets"
+    )
+    std.test.assert_eq_str(
+        "negative index",
+        parameters_outcome("{\"names\": [\"a\"], \"values\": [[1]], \"indices\": [-1]}"),
+        "params: parameter indices must be non-negative"
+    )
+    std.test.assert_eq_str(
+        "unknown parameter key",
+        parameters_outcome("{\"names\": [\"a\"], \"kinds\": [\"int\"]}"),
+        "params: unexpected field \"kinds\""
+    )
+    let parsed = params_ok("{\"names\": [\"a\", \"b\"], \"values\": [[1, 2], [3, 4]], \"indices\": [7, 8]}")?
+    std.test.assert_eq("name count", parsed.clone().names.len(), 2)
+    std.test.assert_eq("row count", parsed.clone().values.len(), 2)
+    std.test.assert_eq("second row width", parsed.clone().values[1].clone().len(), 2)
+    let indices: Vec<i64> = parsed.clone().indices ?? []
+    std.test.assert_eq("index count", indices.len(), 2)
+    std.test.assert_eq("first index", indices[0], 7)
+}
+
+test "suites expose batch eligibility rules" {
+    let plain = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"tests\": [{\"name\": \"t\"}]}")?
+    std.test.assert_eq("plain eligible", native_suite_batch_eligible(plain.clone()), true)
+    std.test.assert_eq("test count", plain.clone().tests.len(), 1)
+    std.test.assert_eq_str("test name", plain.clone().tests[0].clone().name, "t")
+    let windowed = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"mode\": \"windowed\"}}")?
+    std.test.assert_eq("windowed ineligible", native_suite_batch_eligible(windowed.clone()), false)
+    let isolated = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"isolated\": true}")?
+    std.test.assert_eq("isolated ineligible", native_suite_batch_eligible(isolated.clone()), false)
+    let declared = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration_declared\": true}")?
+    std.test.assert_eq("declared ineligible", native_suite_batch_eligible(declared.clone()), false)
+    let gut = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"runtime\": \"gut\"}")?
+    std.test.assert_eq("gut ineligible", native_suite_batch_eligible(gut.clone()), false)
+    let scene = suite_ok("{\"name\": \"a\", \"path\": \"res://a.gd\", \"integration\": {\"scene\": \"res://a.tscn\"}}")?
+    std.test.assert_eq("scene ineligible", native_suite_batch_eligible(scene.clone()), false)
+}
+
+test "preflight payloads stay status consistent" {
+    let ok = preflight_ok("{\"status\": \"ok\", \"suites\": []}")?
+    std.test.assert_eq_str("ok status", native_preflight_status_text(ok.clone().status), "ok")
+    std.test.assert_eq("ok error absent", ok.clone().error is .None, true)
+    std.test.assert_eq_str(
+        "ok with error",
+        preflight_outcome("{\"status\": \"ok\", \"error\": \"boom\"}"),
+        "native preflight: successful preflight cannot include an error"
+    )
+    std.test.assert_eq_str(
+        "error without text",
+        preflight_outcome("{\"status\": \"error\"}"),
+        "native preflight: failed preflight requires actionable error text"
+    )
+    std.test.assert_eq_str(
+        "error with blank text",
+        preflight_outcome("{\"status\": \"error\", \"error\": \"  \"}"),
+        "native preflight: failed preflight requires actionable error text"
+    )
+    std.test.assert_eq_str(
+        "unknown status",
+        preflight_outcome("{\"status\": \"maybe\"}"),
+        "native preflight.status: status must be one of ok, error"
+    )
+}
+
+test "run results map statuses and validate bounds" {
+    let text = "{\"protocol_version\": 4, \"run_id\": \"r1\", \"status\": \"failed\", \"tests\": [{\"suite\": \"s\", \"name\": \"a\", \"status\": \"passed\"}, {\"suite\": \"s\", \"name\": \"b\", \"status\": \"pending\"}, {\"suite\": \"s\", \"name\": \"c\", \"status\": \"timeout\", \"attempts\": 2, \"first_failure_message\": \"flaky\"}]}"
+    let parsed = run_result_ok(text)?
+    std.test.assert_eq_str("run status", native_run_status_text(parsed.clone().status), "failed")
+    std.test.assert_eq("test count", parsed.clone().tests.len(), 3)
+    std.test.assert_eq_str("pass bucket", native_test_status_bucket(parsed.clone().tests[0].clone().status), "pass")
+    std.test.assert_eq_str("pending bucket", native_test_status_bucket(parsed.clone().tests[1].clone().status), "skip")
+    std.test.assert_eq_str("timeout bucket", native_test_status_bucket(parsed.clone().tests[2].clone().status), "fail")
+    std.test.assert_eq("timeout failed", native_test_status_failed(parsed.clone().tests[2].clone().status), true)
+    std.test.assert_eq("attempts", parsed.clone().tests[2].clone().attempts, 2)
+    std.test.assert_eq_str("first failure", parsed.clone().tests[2].clone().first_failure_message, "flaky")
+    std.test.assert_eq_str("default message", parsed.clone().tests[0].clone().message, "")
+    std.test.assert_eq_str(
+        "unknown test key",
+        run_result_outcome("{\"run_id\": \"r\", \"status\": \"passed\", \"tests\": [{\"suite\": \"s\", \"name\": \"a\", \"status\": \"passed\", \"extra\": 1}]}"),
+        "native run result.tests[0]: unexpected field \"extra\""
+    )
+    std.test.assert_eq_str(
+        "unknown test status",
+        run_result_outcome("{\"run_id\": \"r\", \"status\": \"passed\", \"tests\": [{\"suite\": \"s\", \"name\": \"a\", \"status\": \"happy\"}]}"),
+        "native run result.tests[0].status: unknown test status \"happy\""
+    )
+    std.test.assert_eq_str(
+        "zero attempts",
+        run_result_outcome("{\"run_id\": \"r\", \"status\": \"passed\", \"tests\": [{\"suite\": \"s\", \"name\": \"a\", \"status\": \"passed\", \"attempts\": 0}]}"),
+        "native run result.tests[0]: attempts must be greater than or equal to 1."
+    )
+    std.test.assert_eq_str(
+        "negative duration",
+        run_result_outcome("{\"run_id\": \"r\", \"status\": \"passed\", \"tests\": [{\"suite\": \"s\", \"name\": \"a\", \"status\": \"passed\", \"duration_seconds\": -0.5}]}"),
+        "native run result.tests[0]: duration_seconds must be greater than or equal to 0."
+    )
+    std.test.assert_eq_str(
+        "unknown run status",
+        run_result_outcome("{\"run_id\": \"r\", \"status\": \"weird\"}"),
+        "native run result.status: unknown run status \"weird\""
+    )
+    std.test.assert_eq_str(
+        "foreign version",
+        run_result_outcome("{\"protocol_version\": 2, \"run_id\": \"r\", \"status\": \"passed\"}"),
+        "native run result: unsupported protocol_version 2"
+    )
+    std.test.assert_eq_str(
+        "missing run id",
+        run_result_outcome("{\"status\": \"passed\"}"),
+        "native run result: missing required field \"run_id\""
+    )
+}
+
+test "status text codecs round trip" {
+    std.test.assert_eq_str("passed", native_test_status_text(.Passed), "passed")
+    std.test.assert_eq_str("failed", native_test_status_text(.Failed), "failed")
+    std.test.assert_eq_str("skipped", native_test_status_text(.Skipped), "skipped")
+    std.test.assert_eq_str("pending", native_test_status_text(.Pending), "pending")
+    std.test.assert_eq_str("error", native_test_status_text(.Errored), "error")
+    std.test.assert_eq_str("timeout", native_test_status_text(.TimedOut), "timeout")
+    std.test.assert_eq_str("crashed", native_test_status_text(.Crashed), "crashed")
+    std.test.assert_eq_str("passed back", native_test_status_text(parse_native_test_status("passed", "t") catch { ProtocolError { .. } => .Crashed }), "passed")
+    std.test.assert_eq_str("error back", native_test_status_text(parse_native_test_status("error", "t") catch { ProtocolError { .. } => .Passed }), "error")
+    std.test.assert_eq_str("run cancelled", native_run_status_text(parse_native_run_status("cancelled", "t") catch { ProtocolError { .. } => .Failed }), "cancelled")
+    std.test.assert_eq_str("runtime gut", native_runtime_mode_text(parse_native_runtime_mode("gut", "t") catch { ProtocolError { .. } => .Native }), "gut")
+    std.test.assert_eq_str("windowed", native_execution_mode_text(parse_native_execution_mode("windowed", "t") catch { ProtocolError { .. } => .Headless }), "windowed")
+    std.test.assert_eq_str("bad mode", native_execution_mode_text(parse_native_execution_mode("both", "t") catch { ProtocolError { .. } => .Headless }), "headless")
+    std.test.assert_eq_str("preflight ok", native_preflight_status_text(parse_native_preflight_status("error", "t") catch { ProtocolError { .. } => .Ok }), "error")
+}

@@ -1,0 +1,916 @@
+namespace gdtools;
+
+// Strict native test protocol (version 4) models and JSON codecs.
+//
+// Ports `gd_tools.native_test.protocol`: unknown keys are rejected,
+// enum values and numeric bounds are validated, parameter names must be
+// non-empty and unique with matching row lengths, resource paths must
+// not contain `.`/`..` segments, and preflight/result payloads stay
+// status-consistent (FR-11, FR-14, NFR-5).
+
+/// Protocol version understood by the native runtime.
+priv fn native_protocol_version() -> i64 {
+    return 4
+}
+
+/// Error code reported when a protocol document is rejected.
+priv fn protocol_error_code() -> str {
+    return "ConfigError"
+}
+
+/// Exit code used for invalid protocol documents.
+priv fn protocol_error_exit_code() -> u8 {
+    return 2
+}
+
+/// One strict protocol validation failure.
+priv struct ProtocolError {
+    priv code: str,
+    priv message: str,
+    priv exit_code: u8
+}
+
+/// Build a protocol validation failure.
+priv fn protocol_error(message: str) -> ProtocolError {
+    return ProtocolError { code: protocol_error_code(), message: message.clone(), exit_code: protocol_error_exit_code() }
+}
+
+/// Runtime selector.
+priv enum NativeRuntimeMode {
+    Native,
+    Gut
+}
+
+/// Where an integration scene runs.
+priv enum NativeExecutionMode {
+    Headless,
+    Windowed
+}
+
+/// Status of a single native test case.
+priv enum NativeTestStatus {
+    Passed,
+    Failed,
+    Skipped,
+    Pending,
+    Errored,
+    TimedOut,
+    Crashed
+}
+
+/// Overall status of a native run.
+priv enum NativeRunStatus {
+    Passed,
+    Failed,
+    Errored,
+    Cancelled
+}
+
+/// Status of a native preflight payload.
+priv enum NativePreflightStatus {
+    Ok,
+    Errored
+}
+
+/// Text form of a runtime selector.
+priv fn native_runtime_mode_text(mode: NativeRuntimeMode) -> str {
+    match mode {
+        NativeRuntimeMode.Native => "native",
+        NativeRuntimeMode.Gut => "gut"
+    }
+}
+
+/// Text form of an execution mode.
+priv fn native_execution_mode_text(mode: NativeExecutionMode) -> str {
+    match mode {
+        NativeExecutionMode.Headless => "headless",
+        NativeExecutionMode.Windowed => "windowed"
+    }
+}
+
+/// Text form of a single test status.
+priv fn native_test_status_text(status: NativeTestStatus) -> str {
+    match status {
+        NativeTestStatus.Passed => "passed",
+        NativeTestStatus.Failed => "failed",
+        NativeTestStatus.Skipped => "skipped",
+        NativeTestStatus.Pending => "pending",
+        NativeTestStatus.Errored => "error",
+        NativeTestStatus.TimedOut => "timeout",
+        NativeTestStatus.Crashed => "crashed"
+    }
+}
+
+/// Text form of an overall run status.
+priv fn native_run_status_text(status: NativeRunStatus) -> str {
+    match status {
+        NativeRunStatus.Passed => "passed",
+        NativeRunStatus.Failed => "failed",
+        NativeRunStatus.Errored => "error",
+        NativeRunStatus.Cancelled => "cancelled"
+    }
+}
+
+/// Text form of a preflight status.
+priv fn native_preflight_status_text(status: NativePreflightStatus) -> str {
+    match status {
+        NativePreflightStatus.Ok => "ok",
+        NativePreflightStatus.Errored => "error"
+    }
+}
+
+/// True when a test status counts as a failure for the CLI.
+priv fn native_test_status_failed(status: NativeTestStatus) -> bool {
+    match status {
+        NativeTestStatus.Failed => true,
+        NativeTestStatus.Errored => true,
+        NativeTestStatus.TimedOut => true,
+        NativeTestStatus.Crashed => true,
+        _ => false
+    }
+}
+
+/// Map a native test status onto the CLI bucket (`pass`/`skip`/`fail`).
+priv fn native_test_status_bucket(status: NativeTestStatus) -> str {
+    match status {
+        NativeTestStatus.Passed => "pass",
+        NativeTestStatus.Skipped => "skip",
+        NativeTestStatus.Pending => "skip",
+        _ => "fail"
+    }
+}
+
+/// Parse a runtime selector text.
+priv fn parse_native_runtime_mode(text: str, label: str) -> NativeRuntimeMode fails { ProtocolError } {
+    if text == "native" {
+        return .Native
+    }
+    if text == "gut" {
+        return .Gut
+    }
+    fail protocol_error("$label: runtime must be one of native, gut")
+}
+
+/// Parse an execution mode text.
+priv fn parse_native_execution_mode(text: str, label: str) -> NativeExecutionMode fails { ProtocolError } {
+    if text == "headless" {
+        return .Headless
+    }
+    if text == "windowed" {
+        return .Windowed
+    }
+    fail protocol_error("$label: mode must be one of headless, windowed")
+}
+
+/// Parse a single test status text.
+priv fn parse_native_test_status(text: str, label: str) -> NativeTestStatus fails { ProtocolError } {
+    if text == "passed" {
+        return .Passed
+    }
+    if text == "failed" {
+        return .Failed
+    }
+    if text == "skipped" {
+        return .Skipped
+    }
+    if text == "pending" {
+        return .Pending
+    }
+    if text == "error" {
+        return .Errored
+    }
+    if text == "timeout" {
+        return .TimedOut
+    }
+    if text == "crashed" {
+        return .Crashed
+    }
+    fail protocol_error("$label: unknown test status \"$text\"")
+}
+
+/// Parse an overall run status text.
+priv fn parse_native_run_status(text: str, label: str) -> NativeRunStatus fails { ProtocolError } {
+    if text == "passed" {
+        return .Passed
+    }
+    if text == "failed" {
+        return .Failed
+    }
+    if text == "error" {
+        return .Errored
+    }
+    if text == "cancelled" {
+        return .Cancelled
+    }
+    fail protocol_error("$label: unknown run status \"$text\"")
+}
+
+/// Parse a preflight status text.
+priv fn parse_native_preflight_status(text: str, label: str) -> NativePreflightStatus fails { ProtocolError } {
+    if text == "ok" {
+        return .Ok
+    }
+    if text == "error" {
+        return .Errored
+    }
+    fail protocol_error("$label: status must be one of ok, error")
+}
+
+/// Validate that a document declares the supported protocol version.
+priv fn validate_native_protocol_version(version: i64, label: str) fails { ProtocolError } {
+    if version != native_protocol_version() {
+        fail protocol_error("$label: unsupported protocol_version $version")
+    }
+}
+
+/// True when `text` starts with the `res://` scheme and has a body.
+priv fn is_native_resource_path(text: str) -> bool {
+    if text.len() < 7 {
+        return false
+    }
+    if std.text.byte(text, 0) != 'r' {
+        return false
+    }
+    if std.text.byte(text, 1) != 'e' {
+        return false
+    }
+    if std.text.byte(text, 2) != 's' {
+        return false
+    }
+    if std.text.byte(text, 3) != ':' {
+        return false
+    }
+    if std.text.byte(text, 4) != '/' {
+        return false
+    }
+    if std.text.byte(text, 5) != '/' {
+        return false
+    }
+    return true
+}
+
+/// True when the path body holds a `.` or `..` segment.
+priv fn native_resource_path_has_relative_segment(path: str) -> bool {
+    let total = path.len()
+    let start: u64 = 6
+    let index: u64 = 6
+    let found = false
+    while index <= total {
+        let at_end = index == total
+        if at_end || std.text.byte(path, index) == '/' {
+            if native_segment_is_relative(path, start, index) {
+                found = true
+            }
+            start = index + 1
+        }
+        index = index + 1
+    }
+    return found
+}
+
+/// True when the `[start, stop)` segment is `.` or `..`.
+priv fn native_segment_is_relative(path: str, start: u64, stop: u64) -> bool {
+    let width = stop - start
+    if width == 1 {
+        return std.text.byte(path, start) == '.'
+    }
+    if width == 2 {
+        return std.text.byte(path, start) == '.' && std.text.byte(path, start + 1) == '.'
+    }
+    return false
+}
+
+/// Validate one resource path.
+priv fn validate_native_resource_path(text: str, label: str) -> str fails { ProtocolError } {
+    if !is_native_resource_path(text.clone()) {
+        fail protocol_error("$label: expected a res:// path")
+    }
+    if native_resource_path_has_relative_segment(text.clone()) {
+        fail protocol_error("$label: path segments must not be '.' or '..': \"$text\"")
+    }
+    return text.clone()
+}
+
+/// Read an optional resource path field, validating its shape.
+priv fn protocol_optional_resource_path(obj: std.json.Value, key: str, label: str) -> Option<str> fails { ProtocolError } {
+    let found = protocol_optional_str(obj.clone(), key.clone(), label.clone())?
+    if found is .Some(text) {
+        return .Some(validate_native_resource_path(text, "$label.$key")?)
+    }
+    return .None
+}
+
+/// An empty JSON object, used for absent map-valued fields.
+priv fn protocol_empty_object() -> std.json.Value {
+    return std.json.object().finish()
+}
+
+/// Parse a JSON document, mapping parse failures onto protocol errors.
+priv fn parse_protocol_json(text: str, label: str) -> std.json.Value fails { ProtocolError } {
+    let parsed = try {
+        std.json.Value.parse(text.clone())?
+    } catch {
+        std.json.Bad { .. } => fail protocol_error("$label: invalid JSON document")
+    }
+    return parsed
+}
+
+/// Require `value` to be a JSON object.
+priv fn protocol_require_object(value: std.json.Value, label: str) fails { ProtocolError } {
+    if !value.clone().is_object() {
+        fail protocol_error("$label: expected a JSON object")
+    }
+}
+
+/// True when the allowed key list contains `key`.
+priv fn protocol_key_allowed(allowed: Vec<str>, key: str) -> bool {
+    let count = allowed.len()
+    let index: u64 = 0
+    let found = false
+    while index < count {
+        if allowed[index] == key {
+            found = true
+        }
+        index = index + 1
+    }
+    return found
+}
+
+/// Return the first key of `obj` that is not in `allowed`.
+priv fn protocol_unknown_key(obj: std.json.Value, allowed: Vec<str>, label: str) -> Option<str> {
+    let found: Option<str> = .None
+    match obj.clone() {
+        std.json.Value.Object { keys, .. } => {
+            let index: u64 = 0
+            while index < std.buf.len(keys) {
+                let key = std.buf.get(keys, index).clone()
+                if !protocol_key_allowed(allowed, key) {
+                    return .Some(key)
+                }
+                index = index + 1
+            }
+        }
+        _ => {}
+    }
+    return found
+}
+
+/// Reject objects carrying keys outside `allowed` (`extra=forbid`).
+priv fn protocol_reject_unknown_keys(obj: std.json.Value, allowed: Vec<str>, label: str) fails { ProtocolError } {
+    protocol_require_object(obj.clone(), label.clone())?
+    let unknown = protocol_unknown_key(obj.clone(), allowed.clone(), label.clone())
+    if unknown is .Some(key) {
+        fail protocol_error("$label: unexpected field \"$key\"")
+    }
+}
+
+/// Return the raw value stored under `key`, or `None` when absent/null.
+priv fn protocol_field(obj: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = try {
+        obj.clone().get(key.clone())?
+    } catch {
+        NotFound {} => return .None
+    }
+    if found.clone().is_null() {
+        return .None
+    }
+    return .Some(found)
+}
+
+/// Convert a raw JSON value into a required string.
+priv fn protocol_str_value(raw: std.json.Value, label: str) -> str fails { ProtocolError } {
+    if raw.clone().as_str() is .Some(text) {
+        return text
+    }
+    fail protocol_error("$label: expected a string")
+}
+
+/// Convert a raw JSON value into a required integer.
+///
+/// JSON has one number type, so the native addon re-serializes integers it
+/// parsed from our manifest as floats (`1.0`); the pinned oracle accepts those
+/// through pydantic's lax integer coercion, and the protocol does the same.
+priv fn protocol_i64_value(raw: std.json.Value, label: str) -> i64 fails { ProtocolError } {
+    if raw.clone().as_i64() is .Some(number) {
+        return number
+    }
+    if raw.clone().as_f64() is .Some(value) {
+        if std.f64.trunc(value) == value {
+            return std.f64.to_i64(value)
+        }
+    }
+    fail protocol_error("$label: expected an integer")
+}
+
+/// Read a required string field.
+priv fn protocol_required_str(obj: std.json.Value, key: str, label: str) -> str fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        return protocol_str_value(raw, "$label.$key")?
+    }
+    fail protocol_error("$label: missing required field \"$key\"")
+}
+
+/// Read an optional string field, rejecting a present non-string value.
+priv fn protocol_optional_str(obj: std.json.Value, key: str, label: str) -> Option<str> fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        if raw.clone().is_str() {
+            return .Some(protocol_str_value(raw, "$label.$key")?)
+        }
+        fail protocol_error("$label: field \"$key\" must be a string")
+    }
+    return .None
+}
+
+/// Read an optional integer field.
+priv fn protocol_optional_i64(obj: std.json.Value, key: str, label: str) -> Option<i64> fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        if raw.clone().is_number() {
+            return .Some(protocol_i64_value(raw, "$label.$key")?)
+        }
+        fail protocol_error("$label: field \"$key\" must be an integer")
+    }
+    return .None
+}
+
+/// Read an optional floating point field.
+priv fn protocol_optional_f64(obj: std.json.Value, key: str, label: str) -> Option<f64> fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        if raw.clone().is_number() {
+            if raw.clone().as_f64() is .Some(number) {
+                return .Some(number)
+            }
+        }
+        fail protocol_error("$label: field \"$key\" must be a number")
+    }
+    return .None
+}
+
+/// Read an optional boolean field.
+priv fn protocol_optional_bool(obj: std.json.Value, key: str, label: str) -> Option<bool> fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        if raw.clone().as_bool() is .Some(flag) {
+            return .Some(flag)
+        }
+        fail protocol_error("$label: field \"$key\" must be a boolean")
+    }
+    return .None
+}
+
+/// Unwrap a JSON list into its items.
+priv fn protocol_array_items(value: std.json.Value, label: str) -> Vec<std.json.Value> fails { ProtocolError } {
+    let out: Vec<std.json.Value> = []
+    match value.clone() {
+        std.json.Value.List { items } => {
+            let index: u64 = 0
+            while index < std.buf.len(items) {
+                out.push(std.buf.get(items, index).clone())
+                index = index + 1
+            }
+        }
+        _ => {}
+    }
+    if value.clone().is_array() {
+        return out
+    }
+    fail protocol_error("$label: expected a list")
+}
+
+/// Read a required list field, defaulting to an empty list when absent.
+priv fn protocol_field_array(obj: std.json.Value, key: str, label: str) -> Vec<std.json.Value> fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        return protocol_array_items(raw, "$label.$key")?
+    }
+    return []
+}
+
+/// Read a required object field.
+priv fn protocol_field_object(obj: std.json.Value, key: str, label: str) -> std.json.Value fails { ProtocolError } {
+    let found = protocol_field(obj.clone(), key.clone())
+    if found is .Some(raw) {
+        protocol_require_object(raw.clone(), "$label.$key")?
+        return raw
+    }
+    return protocol_empty_object()
+}
+
+/// Decode a list of JSON items into strings.
+priv fn decode_protocol_string_list(items: Vec<std.json.Value>, label: str) -> Vec<str> fails { ProtocolError } {
+    let out: Vec<str> = []
+    let index: u64 = 0
+    while index < items.len() {
+        out.push(protocol_str_value(items[index].clone(), "$label[$index]")?)
+        index = index + 1
+    }
+    return out
+}
+
+/// One `resources` mapping entry, in document order.
+priv struct NativeResourceEntry {
+    priv name: str,
+    priv path: str
+}
+
+/// Decode a `resources` mapping into ordered entries.
+priv fn decode_native_resource_entries(value: std.json.Value, label: str) -> Vec<NativeResourceEntry> fails { ProtocolError } {
+    protocol_require_object(value.clone(), label.clone())?
+    let entries: Vec<NativeResourceEntry> = []
+    match value.clone() {
+        std.json.Value.Object { keys, values } => {
+            let index: u64 = 0
+            while index < std.buf.len(keys) {
+                let key = std.buf.get(keys, index).clone()
+                let raw = std.buf.get(values, index).clone()
+                let path = protocol_str_value(raw, "$label.$key")?
+                entries.push(NativeResourceEntry { name: key.clone(), path: validate_native_resource_path(path, "$label.$key")? })
+                index = index + 1
+            }
+        }
+        _ => {}
+    }
+    return entries
+}
+
+/// Coverage selection for a native manifest.
+priv struct NativeCoverage {
+    priv enabled: bool,
+    priv plan_path: Option<str>,
+    priv output_path: Option<str>
+}
+
+/// Integration context attached to a single native test.
+priv struct NativeTestIntegration {
+    priv scene: Option<str>,
+    priv resources: Vec<NativeResourceEntry>
+}
+
+/// Integration context declared by a suite.
+priv struct NativeSuiteIntegration {
+    priv scene: Option<str>,
+    priv resources: Vec<NativeResourceEntry>,
+    priv mode: NativeExecutionMode
+}
+
+/// Parameterised test data.
+priv struct NativeTestParameters {
+    priv names: Vec<str>,
+    priv values: Vec<Vec<std.json.Value>>,
+    priv indices: Option<Vec<i64>>
+}
+
+/// One native test case declaration.
+priv struct NativeTest {
+    priv name: str,
+    priv tags: Vec<str>,
+    priv timeout_seconds: f64,
+    priv retries: i64,
+    priv integration: Option<NativeTestIntegration>,
+    priv parameters: Option<NativeTestParameters>
+}
+
+/// One native suite declaration.
+priv struct NativeSuite {
+    priv name: str,
+    priv path: str,
+    priv tests: Vec<NativeTest>,
+    priv tags: Vec<str>,
+    priv integration: Option<NativeSuiteIntegration>,
+    priv runtime: NativeRuntimeMode,
+    priv isolated: bool,
+    priv integration_declared: bool
+}
+
+/// A native manifest document.
+priv struct NativeManifest {
+    priv protocol_version: i64,
+    priv project_root: str,
+    priv runtime: NativeRuntimeMode,
+    priv suites: Vec<NativeSuite>,
+    priv coverage: NativeCoverage
+}
+
+/// A native preflight document.
+priv struct NativePreflightResult {
+    priv protocol_version: i64,
+    priv status: NativePreflightStatus,
+    priv suites: Vec<NativeSuite>,
+    priv error: Option<str>
+}
+
+/// One native test case result.
+priv struct NativeTestResult {
+    priv suite: str,
+    priv name: str,
+    priv status: NativeTestStatus,
+    priv duration_seconds: f64,
+    priv attempts: i64,
+    priv message: str,
+    priv first_failure_message: str,
+    priv diagnostics: std.json.Value,
+    priv started_at: Option<str>,
+    priv finished_at: Option<str>,
+    priv engine_errors: Vec<str>,
+    priv engine_warnings: Vec<str>
+}
+
+/// A native run result document.
+priv struct NativeRunResult {
+    priv protocol_version: i64,
+    priv run_id: str,
+    priv status: NativeRunStatus,
+    priv tests: Vec<NativeTestResult>,
+    priv coverage_data_path: Option<str>,
+    priv artifact_index_path: Option<str>,
+    priv fail_fast: Option<std.json.Value>,
+    priv diagnostics: std.json.Value,
+    priv started_at: Option<str>,
+    priv finished_at: Option<str>,
+    priv engine_errors: Vec<str>,
+    priv engine_warnings: Vec<str>,
+    priv stdout: str,
+    priv stderr: str
+}
+
+/// Decode a coverage section.
+priv fn decode_native_coverage(value: std.json.Value, label: str) -> NativeCoverage fails { ProtocolError } {
+    let allowed: Vec<str> = ["enabled", "plan_path", "output_path"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let enabled = protocol_optional_bool(value.clone(), "enabled", label.clone())? ?? false
+    let plan_path = protocol_optional_str(value.clone(), "plan_path", label.clone())?
+    let output_path = protocol_optional_str(value.clone(), "output_path", label.clone())?
+    return NativeCoverage { enabled: enabled, plan_path: plan_path, output_path: output_path }
+}
+
+/// Decode a test integration section.
+priv fn decode_native_test_integration(value: std.json.Value, label: str) -> NativeTestIntegration fails { ProtocolError } {
+    let allowed: Vec<str> = ["scene", "resources"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let scene = protocol_optional_resource_path(value.clone(), "scene", label.clone())?
+    let resources = decode_native_resource_entries(protocol_field_object(value.clone(), "resources", label.clone())?, "$label.resources")?
+    return NativeTestIntegration { scene: scene, resources: resources }
+}
+
+/// Decode a suite integration section.
+priv fn decode_native_suite_integration(value: std.json.Value, label: str) -> NativeSuiteIntegration fails { ProtocolError } {
+    let allowed: Vec<str> = ["scene", "resources", "mode"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let scene = protocol_optional_resource_path(value.clone(), "scene", label.clone())?
+    let resources = decode_native_resource_entries(protocol_field_object(value.clone(), "resources", label.clone())?, "$label.resources")?
+    let mode_text = protocol_optional_str(value.clone(), "mode", label.clone())? ?? "headless"
+    let mode = parse_native_execution_mode(mode_text, "$label.mode")?
+    return NativeSuiteIntegration { scene: scene, resources: resources, mode: mode }
+}
+
+/// Decode and validate a parameters section.
+priv fn decode_native_parameters(value: std.json.Value, label: str) -> NativeTestParameters fails { ProtocolError } {
+    let allowed: Vec<str> = ["names", "values", "indices"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let names = decode_protocol_string_list(protocol_field_array(value.clone(), "names", label.clone())?, "$label.names")?
+    if names.clone().len() == 0 {
+        fail protocol_error("$label: parameter names must be non-empty strings")
+    }
+    let name_index: u64 = 0
+    while name_index < names.len() {
+        let name = names[name_index].clone()
+        if name.trim().len() == 0 {
+            fail protocol_error("$label: parameter names must be non-empty strings")
+        }
+        let other: u64 = 0
+        while other < name_index {
+            if names[other] == name {
+                fail protocol_error("$label: parameter names must be unique")
+            }
+            other = other + 1
+        }
+        name_index = name_index + 1
+    }
+    let rows = protocol_field_array(value.clone(), "values", label.clone())?
+    let values: Vec<Vec<std.json.Value>> = []
+    let row_index: u64 = 0
+    while row_index < rows.len() {
+        let cells = protocol_array_items(rows[row_index].clone(), "$label.values[$row_index]")?
+        if cells.len() != names.len() {
+            fail protocol_error("$label: parameter value set $row_index has ${cells.len()} values; expected ${names.len()}")
+        }
+        values.push(cells)
+        row_index = row_index + 1
+    }
+    let indices: Option<Vec<i64>> = .None
+    let raw_indices = protocol_field(value.clone(), "indices")
+    if raw_indices is .Some(raw) {
+        let items = protocol_array_items(raw.clone(), "$label.indices")?
+        if items.clone().len() != values.clone().len() {
+            fail protocol_error("$label: parameter indices must supply one original index per value set; got ${items.len()} indices for ${values.len()} value sets")
+        }
+        let picked: Vec<i64> = []
+        let item_index: u64 = 0
+        while item_index < items.len() {
+            let number = protocol_i64_value(items[item_index].clone(), "$label.indices[$item_index]")?
+            if number < 0 {
+                fail protocol_error("$label: parameter indices must be non-negative")
+            }
+            picked.push(number)
+            item_index = item_index + 1
+        }
+        indices = .Some(picked)
+    }
+    return NativeTestParameters { names: names, values: values, indices: indices }
+}
+
+/// Decode one native test declaration.
+priv fn decode_native_test(value: std.json.Value, label: str) -> NativeTest fails { ProtocolError } {
+    let allowed: Vec<str> = ["name", "tags", "timeout_seconds", "retries", "integration", "parameters"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let name = protocol_required_str(value.clone(), "name", label.clone())?
+    let tags = decode_protocol_string_list(protocol_field_array(value.clone(), "tags", label.clone())?, "$label.tags")?
+    let timeout_seconds = protocol_optional_f64(value.clone(), "timeout_seconds", label.clone())? ?? 5.0
+    if timeout_seconds <= 0.0 {
+        fail protocol_error("$label: timeout_seconds must be greater than 0.")
+    }
+    let retries = protocol_optional_i64(value.clone(), "retries", label.clone())? ?? 0
+    if retries < 0 {
+        fail protocol_error("$label: retries must be greater than or equal to 0.")
+    }
+    let integration: Option<NativeTestIntegration> = .None
+    let raw_integration = protocol_field(value.clone(), "integration")
+    if raw_integration is .Some(raw) {
+        integration = .Some(decode_native_test_integration(raw, "$label.integration")?)
+    }
+    let parameters: Option<NativeTestParameters> = .None
+    let raw_parameters = protocol_field(value.clone(), "parameters")
+    if raw_parameters is .Some(raw) {
+        parameters = .Some(decode_native_parameters(raw, "$label.parameters")?)
+    }
+    return NativeTest { name: name, tags: tags, timeout_seconds: timeout_seconds, retries: retries, integration: integration, parameters: parameters }
+}
+
+/// Decode one native suite declaration.
+priv fn decode_native_suite(value: std.json.Value, label: str) -> NativeSuite fails { ProtocolError } {
+    let allowed: Vec<str> = ["name", "path", "tests", "tags", "integration", "runtime", "isolated", "integration_declared"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let name = protocol_required_str(value.clone(), "name", label.clone())?
+    let path = protocol_required_str(value.clone(), "path", label.clone())?
+    let tags = decode_protocol_string_list(protocol_field_array(value.clone(), "tags", label.clone())?, "$label.tags")?
+    let runtime_text = protocol_optional_str(value.clone(), "runtime", label.clone())? ?? "native"
+    let runtime = parse_native_runtime_mode(runtime_text, "$label.runtime")?
+    let isolated = protocol_optional_bool(value.clone(), "isolated", label.clone())? ?? false
+    let integration_declared = protocol_optional_bool(value.clone(), "integration_declared", label.clone())? ?? false
+    let integration: Option<NativeSuiteIntegration> = .None
+    let raw_integration = protocol_field(value.clone(), "integration")
+    if raw_integration is .Some(raw) {
+        integration = .Some(decode_native_suite_integration(raw, "$label.integration")?)
+    }
+    let tests: Vec<NativeTest> = []
+    let raw_tests = protocol_field_array(value.clone(), "tests", label.clone())?
+    let test_index: u64 = 0
+    while test_index < raw_tests.len() {
+        tests.push(decode_native_test(raw_tests[test_index].clone(), "$label.tests[$test_index]")?)
+        test_index = test_index + 1
+    }
+    return NativeSuite { name: name, path: path, tests: tests, tags: tags, integration: integration, runtime: runtime, isolated: isolated, integration_declared: integration_declared }
+}
+
+/// True when a suite can run in a single batch process.
+priv fn native_suite_batch_eligible(suite: NativeSuite) -> bool {
+    match suite.clone().runtime {
+        NativeRuntimeMode.Native => {}
+        _ => return false
+    }
+    if suite.clone().isolated || suite.clone().integration_declared {
+        return false
+    }
+    let integration = suite.clone().integration
+    if integration is .Some(spec) {
+        let scene_present = spec.clone().scene is .Some(_)
+        if scene_present || spec.clone().resources.len() > 0 {
+            return false
+        }
+        match spec.mode {
+            NativeExecutionMode.Windowed => return false,
+            _ => {}
+        }
+    }
+    return true
+}
+
+/// Decode a native manifest document.
+priv fn parse_native_manifest(text: str) -> NativeManifest fails { ProtocolError } {
+    let label = "native manifest"
+    let doc = parse_protocol_json(text.clone(), label)?
+    let allowed: Vec<str> = ["protocol_version", "project_root", "runtime", "suites", "coverage"]
+    protocol_reject_unknown_keys(doc.clone(), allowed, label)?
+    let version = protocol_optional_i64(doc.clone(), "protocol_version", label)? ?? native_protocol_version()
+    validate_native_protocol_version(version, label)?
+    let project_root = protocol_required_str(doc.clone(), "project_root", label)?
+    let runtime_text = protocol_required_str(doc.clone(), "runtime", label)?
+    let runtime = parse_native_runtime_mode(runtime_text, "native manifest.runtime")?
+    let coverage = decode_native_coverage(protocol_field_object(doc.clone(), "coverage", label)?, "native manifest.coverage")?
+    let suites: Vec<NativeSuite> = []
+    let raw_suites = protocol_field_array(doc.clone(), "suites", label)?
+    let index: u64 = 0
+    while index < raw_suites.len() {
+        suites.push(decode_native_suite(raw_suites[index].clone(), "native manifest.suites[$index]")?)
+        index = index + 1
+    }
+    return NativeManifest { protocol_version: version, project_root: project_root, runtime: runtime, suites: suites, coverage: coverage }
+}
+
+/// Decode a native preflight document.
+priv fn parse_native_preflight_result(text: str) -> NativePreflightResult fails { ProtocolError } {
+    let label = "native preflight"
+    let doc = parse_protocol_json(text.clone(), label)?
+    let allowed: Vec<str> = ["protocol_version", "status", "suites", "error"]
+    protocol_reject_unknown_keys(doc.clone(), allowed, label)?
+    let version = protocol_optional_i64(doc.clone(), "protocol_version", label)? ?? native_protocol_version()
+    validate_native_protocol_version(version, label)?
+    let status_text = protocol_required_str(doc.clone(), "status", label)?
+    let status = parse_native_preflight_status(status_text, "native preflight.status")?
+    let error = protocol_optional_str(doc.clone(), "error", label)?
+    match status {
+        NativePreflightStatus.Ok => {
+            if error is .Some(_) {
+                fail protocol_error("native preflight: successful preflight cannot include an error")
+            }
+        }
+        NativePreflightStatus.Errored => {
+            let message = error ?? ""
+            if message.trim().len() == 0 {
+                fail protocol_error("native preflight: failed preflight requires actionable error text")
+            }
+        }
+    }
+    let suites: Vec<NativeSuite> = []
+    let raw_suites = protocol_field_array(doc.clone(), "suites", label)?
+    let index: u64 = 0
+    while index < raw_suites.len() {
+        suites.push(decode_native_suite(raw_suites[index].clone(), "native preflight.suites[$index]")?)
+        index = index + 1
+    }
+    return NativePreflightResult { protocol_version: version, status: status, suites: suites, error: error }
+}
+
+/// Decode one native test case result.
+priv fn decode_native_test_result(value: std.json.Value, label: str) -> NativeTestResult fails { ProtocolError } {
+    let allowed: Vec<str> = ["suite", "name", "status", "duration_seconds", "attempts", "message", "first_failure_message", "diagnostics", "started_at", "finished_at", "engine_errors", "engine_warnings"]
+    protocol_reject_unknown_keys(value.clone(), allowed, label.clone())?
+    let suite = protocol_required_str(value.clone(), "suite", label.clone())?
+    let name = protocol_required_str(value.clone(), "name", label.clone())?
+    let status_text = protocol_required_str(value.clone(), "status", label.clone())?
+    let status = parse_native_test_status(status_text, "$label.status")?
+    let duration_seconds = protocol_optional_f64(value.clone(), "duration_seconds", label.clone())? ?? 0.0
+    if duration_seconds < 0.0 {
+        fail protocol_error("$label: duration_seconds must be greater than or equal to 0.")
+    }
+    let attempts = protocol_optional_i64(value.clone(), "attempts", label.clone())? ?? 1
+    if attempts < 1 {
+        fail protocol_error("$label: attempts must be greater than or equal to 1.")
+    }
+    let message = protocol_optional_str(value.clone(), "message", label.clone())? ?? ""
+    let first_failure_message = protocol_optional_str(value.clone(), "first_failure_message", label.clone())? ?? ""
+    let diagnostics = protocol_field_object(value.clone(), "diagnostics", label.clone())?
+    let started_at = protocol_optional_str(value.clone(), "started_at", label.clone())?
+    let finished_at = protocol_optional_str(value.clone(), "finished_at", label.clone())?
+    let engine_errors = decode_protocol_string_list(protocol_field_array(value.clone(), "engine_errors", label.clone())?, "$label.engine_errors")?
+    let engine_warnings = decode_protocol_string_list(protocol_field_array(value.clone(), "engine_warnings", label.clone())?, "$label.engine_warnings")?
+    return NativeTestResult { suite: suite, name: name, status: status, duration_seconds: duration_seconds, attempts: attempts, message: message, first_failure_message: first_failure_message, diagnostics: diagnostics, started_at: started_at, finished_at: finished_at, engine_errors: engine_errors, engine_warnings: engine_warnings }
+}
+
+/// Decode a native run result document.
+priv fn parse_native_run_result(text: str) -> NativeRunResult fails { ProtocolError } {
+    let label = "native run result"
+    let doc = parse_protocol_json(text.clone(), label)?
+    let allowed: Vec<str> = ["protocol_version", "run_id", "status", "tests", "coverage_data_path", "artifact_index_path", "fail_fast", "diagnostics", "started_at", "finished_at", "engine_errors", "engine_warnings", "stdout", "stderr"]
+    protocol_reject_unknown_keys(doc.clone(), allowed, label)?
+    let version = protocol_optional_i64(doc.clone(), "protocol_version", label)? ?? native_protocol_version()
+    validate_native_protocol_version(version, label)?
+    let run_id = protocol_required_str(doc.clone(), "run_id", label)?
+    let status_text = protocol_required_str(doc.clone(), "status", label)?
+    let status = parse_native_run_status(status_text, "native run result.status")?
+    let tests: Vec<NativeTestResult> = []
+    let raw_tests = protocol_field_array(doc.clone(), "tests", label)?
+    let index: u64 = 0
+    while index < raw_tests.len() {
+        tests.push(decode_native_test_result(raw_tests[index].clone(), "native run result.tests[$index]")?)
+        index = index + 1
+    }
+    let coverage_data_path = protocol_optional_str(doc.clone(), "coverage_data_path", label)?
+    let artifact_index_path = protocol_optional_str(doc.clone(), "artifact_index_path", label)?
+    let fail_fast: Option<std.json.Value> = .None
+    let raw_fail_fast = protocol_field(doc.clone(), "fail_fast")
+    if raw_fail_fast is .Some(raw) {
+        fail_fast = .Some(raw)
+    }
+    let diagnostics = protocol_field_object(doc.clone(), "diagnostics", label)?
+    let started_at = protocol_optional_str(doc.clone(), "started_at", label)?
+    let finished_at = protocol_optional_str(doc.clone(), "finished_at", label)?
+    let engine_errors = decode_protocol_string_list(protocol_field_array(doc.clone(), "engine_errors", label)?, "native run result.engine_errors")?
+    let engine_warnings = decode_protocol_string_list(protocol_field_array(doc.clone(), "engine_warnings", label)?, "native run result.engine_warnings")?
+    let stdout = protocol_optional_str(doc.clone(), "stdout", label)? ?? ""
+    let stderr = protocol_optional_str(doc.clone(), "stderr", label)? ?? ""
+    return NativeRunResult { protocol_version: version, run_id: run_id, status: status, tests: tests, coverage_data_path: coverage_data_path, artifact_index_path: artifact_index_path, fail_fast: fail_fast, diagnostics: diagnostics, started_at: started_at, finished_at: finished_at, engine_errors: engine_errors, engine_warnings: engine_warnings, stdout: stdout, stderr: stderr }
+}

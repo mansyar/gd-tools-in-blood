@@ -405,6 +405,19 @@ class GoldenGenerationTests(unittest.TestCase):
                 (paths.CONTRACT_GOLDEN_DIR / "schema.json").as_posix(),
                 files,
             )
+            self.assertIn(
+                (
+                    paths.TEST_RUNNER_GOLDEN_DIR / "baseline.json"
+                ).as_posix(),
+                files,
+            )
+            self.assertIn(
+                (
+                    paths.TEST_RUNNER_GOLDEN_DIR
+                    / "junit/pass_fail_skip_flaky.xml"
+                ).as_posix(),
+                files,
+            )
             self.assertEqual(len(files), len(set(files)))
 
 

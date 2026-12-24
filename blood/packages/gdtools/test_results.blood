@@ -1,0 +1,998 @@
+namespace gdtools;
+
+// Native test result aggregation, compact failure shaping, JSON result
+// payloads, JUnit XML output and the human result formatter
+// (FR-11, FR-14, FR-15, FR-16).
+//
+// Ports `gd_tools.native_test.command` and `gd_tools.test_results`:
+// native statuses collapse to pass/skip/fail, the run status follows
+// `error > failed > passed`, failures collapse to their first line and
+// truncate at 120/200 characters with a trailing ellipsis, and the JUnit
+// document matches the upstream byte layout.
+
+/// Trailing ellipsis used by truncated compact text.
+priv fn native_ellipsis() -> str { "…" }
+
+/// Default timeout/message limit for compact failure messages.
+priv fn native_compact_message_limit() -> u64 { 120 }
+
+/// Limit for compact failure snippets.
+priv fn native_compact_snippet_limit() -> u64 { 200 }
+
+/// Maximum number of lines kept in a compact failure snippet.
+priv fn native_compact_snippet_lines() -> u64 { 3 }
+
+/// Maximum characters kept from captured Godot output.
+priv fn native_stream_limit() -> u64 { 5000 }
+
+/// JUnit suite name emitted for native runs.
+priv fn native_junit_suite_name() -> str { "gd-tools-native" }
+
+/// One native test outcome with totals already resolved.
+priv struct NativeResultDetail {
+    priv suite: str,
+    priv name: str,
+    priv status: str,
+    priv message: str,
+    priv duration: f64,
+    priv attempts: i64,
+    priv first_failure_message: str,
+    priv diagnostics: std.json.Value
+}
+
+/// Aggregate counts for one native run.
+priv struct NativeResultSummary {
+    priv total: u64,
+    priv passed: u64,
+    priv failed: u64,
+    priv skipped: u64,
+    priv duration: f64
+}
+
+/// One compact failure entry in upstream key order.
+priv struct NativeCompactFailure {
+    priv suite: str,
+    priv r#test: str,
+    priv message: str,
+    priv location: Option<str>,
+    priv snippet: Option<str>
+}
+
+/// Build a result detail from explicit fields.
+priv fn native_result_detail(suite: str, name: str, status: str, message: str, duration: f64, attempts: i64, first_failure_message: str, diagnostics: std.json.Value) -> NativeResultDetail {
+    return NativeResultDetail { suite: suite.clone(), name: name.clone(), status: status.clone(), message: message.clone(), duration: duration, attempts: attempts, first_failure_message: first_failure_message.clone(), diagnostics: diagnostics.clone() }
+}
+
+/// Build a result detail from a decoded protocol test result.
+priv fn native_result_detail_from_test(source: NativeTestResult) -> NativeResultDetail {
+    return NativeResultDetail { suite: source.suite.clone(), name: source.name.clone(), status: native_test_status_text(source.status.clone()), message: source.message.clone(), duration: source.duration_seconds, attempts: source.attempts, first_failure_message: source.first_failure_message.clone(), diagnostics: source.diagnostics.clone() }
+}
+
+/// Bucket one native status text into the CLI bucket.
+priv fn native_status_bucket_text(status: str) -> str {
+    if status == "passed" {
+        return "pass"
+    }
+    if status == "skipped" || status == "pending" {
+        return "skip"
+    }
+    return "fail"
+}
+
+/// Bucket one native status into pass/skip/fail.
+priv fn native_detail_bucket(detail: NativeResultDetail) -> str {
+    return native_status_bucket_text(detail.status.clone())
+}
+
+/// Count details whose bucket matches.
+priv fn native_count_bucket(details: Vec<NativeResultDetail>, bucket: str) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < details.len() {
+        if native_detail_bucket(details[i].clone()) == bucket {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+/// Sum the recorded duration of every detail.
+priv fn native_total_duration(details: Vec<NativeResultDetail>) -> f64 {
+    let total: f64 = 0.0
+    let i: u64 = 0
+    while i < details.len() {
+        total = total + details[i].clone().duration
+        i = i + 1
+    }
+    return total
+}
+
+/// Aggregate totals, counts and duration for one run.
+priv fn native_result_summary(details: Vec<NativeResultDetail>) -> NativeResultSummary {
+    return NativeResultSummary { total: details.len(), passed: native_count_bucket(details.clone(), "pass"), failed: native_count_bucket(details.clone(), "fail"), skipped: native_count_bucket(details.clone(), "skip"), duration: native_total_duration(details.clone()) }
+}
+
+/// Overall run status with upstream precedence `error > failed > passed`.
+priv fn native_overall_status(details: Vec<NativeResultDetail>) -> str {
+    let has_error = false
+    let i: u64 = 0
+    while i < details.len() {
+        let status = details[i].clone().status
+        if status == "error" {
+            has_error = true
+        }
+        i = i + 1
+    }
+    if has_error {
+        return "error"
+    }
+    if native_count_bucket(details.clone(), "fail") > 0 {
+        return "failed"
+    }
+    return "passed"
+}
+
+/// JSON payload status for a completed run (`failed` when any test failed).
+priv fn native_payload_status(summary: NativeResultSummary) -> str {
+    if summary.failed > 0 {
+        return "failed"
+    }
+    return "passed"
+}
+
+/// True when a test is flaky: it passed after more than one attempt.
+priv fn native_is_flaky(status: str, attempts: i64) -> bool {
+    if status != "pass" && status != "passed" {
+        return false
+    }
+    return attempts > 1
+}
+
+/// Slice `text[from..to]` into an owned string.
+priv fn native_slice(text: str, from: u64, to: u64) -> str {
+    if to <= from {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    out.push_str_range(text, from, to - from)
+    return out.finish()
+}
+
+/// Push a trimmed line when it has content.
+priv fn native_push_stripped(mut lines: Vec<str>, text: str) {
+    let trimmed = std.text.trim(text.clone())
+    if trimmed.len() > 0 {
+        lines.push(trimmed.clone())
+    }
+}
+
+/// Split a message into stripped, non-blank lines.
+priv fn native_message_lines(message: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < message.len() {
+        let byte = std.text.byte(message, i)
+        if byte == 10 || byte == 13 || byte == 11 || byte == 12 {
+            native_push_stripped(mut lines, native_slice(message, start, i))
+            start = i + 1
+        }
+        i = i + 1
+    }
+    native_push_stripped(mut lines, native_slice(message.clone(), start, message.len()))
+    return lines
+}
+
+/// Byte index one past the first `count` characters of `text`.
+///
+/// UTF-8 continuation bytes (`0b10xxxxxx`, i.e. 0x80..=0xBF) never start a
+/// character, so the scan always stops on a character boundary.
+priv fn native_char_byte_index(text: str, count: u64) -> u64 {
+    let len = text.len()
+    let index: u64 = 0
+    let seen: u64 = 0
+    while index < len {
+        let byte = std.text.byte(text, index)
+        if byte < 128 || byte > 191 {
+            if seen >= count {
+                return index
+            }
+            seen = seen + 1
+        }
+        index = index + 1
+    }
+    return len
+}
+
+/// First `limit` characters of `text`, counted by character and never cut
+/// inside a UTF-8 sequence (NFR-3, NFR-5). Shared by the compact message and
+/// snippet limits and the captured stream limit.
+priv fn native_char_prefix(text: str, limit: u64) -> str {
+    if std.text.char_count(text.clone()) <= limit {
+        return text.clone()
+    }
+    let out = std.text.Builder.new()
+    out.push_str_range(text.clone(), 0, native_char_byte_index(text.clone(), limit))
+    return out.finish()
+}
+
+/// Keep the first `limit` characters, appending an ellipsis when cut.
+///
+/// Byte length is a poor proxy for the oracle's character-based limits
+/// (`first_line[:limit-1]`), so both the comparison and the cut count
+/// characters and never split a UTF-8 sequence.
+priv fn native_truncate(text: str, limit: u64) -> str {
+    if std.text.char_count(text.clone()) <= limit {
+        return text.clone()
+    }
+    let out = std.text.Builder.new()
+    out.push_str(native_char_prefix(text.clone(), limit - 1))
+    out.push_str(native_ellipsis())
+    return out.finish()
+}
+
+/// Collapse a message to its first non-empty line, truncated at 120.
+priv fn native_collapse_message(message: str) -> str {
+    let lines = native_message_lines(message.clone())
+    if lines.len() == 0 {
+        return ""
+    }
+    return native_truncate(lines[0].clone(), native_compact_message_limit())
+}
+
+/// Join the first three message lines into a bounded snippet.
+priv fn native_failure_snippet(message: str) -> str {
+    let lines = native_message_lines(message.clone())
+    if lines.len() == 0 {
+        return ""
+    }
+    let keep = lines.len()
+    if keep > native_compact_snippet_lines() {
+        keep = native_compact_snippet_lines()
+    }
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < keep {
+        if i > 0 {
+            out.push_str(" | ")
+        }
+        out.push_str(lines[i].clone())
+        i = i + 1
+    }
+    return native_truncate(out.finish(), native_compact_snippet_limit())
+}
+
+/// Look a diagnostics field up, honouring a nested `location` object.
+priv fn native_location_field(diagnostics: std.json.Value, nested: std.json.Value, key: str) -> Option<std.json.Value> {
+    if nested.is_object() {
+        let found = protocol_field(nested.clone(), key.clone())
+        if found is .Some(value) {
+            return .Some(value.clone())
+        }
+    }
+    if diagnostics.is_object() {
+        let found = protocol_field(diagnostics.clone(), key.clone())
+        if found is .Some(value) {
+            return .Some(value.clone())
+        }
+    }
+    return .None
+}
+
+/// Non-empty trimmed string field, if present.
+priv fn native_location_text(value: std.json.Value) -> Option<str> {
+    if !value.clone().is_str() {
+        return .None
+    }
+    let text = std.text.trim(value.clone().as_str() ?? "")
+    if text.len() == 0 {
+        return .None
+    }
+    return .Some(text.clone())
+}
+
+/// Parse a digits-only string into a non-negative integer.
+priv fn native_parse_digits(text: str) -> Option<i64> {
+    if text.len() == 0 {
+        return .None
+    }
+    let value: i64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let byte = std.text.byte(text, i)
+        if byte < 48 || byte > 57 {
+            return .None
+        }
+        value = value * 10 + (byte - 48).to_i64()
+        i = i + 1
+    }
+    return .Some(value)
+}
+
+/// First file-like diagnostic value, if any.
+priv fn native_location_file(diagnostics: std.json.Value, nested: std.json.Value) -> Option<str> {
+    let keys: Vec<str> = ["file", "filename", "path", "source_file", "file_path"]
+    let i: u64 = 0
+    while i < keys.len() {
+        let found = native_location_field(diagnostics, nested, keys[i].clone())
+        if found is .Some(value) {
+            let text = native_location_text(value.clone())
+            if text is .Some(name) {
+                return .Some(name.clone())
+            }
+        }
+        i = i + 1
+    }
+    return .None
+}
+
+/// First line-like diagnostic value, if any.
+priv fn native_location_line(diagnostics: std.json.Value, nested: std.json.Value) -> Option<i64> {
+    let keys: Vec<str> = ["line", "line_number", "source_line"]
+    let i: u64 = 0
+    while i < keys.len() {
+        let found = native_location_field(diagnostics, nested, keys[i].clone())
+        if found is .Some(value) {
+            if value.clone().is_str() {
+                let digits = native_parse_digits(std.text.trim(value.clone().as_str() ?? ""))
+                if digits is .Some(number) {
+                    if number > 0 {
+                        return .Some(number)
+                    }
+                }
+            } else {
+                let number = value.clone().as_i64() ?? 0
+                if number > 0 {
+                    return .Some(number)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return .None
+}
+
+/// Nested `location` object, when the diagnostics carry one.
+priv fn native_location_object(diagnostics: std.json.Value) -> std.json.Value {
+    let found = protocol_field(diagnostics.clone(), "location")
+    if found is .Some(value) {
+        if value.clone().is_object() {
+            return value.clone()
+        }
+    }
+    return protocol_empty_object()
+}
+
+/// Render `file:line`, `file` or `line N` from diagnostics, if known.
+priv fn native_failure_location(diagnostics: std.json.Value) -> Option<str> {
+    if !diagnostics.clone().is_object() {
+        return .None
+    }
+    if std.json.Value.len(diagnostics.clone()) == 0 {
+        return .None
+    }
+    let found = protocol_field(diagnostics.clone(), "location")
+    if found is .Some(value) {
+        let direct = native_location_text(value.clone())
+        if direct is .Some(text) {
+            return .Some(text.clone())
+        }
+    }
+    let nested = native_location_object(diagnostics.clone())
+    let file = native_location_file(diagnostics.clone(), nested.clone())
+    let line = native_location_line(diagnostics.clone(), nested.clone())
+    if file is .Some(name) {
+        if line is .Some(number) {
+            return .Some("${name.clone()}:${number}")
+        }
+        return .Some(name.clone())
+    }
+    if line is .Some(number) {
+        return .Some("line ${number}")
+    }
+    return .None
+}
+
+/// Build one compact failure entry.
+priv fn native_compact_failure(detail: NativeResultDetail) -> NativeCompactFailure {
+    let location = native_failure_location(detail.diagnostics.clone())
+    let snippet_text = native_failure_snippet(detail.message.clone())
+    let snippet: Option<str> = .None
+    if snippet_text.len() > 0 {
+        snippet = .Some(snippet_text.clone())
+    }
+    return NativeCompactFailure { suite: detail.suite.clone(), r#test: detail.name.clone(), message: native_collapse_message(detail.message.clone()), location: location, snippet: snippet }
+}
+
+/// Build compact failures for every failing detail, in order.
+priv fn native_compact_failures(details: Vec<NativeResultDetail>) -> Vec<NativeCompactFailure> {
+    let out: Vec<NativeCompactFailure> = []
+    let i: u64 = 0
+    while i < details.len() {
+        let detail = details[i].clone()
+        if native_detail_bucket(detail.clone()) == "fail" {
+            out.push(native_compact_failure(detail.clone()))
+        }
+        i = i + 1
+    }
+    return out
+}
+
+/// Render one compact failure the way the CLI prints it.
+priv fn native_format_compact_failure(entry: NativeCompactFailure) -> str {
+    let label = "${entry.suite.clone()}.${entry.r#test.clone()}"
+    if entry.location is .Some(location) {
+        label = "${label} (${location.clone()})"
+    }
+    return std.text.trim_end("${label}: ${entry.message.clone()}")
+}
+
+/// Escape a JSON string value, escaping control bytes and keeping UTF-8 raw.
+priv fn native_json_string(value: str) -> str {
+    return "\"${json_escape(value.clone())}\""
+}
+
+/// Pinned JSON float text (`0.0`, `0.03`).
+priv fn native_float_text(value: f64) -> str {
+    let text = std.json.Value.from_f64(value).encode()
+    let i: u64 = 0
+    let marked = false
+    while i < text.len() {
+        let byte = std.text.byte(text, i)
+        if byte == 46 || byte == 101 || byte == 69 {
+            marked = true
+        }
+        i = i + 1
+    }
+    if marked {
+        return text.clone()
+    }
+    return "${text.clone()}.0"
+}
+
+/// Serialize a JSON number, re-sorting object keys like `sort_keys=True`.
+priv fn native_json_value(value: std.json.Value) -> str {
+    if value.clone().is_null() {
+        return "null"
+    }
+    if value.clone().is_bool() {
+        if value.clone().as_bool() ?? false {
+            return "true"
+        }
+        return "false"
+    }
+    if value.clone().is_number() {
+        return native_json_number(value.clone())
+    }
+    if value.clone().is_str() {
+        return native_json_string(value.clone().as_str() ?? "")
+    }
+    if value.clone().is_array() {
+        return native_json_array(value.clone())
+    }
+    if value.clone().is_object() {
+        return native_json_object(value.clone())
+    }
+    return "null"
+}
+
+/// Raw text of a JSON number, preserved from the source document.
+priv fn native_json_number(value: std.json.Value) -> str {
+    let text = ""
+    match value.clone() {
+        std.json.Value.Number { value: number } => {
+            text = number.text.clone()
+        }
+        _ => {}
+    }
+    return text.clone()
+}
+
+/// Compact JSON array text.
+priv fn native_json_array(value: std.json.Value) -> str {
+    let items = std.buf.new<std.json.Value>()
+    match value.clone() {
+        std.json.Value.List { items: found } => {
+            items = found
+        }
+        _ => {}
+    }
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    let i: u64 = 0
+    while i < std.buf.len(items.clone()) {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_json_value(std.buf.get(items.clone(), i).clone()))
+        i = i + 1
+    }
+    out.push_str("]")
+    return out.finish()
+}
+
+/// Compact JSON object text with byte-sorted keys.
+priv fn native_json_object(value: std.json.Value) -> str {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    match value.clone() {
+        std.json.Value.Object { keys: found_keys, values: found_values } => {
+            keys = found_keys
+            values = found_values
+        }
+        _ => {}
+    }
+    let names: Vec<str> = []
+    let i: u64 = 0
+    while i < std.buf.len(keys.clone()) {
+        names.push(std.buf.get(keys.clone(), i).clone())
+        i = i + 1
+    }
+    names.sort()
+    let out = std.text.Builder.new()
+    out.push_str("{")
+    let written: u64 = 0
+    let n: u64 = 0
+    while n < names.len() {
+        let key = names[n].clone()
+        let at: u64 = 0
+        let found = false
+        let j: u64 = 0
+        while j < std.buf.len(keys.clone()) {
+            if !found {
+                if std.buf.get(keys, j).clone() == key {
+                    at = j
+                    found = true
+                }
+            }
+            j = j + 1
+        }
+        if found {
+            if written > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(native_json_string(key.clone()))
+            out.push_str(": ")
+            out.push_str(native_json_value(std.buf.get(values.clone(), at).clone()))
+            written = written + 1
+        }
+        n = n + 1
+    }
+    out.push_str("}")
+    return out.finish()
+}
+
+/// Render an optional path as a JSON string or `null`.
+priv fn native_json_path(mut out: std.text.Builder, value: Option<str>) {
+    if value is .Some(path) {
+        out.push_str(native_json_string(path.clone()))
+    } else {
+        out.push_str("null")
+    }
+}
+
+/// Serialize one compact failure entry.
+priv fn native_compact_failure_json(entry: NativeCompactFailure) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{")
+    out.push_str("\"suite\": ")
+    out.push_str(native_json_string(entry.suite.clone()))
+    out.push_str(", \"test\": ")
+    out.push_str(native_json_string(entry.r#test.clone()))
+    out.push_str(", \"message\": ")
+    out.push_str(native_json_string(entry.message.clone()))
+    if entry.location is .Some(location) {
+        out.push_str(", \"location\": ")
+        out.push_str(native_json_string(location.clone()))
+    }
+    if entry.snippet is .Some(snippet) {
+        out.push_str(", \"snippet\": ")
+        out.push_str(native_json_string(snippet.clone()))
+    }
+    out.push_str("}")
+    return out.finish()
+}
+
+/// Serialize the compact failure list as a JSON array.
+priv fn native_compact_failures_json(entries: Vec<NativeCompactFailure>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    let i: u64 = 0
+    while i < entries.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(native_compact_failure_json(entries[i].clone()))
+        i = i + 1
+    }
+    out.push_str("]")
+    return out.finish()
+}
+
+/// Serialize the root `--json` result payload in upstream key order.
+priv fn native_result_payload_json(summary: NativeResultSummary, junit_xml_path: Option<str>, coverage_data_path: Option<str>, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"status\": ")
+    out.push_str(native_json_string(native_payload_status(summary.clone())))
+    out.push_str(", \"total\": ${summary.total}")
+    out.push_str(", \"passed\": ${summary.passed}")
+    out.push_str(", \"failed\": ${summary.failed}")
+    out.push_str(", \"skipped\": ${summary.skipped}")
+    out.push_str(", \"duration\": ")
+    out.push_str(native_float_text(summary.duration))
+    out.push_str(", \"junit_xml_path\": ")
+    native_json_path(mut out, junit_xml_path.clone())
+    out.push_str(", \"coverage_data_path\": ")
+    native_json_path(mut out, coverage_data_path.clone())
+    out.push_str(", \"artifact_index_path\": ")
+    native_json_path(mut out, artifact_index_path.clone())
+    out.push_str(", \"failures\": ")
+    out.push_str(native_compact_failures_json(native_compact_failures(details.clone())))
+    out.push_str("}")
+    return out.finish()
+}
+
+/// Serialize the root `--json` error payload in upstream key order.
+priv fn native_error_payload_json(status: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"status\": ")
+    out.push_str(native_json_string(status.clone()))
+    out.push_str(", \"total\": 0")
+    out.push_str(", \"passed\": 0")
+    out.push_str(", \"failed\": 0")
+    out.push_str(", \"skipped\": 0")
+    out.push_str(", \"duration\": ")
+    out.push_str(native_float_text(0.0))
+    out.push_str(", \"failures\": []}")
+    return out.finish()
+}
+
+/// Index one past the UTF-8 sequence starting at `index`.
+///
+/// XML escapes are ASCII, but the copied runs are not: stepping by one byte
+/// would cut a multi-byte character and trip the builder's boundary check.
+priv fn native_char_end(value: str, index: u64) -> u64 {
+    let next: u64 = index + 1
+    while next < value.len() {
+        if std.text.is_char_boundary(value, next) {
+            break
+        }
+        next = next + 1
+    }
+    return next
+}
+
+/// Escape XML character data like `xml.etree.ElementTree`.
+priv fn native_xml_text(value: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < value.len() {
+        let byte = std.text.byte(value, i)
+        if byte == 38 {
+            out.push_str("&amp;")
+        } else if byte == 60 {
+            out.push_str("&lt;")
+        } else if byte == 62 {
+            out.push_str("&gt;")
+        } else if byte == 13 {
+            out.push_str("&#13;")
+        } else {
+            let stop = native_char_end(value, i)
+            out.push_str_range(value, i, stop - i)
+            i = stop
+            continue
+        }
+        i = i + 1
+    }
+    return out.finish()
+}
+
+/// Escape XML attribute data like `xml.etree.ElementTree`.
+priv fn native_xml_attribute(value: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < value.len() {
+        let byte = std.text.byte(value, i)
+        if byte == 38 {
+            out.push_str("&amp;")
+        } else if byte == 60 {
+            out.push_str("&lt;")
+        } else if byte == 62 {
+            out.push_str("&gt;")
+        } else if byte == 34 {
+            out.push_str("&quot;")
+        } else if byte == 13 {
+            out.push_str("&#13;")
+        } else if byte == 10 {
+            out.push_str("&#10;")
+        } else if byte == 9 {
+            out.push_str("&#09;")
+        } else {
+            let stop = native_char_end(value, i)
+            out.push_str_range(value, i, stop - i)
+            i = stop
+            continue
+        }
+        i = i + 1
+    }
+    return out.finish()
+}
+
+/// JUnit `time` attribute text with six decimals.
+priv fn native_junit_time(duration: f64) -> str {
+    return std.text.fmt_f64_fixed(duration, 6)
+}
+
+/// Render the JUnit XML document for a finished run.
+priv fn native_junit_xml(details: Vec<NativeResultDetail>, duration: f64, artifact_index_path: Option<str>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("<?xml version='1.0' encoding='utf-8'?>\n")
+    out.push_str("<testsuites><testsuite name=\"${native_junit_suite_name()}\" tests=\"${details.len()}\"")
+    out.push_str(" failures=\"${native_count_bucket(details.clone(), "fail")}\"")
+    out.push_str(" skipped=\"${native_count_bucket(details.clone(), "skip")}\"")
+    out.push_str(" time=\"${native_junit_time(duration)}\">")
+    if artifact_index_path is .Some(path) {
+        out.push_str("<properties><property name=\"artifact_index\" value=\"")
+        out.push_str(native_xml_attribute(path.clone()))
+        out.push_str("\" /></properties>")
+    }
+    let i: u64 = 0
+    while i < details.len() {
+        out.push_str(native_junit_case(details[i].clone()))
+        i = i + 1
+    }
+    out.push_str("</testsuite></testsuites>")
+    return out.finish()
+}
+
+/// Render one JUnit `<testcase>` element.
+priv fn native_junit_case(detail: NativeResultDetail) -> str {
+    let bucket = native_detail_bucket(detail.clone())
+    let flaky = native_is_flaky(bucket.clone(), detail.attempts)
+    let failure_text = native_junit_failure_text(detail.clone())
+    let has_children = flaky || bucket == "fail" || bucket == "skip"
+    let out = std.text.Builder.new()
+    out.push_str("<testcase classname=\"${native_xml_attribute(detail.suite.clone())}\" name=\"${native_xml_attribute(detail.name.clone())}\" time=\"${native_junit_time(detail.duration)}\"")
+    if !has_children {
+        out.push_str(" />")
+        return out.finish()
+    }
+    out.push_str(">")
+    if flaky {
+        out.push_str("<properties><property name=\"flaky\" value=\"true\" /><property name=\"attempts\" value=\"${detail.attempts}\" /></properties>")
+    }
+    if bucket == "fail" {
+        out.push_str(native_junit_failure_element(detail.clone(), failure_text.clone()))
+    }
+    if bucket == "skip" {
+        out.push_str("<skipped message=\"${native_xml_attribute(detail.message.clone())}\" />")
+    }
+    out.push_str("</testcase>")
+    return out.finish()
+}
+
+/// Failure text: the message plus sorted diagnostics when present.
+priv fn native_junit_failure_text(detail: NativeResultDetail) -> str {
+    let text = detail.message.clone()
+    if detail.diagnostics.clone().is_object() && std.json.Value.len(detail.diagnostics.clone()) > 0 {
+        return "${text.clone()}\nDiagnostics: ${native_json_value(detail.diagnostics.clone())}"
+    }
+    return text.clone()
+}
+
+/// Render the `<failure>` element (self-closed when there is no text).
+priv fn native_junit_failure_element(detail: NativeResultDetail, text: str) -> str {
+    let message = detail.message.clone()
+    if message.len() == 0 {
+        message = "Test failed"
+    }
+    let out = std.text.Builder.new()
+    out.push_str("<failure message=\"${native_xml_attribute(message.clone())}\"")
+    if text.len() == 0 {
+        out.push_str(" />")
+        return out.finish()
+    }
+    out.push_str(">")
+    out.push_str(native_xml_text(text.clone()))
+    out.push_str("</failure>")
+    return out.finish()
+}
+
+/// JUnit document bytes for a finished run.
+priv fn native_junit_bytes(details: Vec<NativeResultDetail>, duration: f64, artifact_index_path: Option<str>) -> Vec<u8> {
+    return std.bytes.of_str(native_junit_xml(details.clone(), duration, artifact_index_path.clone()))
+}
+
+/// Write the JUnit document atomically, creating parent directories.
+priv fn native_write_junit_xml(path: str, details: Vec<NativeResultDetail>, duration: f64, artifact_index_path: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    return atomic_write_bytes(path.clone(), native_junit_bytes(details.clone(), duration, artifact_index_path.clone()))?
+}
+
+/// Truncate captured output at the pinned limit, counted in characters like
+/// the oracle's `text[:5000]` slice (NFR-3).
+priv fn native_truncate_output(text: str) -> str {
+    if std.text.char_count(text.clone()) <= native_stream_limit() {
+        return text.clone()
+    }
+    let out = std.text.Builder.new()
+    out.push_str(native_char_prefix(text.clone(), native_stream_limit()))
+    out.push_str("\n... (truncated)")
+    return out.finish()
+}
+
+/// Output stream for human-readable results.
+priv fn native_results_stream(json_mode: bool) -> str {
+    if json_mode {
+        return "stderr"
+    }
+    return "stdout"
+}
+
+/// Compact one-line summary of a finished run.
+priv fn native_human_summary_line(summary: NativeResultSummary) -> str {
+    return "Tests: ${summary.total} total, ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${std.text.fmt_f64_fixed(summary.duration, 2)}s"
+}
+
+/// Human-readable summary table lines.
+priv fn native_human_table_lines(summary: NativeResultSummary) -> Vec<str> {
+    let lines: Vec<str> = []
+    lines.push("Test Results")
+    lines.push("Total  Passed  Failed  Skipped  Duration")
+    lines.push("${summary.total}      ${summary.passed}       ${summary.failed}       ${summary.skipped}        ${std.text.fmt_f64_fixed(summary.duration, 2)}s")
+    return lines
+}
+
+/// Details sorted by descending duration.
+priv fn native_sorted_by_duration(details: Vec<NativeResultDetail>) -> Vec<NativeResultDetail> {
+    let out = details.clone()
+    let i: u64 = 1
+    while i < out.len() {
+        let current = out[i].clone()
+        let j: u64 = i
+        let placed = false
+        while j > 0 && !placed {
+            if out[j - 1].clone().duration < current.duration {
+                out[j] = out[j - 1].clone()
+                j = j - 1
+            } else {
+                placed = true
+            }
+        }
+        out[j] = current.clone()
+        i = i + 1
+    }
+    return out
+}
+
+/// Slowest-test table lines (empty when disabled or no tests ran).
+priv fn native_durations_lines(details: Vec<NativeResultDetail>, limit: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if limit == 0 || details.len() == 0 {
+        return lines
+    }
+    let sorted = native_sorted_by_duration(details.clone())
+    let keep = sorted.len()
+    if keep > limit {
+        keep = limit
+    }
+    lines.push("Slowest Tests")
+    lines.push("Status  Suite  Test  Duration")
+    let i: u64 = 0
+    while i < keep {
+        let detail = sorted[i].clone()
+        lines.push("${native_detail_bucket(detail.clone())}  ${detail.suite.clone()}  ${detail.name.clone()}  ${std.text.fmt_f64_fixed(detail.duration, 2)}s")
+        i = i + 1
+    }
+    return lines
+}
+
+/// Details that passed only after a retry, in result order.
+priv fn native_flaky_details(details: Vec<NativeResultDetail>) -> Vec<NativeResultDetail> {
+    let out: Vec<NativeResultDetail> = []
+    for detail in details.clone() {
+        if native_detail_bucket(detail.clone()) == "pass" && detail.clone().attempts > 1 {
+            out.push(detail.clone())
+        }
+    }
+    return out
+}
+
+/// `Flaky tests` panel lines, empty when nothing was retried.
+priv fn native_flaky_lines(details: Vec<NativeResultDetail>) -> Vec<str> {
+    let lines: Vec<str> = []
+    let flaky = native_flaky_details(details.clone())
+    if flaky.len() == 0 {
+        return lines
+    }
+    lines.push("Flaky tests (${flaky.clone().len()}):")
+    for detail in flaky.clone() {
+        let attempts = detail.clone().attempts
+        lines.push("  ${detail.clone().suite}.${detail.clone().name} passed on attempt ${attempts}")
+        let message = native_collapse_message(detail.clone().first_failure_message)
+        if message.len() > 0 {
+            lines.push("    ${message.clone()}")
+        }
+    }
+    return lines
+}
+
+/// Full human-readable result report.
+///
+/// The oracle suppresses the summary table in JSON mode and prints the Godot
+/// stream sections only when they captured something; the flaky panel and the
+/// `[OK] ` success prefix are part of the report in both modes.
+priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: u64, json_mode: bool) -> Vec<str> {
+    let lines: Vec<str> = []
+    if compact {
+        lines.push(native_human_summary_line(summary.clone()))
+    } else if !json_mode {
+        let table = native_human_table_lines(summary.clone())
+        let i: u64 = 0
+        while i < table.len() {
+            lines.push(table[i].clone())
+            i = i + 1
+        }
+    }
+    if artifact_index_path is .Some(path) {
+        lines.push("Run artifacts: ${path.clone()}")
+    }
+    let flaky = native_flaky_lines(details.clone())
+    let f: u64 = 0
+    while f < flaky.len() {
+        lines.push(flaky[f].clone())
+        f = f + 1
+    }
+    if summary.failed == 0 {
+        let durations = native_durations_lines(details.clone(), duration_limit)
+        let d: u64 = 0
+        while d < durations.len() {
+            lines.push(durations[d].clone())
+            d = d + 1
+        }
+        if summary.skipped > 0 {
+            lines.push("[OK] All ${summary.passed} test(s) passed, ${summary.skipped} skipped.")
+        } else {
+            lines.push("[OK] All ${summary.total} test(s) passed.")
+        }
+        return lines
+    }
+    if compact {
+        let failures = native_compact_failures(details.clone())
+        let c: u64 = 0
+        while c < failures.len() {
+            lines.push(native_format_compact_failure(failures[c].clone()))
+            c = c + 1
+        }
+    } else {
+        let i: u64 = 0
+        while i < details.len() {
+            let detail = details[i].clone()
+            if native_detail_bucket(detail.clone()) == "fail" {
+                let label = "✗ ${detail.clone().suite}.${detail.clone().name}"
+                if detail.clone().message.len() > 0 {
+                    label = "${label}: ${detail.clone().message}"
+                }
+                lines.push(label.clone())
+                if detail.diagnostics.clone().is_object() && std.json.Value.len(detail.diagnostics.clone()) > 0 {
+                    lines.push("Diagnostics: ${native_json_value(detail.diagnostics.clone())}")
+                }
+            }
+            i = i + 1
+        }
+        if godot_stdout.len() > 0 {
+            lines.push("\n--- Godot stdout ---\n${native_truncate_output(godot_stdout.clone())}")
+        }
+        if godot_stderr.len() > 0 {
+            lines.push("\n--- Godot stderr ---\n${native_truncate_output(godot_stderr.clone())}")
+        }
+        let durations = native_durations_lines(details.clone(), duration_limit)
+        let d: u64 = 0
+        while d < durations.len() {
+            lines.push(durations[d].clone())
+            d = d + 1
+        }
+    }
+    lines.push("${summary.failed} failed, ${summary.passed} passed, ${summary.skipped} skipped")
+    return lines
+}

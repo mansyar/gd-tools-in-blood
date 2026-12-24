@@ -1,0 +1,1231 @@
+{
+  "addon_files": {
+    "addons/gd-tools-test/_version.txt": {
+      "sha256": "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03",
+      "size": 6
+    },
+    "addons/gd-tools-test/gd_tools_mock.gd": {
+      "sha256": "d30f9beeb29dbe0f685355d6c7fac1ccf5ebb624896f4be12f83454bac60fce0",
+      "size": 19474
+    },
+    "addons/gd-tools-test/gd_tools_native_coverage.gd": {
+      "sha256": "7d5cf93f5875cbb323a9d0811ccc982b47602282f2d94c918efa0c7e862aa89d",
+      "size": 14192
+    },
+    "addons/gd-tools-test/gd_tools_parameter_naming.gd": {
+      "sha256": "f74c3dd2ae077152ad6b9ab6d10bf33e42f51d2f24b27d6b7bec7d83fd5b1cf4",
+      "size": 1611
+    },
+    "addons/gd-tools-test/gd_tools_snapshot_serializer.gd": {
+      "sha256": "5f24b7f7cf76e3d423d90794ecff9003b7c5aea7dc9d7a0024f31b1b45a4b776",
+      "size": 11826
+    },
+    "addons/gd-tools-test/gd_tools_snapshot_store.gd": {
+      "sha256": "cdf45183960f1a2e66d3a77ad058078396c8ad667fa30c87f654d8d50fa8dc64",
+      "size": 4316
+    },
+    "addons/gd-tools-test/gd_tools_test.gd": {
+      "sha256": "2cb7354fb1787a68601da01666659db10c2b27543e2094c2215afd4e50c33b5d",
+      "size": 88425
+    },
+    "addons/gd-tools-test/gd_tools_test_context.gd": {
+      "sha256": "4b4630dae4eab481426e61ed17621994e66ada938af3788326342fd69029bfc3",
+      "size": 9328
+    },
+    "addons/gd-tools-test/gd_tools_test_preflight.gd": {
+      "sha256": "b6174cf33af7a2154425c75f4897661c04ead2153721b6a425d3a812599ce429",
+      "size": 31967
+    },
+    "addons/gd-tools-test/gd_tools_test_runner.gd": {
+      "sha256": "b09485edf520d93673dea91112327026feec24f9d6ff45690b79777cbb0c4ea1",
+      "size": 44546
+    }
+  },
+  "cli_vectors": [
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--junit-xml",
+        "results.xml"
+      ],
+      "category": "runner",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Passing native run emits a JSON envelope and JUnit XML.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "expected_files": {
+        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\nconst TAGS = [\"unit\"]\n\nfunc test_one() -> void:\n\tassert_true(true)\n\nfunc test_two() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_json_pass_junit"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "runner",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Failing native run reports a compact failure shape.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 1,
+        "stderr": "✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\nError: 1 test(s) failed\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 1, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": [{\"code\": \"TestFailureError\", \"message\": \"1 test(s) failed\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"runner\": {\n    \"status\": \"failed\",\n    \"tests\": {\n      \"test_fail\": {\n        \"diagnostics\": {\n          \"actual\": \"1\",\n          \"expected\": \"2\"\n        },\n        \"duration_seconds\": 0.02,\n        \"message\": \"expected 2, got 1\",\n        \"status\": \"failed\"\n      }\n    }\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/fail_suite.gd": "extends GdToolsTest\nclass_name FailSuite\n\nfunc test_pass() -> void:\n\tassert_true(true)\n\nfunc test_fail() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_json_fail"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--junit-xml",
+        "results.xml"
+      ],
+      "category": "runner",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Skipped and flaky tests map to JSON and JUnit properties.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "Flaky tests (1):\n  SkipFlakySuite.test_flaky passed on attempt 2\n    first attempt fails\n[OK] All 1 test(s) passed, 1 skipped.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 1, \"failed\": 0, \"skipped\": 1, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "expected_files": {
+        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"1\" time=\"0.020000\"><testcase classname=\"SkipFlakySuite\" name=\"test_skipped\" time=\"0.010000\"><skipped message=\"no network in sandbox\" /></testcase><testcase classname=\"SkipFlakySuite\" name=\"test_flaky\" time=\"0.010000\"><properties><property name=\"flaky\" value=\"true\" /><property name=\"attempts\" value=\"2\" /></properties></testcase></testsuite></testsuites>"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"runner\": {\n    \"status\": \"passed\",\n    \"tests\": {\n      \"test_flaky\": {\n        \"attempts\": 2,\n        \"first_failure_message\": \"first attempt fails\",\n        \"status\": \"passed\"\n      },\n      \"test_skipped\": {\n        \"message\": \"no network in sandbox\",\n        \"status\": \"skipped\"\n      }\n    }\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/skip_suite.gd": "extends GdToolsTest\nclass_name SkipFlakySuite\n\nfunc test_skipped() -> void:\n\tassert_true(true)\n\nfunc test_flaky() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_json_skip_flaky_junit"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--no-exit-code"
+      ],
+      "category": "runner",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--no-exit-code keeps exit 0 while reporting failed tests.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"runner\": {\n    \"status\": \"failed\",\n    \"tests\": {\n      \"test_fail\": {\n        \"diagnostics\": {\n          \"actual\": \"1\",\n          \"expected\": \"2\"\n        },\n        \"duration_seconds\": 0.02,\n        \"message\": \"expected 2, got 1\",\n        \"status\": \"failed\"\n      }\n    }\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/fail_suite.gd": "extends GdToolsTest\nclass_name FailSuite\n\nfunc test_pass() -> void:\n\tassert_true(true)\n\nfunc test_fail() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_no_exit_code_failure"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--suite",
+        "PassSuite"
+      ],
+      "category": "discovery",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Exact --suite filter selects one suite.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\nconst TAGS = [\"unit\"]\n\nfunc test_one() -> void:\n\tassert_true(true)\n\nfunc test_two() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_suite_filter"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--tag",
+        "slow"
+      ],
+      "category": "discovery",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Unmatched --tag filter reports no suites.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No test suites were found. Add a suite extending GdToolsTest.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"No test suites were found. Add a suite extending GdToolsTest.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\nconst TAGS = [\"unit\"]\n\nfunc test_one() -> void:\n\tassert_true(true)\n\nfunc test_two() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_tag_filter_no_match"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "discovery",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Empty test directory reports no suites.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No test suites were found. Add a suite extending GdToolsTest.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"No test suites were found. Add a suite extending GdToolsTest.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/test"
+        ],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_error_no_suites"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--runtime",
+        "gut"
+      ],
+      "category": "gut_migration",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--runtime gut is rejected with migration text.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: GUT runtime support was removed in v0.6.0 (--runtime gut). The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'test' exited with status 2.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_error_gut_runtime_flag"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "gut_migration",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "test.runtime = gut is rejected from config.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest\n  Value error, test.runtime = \"gut\": GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md. [type=value_error, input_value={'test_dirs': ['test'], 'runtime': 'gut'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest\\n  Value error, test.runtime = \\\"gut\\\": GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md. [type=value_error, input_value={'test_dirs': ['test'], 'runtime': 'gut'}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\nruntime = \"gut\"\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_error_gut_runtime_config"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "godot_version",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Godot versions below 4.5 are rejected.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Godot 4.4.9 is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Godot 4.4.9 is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/test"
+        ],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"version\": {\n    \"stdout\": \"4.4.9.stable\"\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_error_unsupported_godot"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "godot_version",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "A failing --version probe is reported.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Godot unknown is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Godot unknown is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [
+          "project/test"
+        ],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"version\": {\n    \"exit_code\": 7,\n    \"stderr\": \"cannot start engine\"\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_error_godot_exit"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--timeout",
+        "1"
+      ],
+      "category": "import",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "A timed-out Godot import aborts the run.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: Godot import timed out after 1s; re-run with a larger --timeout (a first import may take longer)\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Godot import timed out after 1s; re-run with a larger --timeout (a first import may take longer)\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"import_sleep\": 2\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\n\nfunc test_one() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_error_import_failure"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "preflight",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "Preflight error aborts before runner dispatch.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: integration scene missing\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"NativePreflightError\", \"message\": \"integration scene missing\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"preflight\": {\n    \"error\": \"integration scene missing\",\n    \"status\": \"error\"\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\n\nfunc test_one() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_error_preflight"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "runner",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "A suite-level engine error exits 2 with a zeroed payload.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "✗ ErrorSuite.test_one: runner exploded\n1 failed, 0 passed, 0 skipped\nError: runner exploded\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"runner exploded\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{\n  \"runner\": {\n    \"status\": \"error\",\n    \"tests\": {\n      \"test_one\": {\n        \"message\": \"runner exploded\",\n        \"status\": \"error\"\n      }\n    }\n  }\n}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/error_suite.gd": "extends GdToolsTest\nclass_name ErrorSuite\n\nfunc test_one() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_error_suite_status"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--base",
+        "main"
+      ],
+      "category": "flag_validation",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--base is deferred and rejected as an unknown option.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '--base'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--base'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_flag_base_unknown"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--watch",
+        "--changed"
+      ],
+      "category": "flag_validation",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--watch is deferred and rejected as an unknown option.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '--watch'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--watch'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_flag_watch_unknown"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--shard",
+        "0/2"
+      ],
+      "category": "flag_validation",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--shard is deferred and rejected as an unknown option.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '--shard'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--shard'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_flag_shard_unknown"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--parallel",
+        "33"
+      ],
+      "category": "flag_validation",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--parallel is deferred and rejected as an unknown option.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '--parallel'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--parallel'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_flag_parallel_unknown"
+    },
+    {
+      "argv": [
+        "--json",
+        "test",
+        "--compact"
+      ],
+      "category": "flag_validation",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "--compact is deferred and rejected as an unknown option.",
+      "expected": {
+        "exit_code": 2,
+        "stderr": "Error: No such option '--compact'.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--compact'.\", \"hint\": null}]}\n"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n"
+        }
+      },
+      "id": "cli_test_flag_compact_unknown"
+    },
+    {
+      "argv": [
+        "--json",
+        "test"
+      ],
+      "category": "addon_files",
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": "project",
+      "description": "test syncs the native addon and writes the default JUnit report.",
+      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
+      "expected": {
+        "exit_code": 0,
+        "stderr": "[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+      },
+      "expected_files": {
+        "project/.gd-tools/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
+      },
+      "fixture": {
+        "dirs": [],
+        "executables": [
+          "project/fake_godot.py"
+        ],
+        "files": {
+          "project/fake_godot.json": "{}\n",
+          "project/fake_godot.py": "#!/usr/bin/env python3\nimport json\nimport os\nimport sys\nimport time\nfrom pathlib import Path\n\nhere = Path(__file__).resolve().parent\nconfig = json.loads((here / \"fake_godot.json\").read_text(encoding=\"utf-8\"))\nargs = sys.argv[1:]\nsetting_version = config.get(\"version\", {})\nif args == [\"--version\"]:\n    output = setting_version.get(\"stdout\", '4.8.stable.official.6b1d9928d')\n    stderr = setting_version.get(\"stderr\", \"\")\n    if stderr:\n        sys.stderr.write(stderr)\n    code = int(setting_version.get(\"exit_code\", 0))\n    if code == 0 and output:\n        sys.stdout.write(output + \"\\n\")\n    sys.exit(code)\nif \"--import\" in args:\n    delay = config.get(\"import_sleep\", 0)\n    if delay:\n        time.sleep(float(delay))\n    output = config.get(\"import_stdout\", \"\")\n    stderr = config.get(\"import_stderr\", \"\")\n    if output:\n        sys.stdout.write(output)\n    if stderr:\n        sys.stderr.write(stderr)\n    sys.exit(int(config.get(\"import_exit\", 0)))\nscript = \"\"\nif \"--script\" in args:\n    index = args.index(\"--script\")\n    if index + 1 < len(args):\n        script = args[index + 1]\nif script.endswith(\"gd_tools_test_preflight.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    preflight = config.get(\"preflight\", {})\n    if preflight.get(\"status\") == \"error\":\n        payload = {\n            \"protocol_version\": 4,\n            \"status\": \"error\",\n            \"suites\": [],\n            \"error\": preflight.get(\"error\", \"integration preflight failed\"),\n        }\n        result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n        sys.exit(2)\n    payload = {\n        \"protocol_version\": 4,\n        \"status\": \"ok\",\n        \"suites\": manifest.get(\"suites\", []),\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    sys.exit(0)\nif script.endswith(\"gd_tools_test_runner.gd\"):\n    manifest_path = Path(os.environ[\"GD_TOOLS_NATIVE_MANIFEST\"])\n    result_path = Path(os.environ[\"GD_TOOLS_NATIVE_RESULT\"])\n    manifest = json.loads(manifest_path.read_text(encoding=\"utf-8\"))\n    runner = config.get(\"runner\", {})\n    overrides = runner.get(\"tests\", {})\n    results = []\n    for suite in manifest.get(\"suites\", []):\n        for test in suite.get(\"tests\", []):\n            spec = overrides.get(test[\"name\"], {})\n            results.append({\n                \"suite\": suite[\"name\"],\n                \"name\": test[\"name\"],\n                \"status\": spec.get(\"status\", \"passed\"),\n                \"duration_seconds\": spec.get(\"duration_seconds\", 0.01),\n                \"attempts\": spec.get(\"attempts\", 1),\n                \"message\": spec.get(\"message\", \"\"),\n                \"first_failure_message\": spec.get(\n                    \"first_failure_message\", \"\"\n                ),\n                \"diagnostics\": spec.get(\"diagnostics\", {}),\n            })\n    status = runner.get(\"status\", \"passed\")\n    run_id = os.environ.get(\"GD_TOOLS_NATIVE_RUN_ID\", \"fake-run\")\n    payload = {\n        \"protocol_version\": 4,\n        \"run_id\": run_id,\n        \"status\": status,\n        \"tests\": results,\n    }\n    result_path.write_text(json.dumps(payload), encoding=\"utf-8\")\n    if runner.get(\"stdout\"):\n        sys.stdout.write(runner[\"stdout\"])\n    if runner.get(\"stderr\"):\n        sys.stderr.write(runner[\"stderr\"])\n    sys.exit({\n        \"passed\": 0,\n        \"failed\": 1,\n        \"error\": 2,\n        \"cancelled\": 1,\n    }[status])\nsys.stderr.write(\"fake godot: unsupported invocation: \" + \" \".join(args) + \"\\n\")\nsys.exit(2)\n",
+          "project/gd-tools.toml": "[godot]\nbinary = \"./fake_godot.py\"\n\n[test]\ntest_dirs = [\"test\"]\n",
+          "project/project.godot": "[application]\nconfig/name=\"Compat Native Test Fixture\"\nconfig/features=PackedStringArray(\"4.8\")\n",
+          "project/test/pass_suite.gd": "extends GdToolsTest\nclass_name PassSuite\nconst TAGS = [\"unit\"]\n\nfunc test_one() -> void:\n\tassert_true(true)\n\nfunc test_two() -> void:\n\tassert_true(true)\n"
+        }
+      },
+      "id": "cli_test_deploys_native_addon",
+      "verify_addon": true
+    }
+  ],
+  "config_validation": [
+    {
+      "config": {
+        "durations": null,
+        "parallel": null,
+        "prefix": "test_",
+        "random_order": false,
+        "retries": 0,
+        "runtime": "native",
+        "seed": null,
+        "snapshot_check": false,
+        "strict_orphans": false,
+        "suffix": ".gd",
+        "tags": [],
+        "test_dirs": [
+          "test",
+          "tests"
+        ],
+        "timeout_seconds": 5.0
+      },
+      "error": null,
+      "id": "defaults",
+      "input": {},
+      "status": "ok"
+    },
+    {
+      "config": null,
+      "error": {
+        "message": "1 validation error for TestConfig\ntimeout_seconds\n  Input should be greater than 0 [type=greater_than, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than",
+        "type": "ValidationError"
+      },
+      "id": "timeout_zero",
+      "input": {
+        "timeout_seconds": 0
+      },
+      "status": "error"
+    },
+    {
+      "config": null,
+      "error": {
+        "message": "1 validation error for TestConfig\nretries\n  Input should be greater than or equal to 0 [type=greater_than_equal, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal",
+        "type": "ValidationError"
+      },
+      "id": "retries_negative",
+      "input": {
+        "retries": -1
+      },
+      "status": "error"
+    },
+    {
+      "config": null,
+      "error": {
+        "message": "1 validation error for TestConfig\nparallel\n  Input should be less than or equal to 32 [type=less_than_equal, input_value=33, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
+        "type": "ValidationError"
+      },
+      "id": "parallel_too_high",
+      "input": {
+        "parallel": 33
+      },
+      "status": "error"
+    },
+    {
+      "config": null,
+      "error": {
+        "message": "1 validation error for TestConfig\ndurations\n  Input should be greater than or equal to 0 [type=greater_than_equal, input_value=-1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal",
+        "type": "ValidationError"
+      },
+      "id": "durations_negative",
+      "input": {
+        "durations": -1
+      },
+      "status": "error"
+    },
+    {
+      "config": null,
+      "error": {
+        "message": "1 validation error for TestConfig\n  Value error, test.runtime = \"gut\": GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md. [type=value_error, input_value={'runtime': 'gut'}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+        "type": "ValidationError"
+      },
+      "id": "runtime_gut",
+      "input": {
+        "runtime": "gut"
+      },
+      "status": "error"
+    },
+    {
+      "config": {
+        "durations": null,
+        "parallel": null,
+        "prefix": "test_",
+        "random_order": false,
+        "retries": 2,
+        "runtime": "native",
+        "seed": null,
+        "snapshot_check": false,
+        "strict_orphans": false,
+        "suffix": ".gd",
+        "tags": [
+          "unit",
+          "fast"
+        ],
+        "test_dirs": [
+          "test",
+          "spec"
+        ],
+        "timeout_seconds": 0.5
+      },
+      "error": null,
+      "id": "tags_and_filters",
+      "input": {
+        "retries": 2,
+        "tags": [
+          "unit",
+          "fast"
+        ],
+        "test_dirs": [
+          "test",
+          "spec"
+        ],
+        "timeout_seconds": 0.5
+      },
+      "status": "ok"
+    }
+  ],
+  "discovery": [
+    {
+      "description": "Suites are sorted by POSIX path and filtered by tags.",
+      "error": null,
+      "files": {
+        "test/a_suite.gd": "extends GdToolsTest\nclass_name ASuite\nconst TAGS = [\"unit\"]\n\nfunc test_a() -> void:\n\tassert_true(true)\n",
+        "test/z_suite.gd": "extends GdToolsTest\nclass_name ZSuite\nconst TAGS = [\"slow\"]\n\nfunc test_z() -> void:\n\tassert_true(true)\n"
+      },
+      "id": "discover_tags_and_order",
+      "kwargs": {
+        "tags": [
+          "unit"
+        ]
+      },
+      "status": "ok",
+      "suites": [
+        {
+          "integration": null,
+          "integration_declared": false,
+          "isolated": false,
+          "name": "ASuite",
+          "path": "res://test/a_suite.gd",
+          "runtime": "native",
+          "tags": [
+            "unit"
+          ],
+          "tests": [
+            {
+              "integration": null,
+              "name": "test_a",
+              "parameters": null,
+              "retries": 0,
+              "tags": [],
+              "timeout_seconds": 5.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "A name[case] selector is preserved for preflight expansion.",
+      "error": null,
+      "files": {
+        "test/param_suite.gd": "extends GdToolsTest\nclass_name ParamSuite\n\nfunc test_ranked() -> void:\n\tassert_true(true)\n"
+      },
+      "id": "discover_parameterized_selector",
+      "kwargs": {
+        "test": "test_ranked[1-admin]"
+      },
+      "status": "ok",
+      "suites": [
+        {
+          "integration": null,
+          "integration_declared": false,
+          "isolated": false,
+          "name": "ParamSuite",
+          "path": "res://test/param_suite.gd",
+          "runtime": "native",
+          "tags": [],
+          "tests": [
+            {
+              "integration": null,
+              "name": "test_ranked[1-admin]",
+              "parameters": null,
+              "retries": 0,
+              "tags": [],
+              "timeout_seconds": 5.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "GUT suites are rejected with migration guidance.",
+      "error": {
+        "message": "res://test/gut_suite.gd extends GutTest. GUT runtime support was removed in v0.6.0. Run `gd-tools migrate` or see docs/gut-migration.md.",
+        "type": "NativeDiscoveryError"
+      },
+      "files": {
+        "test/gut_suite.gd": "extends GutTest\nfunc test_old():\n\tpass\n"
+      },
+      "id": "discover_gut_rejected",
+      "kwargs": {},
+      "status": "error",
+      "suites": []
+    },
+    {
+      "description": "Test methods on non-native bases are rejected.",
+      "error": {
+        "message": "res://test/legacy_suite.gd declares test methods but extends Node. Suites must extend GdToolsTest (native).",
+        "type": "NativeDiscoveryError"
+      },
+      "files": {
+        "test/legacy_suite.gd": "extends Node\nfunc test_old():\n\tpass\n"
+      },
+      "id": "discover_non_native_rejected",
+      "kwargs": {},
+      "status": "error",
+      "suites": []
+    },
+    {
+      "description": "Configured timeout and retries flow into NativeTest.",
+      "error": null,
+      "files": {
+        "test/timeout_suite.gd": "extends GdToolsTest\nclass_name TimeoutSuite\n\nfunc test_one() -> void:\n\tassert_true(true)\n"
+      },
+      "id": "discover_timeout_and_retries",
+      "kwargs": {
+        "retries": 2,
+        "timeout_seconds": 0.25
+      },
+      "status": "ok",
+      "suites": [
+        {
+          "integration": null,
+          "integration_declared": false,
+          "isolated": false,
+          "name": "TimeoutSuite",
+          "path": "res://test/timeout_suite.gd",
+          "runtime": "native",
+          "tags": [],
+          "tests": [
+            {
+              "integration": null,
+              "name": "test_one",
+              "parameters": null,
+              "retries": 2,
+              "tags": [],
+              "timeout_seconds": 0.25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "description": "const ISOLATED = false stays batched; true is isolated.",
+      "error": null,
+      "files": {
+        "test/isolated_suite.gd": "extends GdToolsTest\nclass_name IsolatedSuite\nconst ISOLATED = true\n\nfunc test_one() -> void:\n\tassert_true(true)\n",
+        "test/plain_suite.gd": "extends GdToolsTest\nclass_name PlainSuite\nconst ISOLATED = false\n\nfunc test_one() -> void:\n\tassert_true(true)\n"
+      },
+      "id": "discover_isolated_flag",
+      "kwargs": {},
+      "status": "ok",
+      "suites": [
+        {
+          "integration": null,
+          "integration_declared": false,
+          "isolated": true,
+          "name": "IsolatedSuite",
+          "path": "res://test/isolated_suite.gd",
+          "runtime": "native",
+          "tags": [],
+          "tests": [
+            {
+              "integration": null,
+              "name": "test_one",
+              "parameters": null,
+              "retries": 0,
+              "tags": [],
+              "timeout_seconds": 5.0
+            }
+          ]
+        },
+        {
+          "integration": null,
+          "integration_declared": false,
+          "isolated": false,
+          "name": "PlainSuite",
+          "path": "res://test/plain_suite.gd",
+          "runtime": "native",
+          "tags": [],
+          "tests": [
+            {
+              "integration": null,
+              "name": "test_one",
+              "parameters": null,
+              "retries": 0,
+              "tags": [],
+              "timeout_seconds": 5.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "godot": {
+    "resolution": [
+      {
+        "id": "find_config_binary",
+        "is_valid": true,
+        "path": "<TEMP_DIR>/config_godot",
+        "priority": "config",
+        "version": "4.8.0"
+      },
+      {
+        "id": "find_unsupported_version",
+        "is_valid": false,
+        "path": "<TEMP_DIR>/old_godot",
+        "priority": "config",
+        "version": "4.4.9"
+      },
+      {
+        "id": "find_env_priority",
+        "is_valid": true,
+        "path": "<TEMP_DIR>/env_godot",
+        "priority": "environment",
+        "version": "4.7.2"
+      }
+    ],
+    "version_compatible": [
+      {
+        "compatible": false,
+        "version": "4.4.9"
+      },
+      {
+        "compatible": true,
+        "version": "4.5.0"
+      },
+      {
+        "compatible": true,
+        "version": "4.8.0"
+      },
+      {
+        "compatible": true,
+        "version": "5.0.1"
+      },
+      {
+        "compatible": false,
+        "version": "4.5"
+      },
+      {
+        "compatible": false,
+        "version": "unknown"
+      }
+    ],
+    "version_parse": [
+      {
+        "error": null,
+        "id": "version_release",
+        "process_exit_code": 0,
+        "status": "ok",
+        "stderr": "",
+        "stdout": "4.8.stable.official.6b1d9928d\n",
+        "version": "4.8.0"
+      },
+      {
+        "error": null,
+        "id": "version_three_parts",
+        "process_exit_code": 0,
+        "status": "ok",
+        "stderr": "",
+        "stdout": "4.5.1.stable\n",
+        "version": "4.5.1"
+      },
+      {
+        "error": null,
+        "id": "version_two_parts",
+        "process_exit_code": 0,
+        "status": "ok",
+        "stderr": "",
+        "stdout": "4.4\n",
+        "version": "4.4.0"
+      },
+      {
+        "error": {
+          "message": "Godot binary at <TEMP_DIR>/godot exited with code 3: boom",
+          "type": "GodotNotFoundError"
+        },
+        "id": "version_nonzero_exit",
+        "process_exit_code": 3,
+        "status": "error",
+        "stderr": "boom\n",
+        "stdout": "",
+        "version": null
+      },
+      {
+        "error": {
+          "message": "Could not parse Godot version from output: 'not-a-version'",
+          "type": "GodotNotFoundError"
+        },
+        "id": "version_unparseable",
+        "process_exit_code": 0,
+        "status": "error",
+        "stderr": "",
+        "stdout": "not-a-version\n",
+        "version": null
+      }
+    ]
+  },
+  "junit": {
+    "pass_fail_skip_flaky.xml": {
+      "bytes": 703,
+      "path": "compat/goldens/test_runner/junit/pass_fail_skip_flaky.xml",
+      "sha256": "2551eb6c5f317985e6a2a606da681a98c1ea291a510c963cc7092f49191e7a53"
+    },
+    "with_artifact_index.xml": {
+      "bytes": 392,
+      "path": "compat/goldens/test_runner/junit/with_artifact_index.xml",
+      "sha256": "5d80986755ce1cd303125510145e8ee08574ca81ea8cebbce726b2bd928f11ba"
+    }
+  },
+  "normalization": {
+    "applied_to": [
+      "cli_vectors[].expected.stdout",
+      "cli_vectors[].expected.stderr",
+      "cli_vectors[].expected_files[]",
+      "discovery[].error.message",
+      "godot.version_parse[].error.message",
+      "godot.resolution[].path"
+    ],
+    "placeholders": {
+      "run_id": "<RUN_ID>",
+      "temp_dir": "<TEMP_DIR>"
+    },
+    "rules": [
+      "temp-paths",
+      "run-id"
+    ],
+    "run_id_description": "32-hex run ids directly under .gd-tools/artifacts/ become <RUN_ID>."
+  },
+  "oracle": {
+    "capture": "click.testing.CliRunner 8.5.1, color=False, GD_TOOLS_NO_UPDATE_CHECK=1, COLUMNS=10000, NO_COLOR=1; fake Godot stdlib executable with deterministic fixtures",
+    "cli_entry": "gd_tools.cli:cli",
+    "gd_tools_commit": "1d8cbac3a9b11d8de90f8b698a460575f3c0800d",
+    "protocol_version": 4
+  },
+  "result_payloads": {
+    "compact_failures": [
+      {
+        "message": "expected 2, got 1",
+        "snippet": "expected 2, got 1 | stack line one | stack line two",
+        "suite": "MixedSuite",
+        "test": "test_fail"
+      }
+    ],
+    "compact_lines": [
+      "MixedSuite.test_fail: expected 2, got 1"
+    ],
+    "error_payload": {
+      "duration": 0.0,
+      "failed": 0,
+      "failures": [],
+      "passed": 0,
+      "skipped": 0,
+      "status": "error",
+      "total": 0
+    },
+    "result_payload": {
+      "artifact_index_path": "/project/artifacts.json",
+      "coverage_data_path": null,
+      "duration": 0.03,
+      "failed": 1,
+      "failures": [
+        {
+          "message": "expected 2, got 1",
+          "snippet": "expected 2, got 1 | stack line one | stack line two",
+          "suite": "MixedSuite",
+          "test": "test_fail"
+        }
+      ],
+      "junit_xml_path": "/project/.gd-tools/results.xml",
+      "passed": 1,
+      "skipped": 1,
+      "status": "failed",
+      "total": 3
+    }
+  },
+  "schema_version": 1,
+  "summary": {
+    "addon_files": 10,
+    "cli_vectors": 20,
+    "config_validation_cases": 7,
+    "discovery_cases": 6,
+    "godot_compatibility_cases": 6,
+    "godot_resolution_cases": 3,
+    "godot_version_parse_cases": 5,
+    "junit_files": 2
+  },
+  "vector_strictness": {
+    "addon_files": "Installed addons/gd-tools-test files are compared by SHA-256 and byte size against addon_files.",
+    "exit_code": "Always compared exactly.",
+    "expected_files": "Byte-exact after temp-path and run-id normalization.",
+    "stderr": "exact: normalized bytes byte-exact.",
+    "stdout": "exact: normalized bytes byte-exact."
+  }
+}

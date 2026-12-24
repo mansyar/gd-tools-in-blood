@@ -1,0 +1,81 @@
+namespace gdtools;
+
+// Atomic file IO for native-run results, artifacts and addon files.
+//
+// Ports `gd_tools.atomic_io` on top of the standard library's staged
+// writers: parent directories are created on demand, payloads are
+// written through a sibling temporary file that is fsynced and renamed
+// into place, and the temporary file is dropped when anything fails so
+// a reader never observes a half-written file (NFR-2, NFR-5).
+
+/// Return the directory prefix of `path`, or `""` when it has none.
+priv fn io_parent_dir(path: str) -> str {
+    let out = std.text.Builder.new()
+    let len = path.len()
+    let index: u64 = 0
+    let cut: u64 = 0
+    let found = false
+    while index < len {
+        if std.text.byte(path, index) == 47 {
+            cut = index
+            found = true
+        }
+        index = index + 1
+    }
+    if !found {
+        return ""
+    }
+    out.push_str_range(path, 0, cut)
+    out.finish()
+}
+
+/// Return the last path segment of `path` (`""` when it is empty).
+priv fn io_base_name(path: str) -> str {
+    let out = std.text.Builder.new()
+    let len = path.len()
+    let index: u64 = 0
+    let cut: u64 = 0
+    let found = false
+    while index < len {
+        if std.text.byte(path, index) == 47 {
+            cut = index + 1
+            found = true
+        }
+        index = index + 1
+    }
+    if !found {
+        return path.clone()
+    }
+    out.push_str_range(path, cut, len - cut)
+    out.finish()
+}
+
+/// Create the parent directory of `path` when it has one.
+priv fn io_ensure_parent_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = io_parent_dir(path.clone())
+    if parent.len() == 0 {
+        return
+    }
+    std.sys.Fs.make_dir_all(parent)?
+}
+
+/// Write `bytes` to `path` atomically, creating parent directories.
+///
+/// The bytes are staged next to the target and renamed into place; an
+/// existing file is replaced without ever being observable truncated.
+priv fn atomic_write_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    io_ensure_parent_dir(path.clone())?
+    std.sys.Fs.write_atomic(path, bytes.view_of())?
+}
+
+/// Write `text` to `path` atomically as UTF-8 bytes.
+priv fn atomic_write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    atomic_write_bytes(path, std.bytes.of_str(text))?
+}
+
+/// Write `text` to `path` durably, fsyncing the file before it is
+/// published. Used for payloads whose loss would strand a run.
+priv fn durable_write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    io_ensure_parent_dir(path.clone())?
+    std.sys.Fs.write_durable(path, std.bytes.of_str(text).view_of(), .Stable)?
+}

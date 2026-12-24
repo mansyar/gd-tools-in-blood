@@ -13,6 +13,7 @@ PARSER_GOLDEN_DIR = Path("compat/goldens/parser")
 LINTER_GOLDEN_DIR = Path("compat/goldens/linter")
 COVERAGE_GOLDEN_DIR = Path("compat/goldens/coverage")
 CONTRACT_GOLDEN_DIR = Path("compat/goldens/contract")
+TEST_RUNNER_GOLDEN_DIR = Path("compat/goldens/test_runner")
 GD_TOOLS_ROOT = "gd-tools"
 VENDORED_CORPUS_ROOT = "compat/corpus/upstream-gdtoolkit-4.8.0"
 

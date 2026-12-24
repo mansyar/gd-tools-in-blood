@@ -1,0 +1,441 @@
+namespace gdtools;
+
+// Sequential suite orchestration tests (FR-9, FR-10, FR-16, FR-17, NFR-4).
+//
+// Each engine interaction is played by a deterministic shell fixture, so
+// dispatch order, per-suite artifacts, the environment, the status contract and
+// every synthetic failure path are pinned without a real engine.
+
+/// Alias for the shared assertion helper.
+priv fn orchestrator_test_check(ok: bool, label: str) needs { std.r#test.Asserts } {
+    process_test_check(ok, label.clone())
+}
+
+/// Fixture that appends the suite name to `trace_path`, copies `source` to the
+/// run result, then exits with `exit_code`.
+priv fn orchestrator_test_result_script(trace_path: str, source: str, exit_code: i64) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\ncp '${source}' \"$$GD_TOOLS_NATIVE_RESULT\"\nexit ${exit_code}\n"
+}
+
+/// Fixture that appends the suite name and writes `text` verbatim as the run
+/// result.
+priv fn orchestrator_test_raw_script(trace_path: str, text: str, exit_code: i64) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nprintf '%s' '${text}' > \"$$GD_TOOLS_NATIVE_RESULT\"\nexit ${exit_code}\n"
+}
+
+/// Fixture that appends the suite name and produces no result at all.
+priv fn orchestrator_test_silent_script(trace_path: str, exit_code: i64) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nexit ${exit_code}\n"
+}
+
+/// Fixture that records its argument vector and environment.
+priv fn orchestrator_test_record_script(trace_path: str, args_path: str, env_path: str, source: str) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nprintf '%s\\n' \"$$@\" > '${args_path}'\nenv > '${env_path}'\ncp '${source}' \"$$GD_TOOLS_NATIVE_RESULT\"\nexit 0\n"
+}
+
+/// Fixture that hangs, so only the deadline stops it.
+priv fn orchestrator_test_sleep_script(trace_path: str) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nsleep 30\n"
+}
+
+/// Fixture that interrupts the test process, then hangs until it is killed.
+priv fn orchestrator_test_interrupt_script(trace_path: str) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nkill -INT \"$$GD_TOOLS_TEST_PARENT\"\nsleep 30\n"
+}
+
+/// Fixture where `broken_name` fails to produce a result while every other
+/// suite reports `source` as a failing run.
+priv fn orchestrator_test_mixed_script(trace_path: str, source: str, broken_name: str) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$GD_TOOLS_SUITE_NAME\" >> '${trace_path}'\nif [ \"$$GD_TOOLS_SUITE_NAME\" = '${broken_name}' ]; then exit 3; fi\ncp '${source}' \"$$GD_TOOLS_NATIVE_RESULT\"\nexit 1\n"
+}
+
+/// A run result document carrying a single test case.
+priv fn orchestrator_test_result_text(status: str, test_status: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"protocol_version\": 4, \"run_id\": \"run-fixed\", \"status\": \"")
+    out.push_str(status.clone())
+    out.push_str("\", \"tests\": [{\"suite\": \"demo\", \"name\": \"adds\", \"status\": \"")
+    out.push_str(test_status.clone())
+    out.push_str("\", \"duration_seconds\": 0.25, \"attempts\": 2, \"message\": \"boom\", \"first_failure_message\": \"first boom\", \"diagnostics\": {\"line\": 3}, \"engine_errors\": [], \"engine_warnings\": []}]}")
+    return out.finish()
+}
+
+/// A suite with no tests of its own.
+priv fn orchestrator_test_suite(name: str, resource_path: str) -> NativeSuite {
+    let tests: Vec<NativeTest> = []
+    return NativeSuite {
+        name: name.clone(),
+        path: resource_path.clone(),
+        tests: tests,
+        tags: [],
+        integration: .None,
+        runtime: NativeRuntimeMode.Native,
+        isolated: false,
+        integration_declared: false
+    }
+}
+
+/// A suite declaring one test with a timeout and a retry budget.
+priv fn orchestrator_test_suite_with(name: str, resource_path: str, timeout_seconds: f64, retries: i64) -> NativeSuite {
+    let tests: Vec<NativeTest> = [
+        NativeTest {
+            name: "adds",
+            tags: ["math"],
+            timeout_seconds: timeout_seconds,
+            retries: retries,
+            integration: .None,
+            parameters: .None
+        }
+    ]
+    return NativeSuite {
+        name: name.clone(),
+        path: resource_path.clone(),
+        tests: tests,
+        tags: [],
+        integration: .None,
+        runtime: NativeRuntimeMode.Native,
+        isolated: false,
+        integration_declared: false
+    }
+}
+
+/// A suite that asks for a window.
+priv fn orchestrator_test_windowed_suite(name: str, resource_path: str) -> NativeSuite {
+    let tests: Vec<NativeTest> = []
+    return NativeSuite {
+        name: name.clone(),
+        path: resource_path.clone(),
+        tests: tests,
+        tags: [],
+        integration: Option.Some(NativeSuiteIntegration {
+            scene: Option.Some("res://demo/main.tscn"),
+            resources: [],
+            mode: NativeExecutionMode.Windowed
+        }),
+        runtime: NativeRuntimeMode.Native,
+        isolated: false,
+        integration_declared: true
+    }
+}
+
+/// Reads a file produced by a fixture, or nothing.
+priv fn orchestrator_test_read(path: str) -> str needs { std.sys.Fs } {
+    return std.sys.Fs.read_text_os(std.path.OsPath.from_str(path.clone())) ?? ""
+}
+
+/// The `kind` recorded in a synthetic failure's diagnostics.
+priv fn orchestrator_test_diagnostic_kind(diagnostics: std.json.Value) -> str {
+    let found = protocol_field(diagnostics.clone(), "kind")
+    let text = "missing"
+    if found is .Some(raw) {
+        text = protocol_str_value(raw, "kind") ?? "missing"
+    }
+    return text
+}
+
+/// The `found` recorded in a synthetic failure's diagnostics.
+priv fn orchestrator_test_diagnostic_found(diagnostics: std.json.Value) -> str {
+    let found = protocol_field(diagnostics.clone(), "found")
+    let text = "missing"
+    if found is .Some(raw) {
+        text = protocol_str_value(raw, "found") ?? "missing"
+    }
+    return text
+}
+
+test "native suite runs one process per suite in discovery order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let prepared = std.path.join(root.clone(), "result.json")
+        std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
+        process_test_script(godot.clone(), orchestrator_test_result_script(trace_path.clone(), prepared.clone(), 0))?
+        let suites: Vec<NativeSuite> = [
+            orchestrator_test_suite("demo", "res://demo/a.gd"),
+            orchestrator_test_suite("other", "res://demo/b.gd")
+        ]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("dispatch order", orchestrator_test_read(trace_path.clone()), "demo\nother\n")
+        std.test.assert_eq_str("aggregate status", native_run_status_text(run.clone().status.clone()), "passed")
+        std.test.assert_eq("aggregated test count", run.clone().tests.len(), 2)
+        std.test.assert_eq_str("test status flows through", native_test_status_text(run.clone().tests[0].clone().status.clone()), "passed")
+        preflight_test_check(
+            std.sys.Fs.exists(std.path.join(run_dir.clone(), "suite-0000.result.json")) ?? false,
+            "first suite wrote its own result"
+        )
+        preflight_test_check(
+            std.sys.Fs.exists(std.path.join(run_dir.clone(), "suite-0001.manifest.json")) ?? false,
+            "second suite wrote its own manifest"
+        )
+    }
+}
+
+test "native suite timeout reports a synthetic process error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-timeout")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        process_test_script(godot.clone(), orchestrator_test_sleep_script(trace_path.clone()))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 1, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("timeout is an infrastructure error", native_run_status_text(run.clone().status.clone()), "error")
+        std.test.assert_eq("one synthetic result", run.clone().tests.len(), 1)
+        let failure = run.clone().tests[0].clone()
+        std.test.assert_eq_str("synthetic name", failure.clone().name.clone(), "<process>")
+        std.test.assert_eq_str("synthetic status", native_test_status_text(failure.clone().status.clone()), "error")
+        preflight_test_check(
+            failure.clone().message.clone().contains("Godot process timed out after 1s running suite 'demo'"),
+            "timeout message names the suite"
+        )
+        std.test.assert_eq_str("timeout diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "process")
+        std.test.assert_eq_str("timeout diagnostics found", orchestrator_test_diagnostic_found(failure.clone().diagnostics), "timeout")
+        std.test.assert_eq("synthetic attempts", failure.clone().attempts, 1)
+    }
+}
+
+test "native suite without a result reports an engine failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-silent")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        process_test_script(godot.clone(), orchestrator_test_silent_script(trace_path.clone(), 3))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("missing result is an error", native_run_status_text(run.clone().status.clone()), "error")
+        let failure = run.clone().tests[0].clone()
+        preflight_test_check(
+            failure.clone().message.clone().contains("Godot process exited with code 3 (no result.json)"),
+            "message reports the exit code and the missing document"
+        )
+        std.test.assert_eq_str("engine diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "engine")
+        std.test.assert_eq_str("engine diagnostics found", orchestrator_test_diagnostic_found(failure.clone().diagnostics), "no result.json")
+    }
+}
+
+test "native suite with an unreadable result reports a protocol failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-unreadable")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        process_test_script(godot.clone(), orchestrator_test_raw_script(trace_path.clone(), "not json", 0))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("unreadable result is an error", native_run_status_text(run.clone().status.clone()), "error")
+        let failure = run.clone().tests[0].clone()
+        preflight_test_check(
+            failure.clone().message.clone().contains("Godot process exited with code 0 (unparseable result.json)"),
+            "message reports an unparseable document"
+        )
+        std.test.assert_eq_str("protocol diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "protocol")
+        std.test.assert_eq_str("protocol diagnostics found", orchestrator_test_diagnostic_found(failure.clone().diagnostics), "unparseable result.json")
+    }
+}
+
+test "native suite status that disagrees with the exit code is a protocol failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-mismatch")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let prepared = std.path.join(root.clone(), "result.json")
+        std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
+        process_test_script(godot.clone(), orchestrator_test_result_script(trace_path.clone(), prepared.clone(), 3))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("disagreement is an error", native_run_status_text(run.clone().status.clone()), "error")
+        let failure = run.clone().tests[0].clone()
+        preflight_test_check(
+            failure.clone().message.clone().contains("Native result status passed disagrees with process exit code 3"),
+            "message names the status and the exit code"
+        )
+        std.test.assert_eq_str("mismatch diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "protocol")
+    }
+}
+
+test "native suite failure status is reported as a failing run" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-failed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let prepared = std.path.join(root.clone(), "result.json")
+        std.sys.write_text(prepared.clone(), orchestrator_test_result_text("failed", "failed"))?
+        process_test_script(godot.clone(), orchestrator_test_result_script(trace_path.clone(), prepared.clone(), 1))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("failed run status", native_run_status_text(run.clone().status.clone()), "failed")
+        let failure = run.clone().tests[0].clone()
+        std.test.assert_eq_str("test status", native_test_status_text(failure.clone().status.clone()), "failed")
+        std.test.assert_eq_str("test message", failure.clone().message.clone(), "boom")
+        std.test.assert_eq_str("first failure message", failure.clone().first_failure_message.clone(), "first boom")
+        std.test.assert_eq("attempts are forwarded", failure.clone().attempts, 2)
+        preflight_test_check(failure.clone().duration_seconds == 0.25, "duration is forwarded")
+        std.test.assert_eq("failure exit code", native_run_status_exit_code(run.clone().status.clone()), 1)
+    }
+}
+
+test "native run status contract maps statuses to exit codes" {
+    let statuses: Vec<NativeRunStatus> = [
+        NativeRunStatus.Passed,
+        NativeRunStatus.Failed,
+        NativeRunStatus.Errored,
+        NativeRunStatus.Cancelled
+    ]
+    let expected: Vec<u64> = [0, 1, 2, 1]
+    let i: u64 = 0
+    while i < statuses.len() {
+        std.test.assert_eq("status exit code", native_run_status_exit_code(statuses[i].clone()).to_u64(), expected[i])
+        i = i + 1
+    }
+    std.test.assert_eq_str("clean pass", native_run_status_text(native_run_aggregate_status(false, false)), "passed")
+    std.test.assert_eq_str("test failure", native_run_status_text(native_run_aggregate_status(false, true)), "failed")
+    std.test.assert_eq_str("failure outranks nothing", native_run_status_text(native_run_aggregate_status(true, true)), "error")
+    std.test.assert_eq_str("error outranks failure", native_run_status_text(native_run_aggregate_status(true, false)), "error")
+    std.test.assert_eq("interrupt exit code", native_interrupt_exit_code().to_u64(), 130)
+}
+
+test "native run stops dispatching suites when interrupted" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-interrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let parent_pid = ""
+        parent_pid.push_u64(std.sys.Process.pid().to_u64())
+        std.sys.Env.Test.set("GD_TOOLS_TEST_PARENT", parent_pid.clone())
+        process_test_script(godot.clone(), orchestrator_test_interrupt_script(trace_path.clone()))?
+        let suites: Vec<NativeSuite> = [
+            orchestrator_test_suite("demo", "res://demo/a.gd"),
+            orchestrator_test_suite("other", "res://demo/b.gd")
+        ]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 30, "0")
+        let failure = try {
+            let _run = native_run_suites(suites.clone(), ctx.clone())?
+            ""
+        } catch {
+            NativeInterruptError { message } => message.clone()
+        }
+        std.test.assert_eq_str("interrupt message", failure.clone(), native_interrupt_message())
+        std.test.assert_eq_str("only the first suite started", orchestrator_test_read(trace_path.clone()), "demo\n")
+        preflight_test_check(
+            (std.sys.Fs.exists(std.path.join(run_dir.clone(), "suite-0001.manifest.json")) ?? false) == false,
+            "no artifacts for the undispatched suite"
+        )
+    }
+}
+
+test "native suite environment and argument vector follow the protocol" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-env")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let args_path = std.path.join(root.clone(), "suite.args")
+        let env_path = std.path.join(root.clone(), "suite.env")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let prepared = std.path.join(root.clone(), "result.json")
+        std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
+        process_test_script(godot.clone(), orchestrator_test_record_script(trace_path.clone(), args_path.clone(), env_path.clone(), prepared.clone()))?
+        let suites: Vec<NativeSuite> = [orchestrator_test_suite_with("demo", "res://demo/a.gd", 2.5, 3)]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let _run = native_run_suites(suites.clone(), ctx.clone())?
+        let recorded = orchestrator_test_read(args_path.clone())
+        let expected = "--headless\n--path\n${root}\n--script\nres://addons/gd-tools-test/gd_tools_test_runner.gd\n--log-file\n${run_dir}/suite-0000.log\n"
+        std.test.assert_eq_str("suite argv", recorded.clone(), expected.clone())
+        let env_text = orchestrator_test_read(env_path.clone())
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_NATIVE_MANIFEST"), "manifest key is set")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_NATIVE_RESULT"), "result key is set")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_NATIVE_EVENTS"), "events key is set")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_NATIVE_LOG"), "log key is set")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_NATIVE_SCREENSHOT"), "screenshot key is set")
+        preflight_test_check(preflight_test_env_line(env_text.clone(), "GD_TOOLS_NATIVE_RUN_ID=run-fixed"), "run id is set")
+        preflight_test_check(preflight_test_env_line(env_text.clone(), "GD_TOOLS_SUITE_NAME=demo"), "suite name is set")
+        preflight_test_check(preflight_test_env_line(env_text.clone(), "GD_TOOLS_WORKER_SLOT=0"), "worker slot is set")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_SNAPSHOT_CHECK") == false, "snapshot switch is cleared")
+        preflight_test_check(preflight_test_env_has(env_text.clone(), "GD_TOOLS_STRICT_ORPHANS") == false, "strict-orphan switch is cleared")
+        let manifest_text = orchestrator_test_read(std.path.join(run_dir.clone(), "suite-0000.manifest.json"))
+        let manifest = parse_native_manifest(manifest_text.clone())?
+        std.test.assert_eq("suite-only manifest", manifest.clone().suites.len(), 1)
+        std.test.assert_eq_str("manifest root", manifest.clone().project_root.clone(), root.clone())
+        std.test.assert_eq_str("manifest runtime", native_runtime_mode_text(manifest.clone().runtime.clone()), "native")
+        let declared = manifest.clone().suites[0].clone().tests[0].clone()
+        std.test.assert_eq_str("manifest test timeout", native_float_text(declared.clone().timeout_seconds), "2.5")
+        std.test.assert_eq("manifest test retries", declared.clone().retries, 3)
+    }
+}
+
+test "native suite runs windowed only when it asks for a window" {
+    let headless = orchestrator_test_suite("demo", "res://demo/a.gd")
+    orchestrator_test_check(native_suite_headless(headless.clone()), "plain suites are headless")
+    let windowed = orchestrator_test_windowed_suite("demo", "res://demo/a.gd")
+    orchestrator_test_check(native_suite_headless(windowed.clone()) == false, "windowed suites are not headless")
+    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10, "0")
+    let headless_args = native_suite_argv(ctx.clone(), headless.clone(), "/run/suite-0000.log")
+    std.test.assert_eq_str("headless argv leads with the switch", headless_args[0].clone(), "--headless")
+    let windowed_args = native_suite_argv(ctx.clone(), windowed.clone(), "/run/suite-0000.log")
+    std.test.assert_eq_str("windowed argv omits the switch", windowed_args[0].clone(), "--path")
+    std.test.assert_eq("windowed argv length", windowed_args.len(), 6)
+}
+
+test "native suite artifacts are named by index" {
+    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10, "0")
+    std.test.assert_eq_str("first index", native_suite_slug(0), "suite-0000")
+    std.test.assert_eq_str("two digits", native_suite_slug(42), "suite-0042")
+    std.test.assert_eq_str("four digits", native_suite_slug(1234), "suite-1234")
+    std.test.assert_eq_str("base path", native_suite_file_base(ctx.clone(), 7), "/run/suite-0007")
+}
+
+test "native run aggregates an error over a test failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-aggregate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_path = std.path.join(root.clone(), "trace.txt")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let failing = std.path.join(root.clone(), "failing.json")
+        std.sys.write_text(failing.clone(), orchestrator_test_result_text("failed", "failed"))?
+        process_test_script(godot.clone(), orchestrator_test_mixed_script(trace_path.clone(), failing.clone(), "broken"))?
+        let suites: Vec<NativeSuite> = [
+            orchestrator_test_suite("demo", "res://demo/a.gd"),
+            orchestrator_test_suite("broken", "res://demo/b.gd")
+        ]
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let run = native_run_suites(suites.clone(), ctx.clone())?
+        std.test.assert_eq_str("dispatch order", orchestrator_test_read(trace_path.clone()), "demo\nbroken\n")
+        std.test.assert_eq_str("error outranks a failure", native_run_status_text(run.clone().status.clone()), "error")
+        std.test.assert_eq("error exit code", native_run_status_exit_code(run.clone().status.clone()).to_u64(), 2)
+        std.test.assert_eq("aggregated tests", run.clone().tests.len(), 2)
+        std.test.assert_eq_str("failed test status", native_test_status_text(run.clone().tests[0].clone().status.clone()), "failed")
+        std.test.assert_eq_str("synthetic error name", run.clone().tests[1].clone().name.clone(), "<process>")
+        std.test.assert_eq_str("run id is carried", run.clone().run_id.clone(), "run-fixed")
+        std.test.assert_eq_str("stdout stays empty", std.text.trim(run.clone().stdout.clone()), "")
+        std.test.assert_eq_str("no stray stderr", std.text.trim(run.clone().stderr.clone()), "")
+    }
+}

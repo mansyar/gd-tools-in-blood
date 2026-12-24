@@ -1,0 +1,368 @@
+namespace gdtools;
+
+/// A Godot resolution or version-probe failure.
+priv enum GodotError {
+    Message(str)
+}
+
+/// Return the human-readable message carried by a Godot failure.
+priv fn godot_error_message(err: GodotError) -> str {
+    match err {
+        GodotError.Message(message) => message.clone()
+    }
+}
+
+/// Information about a resolved Godot binary.
+priv struct GodotInfo {
+    priv path: str,
+    priv version: str,
+    priv is_valid: bool
+}
+
+/// Error code used by the CLI layer for Godot failures.
+priv fn godot_error_code() -> str {
+    "GdToolsError"
+}
+
+/// Process exit code used by the CLI layer for Godot failures.
+priv fn godot_error_exit_code() -> u8 {
+    2
+}
+
+priv fn is_digit_byte(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_identifier_start_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+priv fn is_identifier_byte(b: u8) -> bool {
+    is_identifier_start_byte(b) || is_digit_byte(b)
+}
+
+/// Deterministic single/double-quoted ``repr`` for error text, matching the
+/// pinned oracle output for the common single-line string cases.
+priv fn error_value_repr(value: str) -> str {
+    let has_single = value.contains("'")
+    let has_double = value.contains("\"")
+    if has_single && !has_double {
+        return "\"$value\""
+    }
+    let out = std.text.Builder.new()
+    out.push_str("'")
+    for i in 0..value.len() {
+        let b = std.text.byte(value, i)
+        if b == 39 {
+            out.push_str("\\'")
+        } else if b == 92 {
+            out.push_str("\\\\")
+        } else if b == 10 {
+            out.push_str("\\n")
+        } else if b == 13 {
+            out.push_str("\\r")
+        } else if b == 9 {
+            out.push_str("\\t")
+        } else {
+            let ch: str = value[i..i + 1].clone()
+            out.push_str(ch)
+        }
+    }
+    out.push_str("'")
+    out.finish()
+}
+
+/// Normalize Godot ``--version`` stdout to ``major.minor.patch``.
+///
+/// Mirrors the upstream leading-version regex: only the leading numeric
+/// ``major.minor`` (and optional ``.patch``) is consumed; suffixes such as
+/// ``.stable.official`` are ignored and a missing patch becomes ``0``.
+priv fn parse_godot_version_output(output: str) -> str fails { GodotError } {
+    let trimmed = std.text.trim(output)
+    let n = trimmed.len()
+    if n == 0 {
+        fail GodotError.Message("Could not parse Godot version from output: ${error_value_repr(trimmed)}")
+    }
+    let i: u64 = 0
+    let major_start = i
+    while i < n && is_digit_byte(std.text.byte(trimmed, i)) {
+        i = i + 1
+    }
+    if i == major_start || i >= n || std.text.byte(trimmed, i) != 46 {
+        fail GodotError.Message("Could not parse Godot version from output: ${error_value_repr(trimmed)}")
+    }
+    let major = trimmed[major_start..i].clone()
+    i = i + 1
+    let minor_start = i
+    while i < n && is_digit_byte(std.text.byte(trimmed, i)) {
+        i = i + 1
+    }
+    if i == minor_start {
+        fail GodotError.Message("Could not parse Godot version from output: ${error_value_repr(trimmed)}")
+    }
+    let minor = trimmed[minor_start..i].clone()
+    let patch: str = "0"
+    if i < n && std.text.byte(trimmed, i) == 46 {
+        let patch_start = i + 1
+        let j_start = patch_start
+        let j = patch_start
+        while j < n && is_digit_byte(std.text.byte(trimmed, j)) {
+            j = j + 1
+        }
+        if j > j_start {
+            patch = trimmed[patch_start..j].clone()
+        }
+    }
+    "$major.$minor.$patch"
+}
+
+/// True when a normalized version string is at least Godot 4.5.0.
+///
+/// Requires all three numeric components, matching the upstream regex; an
+/// abbreviated ``4.5`` or the placeholder ``unknown`` is not compatible.
+priv fn check_version_compatible(version: str) -> bool {
+    let n = version.len()
+    let i: u64 = 0
+    let start = i
+    while i < n && is_digit_byte(std.text.byte(version, i)) {
+        i = i + 1
+    }
+    if i == start || i >= n || std.text.byte(version, i) != 46 {
+        return false
+    }
+    let major = try {
+        std.num.parse_i64(version[start..i].clone())?
+    } catch {
+        std.Malformed { .. } => return false,
+        std.Overflow { .. } => return false
+    }
+    i = i + 1
+    start = i
+    while i < n && is_digit_byte(std.text.byte(version, i)) {
+        i = i + 1
+    }
+    if i == start || i >= n || std.text.byte(version, i) != 46 {
+        return false
+    }
+    let minor = try {
+        std.num.parse_i64(version[start..i].clone())?
+    } catch {
+        std.Malformed { .. } => return false,
+        std.Overflow { .. } => return false
+    }
+    i = i + 1
+    start = i
+    while i < n && is_digit_byte(std.text.byte(version, i)) {
+        i = i + 1
+    }
+    if i == start {
+        return false
+    }
+    let patch = try {
+        std.num.parse_i64(version[start..i].clone())?
+    } catch {
+        std.Malformed { .. } => return false,
+        std.Overflow { .. } => return false
+    }
+    if major > 4 {
+        return true
+    }
+    if major < 4 {
+        return false
+    }
+    if minor > 5 {
+        return true
+    }
+    if minor < 5 {
+        return false
+    }
+    patch >= 0
+}
+
+/// Standard message for an unsupported Godot version.
+priv fn unsupported_godot_message(version: str) -> str {
+    "Godot $version is not supported; gd-tools requires Godot 4.5+. Install a supported Godot or set godot.binary in gd-tools.toml"
+}
+
+/// Reject a resolved Godot that does not meet the 4.5+ minimum.
+priv fn require_supported_godot(info: GodotInfo) fails { GodotError } {
+    if !info.is_valid {
+        fail GodotError.Message(unsupported_godot_message(info.version.clone()))
+    }
+}
+
+/// True when `path` is a regular file (following symlinks) with an execute bit.
+priv fn is_executable_file(path: str) -> bool needs { std.sys.Fs } {
+    let stat = try {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    if stat.kind != .File {
+        return false
+    }
+    (stat.mode & 73) != 0
+}
+
+/// Resolve an executable from `PATH`, scanning directories in order.
+priv fn find_executable_on_path(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_var = std.sys.Env.var("PATH")
+    if path_var is .Some(raw_path) {
+        if raw_path.len() == 0 {
+            return .None
+        }
+        let dirs = std.text.split(raw_path.clone(), ":")
+        for i in 0..dirs.len() {
+            let dir = dirs[i].clone()
+            if dir.len() == 0 {
+                continue
+            }
+            let candidate = std.path.join(dir, name)
+            if is_executable_file(candidate.clone()) {
+                return .Some(candidate)
+            }
+        }
+    }
+    .None
+}
+
+/// Check GODOT_BIN, GODOT4_BIN, GODOT_PATH in order.
+priv fn check_env_godot_binary() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let names: Vec<str> = ["GODOT_BIN", "GODOT4_BIN", "GODOT_PATH"]
+    for i in 0..names.len() {
+        let maybe = std.sys.Env.var(names[i].clone())
+        if maybe is .Some(value) {
+            if value.len() > 0 && is_executable_file(value.clone()) {
+                return .Some(value.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Platform common install locations for Godot.
+priv fn common_godot_locations() -> Vec<str> needs { std.sys.Env } {
+    let places: Vec<str> = []
+    let home = std.sys.Env.var("HOME")
+    if home is .Some(dir) {
+        if dir.len() > 0 {
+            places.push(std.path.join(dir.clone(), ".local/bin/godot"))
+        }
+    }
+    places.push("/usr/bin/godot")
+    places.push("/usr/local/bin/godot")
+    places
+}
+
+/// Resolve the first executable Godot binary in priority order:
+/// config binary, environment variables, PATH, then common locations.
+priv fn resolve_godot_binary_with(config: GodotConfig, common: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if config.binary is .Some(configured) {
+        if configured.len() > 0 && is_executable_file(configured.clone()) {
+            return .Some(configured.clone())
+        }
+    }
+    if check_env_godot_binary() is .Some(from_env) {
+        return .Some(from_env.clone())
+    }
+    if find_executable_on_path("godot") is .Some(from_path) {
+        return .Some(from_path.clone())
+    }
+    if find_executable_on_path("godot4") is .Some(from_path4) {
+        return .Some(from_path4.clone())
+    }
+    for i in 0..common.len() {
+        if is_executable_file(common[i].clone()) {
+            return .Some(common[i].clone())
+        }
+    }
+    .None
+}
+
+/// Actionable error text when no Godot binary can be resolved.
+priv fn godot_not_found_message() -> str {
+    "Godot binary not found.\n\nTried the following resolution methods:\n  1. Config: [godot].binary in gd-tools.toml\n  2. Environment: GODOT_BIN, GODOT4_BIN, GODOT_PATH\n  3. PATH: shutil.which('godot'), shutil.which('godot4')\n  4. Common install locations\n\nInstall Godot on Linux:\n  Download from https://godotengine.org/download/linux/\n  Or: flatpak install org.godotengine.Godot\n\nTo configure manually:\n  - Run 'gd-tools init' to set up interactively\n  - Set the GODOT_BIN environment variable\n  - Add [godot].binary = '/path/to/godot' to gd-tools.toml"
+}
+
+priv fn exit_code_text(output: std.sys.Output) -> str {
+    match output.status {
+        .Code { code } => "$code",
+        .Signal { number } => "-$number",
+        .Unknown => "unknown"
+    }
+}
+
+priv fn is_success_exit(output: std.sys.Output) -> bool {
+    match output.status {
+        .Code { code } => code == 0,
+        .Signal { .. } => false,
+        .Unknown => false
+    }
+}
+
+/// Translate a probe spawn failure into the pinned actionable message.
+///
+/// A timeout surfaces as ``IoKind.TimedOut`` in some hosts and as a timeout
+/// status in others, so both paths share the timeout wording.
+priv fn godot_probe_io_message(binary: str, kind: std.sys.IoKind, timeout_ns: u64) -> str {
+    match kind {
+        std.sys.IoKind.TimedOut => {
+            let seconds = (timeout_ns + 999_999_999) / 1_000_000_000
+            "Godot binary at $binary did not respond to --version within $seconds seconds"
+        },
+        _ => "Failed to execute Godot binary at $binary: ${kind.message()}"
+    }
+}
+
+/// Probe ``binary --version`` with an explicit timeout, returning the
+/// normalized version or an actionable probe error.
+priv fn probe_godot_version_with_timeout(binary: str, timeout_ns: u64) -> str needs { std.sys.Process } fails { GodotError } {
+    let cmd = std.sys.command(binary.clone())
+    std.sys.arg(mut cmd, "--version")
+    std.sys.timeout(mut cmd, timeout_ns)
+    let output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail GodotError.Message(godot_probe_io_message(binary.clone(), kind, timeout_ns))
+    }
+    if output.timed_out {
+        let seconds = (timeout_ns + 999_999_999) / 1_000_000_000
+        fail GodotError.Message("Godot binary at $binary did not respond to --version within $seconds seconds")
+    }
+    if !is_success_exit(output) {
+        let err_text = std.text.trim(output.stderr.clone())
+        fail GodotError.Message("Godot binary at $binary exited with code ${exit_code_text(output)}: $err_text")
+    }
+    parse_godot_version_output(output.stdout.clone())?
+}
+
+/// Probe ``binary --version`` with the upstream 10 second timeout.
+priv fn probe_godot_version(binary: str) -> str needs { std.sys.Process } fails { GodotError } {
+    probe_godot_version_with_timeout(binary.clone(), 10_000_000_000)?
+}
+
+/// Resolve Godot using an explicit common-locations list and probe its version.
+priv fn find_godot_with(config: GodotConfig, common: Vec<str>) -> GodotInfo needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { GodotError } {
+    let resolved = resolve_godot_binary_with(config, common)
+    if resolved is .None {
+        fail GodotError.Message(godot_not_found_message())
+    }
+    let binary = resolved.unwrap_or("")
+    let version = try {
+        probe_godot_version(binary.clone())?
+    } catch {
+        GodotError.Message(_) => "unknown"
+    }
+    let is_valid = check_version_compatible(version.clone())
+    GodotInfo {
+        path: binary.clone(),
+        version: version.clone(),
+        is_valid: is_valid
+    }
+}
+
+/// Resolve Godot from config, environment, PATH, and platform locations.
+priv fn find_godot(config: GodotConfig) -> GodotInfo needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { GodotError } {
+    let common = common_godot_locations()
+    find_godot_with(config, common)?
+}

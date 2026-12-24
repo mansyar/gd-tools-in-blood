@@ -1,0 +1,352 @@
+namespace gdtools;
+
+// ---------------------------------------------------------------------------
+// Child process supervision for the native test runtime (FR-7, FR-10, FR-17,
+// NFR-4).
+//
+// Every Godot process the runtime starts runs in its own process group with
+// stdout and stderr captured through separate pipes, decoded as UTF-8 with
+// replacement characters for invalid bytes, and bounded by a caller-supplied
+// deadline. A timed-out or interrupted child is stopped by group: SIGTERM
+// first, then SIGKILL over the whole group, then reaped, so no Godot
+// descendant outlives the run and no pipe or file descriptor is leaked.
+// ---------------------------------------------------------------------------
+
+/// How long the supervision loop waits between liveness polls.
+priv fn process_poll_slice_ns() -> u64 {
+    return 20_000_000
+}
+
+/// Grace period between the SIGTERM attempt and the SIGKILL escalation.
+priv fn process_term_grace_ns() -> u64 {
+    return 200_000_000
+}
+
+/// Signals the runtime watches so an interactive interrupt stops the run.
+priv fn process_interrupt_signals() -> Vec<std.sys.Signal> {
+    return [std.sys.Signal.Int, std.sys.Signal.Term]
+}
+
+/// Outcome of one supervised child process.
+priv struct ProcessOutcome {
+    priv status: std.sys.Exit,
+    priv stdout: str,
+    priv stderr: str,
+    priv timed_out: bool,
+    priv interrupted: bool
+}
+
+/// Builds a supervised-process outcome.
+priv fn process_outcome(
+    status: std.sys.Exit,
+    stdout: str,
+    stderr: str,
+    timed_out: bool,
+    interrupted: bool
+) -> ProcessOutcome {
+    return ProcessOutcome {
+        status: status,
+        stdout: stdout.clone(),
+        stderr: stderr.clone(),
+        timed_out: timed_out,
+        interrupted: interrupted
+    }
+}
+
+/// Exit code of a supervised process. Signal deaths are reported as negative
+/// values so callers can tell them apart from ordinary exits.
+priv fn process_outcome_code(outcome: ProcessOutcome) -> i64 {
+    let code = match outcome.clone().status {
+        std.sys.Exit.Code { code } => code.to_i64(),
+        std.sys.Exit.Signal { number } => 0 - number.to_i64(),
+        std.sys.Exit.Unknown => -1
+    }
+    return code
+}
+
+/// True when the supervised process exited cleanly with status 0.
+priv fn process_outcome_succeeded(outcome: ProcessOutcome) -> bool {
+    let success = match outcome.clone().status {
+        std.sys.Exit.Code { code } => code == 0,
+        std.sys.Exit.Signal { .. } => false,
+        std.sys.Exit.Unknown => false
+    }
+    return success
+}
+
+// ---------------------------------------------------------------------------
+// Environment handling
+// ---------------------------------------------------------------------------
+
+/// One environment entry handed to a child process.
+priv struct ProcessEnvEntry {
+    priv name: str,
+    priv value: str
+}
+
+/// Builds an environment entry.
+priv fn process_env_entry(name: str, value: str) -> ProcessEnvEntry {
+    return ProcessEnvEntry { name: name.clone(), value: value.clone() }
+}
+
+/// The `GD_TOOLS_NATIVE_*` protocol keys the runner reads, so a preflight run
+/// never inherits a stale manifest, result, event stream, log, or run id.
+priv fn process_runner_env_keys() -> Vec<str> {
+    return [
+        "GD_TOOLS_NATIVE_MANIFEST",
+        "GD_TOOLS_NATIVE_RESULT",
+        "GD_TOOLS_NATIVE_EVENTS",
+        "GD_TOOLS_NATIVE_LOG",
+        "GD_TOOLS_NATIVE_RUN_ID"
+    ]
+}
+
+/// Snapshot-only keys that are inert unless the caller enables them.
+priv fn process_snapshot_env_keys() -> Vec<str> {
+    return [
+        "GD_TOOLS_SNAPSHOT_CHECK",
+        "GD_TOOLS_SNAPSHOT_UPDATE",
+        "GD_TOOLS_STRICT_ORPHANS"
+    ]
+}
+
+priv fn process_name_in(keys: [str], name: str) -> bool {
+    let found = false
+    let i: u64 = 0
+    while i < keys.len() {
+        if keys[i] == name {
+            found = true
+        }
+        i = i + 1
+    }
+    return found
+}
+
+priv fn process_entry_named(entries: [ProcessEnvEntry], name: str) -> bool {
+    let found = false
+    let i: u64 = 0
+    while i < entries.len() {
+        if entries[i].clone().name == name {
+            found = true
+        }
+        i = i + 1
+    }
+    return found
+}
+
+/// Builds the environment for a child process.
+///
+/// Inherited entries are copied except for the keys in `remove_keys` and the
+/// keys replaced by `set_keys`; `set_keys` entries are appended last. The
+/// result is the `NAME=value` form `std.sys.Command` expects.
+priv fn process_child_env(remove_keys: Vec<str>, set_keys: Vec<ProcessEnvEntry>) -> Vec<str> needs { std.sys.Env } {
+    let inherited = std.sys.Env.vars()
+    let entries: Vec<str> = []
+    let i: u64 = 0
+    while i < inherited.len() {
+        let pair = inherited[i].clone()
+        let name = pair.0.clone()
+        let value = pair.1.clone()
+        if process_name_in(remove_keys, name.clone()) == false && process_entry_named(set_keys, name.clone()) == false {
+            entries.push("${name}=${value}")
+        }
+        i = i + 1
+    }
+    let j: u64 = 0
+    while j < set_keys.len() {
+        let entry = set_keys[j].clone()
+        entries.push("${entry.name.clone()}=${entry.value.clone()}")
+        j = j + 1
+    }
+    return entries
+}
+
+// ---------------------------------------------------------------------------
+// Signals
+// ---------------------------------------------------------------------------
+
+/// True when an interactive interrupt is pending; consumes the signal so it is
+/// not redelivered when the watcher closes.
+priv fn process_signal_pending(watcher: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    let seen = try {
+        match std.sys.Signals.try_recv(watcher)? {
+            Option.Some(signal) => true,
+            Option.None => false
+        }
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    return seen
+}
+
+/// Consumes every pending watched signal before the watcher closes.
+priv fn process_drain_signals(watcher: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let more = true
+    while more {
+        more = process_signal_pending(watcher)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Termination
+// ---------------------------------------------------------------------------
+
+/// Asks the child leader to stop with SIGTERM (best effort).
+priv fn process_signal_term(pid: u64) needs { std.sys.Process } {
+    let sent = try {
+        std.sys.Process.kill(pid, std.sys.Signal.number(std.sys.Signal.Term))?
+        true
+    } catch {
+        std.os.Errno { .. } => false
+    }
+    let _ = sent
+}
+
+/// True while `pid` still exists. Test helper used to prove a timed-out or
+/// interrupted child left no survivor.
+priv fn process_pid_alive(pid: u64) -> bool needs { std.sys.Process } {
+    let alive = try {
+        std.sys.Process.kill(pid, 0)?
+        true
+    } catch {
+        std.os.Errno { .. } => false
+    }
+    return alive
+}
+
+/// Waits until `pid` disappears, up to `budget_ns`. Test helper.
+priv fn process_wait_pid_gone(pid: u64, budget_ns: u64) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let start = std.sys.Clock.now()
+    let gone = process_pid_alive(pid) == false
+    while gone == false && std.sys.Clock.now() - start < budget_ns {
+        std.time.sleep(std.time.millis(20))
+        gone = process_pid_alive(pid) == false
+    }
+    return gone
+}
+
+// ---------------------------------------------------------------------------
+// Supervision
+// ---------------------------------------------------------------------------
+
+/// Runs `program` with `args`, capturing stdout and stderr.
+///
+/// The child runs in its own process group. When it exceeds `timeout_ns`, or
+/// when the user interrupts the run, the group is stopped (SIGTERM, then a
+/// SIGKILL over the group), reaped, and reported through `timed_out` or
+/// `interrupted` with empty streams.
+priv fn process_run_captured(
+    program: str,
+    args: Vec<str>,
+    cwd: Option<str>,
+    env: Vec<str>,
+    timeout_ns: u64
+) -> ProcessOutcome needs { std.sys.Clock, std.sys.Process, std.sys.Signals } fails { std.sys.IoError } {
+    let watched = process_interrupt_signals()
+    let watcher = std.sys.Signals.open(watched)?
+    let cmd = std.sys.command(program.clone())
+    let i: u64 = 0
+    while i < args.len() {
+        std.sys.arg(mut cmd, args[i].clone())
+        i = i + 1
+    }
+    if cwd is .Some(dir) {
+        std.sys.in_dir(mut cmd, dir.clone())
+    }
+    cmd.env = Option.Some(env.clone())
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let closed = try {
+                std.sys.SignalWatcher.close(move watcher)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            let _ = closed
+            fail std.sys.IoError { kind: kind, path: path }
+        }
+    }
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let started = std.sys.Clock.now()
+    let slice = process_poll_slice_ns()
+    let timed_out = false
+    let interrupted = false
+    let finished = false
+    let status: Option<std.sys.Exit> = Option.None
+    while !finished {
+        if process_signal_pending(watcher) {
+            interrupted = true
+            finished = true
+        } else {
+            let waited: Option<std.sys.Exit> = try {
+                std.sys.IoChild.wait_within(mut child, slice)?
+            } catch {
+                std.sys.IoError { .. } => Option.None
+            }
+            if waited is .Some(ended) {
+                status = Option.Some(ended)
+                finished = true
+            } else if std.sys.Clock.now() - started >= timeout_ns {
+                timed_out = true
+                finished = true
+            }
+        }
+    }
+    let stopped = interrupted || timed_out
+    let outcome_status = match status {
+        Option.Some(exit) => exit,
+        Option.None => std.sys.Exit.Unknown
+    }
+    // Consume any pending interrupt so closing the watcher cannot redeliver it,
+    // then restore the default dispositions before stopping the child.
+    process_drain_signals(watcher)
+    let closed = try {
+        std.sys.SignalWatcher.close(move watcher)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = closed
+    let captured_out = ""
+    let captured_err = ""
+    if stopped {
+        process_signal_term(pid)
+        // Give the group a brief chance to exit on its own, then escalate: the
+        // abort SIGKILLs whatever is left of the group and reaps it, so a
+        // timed-out or interrupted Godot leaves no survivor behind.
+        process_sleep_ms(process_term_grace_ns() / 1_000_000)
+        // Pick up whatever the engine already wrote before the group is
+        // destroyed: a bounded tail of engine output is far more useful to a
+        // user than an empty stream, and one bounded read per pipe cannot hang
+        // on a child that ignores SIGTERM.
+        let out_buffer = std.bytes.Bytes.new()
+        let err_buffer = std.bytes.Bytes.new()
+        let out_read: u64 = try {
+            std.sys.IoChild.read_stdout_within(mut child, mut out_buffer, process_term_grace_ns())?
+        } catch {
+            std.sys.IoError { .. } => 0
+        }
+        let err_read: u64 = try {
+            std.sys.IoChild.read_stderr_within(mut child, mut err_buffer, process_term_grace_ns())?
+        } catch {
+            std.sys.IoError { .. } => 0
+        }
+        let _ = out_read
+        let _ = err_read
+        captured_out = std.bytes.Bytes.into_str_lossy(move out_buffer)
+        captured_err = std.bytes.Bytes.into_str_lossy(move err_buffer)
+        std.sys.IoChild.abort(move child)
+    } else {
+        let output = std.sys.IoChild.close(move child)?
+        captured_out = output.stdout.clone()
+        captured_err = output.stderr.clone()
+    }
+    return process_outcome(outcome_status, captured_out, captured_err, timed_out, interrupted)
+}
+
+/// Sleeps for `ms` milliseconds; a small helper for tests and backoff.
+priv fn process_sleep_ms(ms: u64) needs { std.sys.Clock } {
+    std.time.sleep(std.time.millis(ms.to_i64()))
+}

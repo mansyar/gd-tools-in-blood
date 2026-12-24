@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 26 -->
+<!-- next-rm-id: 28 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-5 | Implement native test-runner vertical slice | feature | high | RM-2, RM-3, RM-4 | — | user |
 
 ## Next
 
@@ -36,6 +35,8 @@
 | RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
+| RM-26 | Deploy coverage addon dependency for the native test runner engine preload | bug | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
+| RM-27 | Add native parity comparators to the CI contract job | chore | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
 
 ## Later
 

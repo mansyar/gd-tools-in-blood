@@ -3,12 +3,14 @@
 This directory is the Blood workspace for the native `gd-tools` replacement.
 It contains three product packages (including `gdscript`, the implemented
 lossless GDScript parser, and `gdtools`, which implements the shared config/CLI
-contract), two dev-only members (`gdscriptprobe` and `runtimeprobes`), and
-pinned Linux CI. Remaining feature work (linter, formatter, test runner,
-coverage) is tracked by later tracks. Authoritative contracts:
+contract and the native test runner), two dev-only members (`gdscriptprobe`
+and `runtimeprobes`), and pinned Linux CI. Remaining feature work (linter,
+formatter, coverage) is tracked by later tracks. Authoritative contracts:
 [`../docs/parser-contract.md`](../docs/parser-contract.md) for the parser
-API/CST/diagnostics/probe/comparator and
-[`../docs/cli-contract.md`](../docs/cli-contract.md) for the shared CLI.
+API/CST/diagnostics/probe/comparator,
+[`../docs/cli-contract.md`](../docs/cli-contract.md) for the shared CLI, and
+[`../docs/native-test-runner.md`](../docs/native-test-runner.md) for the
+native `gdtools test` runner.
 
 ## Layout and package boundaries
 
@@ -19,7 +21,7 @@ API/CST/diagnostics/probe/comparator and
 | --- | --- | --- | --- |
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser, CST/trivia, diagnostics, recovery | none |
 | `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
-| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON | `gdscript`, `gdtoolkit`, `toml` |
+| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON, native test runner | `gdscript`, `gdtoolkit`, `toml` |
 | `gdscriptprobe` | `packages/gdscriptprobe` | Dev-only parser observation probe for `compare-native-parser` | `gdscript` |
 | `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
@@ -39,9 +41,11 @@ its public API/diagnostic/CST contract is documented in
 `gdscriptprobe.main` entry point uses `std.sys.Env`, `std.sys.Stdio`, and
 `std.sys.Fs` to read UTF-8 files and emit deterministic JSON; its manifest
 declares `ffi: Ffi {}` and it depends only on `gdscript` (no Python/`compat`).
-The `gdtools.main` entry point uses only `std.sys.Env` (for `std.os.args()`),
+The `gdtools.main` entry point uses `std.sys.Env` (for `std.os.args()`),
 `std.sys.Stdio`, and `std.sys.Fs` (for project/config discovery and schema
-output), plus the locked pure-Blood `pkg/toml` dependency. The dev-only
+output), plus `std.sys.Clock`, `std.sys.Process`, and `std.sys.Signals` for the
+native test runner (run ids, child Godot processes, and interrupt handling),
+and the locked pure-Blood `pkg/toml` dependency. The dev-only
 `runtimeprobes.main` harness
 declares only the capabilities its probes use (`std.sys.Env`,
 `std.sys.Stdio`, `std.sys.Clock`, `std.sys.Process`, `std.sys.Fs`,
@@ -116,16 +120,31 @@ in [docs/cli-contract.md](../docs/cli-contract.md):
 .blood/bin/gdtools config validate                # schema + advisory path checks
 .blood/bin/gdtools config schema -o schema.json   # exact JSON Schema output
 .blood/bin/gdtools --json config validate         # one JSON envelope on stdout
+.blood/bin/gdtools test                           # run the native GdToolsTest suites
+.blood/bin/gdtools test --junit-xml results.xml   # write a JUnit report
+.blood/bin/gdtools --json test                    # one JSON envelope with the payload
 ```
 
 Run it from any directory inside a Godot project (a directory tree containing
 `project.godot`), or pass `--project/-p DIRECTORY`. Root flags include
 `--verbose/-v`, `--quiet/-q`, `--json`, and `--help`; `config show` also
 accepts `--format toml` or `--json` (mutually exclusive; `--format` only
-accepts `toml`).
-Exit codes are 0 for success/warnings-only, 1 for schema/validation failures,
-and 2 for config/usage/root contract exits (see the contract doc for the full
-table, envelope shape, config defaults, and discovery rules).
+accepts `toml`), and `test` accepts `PATHS...`, `--runtime`, `--suite`, `--test`,
+`--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, and `--no-exit-code`.
+
+`gdtools test` runs the native runner: it resolves Godot (4.5+), auto-syncs the
+bundled test addon into `addons/gd-tools-test/`, discovers `GdToolsTest` suites,
+runs a protocol preflight and then one Godot process per suite, and writes a
+JUnit report plus a human or JSON result. Setting `GODOT_BIN` points it at a
+real Godot binary. The full contract — options, discovery/filtering, the
+pipeline, addon sync semantics, JSON/JUnit outputs, and the intentional
+divergences — is in
+[docs/native-test-runner.md](../docs/native-test-runner.md).
+
+Exit codes are 0 for success/warnings-only (including an all-skipped run), 1 for
+schema/validation failures and failing tests, 2 for config/usage/root and
+runner-infrastructure exits, and 130 for an interrupted run (see the contract
+docs for the full tables, envelope shape, config defaults, and discovery rules).
 
 The binary still accepts the hidden internal `--smoke` flag, which prints
 `gdtools-dev-smoke-ok` with exit 0 for startup/linkage/CI smoke checks. It is
@@ -221,12 +240,17 @@ releases.
 
 ## Limitations and repository hygiene
 
-Out of scope for the current native implementation (parser and shared
-config/CLI are implemented):
+Out of scope for the current native implementation (the parser, shared
+config/CLI, and the native test-runner vertical slice are implemented):
 
-- Linter, formatter, test-runner, coverage, and watch behaviour, and their
-  gd-tools commands. The parser is syntax-only (no semantic AST/binding/type
-  checking) and its intentional divergences are listed in
+- Linter, formatter, coverage, and watch behaviour, and their gd-tools
+  commands. The native test runner's deferred flags and surface (parallel,
+  durations, coverage, watch/changed, snapshots, sharding, random order,
+  isolation, compact mode, artifact-index publication, and coverage-addon
+  deployment) are listed in
+  [`../docs/native-test-runner.md`](../docs/native-test-runner.md). The parser
+  is syntax-only (no semantic AST/binding/type checking) and its intentional
+  divergences are listed in
   [`../docs/parser-contract.md`](../docs/parser-contract.md).
 - `version`/`doctor` contracts, release identity, and lifecycle/packaging
   commands (deferred under RM-12).
