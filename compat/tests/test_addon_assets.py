@@ -1,9 +1,9 @@
-"""Tests for the generated bundled addon module (P3.T1.1).
+"""Tests for the generated bundled addon modules (P1.T1.1).
 
-These tests are the offline proof that the committed Blood module embeds
-the nine upstream addon files byte for byte, in
-``NATIVE_TEST_ADDON_FILES`` order, and that regeneration is
-deterministic.
+These tests are the offline proof that the committed Blood modules embed
+the upstream addon files byte for byte, in the pinned ``gd_tools.init``
+order, and that regeneration is deterministic. Both managed addons are
+covered: the nine-file native test addon and the two-file coverage addon.
 """
 
 from __future__ import annotations
@@ -17,8 +17,10 @@ from tempfile import TemporaryDirectory
 
 from gdtools_oracle import paths
 from gdtools_oracle.addon_assets import (
-    ADDON_MODULE_PATH,
+    ADDON_SPECS,
     BLOOD_PACKAGE_MANIFEST_PATH,
+    COVERAGE_ADDON,
+    TEST_ADDON,
     addon_asset_digests,
     addon_file_names,
     addon_source_dir,
@@ -30,17 +32,24 @@ from gdtools_oracle.addon_assets import (
     write_addon_assets_module,
 )
 
-_VERSION_RE = re.compile(
-    r"priv fn bundled_addon_version\(\) -> str \{\n"
-    r'    "(?P<literal>[^"]*)"\n'
-    r"\}\n"
-)
+# Snapshot digests pinned for the coverage addon (spec FR-2): the deployed
+# bytes must equal the read-only upstream snapshot exactly.
+COVERAGE_PINNED_DIGESTS = {
+    "coverage.gd": (
+        "4c991eb3035c85e6dcb010a9502a0b2f1a13e4f1be12d922fb7fffd9fc24d237",
+        21634,
+    ),
+    "coverage_core.gd": (
+        "227aece5e13b9bfd7696588ac1212ee22bc31d571c1a362813c218c882c35914",
+        22301,
+    ),
+}
 
 
-def _committed_module() -> str:
-    """Read the committed generated module."""
+def _committed_module(spec=TEST_ADDON) -> str:
+    """Read one committed generated module."""
     return (
-        paths.installed_repo_root() / ADDON_MODULE_PATH
+        paths.installed_repo_root() / spec.module_path
     ).read_text(encoding="utf-8")
 
 
@@ -55,53 +64,97 @@ def _committed_addon_files() -> dict:
     return baseline["addon_files"]
 
 
+def _version_literal(module_text: str, fn_name: str) -> str:
+    """Return the raw version literal of one generated ``*_version`` fn."""
+    pattern = re.compile(
+        r"priv fn " + re.escape(fn_name) + r"\(\) -> str \{\n"
+        r'    "(?P<literal>[^"]*)"\n'
+        r"\}\n"
+    )
+    match = pattern.search(module_text)
+    if match is None:
+        raise AssertionError(f"no version literal for {fn_name}")
+    return match.group("literal")
+
+
 class AddonAssetsModuleTests(unittest.TestCase):
-    """The generated module mirrors the upstream snapshot exactly."""
+    """The generated modules mirror the upstream snapshot exactly."""
 
     def test_generation_is_deterministic(self) -> None:
-        first = build_addon_assets_module()
-        second = build_addon_assets_module()
-        self.assertEqual(first, second)
-        self.assertTrue(first.endswith("}\n"))
-        self.assertNotIn("\r", first)
+        for spec in ADDON_SPECS:
+            first = build_addon_assets_module(spec)
+            second = build_addon_assets_module(spec)
+            self.assertEqual(first, second, spec.key)
+            self.assertTrue(first.endswith("}\n"), spec.key)
+            self.assertNotIn("\r", first, spec.key)
 
     def test_module_declares_snapshot_order(self) -> None:
-        names = [name for name, _ in extract_embedded_assets(
-            build_addon_assets_module()
-        )]
-        self.assertEqual(names, list(addon_file_names()))
-        self.assertEqual(len(names), 9)
+        expected_counts = {
+            TEST_ADDON.key: 9,
+            COVERAGE_ADDON.key: 2,
+        }
+        for spec in ADDON_SPECS:
+            names = [
+                name
+                for name, _ in extract_embedded_assets(
+                    build_addon_assets_module(spec)
+                )
+            ]
+            self.assertEqual(names, list(addon_file_names(spec)), spec.key)
+            self.assertEqual(
+                len(names), expected_counts[spec.key], spec.key
+            )
 
     def test_embedded_bytes_equal_snapshot(self) -> None:
-        digests = addon_asset_digests()
-        for name, payload in extract_embedded_assets(
-            build_addon_assets_module()
-        ):
-            snapshot = (addon_source_dir() / name).read_bytes()
-            self.assertEqual(payload, snapshot, name)
-            self.assertEqual(
-                hashlib.sha256(payload).hexdigest(),
-                digests[name]["sha256"],
-                name,
-            )
-            self.assertEqual(len(payload), digests[name]["size"], name)
+        for spec in ADDON_SPECS:
+            digests = addon_asset_digests(spec)
+            for name, payload in extract_embedded_assets(
+                build_addon_assets_module(spec)
+            ):
+                snapshot = (addon_source_dir(spec) / name).read_bytes()
+                self.assertEqual(payload, snapshot, name)
+                self.assertEqual(
+                    hashlib.sha256(payload).hexdigest(),
+                    digests[name]["sha256"],
+                    name,
+                )
+                self.assertEqual(
+                    len(payload), digests[name]["size"], name
+                )
 
     def test_committed_module_matches_snapshot_hashes(self) -> None:
-        digests = addon_asset_digests()
-        extracted = extract_embedded_assets(_committed_module())
-        self.assertEqual(
-            [name for name, _ in extracted], list(addon_file_names())
-        )
-        for name, payload in extracted:
+        for spec in ADDON_SPECS:
+            digests = addon_asset_digests(spec)
+            extracted = extract_embedded_assets(_committed_module(spec))
             self.assertEqual(
-                hashlib.sha256(payload).hexdigest(),
-                digests[name]["sha256"],
-                name,
+                [name for name, _ in extracted],
+                list(addon_file_names(spec)),
+                spec.key,
             )
+            for name, payload in extracted:
+                self.assertEqual(
+                    hashlib.sha256(payload).hexdigest(),
+                    digests[name]["sha256"],
+                    name,
+                )
+
+    def test_coverage_digests_match_pinned_snapshot(self) -> None:
+        """The coverage bytes match the digests pinned in the spec.
+
+        FR-2: the deployed ``coverage.gd`` and ``coverage_core.gd`` must be
+        byte-identical to the pinned upstream snapshot.
+        """
+        digests = addon_asset_digests(COVERAGE_ADDON)
+        self.assertEqual(set(digests), set(COVERAGE_PINNED_DIGESTS))
+        for name, (sha256, size) in COVERAGE_PINNED_DIGESTS.items():
+            self.assertEqual(digests[name]["sha256"], sha256, name)
+            self.assertEqual(digests[name]["size"], size, name)
 
     def test_committed_bytes_match_recorded_golden(self) -> None:
         committed = _committed_addon_files()
-        for name, payload in extract_embedded_assets(_committed_module()):
+        for name, payload in extract_embedded_assets(
+            _committed_module(TEST_ADDON)
+        ):
             record = committed[f"addons/gd-tools-test/{name}"]
             self.assertEqual(
                 hashlib.sha256(payload).hexdigest(),
@@ -115,8 +168,8 @@ class AddonAssetsModuleTests(unittest.TestCase):
 
         Stamping ``0.1.0`` instead of ``gd_tools.__version__`` is a
         deliberate divergence from the upstream Python installer (spec
-        FR-13, plan P3.T1.2); the nine ``.gd`` assets stay byte-identical
-        and are covered by the tests above.
+        FR-4, plan P3.T1.2); the ``.gd`` assets stay byte-identical and
+        are covered by the tests above.
         """
         expected = f"{addon_version()}\n"
         self.assertEqual(expected, "0.1.0\n")
@@ -125,9 +178,10 @@ class AddonAssetsModuleTests(unittest.TestCase):
             paths.installed_repo_root() / BLOOD_PACKAGE_MANIFEST_PATH
         ).read_text(encoding="utf-8")
         self.assertIn('version: "0.1.0"', manifest)
-        match = _VERSION_RE.search(_committed_module())
-        self.assertIsNotNone(match)
-        self.assertEqual(match.group("literal"), "0.1.0\\n")
+        literal = _version_literal(
+            _committed_module(TEST_ADDON), "bundled_addon_version"
+        )
+        self.assertEqual(literal, "0.1.0\\n")
         upstream = _committed_addon_files()[
             "addons/gd-tools-test/_version.txt"
         ]
@@ -136,38 +190,78 @@ class AddonAssetsModuleTests(unittest.TestCase):
             upstream["sha256"],
         )
 
+    def test_coverage_version_marker_is_blood_package_version(self) -> None:
+        """The coverage marker diverges from upstream the same way."""
+        expected = f"{addon_version()}\n"
+        literal = _version_literal(
+            _committed_module(COVERAGE_ADDON),
+            "bundled_coverage_addon_version",
+        )
+        self.assertEqual(literal, "0.1.0\\n")
+        self.assertEqual(expected, "0.1.0\n")
+
     def test_committed_module_is_current(self) -> None:
-        self.assertEqual(_committed_module(), build_addon_assets_module())
+        for spec in ADDON_SPECS:
+            self.assertEqual(
+                _committed_module(spec), build_addon_assets_module(spec)
+            )
         report = verify_addon_assets(paths.installed_repo_root())
         self.assertEqual(report["status"], "ok")
         self.assertEqual(report["errors"], [])
+        self.assertEqual(
+            set(report["addons"]), {spec.key for spec in ADDON_SPECS}
+        )
 
     def test_verification_detects_drift_and_gaps(self) -> None:
-        module = _committed_module()
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / ADDON_MODULE_PATH
             missing = verify_addon_assets(root)
             self.assertEqual(missing["status"], "error")
-            self.assertEqual(
-                missing["errors"][0]["code"], "addon_module_missing"
-            )
+            missing_messages = [
+                error["message"]
+                for error in missing["errors"]
+                if error["code"] == "addon_module_missing"
+            ]
+            for spec in ADDON_SPECS:
+                self.assertTrue(
+                    any(
+                        spec.module_path.as_posix() in message
+                        for message in missing_messages
+                    ),
+                    spec.key,
+                )
 
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(module + "\n", encoding="utf-8")
-            stale = verify_addon_assets(root)
-            self.assertEqual(stale["status"], "error")
-            codes = {error["code"] for error in stale["errors"]}
-            self.assertIn("addon_module_stale", codes)
+            write_addon_assets_module(root)
+            self.assertEqual(verify_addon_assets(root)["status"], "ok")
 
-            target.write_text(
-                module.replace("gd_tools_mock.gd", "gd_tools_other.gd"),
-                encoding="utf-8",
-            )
-            reordered = verify_addon_assets(root)
-            self.assertEqual(reordered["status"], "error")
-            codes = {error["code"] for error in reordered["errors"]}
-            self.assertIn("addon_module_order", codes)
+            for spec in ADDON_SPECS:
+                target = root / spec.module_path
+                original = target.read_text(encoding="utf-8")
+
+                target.write_text(original + "\n", encoding="utf-8")
+                stale = verify_addon_assets(root)
+                self.assertEqual(stale["status"], "error")
+                self.assertIn(
+                    "addon_module_stale",
+                    {error["code"] for error in stale["errors"]},
+                )
+
+                reordered = original.replace(
+                    addon_file_names(spec)[0], "gd_tools_other.gd"
+                )
+                self.assertNotEqual(reordered, original, spec.key)
+                target.write_text(reordered, encoding="utf-8")
+                report = verify_addon_assets(root)
+                self.assertEqual(report["status"], "error")
+                self.assertIn(
+                    "addon_module_order",
+                    {error["code"] for error in report["errors"]},
+                )
+
+                target.write_text(original, encoding="utf-8")
+                self.assertEqual(
+                    verify_addon_assets(root)["status"], "ok", spec.key
+                )
 
     def test_write_is_idempotent(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -176,7 +270,10 @@ class AddonAssetsModuleTests(unittest.TestCase):
             self.assertTrue(first["written"])
             second = write_addon_assets_module(root)
             self.assertFalse(second["written"])
-            self.assertEqual(
-                (root / ADDON_MODULE_PATH).read_text(encoding="utf-8"),
-                build_addon_assets_module(),
-            )
+            for spec in ADDON_SPECS:
+                self.assertTrue(first["addons"][spec.key]["written"])
+                self.assertFalse(second["addons"][spec.key]["written"])
+                self.assertEqual(
+                    (root / spec.module_path).read_text(encoding="utf-8"),
+                    build_addon_assets_module(spec),
+                )

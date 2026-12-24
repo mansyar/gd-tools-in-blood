@@ -106,7 +106,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     addon_parser = subparsers.add_parser(
         "addon-assets",
-        help="generate or check the bundled native-test addon module",
+        help=(
+            "generate or check the bundled managed addon modules "
+            "(test and coverage)"
+        ),
     )
     addon_parser.add_argument(
         "--check",

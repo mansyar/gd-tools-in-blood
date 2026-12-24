@@ -358,6 +358,8 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
 /// aggregation, the JUnit report and the result report.
 priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     // Addon auto-sync (FR-13): a documented divergence from upstream `test`.
+    // The runner's coverage collector preloads the coverage addon, so both
+    // managed addons are synced before the Godot import step.
     let sync = try {
         install_native_test_addon(root.clone())?
     } catch {
@@ -365,8 +367,22 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
         }
     }
+    let coverage_sync = try {
+        install_coverage_addon(root.clone())?
+    } catch {
+        AddonError.Message(message) => {
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+        }
+    }
+    let sync_warnings: Vec<str> = []
+    for warning in sync.clone().warnings {
+        sync_warnings.push(warning.clone())
+    }
+    for warning in coverage_sync.clone().warnings {
+        sync_warnings.push(warning.clone())
+    }
     if !root_json {
-        for warning in sync.clone().warnings {
+        for warning in sync_warnings.clone() {
             write_stdout("[WARN] ${warning.clone()}\n")
         }
     }
@@ -479,7 +495,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             errors.push(envelope_error("TestFailureError", test_failure_message(summary.clone()), Option.None))
         }
         let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), Option.None, Option.None, details.clone())
-        write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync.clone().warnings, errors.clone())))
+        write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync_warnings.clone(), errors.clone())))
     }
     return exit_code
 }
