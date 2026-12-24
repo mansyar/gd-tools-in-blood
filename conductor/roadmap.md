@@ -16,7 +16,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-5 | Implement native test-runner vertical slice | feature | high | RM-2, RM-3, RM-4 | 20261224-native-test-runner-vertical-slice | user |
 
 ## Next
 
