@@ -351,6 +351,38 @@ test "coverage deployment preserves unmanaged and stale files" {
     }
 }
 
+test "coverage deployment maps write failures onto the pinned error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-write-failure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let blocker = std.path.join(root.clone(), "not-a-directory")
+        atomic_write_text(blocker.clone(), "blocked\n")?
+        let addons = addon_project_dir(root.clone(), "addons")
+        std.sys.Fs.make_dir_all(addons.clone())?
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        std.sys.Fs.symlink(blocker.clone(), target.clone())?
+        let first_name = coverage_test_asset_name(0)
+        let blocked = std.path.join(target.clone(), first_name.clone())
+        let message = try {
+            install_coverage_addon(root.clone())?
+            ""
+        } catch {
+            AddonError.Message(text) => text.clone()
+        }
+        std.test.assert_msg(message.len() > 0, "failure carries a message")
+        std.test.assert_msg(std.text.starts_with(message.clone(), "unable to write ${blocked.clone()}: "), "failure names the offending target")
+        std.test.assert_eq_str("error code", addon_error_code(), "GdToolsError")
+        std.test.assert_eq("error exit code", addon_error_exit_code(), 2)
+        std.test.assert_eq("wrapped exit code", addon_error_exit_code_of(AddonError.Message(message.clone())), 2)
+        std.test.assert_msg(addon_test_read(blocked.clone()) is .None, "target not created")
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        std.test.assert_msg(addon_test_read(version_path.clone()) is .None, "version marker not created")
+        let blocker_bytes = addon_test_read(blocker.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(blocker_bytes.clone().view_of(), std.bytes.of_str("blocked\n").view_of()), "blocker unchanged")
+    }
+}
+
 test "coverage deployment maps filesystem failures onto the pinned error" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdtools-coverage-failure")?

@@ -5,7 +5,7 @@
 - **Branch:** `fix/20261224-deploy-coverage-addon-preload`
 - **Range:** `604e80651e8930e7525e732daab62ea79f8c249e..6ce378f`
 - **Date:** `2026-12-24`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Verdict:** `PASS`
 
 ## Summary
 
@@ -13,9 +13,9 @@ The track bundles the two `gd-tools-coverage` files as generated Blood assets,
 deploys both managed addons from `gdtools test` with the established sync
 semantics, removes compat pre-staging, extends the oracle/comparator surface,
 and documents provenance and deferred scope. All product changes stay within
-the planned files; `gd-tools/` and `compat/goldens` are untouched. One Medium
-test-adequacy finding remains: the coverage failure test exercises a failing
-read rather than the failing-write `AddonError` mapping required by AC-3/P1.T2.2.
+the planned files; `gd-tools/` and `compat/goldens` are untouched. The one
+Medium test-adequacy finding (coverage write-failure `AddonError` mapping) was
+resolved through the review-fix fast path; no findings remain.
 
 ## Verification
 
@@ -40,7 +40,7 @@ unchanged at review head `6ce378f` (only `conductor/` files changed after it).
 | FR-2 | P1.T1 | `compat/tests/test_addon_assets.py`; `addon-assets --check` | covered |
 | FR-3 | P1.T2 | Sync unit matrix; real-Godot deployment assertions | covered |
 | FR-4 | P1.T2 | Version-marker idempotence test; comparator marker pins | covered |
-| FR-5 | P1.T2 | Read-failure mapping test; write-failure mapping gap (F1) | partial |
+| FR-5 | P1.T2, R1 | Read- and write-failure mapping tests (phase-R1.md) | covered |
 | FR-6 | P2.T1.1 | `test_fresh_project_without_addons_runs_suites_and_deploys_both_addons` | covered |
 | FR-7 | P2.T1.1 | Harness pre-staging removed; integration diff | covered |
 | FR-8 | P2.T2.1 | `docs/native-test-runner.md`, `compat/README.md`, `compat/NOTICE`, `blood/README.md` | covered |
@@ -51,7 +51,7 @@ unchanged at review head `6ce378f` (only `conductor/` files changed after it).
 | NFR-5 | P1, P2 | Phase and integrated verification evidence | covered |
 | AC-1 | P2.T1.1 | Fresh-project regression and full-fixture totals | covered |
 | AC-2 | P1.T1, P2.T1.1 | Pinned snapshot hash/size assertions and oracle checks | covered |
-| AC-3 | P1.T2.2 | Sync matrix; failing-write mapping gap (F1) | partial |
+| AC-3 | P1.T2.2, R1 | Sync matrix; write-failure mapping test (phase-R1.md) | covered |
 | AC-4 | P2.T1.1 | Pre-fix compile error/exit 2 evidence; post-fix test passes | covered |
 | AC-5 | P2.T2 | Docs/provenance updates and full verification chain | covered |
 
@@ -74,6 +74,7 @@ unchanged at review head `6ce378f` (only `conductor/` files changed after it).
   - **Fix:** Add a test that makes `addon_write_bytes` fail for a missing asset while `addon_read_bytes` returns `None`, assert the `"unable to write <path>: "` message, `GdToolsError`, exit 2, and no partial target/version marker.
   - **Requirement:** FR-5, AC-3
   - **Test gap:** Coverage addon write-failure path (`addon_write_bytes` / `atomic_write_bytes` → `AddonError`).
+  - **Resolution:** Resolved in Phase R1 by new test `"coverage deployment maps write failures onto the pinned error"` (`blood/packages/gdtools/test_addon_tests.blood:354`); focused and configured checks pass.
 
 ### Low
 
@@ -101,7 +102,7 @@ comparator wiring (RM-27), and stale `REMOVED_COVERAGE_FILES` cleanup.
 
 ## Debt
 
-- F1 is resolved through the review-fix fast path (new behavior test only).
+- None. F1 was resolved through the review-fix fast path (new behavior test only).
 
 ## Doc sync
 
@@ -111,4 +112,6 @@ comparator wiring (RM-27), and stale `REMOVED_COVERAGE_FILES` cleanup.
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 0 | 0 |
+| 1 | PASS WITH FINDINGS | 0 | 0 | 1 | 0 | 1 |
+
+Phase R1 resolved F1; final verdict is `PASS` and no findings remain.
