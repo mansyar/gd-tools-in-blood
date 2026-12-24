@@ -23,7 +23,7 @@ full-suite run.
 | Layer | Command | Exit | Summary |
 | --- | --- | --- | --- |
 | static | `(cd blood && blood check && blood lint)` | 0 | reused from Phase 2 primary verification: `blood check` ok, `blood lint` zero warnings |
-| unit | `(cd blood && blood test)` | 0 | reused: `picked=234 passed=234 failed=0 skipped=0` |
+| unit | `(cd blood && blood test)` | 0 | review fix rerun: `picked=235 passed=235 failed=0 skipped=0` (`phase-R1.md`) |
 | build/smoke | `(cd blood && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke)` | 0 | reused: built `gdtools.main`, smoke printed `gdtools-dev-smoke-ok` |
 | contract | `compat/.venv/bin/python -m gdtools_oracle manifest --check` | 0 | reused: status ok, total 487 |
 | contract | `compat/.venv/bin/python -m gdtools_oracle generate` | 0 | reused: status ok, total 481, `written: 0` |
@@ -36,13 +36,23 @@ full-suite run.
 The exact Phase 2 chain completed with `CHAIN_EXIT=0`; log:
 `/tmp/opencode/phase2-primary.log`.
 
+## Review-fix update
+
+Phase R1 (commit `f3b961a`) added only the unit test
+`blood/packages/gdtools/test_addon_tests.blood`; no production Blood code,
+compat/oracle code, docs, or goldens changed. Static, unit, and build/smoke
+layers were rerun on that tree and exited 0 (`blood test` 235/235, see
+`verification/phase-R1.md`, log `/tmp/opencode/review-fix-checks.log`). The
+contract, real-Godot integration, and golden layers are reused from Phase 2
+because the built product behavior and binary inputs are unchanged.
+
 ## Acceptance criteria coverage
 
 | ID | Evidence across verified phases | Status |
 | --- | --- | --- |
 | AC-1 | Fresh-project real-Godot scenario (no pre-staged addons) exit 0, status passed, 2/2 passed, no compile errors; full-fixture run pins 12/8/2/2 totals | pass |
 | AC-2 | Integration assertions and oracle comparator check `coverage.gd` / `coverage_core.gd` hashes and sizes against pinned snapshot | pass |
-| AC-3 | Phase 1 unit matrix for sync paths, backups, marker idempotence, `AddonError`/exit 2 | pass |
+| AC-3 | Phase 1 unit matrix for sync paths, backups, marker idempotence, `AddonError`/exit 2; Phase R1 write-failure mapping test | pass |
 | AC-4 | Pre-fix compile error/exit 2 recorded in Phase 2 evidence; post-fix scenario passes with harness pre-staging removed | pass |
 | AC-5 | Docs/provenance updated; full verification chain passes with evidence in phase-1.md and phase-2.md | pass |
 
@@ -50,4 +60,6 @@ The exact Phase 2 chain completed with `CHAIN_EXIT=0`; log:
 
 - `conductor/tracks/20261224-deploy-coverage-addon-preload/verification/phase-1.md`
 - `conductor/tracks/20261224-deploy-coverage-addon-preload/verification/phase-2.md`
+- `conductor/tracks/20261224-deploy-coverage-addon-preload/verification/phase-R1.md`
 - `/tmp/opencode/phase2-primary.log`
+- `/tmp/opencode/review-fix-checks.log`
