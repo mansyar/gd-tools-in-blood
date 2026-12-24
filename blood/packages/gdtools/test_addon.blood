@@ -1,12 +1,14 @@
 namespace gdtools;
 
-// Managed native test addon deployment (FR-12, NFR-1, NFR-7).
+// Managed addon deployment (FR-12, NFR-1, NFR-7).
 //
-// Ports `gd_tools.init.install_native_test_addon`. The bundled bytes come from
-// the generated `test_addon_assets.blood` module, byte-identical files are left
-// untouched (mtime included), modified files are backed up under `.backups/`
-// with a warning before being overwritten, unmanaged files are preserved, and
-// the version marker is rewritten only when its bytes differ. Every filesystem
+// Ports `gd_tools.init.install_native_test_addon` and
+// `gd_tools.init.install_coverage_addon`. The bundled bytes come from the
+// generated `test_addon_assets.blood` and `coverage_addon_assets.blood`
+// modules, byte-identical files are left untouched (mtime included), modified
+// files are backed up under `.backups/` with a warning before being overwritten,
+// unmanaged files are preserved, and the version marker is rewritten only when
+// its bytes differ. Both addons share one generic sync; every filesystem
 // failure is mapped onto `AddonError`, which carries the pinned error code and
 // exit status used by the CLI.
 
@@ -40,31 +42,38 @@ priv fn addon_error_exit_code_of(err: AddonError) -> u8 {
     }
 }
 
-/// Directory of the managed addon relative to a project root.
-priv fn addon_relative_dir() -> str { "addons/gd-tools-test" }
+/// Directory of the native test addon relative to a project root.
+priv fn native_test_addon_dir() -> str { "addons/gd-tools-test" }
 
-/// Name of the backup directory inside the managed addon.
+/// Directory of the coverage addon relative to a project root.
+///
+/// The native test runner's coverage collector preloads
+/// `res://addons/gd-tools-coverage/coverage_core.gd`, so the engine needs this
+/// addon beside `addons/gd-tools-test` even when coverage is not activated.
+priv fn coverage_addon_dir() -> str { "addons/gd-tools-coverage" }
+
+/// Name of the backup directory inside a managed addon.
 priv fn addon_backup_dir_name() -> str { ".backups" }
 
 /// Name of the generated version marker.
 priv fn addon_version_file_name() -> str { "_version.txt" }
 
-/// Absolute directory of the managed addon inside a project.
-priv fn addon_project_dir(project_root: str) -> str {
-    return std.path.join(project_root.clone(), addon_relative_dir())
+/// Absolute directory of the managed addon at `relative_dir` inside a project.
+priv fn addon_project_dir(project_root: str, relative_dir: str) -> str {
+    return std.path.join(project_root.clone(), relative_dir.clone())
 }
 
-/// Absolute backup directory of the managed addon.
-priv fn addon_backup_dir(project_root: str) -> str {
-    return std.path.join(addon_project_dir(project_root.clone()), addon_backup_dir_name())
+/// Absolute backup directory of the managed addon at `relative_dir`.
+priv fn addon_backup_dir(project_root: str, relative_dir: str) -> str {
+    return std.path.join(addon_project_dir(project_root.clone(), relative_dir.clone()), addon_backup_dir_name())
 }
 
-/// Backup path used for `name`.
-priv fn addon_backup_path(project_root: str, name: str) -> str {
-    return std.path.join(addon_backup_dir(project_root.clone()), "${name.clone()}.bak")
+/// Backup path used for `name` inside the addon at `relative_dir`.
+priv fn addon_backup_path(project_root: str, relative_dir: str, name: str) -> str {
+    return std.path.join(addon_backup_dir(project_root.clone(), relative_dir.clone()), "${name.clone()}.bak")
 }
 
-/// Version marker content written for the bundled addon.
+/// Version marker content written for the bundled native test addon.
 ///
 /// Intentional divergence from upstream: upstream writes `1.0.0\n`, while the
 /// port writes the `gdtools` package version (`0.1.0\n`). Only the nine `.gd`
@@ -72,6 +81,15 @@ priv fn addon_backup_path(project_root: str, name: str) -> str {
 /// marker separately. See `docs/native-test-runner.md`.
 priv fn addon_version_content() -> str {
     return bundled_addon_version()
+}
+
+/// Version marker content written for the bundled coverage addon.
+///
+/// Same intentional divergence as `addon_version_content`: the port writes the
+/// `gdtools` package version (`0.1.0\n`), not upstream's `1.0.0\n`. Only the
+/// two `.gd` files are byte-identical to the snapshot.
+priv fn coverage_addon_version_content() -> str {
+    return bundled_coverage_addon_version()
 }
 
 /// Warning emitted before a modified addon file is overwritten.
@@ -130,9 +148,9 @@ priv fn addon_write_bytes(path: str, payload: Vec<u8>) needs { std.sys.Fs } fail
 }
 
 /// Copy `path` into the addon backup directory and return the backup path.
-priv fn addon_backup_copy(project_root: str, path: str) -> str needs { std.sys.Fs } fails { AddonError } {
-    addon_ensure_dir(addon_backup_dir(project_root.clone()))?
-    let backup = addon_backup_path(project_root.clone(), io_base_name(path.clone()))
+priv fn addon_backup_copy(project_root: str, relative_dir: str, path: str) -> str needs { std.sys.Fs } fails { AddonError } {
+    addon_ensure_dir(addon_backup_dir(project_root.clone(), relative_dir.clone()))?
+    let backup = addon_backup_path(project_root.clone(), relative_dir.clone(), io_base_name(path.clone()))
     try {
         std.sys.Fs.copy_file(path.clone(), backup.clone())?
     } catch {
@@ -142,9 +160,9 @@ priv fn addon_backup_copy(project_root: str, path: str) -> str needs { std.sys.F
 }
 
 /// Write the version marker when its bytes differ, reporting whether it did.
-priv fn addon_sync_version(project_root: str) -> bool needs { std.sys.Fs } fails { AddonError } {
-    let path = std.path.join(addon_project_dir(project_root.clone()), addon_version_file_name())
-    let expected = std.bytes.of_str(addon_version_content())
+priv fn addon_sync_version(project_root: str, relative_dir: str, version_content: str) -> bool needs { std.sys.Fs } fails { AddonError } {
+    let path = std.path.join(addon_project_dir(project_root.clone(), relative_dir.clone()), addon_version_file_name())
+    let expected = std.bytes.of_str(version_content.clone())
     let current = addon_read_bytes(path.clone())?
     let needs_write = true
     if current is .Some(bytes) {
@@ -158,11 +176,10 @@ priv fn addon_sync_version(project_root: str) -> bool needs { std.sys.Fs } fails
     return needs_write
 }
 
-/// Deploy the bundled native test addon into `project_root`.
-priv fn install_native_test_addon(project_root: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
-    let target = addon_project_dir(project_root.clone())
+/// Deploy one bundled managed addon into `project_root`.
+priv fn install_managed_addon(project_root: str, relative_dir: str, assets: Vec<BundledAddonAsset>, version_content: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
+    let target = addon_project_dir(project_root.clone(), relative_dir.clone())
     addon_ensure_dir(target.clone())?
-    let assets = bundled_addon_assets()
     let warnings: Vec<str> = []
     let created: u64 = 0
     let updated: u64 = 0
@@ -175,7 +192,7 @@ priv fn install_native_test_addon(project_root: str) -> AddonSyncResult needs { 
         let existing = addon_read_bytes(path.clone())?
         if existing is .Some(bytes) {
             if !std.bytes.eq(bytes.clone().view_of(), payload.clone().view_of()) {
-                let backup = addon_backup_copy(project_root, path.clone())?
+                let backup = addon_backup_copy(project_root, relative_dir, path.clone())?
                 warnings.push(addon_backup_warning(asset.name.clone(), backup.clone()))
                 backed_up = backed_up + 1
                 updated = updated + 1
@@ -187,6 +204,16 @@ priv fn install_native_test_addon(project_root: str) -> AddonSyncResult needs { 
         }
         index = index + 1
     }
-    let version_written = addon_sync_version(project_root.clone())?
+    let version_written = addon_sync_version(project_root.clone(), relative_dir.clone(), version_content.clone())?
     return AddonSyncResult { created: created, updated: updated, backed_up: backed_up, version_written: version_written, warnings: warnings }
+}
+
+/// Deploy the bundled native test addon into `project_root`.
+priv fn install_native_test_addon(project_root: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
+    return install_managed_addon(project_root.clone(), native_test_addon_dir(), bundled_addon_assets(), addon_version_content())?
+}
+
+/// Deploy the bundled coverage addon into `project_root`.
+priv fn install_coverage_addon(project_root: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
+    return install_managed_addon(project_root.clone(), coverage_addon_dir(), bundled_coverage_addon_assets(), coverage_addon_version_content())?
 }

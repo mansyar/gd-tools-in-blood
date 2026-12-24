@@ -133,12 +133,17 @@ accepts `toml`), and `test` accepts `PATHS...`, `--runtime`, `--suite`, `--test`
 `--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, and `--no-exit-code`.
 
 `gdtools test` runs the native runner: it resolves Godot (4.5+), auto-syncs the
-bundled test addon into `addons/gd-tools-test/`, discovers `GdToolsTest` suites,
-runs a protocol preflight and then one Godot process per suite, and writes a
-JUnit report plus a human or JSON result. Setting `GODOT_BIN` points it at a
-real Godot binary. The full contract — options, discovery/filtering, the
-pipeline, addon sync semantics, JSON/JUnit outputs, and the intentional
-divergences — is in
+bundled test and coverage addons into `addons/gd-tools-test/` and
+`addons/gd-tools-coverage/`, discovers `GdToolsTest` suites, runs a protocol
+preflight and then one Godot process per suite, and writes a JUnit report plus a
+human or JSON result. The coverage addon is deployed because the engine addon
+preloads `res://addons/gd-tools-coverage/coverage_core.gd`; a fresh project
+without pre-staged addons compiles and runs suites after the CLI's own sync.
+Setting `GODOT_BIN` points it at a real Godot binary. The coverage collector is
+inert unless a plan is supplied: no `_GDTCoverage` autoload is registered and
+`--coverage` is still rejected (RM-10/RM-12). The full contract — options,
+discovery/filtering, the pipeline, both addons' sync semantics, JSON/JUnit
+outputs, and the intentional divergences — is in
 [docs/native-test-runner.md](../docs/native-test-runner.md).
 
 Exit codes are 0 for success/warnings-only (including an all-skipped run), 1 for
@@ -245,11 +250,13 @@ config/CLI, and the native test-runner vertical slice are implemented):
 
 - Linter, formatter, coverage, and watch behaviour, and their gd-tools
   commands. The native test runner's deferred flags and surface (parallel,
-  durations, coverage, watch/changed, snapshots, sharding, random order,
-  isolation, compact mode, artifact-index publication, and coverage-addon
-  deployment) are listed in
-  [`../docs/native-test-runner.md`](../docs/native-test-runner.md). The parser
-  is syntax-only (no semantic AST/binding/type checking) and its intentional
+  durations, coverage runs/thresholds/reports, watch/changed, snapshots,
+  sharding, random order, isolation, compact mode, artifact-index publication,
+  and coverage lifecycle extras such as `_GDTCoverage` autoload registration and
+  lifecycle commands) are listed in
+  [`../docs/native-test-runner.md`](../docs/native-test-runner.md). Deploying
+  both the test and coverage addon files is implemented; the parser is
+  syntax-only (no semantic AST/binding/type checking) and its intentional
   divergences are listed in
   [`../docs/parser-contract.md`](../docs/parser-contract.md).
 - `version`/`doctor` contracts, release identity, and lifecycle/packaging

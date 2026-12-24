@@ -2,8 +2,10 @@
 
 Most tests run the built Blood binary against a temp copy of
 ``compat/fixtures/native_test_project/`` with a real Godot engine, so generated
-addons, imports, logs and artifacts never touch the repository. They are
-skipped unless ``GODOT_BIN`` points at a supported Godot 4.5+ binary.
+addons, imports, logs and artifacts never touch the repository. Every scenario
+starts without an ``addons/`` directory and relies on the CLI's own managed
+addon sync; nothing is pre-staged by this harness. They are skipped unless
+``GODOT_BIN`` points at a supported Godot 4.5+ binary.
 
 The import and preflight interrupt scenarios point ``GODOT_BIN`` at the stub
 engine below instead. The stub records its arguments and then blocks, which
@@ -18,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -39,19 +40,28 @@ GODOT_BIN = os.environ.get("GODOT_BIN")
 NATIVE_BINARY = Path("blood") / ".blood" / "bin" / "gdtools"
 
 ADDON_RELATIVE_DIR = Path("addons") / "gd-tools-test"
+COVERAGE_ADDON_RELATIVE_DIR = Path("addons") / "gd-tools-coverage"
 
-# `gd-tools init` also deploys the coverage addon, and the pinned native test
-# runner preloads `res://addons/gd-tools-coverage/coverage_core.gd`, so a
-# project that never ran `init` cannot compile the runner. The port's `test`
-# command syncs the native test addon only (spec FR-13), so the harness stages
-# the coverage files from the pinned snapshot exactly as `init` would.
-COVERAGE_ADDON_RELATIVE_DIR = (
-    Path("gd-tools") / "src" / "gd_tools" / "addons" / "gd-tools-coverage"
-)
-COVERAGE_ADDON_FILES = ("coverage.gd", "coverage_core.gd")
+# Pinned snapshot digests for the coverage addon that the native test runner
+# preloads (`res://addons/gd-tools-coverage/coverage_core.gd`). The CLI deploys
+# both managed addons from generated Blood assets.
+COVERAGE_ADDON_EXPECTATIONS = {
+    "coverage.gd": {
+        "sha256": (
+            "4c991eb3035c85e6dcb010a9502a0b2f1a13e4f1be12d922fb7fffd9fc24d237"
+        ),
+        "size": 21634,
+    },
+    "coverage_core.gd": {
+        "sha256": (
+            "227aece5e13b9bfd7696588ac1212ee22bc31d571c1a362813c218c882c35914"
+        ),
+        "size": 22301,
+    },
+}
 
 # The Blood runtime stamps its own package version, which the upstream addon
-# ships as `1.0.0`; the comparator pins the same marker.
+# ships as `1.0.0`; the comparator pins the same marker for both addons.
 ADDON_VERSION_MARKER = "0.1.0\n"
 
 RUN_TIMEOUT = 300
@@ -109,25 +119,40 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
         self.project = copy_native_test_project(
             self.repo_root, Path(self._temp.name) / "project"
         )
-        self.stage_coverage_addon()
 
     # -- helpers ---------------------------------------------------------
 
-    def stage_coverage_addon(self) -> None:
-        """Deploy the coverage addon the way ``gd-tools init`` does.
+    def assert_managed_addons_synced(self) -> None:
+        """Assert both managed addons were deployed byte-identically."""
+        addon_dir = self.project / ADDON_RELATIVE_DIR
+        coverage_dir = self.project / COVERAGE_ADDON_RELATIVE_DIR
+        self.assertTrue(addon_dir.is_dir(), f"missing {addon_dir}")
+        self.assertTrue(coverage_dir.is_dir(), f"missing {coverage_dir}")
+        for directory in (addon_dir, coverage_dir):
+            self.assertEqual(
+                (directory / "_version.txt").read_text(encoding="utf-8"),
+                ADDON_VERSION_MARKER,
+            )
 
-        The pinned native test runner preloads
-        ``res://addons/gd-tools-coverage/coverage_core.gd``; without it the
-        engine cannot compile the runner. Upstream has the same prerequisite,
-        so the harness takes the files from the pinned snapshot.
-        """
-        source = self.repo_root / COVERAGE_ADDON_RELATIVE_DIR
-        if not source.is_dir():
-            self.skipTest(f"upstream coverage addon is missing at {source}")
-        target = self.project / "addons" / "gd-tools-coverage"
-        target.mkdir(parents=True, exist_ok=True)
-        for name in COVERAGE_ADDON_FILES:
-            shutil.copyfile(source / name, target / name)
+        expectations = self.addon_expectations()
+        self.assertTrue(expectations)
+        for relative, spec in expectations.items():
+            with self.subTest(relative=relative):
+                payload = (self.project / relative).read_bytes()
+                self.assertEqual(len(payload), spec["size"])
+                self.assertEqual(
+                    hashlib.sha256(payload).hexdigest(), spec["sha256"]
+                )
+        for name, spec in COVERAGE_ADDON_EXPECTATIONS.items():
+            relative = COVERAGE_ADDON_RELATIVE_DIR / name
+            with self.subTest(relative=str(relative)):
+                path = self.project / relative
+                self.assertTrue(path.is_file(), f"missing {path}")
+                payload = path.read_bytes()
+                self.assertEqual(len(payload), spec["size"])
+                self.assertEqual(
+                    hashlib.sha256(payload).hexdigest(), spec["sha256"]
+                )
 
     def run_command(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -402,8 +427,12 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
 
         data = envelope["data"]
         self.assertEqual(data["status"], "failed")
-        self.assertGreaterEqual(data["passed"], 1)
-        self.assertGreaterEqual(data["skipped"], 1)
+        self.assertEqual(data["total"], 12)
+        self.assertEqual(data["passed"], 8)
+        self.assertEqual(data["failed"], 2)
+        self.assertEqual(data["skipped"], 2)
+        self.assertNotIn("Compile Error", result.stderr)
+        self.assertNotIn("Failed to compile dep", result.stderr)
         self.assertIsNone(data["coverage_data_path"])
         self.assertIsNone(data["artifact_index_path"])
         self.assertEqual(
@@ -427,27 +456,38 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
         self.assertIn("<skipped", report)
         self.assertIn("PassFailSkipSuite", result.stderr)
 
+    def test_fresh_project_without_addons_runs_suites_and_deploys_both_addons(self):
+        self.assertFalse(
+            (self.project / "addons").exists(),
+            "the fixture copy must start without pre-staged addons",
+        )
+
+        result = self.run_command("--json", "test", "--tag", "ordering")
+
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"stdout={result.stdout!r} stderr={result.stderr!r}",
+        )
+        self.assertNotIn("Compile Error", result.stderr)
+        self.assertNotIn("Failed to compile dep", result.stderr)
+        envelope = self.envelope(result)
+        self.assertTrue(envelope["ok"])
+        self.assertEqual(envelope["errors"], [])
+        data = envelope["data"]
+        self.assertEqual(data["status"], "passed")
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["passed"], 2)
+        self.assertEqual(data["failed"], 0)
+        self.assertEqual(data["skipped"], 0)
+        self.assertEqual(data["failures"], [])
+        self.assert_managed_addons_synced()
+
     def test_addon_sync_deploys_byte_identical_assets(self):
         result = self.run_command("--json", "test", "--tag", "ordering")
 
         self.assertEqual(result.returncode, 0)
-
-        addon_dir = self.project / ADDON_RELATIVE_DIR
-        self.assertTrue(addon_dir.is_dir())
-        self.assertEqual(
-            (addon_dir / "_version.txt").read_text(encoding="utf-8"),
-            ADDON_VERSION_MARKER,
-        )
-
-        expectations = self.addon_expectations()
-        self.assertTrue(expectations)
-        for relative, spec in expectations.items():
-            with self.subTest(relative=relative):
-                payload = (self.project / relative).read_bytes()
-                self.assertEqual(len(payload), spec["size"])
-                self.assertEqual(
-                    hashlib.sha256(payload).hexdigest(), spec["sha256"]
-                )
+        self.assert_managed_addons_synced()
 
     def test_tag_filter_runs_only_matching_suites_in_engine_order(self):
         result = self.run_command("--json", "test", "--tag", "ordering")

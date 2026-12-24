@@ -40,29 +40,34 @@ gd-tools snapshot
   `compat/corpus/manifest.json` and used read-only by the oracle runner
   observations.
 
-Bundled native-test addon
--------------------------
+Bundled native-test and coverage addons
+---------------------------------------
 
-- The native `gdtools test` runner ships a copy of the upstream Godot test
-  addon `addons/gd-tools-test/` from the same gd-tools snapshot commit
+- The native `gdtools test` runner ships copies of the upstream Godot test and
+  coverage addons `addons/gd-tools-test/` and `addons/gd-tools-coverage/` from
+  the same gd-tools snapshot commit
   `1d8cbac3a9b11d8de90f8b698a460575f3c0800d` (MIT, per `gd-tools/pyproject.toml`).
-- The addon is not a separate third-party download: it is embedded in the Blood
-  product as generated constants in
-  `blood/packages/gdtools/test_addon_assets.blood`, reproduced byte-for-byte by
-  the dev-only `compat/.venv/bin/python -m gdtools_oracle addon-assets` command
-  from the read-only snapshot.
-- The nine `.gd` addon files (`gd_tools_test.gd`, `gd_tools_mock.gd`,
-  `gd_tools_parameter_naming.gd`, `gd_tools_test_context.gd`,
-  `gd_tools_test_runner.gd`, `gd_tools_test_preflight.gd`,
-  `gd_tools_native_coverage.gd`, `gd_tools_snapshot_serializer.gd`,
-  `gd_tools_snapshot_store.gd`) are byte-identical to the snapshot.
-- `_version.txt` is intentionally not identical: upstream writes `1.0.0\n`,
-  while the Blood port writes `0.1.0\n` (the `gdtools` package version). This is
-  a documented divergence; the comparator pins the value separately via
-  `ADDON_VERSION_MARKER`.
-- The pinned engine addon `addons/gd-tools-coverage/coverage_core.gd` is
-  `preload`-ed by the test addon but is deployed by no port command; the
-  integration harness stages it from the snapshot (tracked as RM-26). Both
+- The addons are not separate third-party downloads: they are embedded in the
+  Blood product as generated constants in
+  `blood/packages/gdtools/test_addon_assets.blood` and
+  `blood/packages/gdtools/coverage_addon_assets.blood`, reproduced byte-for-byte
+  by the dev-only `compat/.venv/bin/python -m gdtools_oracle addon-assets`
+  command from the read-only snapshot.
+- The eleven `.gd` addon files are byte-identical to the snapshot:
+  - `gd-tools-test`: `gd_tools_test.gd`, `gd_tools_mock.gd`,
+    `gd_tools_parameter_naming.gd`, `gd_tools_test_context.gd`,
+    `gd_tools_test_runner.gd`, `gd_tools_test_preflight.gd`,
+    `gd_tools_native_coverage.gd`, `gd_tools_snapshot_serializer.gd`,
+    `gd_tools_snapshot_store.gd`;
+  - `gd-tools-coverage`: `coverage.gd`, `coverage_core.gd`.
+- Each addon's `_version.txt` is intentionally not identical: upstream writes
+  `1.0.0\n`, while the Blood port writes `0.1.0\n` (the `gdtools` package
+  version). This is a documented divergence; the comparator pins both markers
+  separately via `ADDON_VERSION_MARKER`.
+- `gdtools test` deploys both addons before project import because the test
+  addon's `gd_tools_native_coverage.gd` preloads
+  `res://addons/gd-tools-coverage/coverage_core.gd`. No `_GDTCoverage` autoload
+  entry is registered and `--coverage` remains rejected (RM-10/RM-12). Both
   addons remain MIT-licensed upstream content.
 
 Python dependencies

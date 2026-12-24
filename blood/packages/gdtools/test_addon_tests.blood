@@ -71,7 +71,7 @@ test "addon deployment creates the pinned asset set" {
         std.test.assert_eq("backed up", result.backed_up, 0)
         std.test.assert_msg(result.version_written, "version marker written")
         std.test.assert_eq("warnings", result.warnings.len(), 0)
-        let target = addon_project_dir(root.clone())
+        let target = addon_project_dir(root.clone(), native_test_addon_dir())
         let entries = std.sys.Fs.list(target.clone())?
         std.test.assert_eq("entry count", entries.len(), addon_test_asset_count() + 1)
         let index: u64 = 0
@@ -94,7 +94,7 @@ test "addon deployment leaves byte identical files untouched" {
         let first = install_native_test_addon(root.clone())?
         std.test.assert_eq("first run creates", first.created, addon_test_asset_count())
         let name = addon_test_asset_name(1)
-        let path = std.path.join(addon_project_dir(root.clone()), name.clone())
+        let path = std.path.join(addon_project_dir(root.clone(), native_test_addon_dir()), name.clone())
         let before = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path.clone()))?
         let second = install_native_test_addon(root.clone())?
         std.test.assert_eq("no creates", second.created, 0)
@@ -115,7 +115,7 @@ test "modified addon files are backed up before overwriting" {
         let root = addon_test_project(tmp.join("work")?)?
         install_native_test_addon(root.clone())?
         let name = addon_test_asset_name(1)
-        let target = addon_project_dir(root.clone())
+        let target = addon_project_dir(root.clone(), native_test_addon_dir())
         let path = std.path.join(target.clone(), name.clone())
         atomic_write_text(path.clone(), "custom content\n")?
         let result = install_native_test_addon(root.clone())?
@@ -123,7 +123,7 @@ test "modified addon files are backed up before overwriting" {
         std.test.assert_eq("updated", result.updated, 1)
         std.test.assert_eq("backed up", result.backed_up, 1)
         std.test.assert_eq("warnings", result.warnings.len(), 1)
-        let backup = addon_backup_path(root.clone(), name.clone())
+        let backup = addon_backup_path(root.clone(), native_test_addon_dir(), name.clone())
         std.test.assert_eq_str("warning text", result.warnings[0].clone(), addon_backup_warning(name.clone(), backup.clone()))
         let saved = addon_test_read(backup.clone()) ?? addon_test_empty_bytes()
         std.test.assert_msg(std.bytes.eq(saved.clone().view_of(), std.bytes.of_str("custom content\n").view_of()), "backup content")
@@ -137,7 +137,7 @@ test "addon version marker is rewritten only when it differs" {
         defer std.test.TempDir.close_quiet(move tmp)
         let root = addon_test_project(tmp.join("work")?)?
         install_native_test_addon(root.clone())?
-        let version_path = std.path.join(addon_project_dir(root.clone()), addon_version_file_name())
+        let version_path = std.path.join(addon_project_dir(root.clone(), native_test_addon_dir()), addon_version_file_name())
         atomic_write_text(version_path.clone(), "0.9.0\n")?
         let repaired = install_native_test_addon(root.clone())?
         std.test.assert_msg(repaired.version_written, "version marker rewritten")
@@ -157,7 +157,7 @@ test "addon deployment preserves unmanaged and stale files" {
         let project_file = std.path.join(root.clone(), "project.godot")
         atomic_write_text(project_file.clone(), "[application]\n")?
         install_native_test_addon(root.clone())?
-        let target = addon_project_dir(root.clone())
+        let target = addon_project_dir(root.clone(), native_test_addon_dir())
         let custom = std.path.join(target.clone(), "custom_helper.gd")
         atomic_write_text(custom.clone(), "extends Node\n")?
         let result = install_native_test_addon(root.clone())?
@@ -176,7 +176,7 @@ test "addon deployment maps filesystem failures onto the pinned error" {
         defer std.test.TempDir.close_quiet(move tmp)
         let root = addon_test_project(tmp.join("work")?)?
         let last = addon_test_asset_name(addon_test_asset_count() - 1)
-        let blocked = std.path.join(addon_project_dir(root.clone()), last.clone())
+        let blocked = std.path.join(addon_project_dir(root.clone(), native_test_addon_dir()), last.clone())
         std.sys.Fs.make_dir_all(blocked.clone())?
         let message = try {
             install_native_test_addon(root.clone())?
@@ -191,9 +191,220 @@ test "addon deployment maps filesystem failures onto the pinned error" {
         std.test.assert_eq("error exit code", addon_error_exit_code(), 2)
         std.test.assert_eq("wrapped exit code", addon_error_exit_code_of(AddonError.Message("boom")), 2)
         std.test.assert_eq_str("wrapped message", addon_error_message(AddonError.Message("boom")), "boom")
-        let target = addon_project_dir(root.clone())
+        let target = addon_project_dir(root.clone(), native_test_addon_dir())
         let first_name = addon_test_asset_name(0)
         addon_test_assert_bundled(std.path.join(target.clone(), first_name.clone()), first_name.clone())
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        std.test.assert_msg(addon_test_read(version_path.clone()) is .None, "version marker deferred")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Coverage addon deployment (FR-1, FR-3, FR-4, FR-5, AC-3).
+//
+// The native test runner's coverage collector preloads
+// `addons/gd-tools-coverage/coverage_core.gd`, so `gdtools test` deploys this
+// second addon with exactly the managed-file semantics proven above.
+// ---------------------------------------------------------------------------
+
+/// Number of bundled coverage addon files.
+priv fn coverage_test_asset_count() -> u64 {
+    return bundled_coverage_addon_assets().len()
+}
+
+/// Name of the bundled coverage asset at `index`.
+priv fn coverage_test_asset_name(index: u64) -> str {
+    let assets = bundled_coverage_addon_assets()
+    return assets[index].clone().name.clone()
+}
+
+/// Bundled coverage payload of `name`, when it is part of the managed addon.
+priv fn coverage_test_asset_content(name: str) -> Option<str> {
+    let assets = bundled_coverage_addon_assets()
+    let index: u64 = 0
+    while index < assets.len() {
+        let asset = assets[index].clone()
+        if asset.name.clone() == name {
+            return .Some(asset.content.clone())
+        }
+        index = index + 1
+    }
+    return .None
+}
+
+/// Assert that a path contains exactly the bundled bytes of a coverage file.
+priv fn coverage_test_assert_bundled(path: str, name: str) needs { std.test.Asserts, std.sys.Fs } {
+    let bytes = addon_test_read(path.clone()) ?? addon_test_empty_bytes()
+    let expected = std.bytes.of_str(coverage_test_asset_content(name.clone()) ?? "")
+    std.test.assert_eq("byte length of ${name}", bytes.clone().len(), expected.clone().len())
+    std.test.assert_msg(std.bytes.eq(bytes.clone().view_of(), expected.clone().view_of()), "bundled bytes of ${name}")
+}
+
+test "coverage addon deployment creates the bundled file set" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let result = install_coverage_addon(root.clone())?
+        std.test.assert_eq("created", result.created, coverage_test_asset_count())
+        std.test.assert_eq("updated", result.updated, 0)
+        std.test.assert_eq("backed up", result.backed_up, 0)
+        std.test.assert_msg(result.version_written, "version marker written")
+        std.test.assert_eq("warnings", result.warnings.len(), 0)
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        let entries = std.sys.Fs.list(target.clone())?
+        std.test.assert_eq("entry count", entries.len(), coverage_test_asset_count() + 1)
+        let index: u64 = 0
+        while index < coverage_test_asset_count() {
+            let name = coverage_test_asset_name(index)
+            coverage_test_assert_bundled(std.path.join(target, name), name)
+            index = index + 1
+        }
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        let version = addon_test_read(version_path.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(version.clone().view_of(), std.bytes.of_str(coverage_addon_version_content()).view_of()), "version bytes")
+    }
+}
+
+test "coverage addon deployment leaves byte identical files untouched" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-idempotent")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let first = install_coverage_addon(root.clone())?
+        std.test.assert_eq("first run creates", first.created, coverage_test_asset_count())
+        let name = coverage_test_asset_name(0)
+        let path = std.path.join(addon_project_dir(root.clone(), coverage_addon_dir()), name.clone())
+        let before = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path.clone()))?
+        let second = install_coverage_addon(root.clone())?
+        std.test.assert_eq("no creates", second.created, 0)
+        std.test.assert_eq("no updates", second.updated, 0)
+        std.test.assert_eq("no backups", second.backed_up, 0)
+        std.test.assert_msg(!second.version_written, "version marker untouched")
+        let after = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path.clone()))?
+        std.test.assert_eq("inode preserved", after.inode, before.inode)
+        std.test.assert_eq("mtime preserved", after.modified, before.modified)
+        coverage_test_assert_bundled(path.clone(), name.clone())
+    }
+}
+
+test "modified coverage files are backed up before overwriting" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-backup")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        install_coverage_addon(root.clone())?
+        let name = coverage_test_asset_name(0)
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        let path = std.path.join(target.clone(), name.clone())
+        atomic_write_text(path.clone(), "custom coverage\n")?
+        let result = install_coverage_addon(root.clone())?
+        std.test.assert_eq("created", result.created, 0)
+        std.test.assert_eq("updated", result.updated, 1)
+        std.test.assert_eq("backed up", result.backed_up, 1)
+        std.test.assert_eq("warnings", result.warnings.len(), 1)
+        let backup = addon_backup_path(root.clone(), coverage_addon_dir(), name.clone())
+        std.test.assert_eq_str("warning text", result.warnings[0].clone(), addon_backup_warning(name.clone(), backup.clone()))
+        let saved = addon_test_read(backup.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(saved.clone().view_of(), std.bytes.of_str("custom coverage\n").view_of()), "backup content")
+        coverage_test_assert_bundled(path.clone(), name.clone())
+    }
+}
+
+test "coverage version marker is rewritten only when it differs" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-version")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        install_coverage_addon(root.clone())?
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        atomic_write_text(version_path.clone(), "0.9.0\n")?
+        let repaired = install_coverage_addon(root.clone())?
+        std.test.assert_msg(repaired.version_written, "version marker rewritten")
+        std.test.assert_eq("created", repaired.created, 0)
+        let version = addon_test_read(version_path.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(version.clone().view_of(), std.bytes.of_str(coverage_addon_version_content()).view_of()), "version bytes")
+        let stable = install_coverage_addon(root.clone())?
+        std.test.assert_msg(!stable.version_written, "version marker stable")
+    }
+}
+
+test "coverage deployment preserves unmanaged and stale files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-stale")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let project_file = std.path.join(root.clone(), "project.godot")
+        atomic_write_text(project_file.clone(), "[application]\n")?
+        install_coverage_addon(root.clone())?
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        let custom = std.path.join(target.clone(), "pre_run_hook.gd")
+        atomic_write_text(custom.clone(), "extends Node\n")?
+        let result = install_coverage_addon(root.clone())?
+        std.test.assert_eq("created", result.created, 0)
+        std.test.assert_eq("updated", result.updated, 0)
+        let kept = addon_test_read(custom.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(kept.clone().view_of(), std.bytes.of_str("extends Node\n").view_of()), "unmanaged stale file preserved")
+        let project = addon_test_read(project_file.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(project.clone().view_of(), std.bytes.of_str("[application]\n").view_of()), "project file preserved")
+    }
+}
+
+test "coverage deployment maps write failures onto the pinned error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-write-failure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let blocker = std.path.join(root.clone(), "not-a-directory")
+        atomic_write_text(blocker.clone(), "blocked\n")?
+        let addons = addon_project_dir(root.clone(), "addons")
+        std.sys.Fs.make_dir_all(addons.clone())?
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        std.sys.Fs.symlink(blocker.clone(), target.clone())?
+        let first_name = coverage_test_asset_name(0)
+        let blocked = std.path.join(target.clone(), first_name.clone())
+        let message = try {
+            install_coverage_addon(root.clone())?
+            ""
+        } catch {
+            AddonError.Message(text) => text.clone()
+        }
+        std.test.assert_msg(message.len() > 0, "failure carries a message")
+        std.test.assert_msg(std.text.starts_with(message.clone(), "unable to write ${blocked.clone()}: "), "failure names the offending target")
+        std.test.assert_eq_str("error code", addon_error_code(), "GdToolsError")
+        std.test.assert_eq("error exit code", addon_error_exit_code(), 2)
+        std.test.assert_eq("wrapped exit code", addon_error_exit_code_of(AddonError.Message(message.clone())), 2)
+        std.test.assert_msg(addon_test_read(blocked.clone()) is .None, "target not created")
+        let version_path = std.path.join(target.clone(), addon_version_file_name())
+        std.test.assert_msg(addon_test_read(version_path.clone()) is .None, "version marker not created")
+        let blocker_bytes = addon_test_read(blocker.clone()) ?? addon_test_empty_bytes()
+        std.test.assert_msg(std.bytes.eq(blocker_bytes.clone().view_of(), std.bytes.of_str("blocked\n").view_of()), "blocker unchanged")
+    }
+}
+
+test "coverage deployment maps filesystem failures onto the pinned error" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-failure")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = addon_test_project(tmp.join("work")?)?
+        let last = coverage_test_asset_name(coverage_test_asset_count() - 1)
+        let blocked = std.path.join(addon_project_dir(root.clone(), coverage_addon_dir()), last.clone())
+        std.sys.Fs.make_dir_all(blocked.clone())?
+        let message = try {
+            install_coverage_addon(root.clone())?
+            ""
+        } catch {
+            AddonError.Message(text) => text.clone()
+        }
+        std.test.assert_msg(message.len() > 0, "failure carries a message")
+        std.test.assert_msg(std.text.starts_with(message.clone(), "unable to read ${blocked.clone()}: "), "failure names the offending path")
+        std.test.assert_eq_str("error code", addon_error_code(), "GdToolsError")
+        std.test.assert_eq("error exit code", addon_error_exit_code(), 2)
+        std.test.assert_eq("wrapped exit code", addon_error_exit_code_of(AddonError.Message(message.clone())), 2)
+        let target = addon_project_dir(root.clone(), coverage_addon_dir())
+        let first_name = coverage_test_asset_name(0)
+        coverage_test_assert_bundled(std.path.join(target.clone(), first_name.clone()), first_name.clone())
         let version_path = std.path.join(target.clone(), addon_version_file_name())
         std.test.assert_msg(addon_test_read(version_path.clone()) is .None, "version marker deferred")
     }
