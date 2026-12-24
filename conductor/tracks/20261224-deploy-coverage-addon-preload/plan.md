@@ -86,14 +86,14 @@ the snapshot, and the delivered surface is documented.
   && git diff --exit-code -- compat/goldens
 ```
 
-**Status:** pending | **Result:** — | **Checkpoint:** — | **Evidence:** —
+**Status:** verified | **Result:** verified | **Checkpoint:** 8e27196 | **Evidence:** conductor/tracks/20261224-deploy-coverage-addon-preload/verification/phase-2.md
 
-- [ ] **P2.T1: Fresh-project regression and comparator coverage** — covers: FR-6, FR-7, AC-1, AC-4
-    - [ ] **P2.T1.1: Add a `GODOT_BIN`-gated integration scenario that copies `compat/fixtures/native_test_project/` with no `addons/` directory, runs the built CLI, and asserts exit 0, the fixture's real totals, and both coverage files present with snapshot hashes; remove the harness pre-staging (`stage_coverage_addon`) from the scenarios that exercise addon deployment so the CLI's own sync is what runs.**
-    - [ ] **P2.T1.2: Extend the installed-addon comparator (and its unit tests) to cover the coverage addon's two files by hash/size against the snapshot, pinning the `0.1.0\n` marker separately, and regenerate any affected `compat/goldens/test_runner/**` data only through the oracle.**
-- [ ] **P2.T2: Documentation, provenance, and final audit** — covers: FR-8, NFR-2, NFR-4, NFR-5, AC-5
-    - [ ] **P2.T2.1: Update `docs/native-test-runner.md` (managed addons table, sync semantics, why the engine needs the coverage addon, still-deferred autoload/coverage surface), `compat/README.md` and `compat/NOTICE` (second addon provenance, byte-identical file set, marker divergence), and `blood/README.md` if it enumerates deployed files.**
-    - [ ] **P2.T2.2: Final audit: native-only check over the touched Blood files (no Python/`compat/`/`gd-tools/` runtime reference), confirm the nine test-addon hashes and marker are unchanged, confirm `gd-tools/` is untouched, confirm `--coverage` and the other deferred flags still reject with exit 2, and record every verification command with its exit code in the phase evidence.**
+- [x] **P2.T1: Fresh-project regression and comparator coverage** — covers: FR-6, FR-7, AC-1, AC-4
+    - [x] **P2.T1.1: Add a `GODOT_BIN`-gated integration scenario that copies `compat/fixtures/native_test_project/` with no `addons/` directory, runs the built CLI, and asserts exit 0, the fixture's real totals, and both coverage files present with snapshot hashes; remove the harness pre-staging (`stage_coverage_addon`) from the scenarios that exercise addon deployment so the CLI's own sync is what runs.**
+    - [x] **P2.T1.2: Extend the installed-addon comparator (and its unit tests) to cover the coverage addon's two files by hash/size against the snapshot, pinning the `0.1.0\n` marker separately, and regenerate any affected `compat/goldens/test_runner/**` data only through the oracle.**
+- [x] **P2.T2: Documentation, provenance, and final audit** — covers: FR-8, NFR-2, NFR-4, NFR-5, AC-5
+    - [x] **P2.T2.1: Update `docs/native-test-runner.md` (managed addons table, sync semantics, why the engine needs the coverage addon, still-deferred autoload/coverage surface), `compat/README.md` and `compat/NOTICE` (second addon provenance, byte-identical file set, marker divergence), and `blood/README.md` if it enumerates deployed files.**
+    - [x] **P2.T2.2: Final audit: native-only check over the touched Blood files (no Python/`compat/`/`gd-tools/` runtime reference), confirm the nine test-addon hashes and marker are unchanged, confirm `gd-tools/` is untouched, confirm `--coverage` and the other deferred flags still reject with exit 2, and record every verification command with its exit code in the phase evidence.**
 
 ---
 
