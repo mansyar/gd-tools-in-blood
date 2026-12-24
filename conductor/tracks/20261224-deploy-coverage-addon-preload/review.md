@@ -106,7 +106,9 @@ comparator wiring (RM-27), and stale `REMOVED_COVERAGE_FILES` cleanup.
 
 ## Doc sync
 
-`pending` — post-review sync pending after F1 fix.
+`none` — the tech-stack status note was already updated before review
+(`6ce378f`); the review fix added only a unit test and required no further
+documentation changes.
 
 ## History
 

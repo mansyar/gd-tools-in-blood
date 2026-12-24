@@ -8,7 +8,7 @@
     "20261224-native-test-runner-vertical-slice"
   ],
   "created_at": "2026-12-24T12:35:36+07:00",
-  "updated_at": "2026-12-24T14:00:00+07:00",
+  "updated_at": "2026-12-24T14:05:00+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261224-deploy-coverage-addon-preload",
@@ -23,7 +23,7 @@
   "last_checkpoint": "8e27196",
   "review_verdict": "PASS",
   "review_rounds": 1,
-  "doc_sync": "pending",
+  "doc_sync": "none",
   "pr_url": null,
   "reverted_at": null,
   "revert_commit": null,
