@@ -37,6 +37,12 @@ priv fn preflight_test_noisy_script() -> str {
     return "#!/bin/sh\nyes abcdefghij | head -c 6000\nsleep 30\n"
 }
 
+/// Fixture that sends SIGINT to the test process, then hangs until the
+/// supervisor kills it. `GD_TOOLS_TEST_PARENT` must name the test process.
+priv fn preflight_test_interrupt_script() -> str {
+    return "#!/bin/sh\nkill -INT \"$$GD_TOOLS_TEST_PARENT\"\nsleep 30\n"
+}
+
 /// Result text for a successful preflight.
 priv fn preflight_test_ok_result() -> str {
     return "{\"protocol_version\": 4, \"status\": \"ok\", \"suites\": []}"
@@ -51,6 +57,7 @@ priv fn preflight_test_error_result(message: str) -> str {
 /// propagated so one test can inspect several failure modes.
 priv struct PreflightTestOutcome {
     priv ok: bool,
+    priv interrupted: bool,
     priv message: str,
     priv exit_code: u8,
     priv stdout: str,
@@ -73,6 +80,7 @@ priv fn preflight_test_run(
         let ok_outcome = native_run_preflight(project_root.clone(), manifest.clone(), godot.clone(), run_dir.clone(), timeout_seconds)?
         PreflightTestOutcome {
             ok: true,
+            interrupted: false,
             message: "",
             exit_code: 0,
             stdout: ok_outcome.clone().stdout,
@@ -85,10 +93,23 @@ priv fn preflight_test_run(
     } catch {
         PreflightError { message, exit_code, stdout, stderr } => PreflightTestOutcome {
             ok: false,
+            interrupted: false,
             message: message.clone(),
             exit_code: exit_code,
             stdout: stdout.clone(),
             stderr: stderr.clone(),
+            result: Option.None,
+            manifest_path: "",
+            result_path: "",
+            log_path: ""
+        },
+        NativeInterruptError { message } => PreflightTestOutcome {
+            ok: false,
+            interrupted: true,
+            message: message.clone(),
+            exit_code: native_interrupt_exit_code(),
+            stdout: "",
+            stderr: "",
             result: Option.None,
             manifest_path: "",
             result_path: "",
@@ -249,12 +270,56 @@ test "native import timeout reports an actionable message" {
             let _outcome = native_import_project(root.clone(), godot.clone(), 1)?
             ""
         } catch {
-            PreflightError { message, .. } => message.clone()
+            PreflightError { message, .. } => message.clone(),
+            NativeInterruptError { message } => message.clone()
         }
         preflight_test_check(
             message.clone().contains("Godot import timed out after 1s; re-run with a larger --timeout (a first import may take longer)"),
             "import timeout message is actionable"
         )
+    }
+}
+
+test "native import interrupt stops the run on the shared interrupt path" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-import-interrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let parent_pid = ""
+        parent_pid.push_u64(std.sys.Process.pid().to_u64())
+        std.sys.Env.Test.set("GD_TOOLS_TEST_PARENT", parent_pid.clone())
+        process_test_script(godot.clone(), preflight_test_interrupt_script())?
+        // The supervisor consumes the pending signal, so the import must fail
+        // with the shared interrupt error instead of a completed outcome.
+        let reported = try {
+            let _outcome = native_import_project(root.clone(), godot.clone(), 30)?
+            ""
+        } catch {
+            PreflightError { message, .. } => "preflight:${message.clone()}",
+            NativeInterruptError { message } => message.clone()
+        }
+        std.test.assert_eq_str("import interrupt message", reported.clone(), native_interrupt_message())
+    }
+}
+
+test "native preflight interrupt stops the run on the shared interrupt path" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-preflight-interrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let godot = std.path.join(root.clone(), "fake_godot")
+        let parent_pid = ""
+        parent_pid.push_u64(std.sys.Process.pid().to_u64())
+        std.sys.Env.Test.set("GD_TOOLS_TEST_PARENT", parent_pid.clone())
+        process_test_script(godot.clone(), preflight_test_interrupt_script())?
+        let outcome = preflight_test_run(root.clone(), preflight_test_manifest(root.clone()), godot.clone(), run_dir.clone(), 30)
+        preflight_test_check(outcome.clone().ok == false, "preflight did not succeed")
+        preflight_test_check(outcome.clone().interrupted, "preflight interrupt is surfaced")
+        std.test.assert_eq_str("preflight interrupt message", outcome.clone().message.clone(), native_interrupt_message())
+        std.test.assert_eq("preflight interrupt exit code", outcome.clone().exit_code.to_u64(), 130)
+        preflight_test_check(outcome.clone().result is .None, "no result is parsed")
     }
 }
 

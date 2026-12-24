@@ -198,6 +198,7 @@ test "native suite timeout reports a synthetic process error" {
         )
         std.test.assert_eq_str("timeout diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "process")
         std.test.assert_eq_str("timeout diagnostics found", orchestrator_test_diagnostic_found(failure.clone().diagnostics), "timeout")
+        std.test.assert_eq("synthetic attempts", failure.clone().attempts, 1)
     }
 }
 

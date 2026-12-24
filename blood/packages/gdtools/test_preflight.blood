@@ -381,7 +381,7 @@ priv fn native_import_project(
     project_root: str,
     godot_binary: str,
     timeout_seconds: i64
-) -> ProcessOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals } fails { PreflightError } {
+) -> ProcessOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals } fails { PreflightError, NativeInterruptError } {
     let no_remove: Vec<str> = []
     let no_set: Vec<ProcessEnvEntry> = []
     let env = process_child_env(no_remove, no_set)
@@ -394,6 +394,12 @@ priv fn native_import_project(
             "",
             ""
         )
+    }
+    // A pending SIGINT/SIGTERM is consumed by the process supervisor; it must
+    // stop the run on the shared interrupt path (FR-17), not be reported as an
+    // import timeout or a completed import.
+    if outcome.clone().interrupted {
+        fail native_interrupt_error()
     }
     if outcome.clone().timed_out {
         fail preflight_error(
@@ -506,7 +512,7 @@ priv fn native_run_preflight(
     godot_binary: str,
     run_dir: str,
     timeout_seconds: i64
-) -> NativePreflightOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { PreflightError } {
+) -> NativePreflightOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { PreflightError, NativeInterruptError } {
     if timeout_seconds <= 0 {
         fail preflight_error("Godot integration preflight timeout must be greater than 0", "", "")
     }
@@ -540,6 +546,11 @@ priv fn native_run_preflight(
             "",
             ""
         )
+    }
+    // Interrupts are consumed by the process supervisor and must stop the run
+    // on the shared interrupt path (FR-17) before any result parsing.
+    if outcome.clone().interrupted {
+        fail native_interrupt_error()
     }
     if outcome.clone().timed_out {
         fail preflight_error(

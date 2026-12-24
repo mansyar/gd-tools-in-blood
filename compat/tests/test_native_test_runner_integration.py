@@ -1,9 +1,16 @@
 """GODOT_BIN-gated end-to-end tests for the native ``gdtools test`` command.
 
-These tests run the built Blood binary against a temp copy of
+Most tests run the built Blood binary against a temp copy of
 ``compat/fixtures/native_test_project/`` with a real Godot engine, so generated
 addons, imports, logs and artifacts never touch the repository. They are
 skipped unless ``GODOT_BIN`` points at a supported Godot 4.5+ binary.
+
+The import and preflight interrupt scenarios point ``GODOT_BIN`` at the stub
+engine below instead. The stub records its arguments and then blocks, which
+makes those two phases interruptible deterministically: the real engine's
+startup is fast enough that a signal could race the phase boundary, while the
+stub holds the child open until the harness confirms it reached the phase
+under test.
 """
 
 from __future__ import annotations
@@ -48,6 +55,26 @@ COVERAGE_ADDON_FILES = ("coverage.gd", "coverage_core.gd")
 ADDON_VERSION_MARKER = "0.1.0\n"
 
 RUN_TIMEOUT = 300
+
+# Stub engine for the import/preflight interrupt scenarios. It answers the
+# `--version` probe like a supported Godot, records the arguments of every other
+# invocation in ``GD_TOOLS_FAKE_TRACE`` and blocks in the phase selected by
+# ``GD_TOOLS_FAKE_IMPORT_WAIT`` / ``GD_TOOLS_FAKE_SCRIPT_WAIT``.
+STUB_ENGINE_SCRIPT = """#!/bin/sh
+case " $* " in
+  *" --version "*) printf '4.8.1.stable.official.stub\\n'; exit 0 ;;
+esac
+printf '%s\\n' "$*" >> "$GD_TOOLS_FAKE_TRACE"
+case " $* " in
+  *" --import "*)
+    if [ "$GD_TOOLS_FAKE_IMPORT_WAIT" = "1" ]; then sleep 30; fi
+    ;;
+  *)
+    if [ "$GD_TOOLS_FAKE_SCRIPT_WAIT" = "1" ]; then sleep 30; fi
+    ;;
+esac
+exit 0
+"""
 
 
 def _environment() -> dict[str, str]:
@@ -206,6 +233,109 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
                     return int(entry.name)
             time.sleep(0.1)
         return None
+
+    def install_stub_engine(self) -> tuple[Path, Path]:
+        """Write the stub engine and return it with its argument trace path.
+
+        The stub answers the ``--version`` probe like a supported Godot and, for
+        every other invocation, appends its arguments to the trace file before
+        blocking, so the import and preflight phases are observable without
+        racing engine startup.
+        """
+        binary = Path(self._temp.name) / "stub-godot"
+        binary.write_text(STUB_ENGINE_SCRIPT, encoding="utf-8")
+        binary.chmod(0o755)
+        return binary, Path(self._temp.name) / "stub-godot-trace.txt"
+
+    def stub_environment(
+        self,
+        binary: Path,
+        trace: Path,
+        *,
+        import_wait: bool = False,
+        script_wait: bool = False,
+    ) -> dict[str, str]:
+        """Environment that points ``gdtools`` at the stub engine."""
+        environment = _environment()
+        environment["GODOT_BIN"] = str(binary)
+        environment["GD_TOOLS_FAKE_TRACE"] = str(trace)
+        environment["GD_TOOLS_FAKE_IMPORT_WAIT"] = "1" if import_wait else "0"
+        environment["GD_TOOLS_FAKE_SCRIPT_WAIT"] = "1" if script_wait else "0"
+        return environment
+
+    def stub_trace_lines(self, trace: Path) -> list[str]:
+        """Arguments of every stub-engine invocation so far, oldest first."""
+        if not trace.exists():
+            return []
+        return trace.read_text(encoding="utf-8").splitlines()
+
+    def wait_for_stub_engine(
+        self, trace: Path, phase: str, count: int, timeout: float = 120.0
+    ) -> None:
+        """Wait until the stub blocks in ``phase`` on its ``count``-th call.
+
+        The stub records its arguments *before* blocking, so the phase under
+        test is confirmed deterministically instead of racing a fixed sleep.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            lines = self.stub_trace_lines(trace)
+            if len(lines) >= count and phase in lines[count - 1]:
+                return
+            time.sleep(0.05)
+        self.fail(
+            f"the stub engine never reached the {phase!r} phase: "
+            f"{self.stub_trace_lines(trace)!r}"
+        )
+
+    def stub_engine_processes(self, marker: str) -> list[str]:
+        """Command lines of live stub-engine processes carrying ``marker``."""
+        wanted = marker.encode("utf-8")
+        found: list[str] = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                environment = (entry / "environ").read_bytes().split(b"\0")
+                command = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if wanted not in environment:
+                continue
+            found.append(
+                command.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            )
+        return found
+
+    def assert_no_stub_engine_processes(self, marker: str) -> None:
+        deadline = time.monotonic() + 5.0
+        found = self.stub_engine_processes(marker)
+        while found and time.monotonic() < deadline:
+            time.sleep(0.1)
+            found = self.stub_engine_processes(marker)
+        self.assertEqual(found, [], "the stub engine process tree outlived the run")
+
+    def assert_interrupted_run(
+        self, process: subprocess.Popen, stdout: str, stderr: str
+    ) -> dict:
+        """Assert the shared interrupt contract for an interrupted ``test`` run."""
+        self.assertEqual(
+            process.returncode, 130, f"stdout={stdout!r} stderr={stderr!r}"
+        )
+        self.assertIn("Test run interrupted", stderr)
+
+        envelope = json.loads(stdout)
+        self.assertEqual(envelope["schema_version"], 1)
+        self.assertEqual(envelope["command"], "test")
+        self.assertFalse(envelope["ok"])
+        self.assertEqual(envelope["exit_code"], 130)
+        self.assertEqual(envelope["errors"][0]["code"], "CommandError")
+        self.assertEqual(envelope["data"]["status"], "interrupted")
+        self.assertFalse(
+            (self.project / ".gd-tools" / "results.xml").exists(),
+            "an interrupted run must not leave a JUnit report behind",
+        )
+        return envelope
 
     # -- tests -----------------------------------------------------------
 
@@ -490,6 +620,68 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
         self.assertEqual(envelope["data"]["status"], "error")
         self.assertTrue(envelope["errors"])
         self.assertIn("Error: ", result.stderr)
+
+    def test_interrupt_during_import_exits_130_and_skips_the_rest_of_the_run(self):
+        binary, trace = self.install_stub_engine()
+        environment = self.stub_environment(binary, trace, import_wait=True)
+        process = subprocess.Popen(
+            [str(self.binary), "--json", "test"],
+            cwd=self.project,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            self.wait_for_stub_engine(trace, "--import", 1)
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=RUN_TIMEOUT)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                stdout, stderr = process.communicate()
+
+        self.assert_interrupted_run(process, stdout, stderr)
+
+        # The run stopped inside the import: no preflight, no suite dispatch.
+        lines = self.stub_trace_lines(trace)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("--import", lines[0])
+        self.assert_no_stub_engine_processes(f"GD_TOOLS_FAKE_TRACE={trace}")
+
+    def test_interrupt_during_preflight_exits_130_and_skips_the_suites(self):
+        binary, trace = self.install_stub_engine()
+        environment = self.stub_environment(binary, trace, script_wait=True)
+        process = subprocess.Popen(
+            [str(self.binary), "--json", "test"],
+            cwd=self.project,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            self.wait_for_stub_engine(trace, "--script", 2)
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=RUN_TIMEOUT)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                stdout, stderr = process.communicate()
+
+        self.assert_interrupted_run(process, stdout, stderr)
+
+        # Import and preflight were dispatched; the interrupt stopped the run
+        # before any suite reached the engine.
+        lines = self.stub_trace_lines(trace)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("--import", lines[0])
+        self.assertIn("gd_tools_test_preflight.gd", lines[1])
+        for line in lines:
+            self.assertNotIn("res://test/", line)
+        self.assert_no_stub_engine_processes(f"GD_TOOLS_FAKE_TRACE={trace}")
 
 
 if __name__ == "__main__":

@@ -246,14 +246,16 @@ priv fn native_engine_diagnostics(expected: str, found: str, remedy: str) -> std
 }
 
 /// Builds the synthetic `<process>` result that stands in for a suite whose
-/// process never produced a usable document.
+/// process never produced a usable document. The native protocol declares
+/// `attempts` with a default of 1 and requires it to be at least 1, so the
+/// synthetic result mirrors a single attempted run (F3).
 priv fn native_process_error(suite_name: str, message: str, diagnostics: std.json.Value) -> NativeTestResult {
     return NativeTestResult {
         suite: suite_name.clone(),
         name: "<process>",
         status: NativeTestStatus.Errored,
         duration_seconds: 0.0,
-        attempts: 0,
+        attempts: 1,
         message: message.clone(),
         first_failure_message: "",
         diagnostics: diagnostics.clone(),

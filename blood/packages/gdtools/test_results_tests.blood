@@ -167,6 +167,46 @@ test "compact failures collapse the message and keep the first lines" {
     std.test.assert_eq_str("snippet text", snippet.clone(), snippet_expected.finish())
 }
 
+test "non-ascii content is truncated by character and never splits a code point" {
+    // `é` is two UTF-8 bytes, so byte length and character count disagree;
+    // slicing by byte both diverges from the oracle's character limits and
+    // cuts inside a character (NFR-3, NFR-5, FR-19).
+    let wide = results_repeat("é", 130)
+    std.test.assert_eq("byte length exceeds the character limit", wide.len(), 260)
+    let collapsed = native_collapse_message(wide.clone())
+    let collapsed_expected = "${results_repeat("é", native_compact_message_limit() - 1)}${native_ellipsis()}"
+    std.test.assert_eq_str("message collapsed by character", collapsed.clone(), collapsed_expected.clone())
+    std.test.assert_eq("collapsed character count", std.text.char_count(collapsed.clone()), native_compact_message_limit())
+
+    // Exactly `limit` characters: more bytes than the limit, but the oracle
+    // keeps it verbatim.
+    let fitting = results_repeat("é", native_compact_message_limit())
+    std.test.assert_eq_str("character-counted text is untouched", native_collapse_message(fitting.clone()), fitting.clone())
+
+    let wide_lines = "${results_repeat("é", 80)}\n${results_repeat("é", 80)}\n${results_repeat("é", 80)}"
+    let snippet = native_failure_snippet(wide_lines.clone())
+    let snippet_expected = "${results_repeat("é", 80)} | ${results_repeat("é", 80)} | ${results_repeat("é", 33)}${native_ellipsis()}"
+    std.test.assert_eq_str("snippet cut at a character boundary", snippet.clone(), snippet_expected.clone())
+    std.test.assert_eq("snippet character count", std.text.char_count(snippet.clone()), native_compact_snippet_limit())
+
+    let stream = results_repeat("é", 6000)
+    let bounded = native_truncate_output(stream.clone())
+    std.test.assert_eq_str("stream truncated by character", bounded.clone(), "${results_repeat("é", native_stream_limit())}\n... (truncated)")
+    let stream_fitting = results_repeat("é", native_stream_limit())
+    std.test.assert_eq_str("exactly at the stream limit stays verbatim", native_truncate_output(stream_fitting.clone()), stream_fitting.clone())
+}
+
+test "non-ascii results survive the junit serializer" {
+    // The XML escapers copy characters, not bytes, so a multi-byte name or
+    // message must round-trip without a boundary violation.
+    let details: Vec<NativeResultDetail> = []
+    details.push(native_result_detail("ÜnïcodeSuite", "tést_é", "failed", "é failed\n二行目", 0.01, 1, "", results_no_diagnostics()))
+    let xml = native_junit_xml(details.clone(), 0.01, .None)
+    let expected_classname = "<testcase classname=\"ÜnïcodeSuite\" name=\"tést_é\""
+    std.test.assert_msg(std.text.contains(xml.clone(), expected_classname), "non-ascii class and test names survive")
+    std.test.assert_msg(std.text.contains(xml.clone(), "é failed"), "non-ascii failure text survives")
+}
+
 test "compact failures render locations from diagnostics" {
     let file_line = try { parse_protocol_json("{\"file\": \"a.gd\", \"line\": 3}", "fixture")? } catch { ProtocolError { message, .. } => fail protocol_test_error(message) }
     std.test.assert_eq_str("file and line", native_failure_location(file_line.clone()) ?? "", "a.gd:3")

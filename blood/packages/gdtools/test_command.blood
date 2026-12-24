@@ -384,11 +384,16 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
     }
     // Project import (FR-7): a completed nonzero exit is not fatal on its own.
+    // An interrupt during the import must stop the run before the run directory
+    // is created, on the shared interrupt path (FR-17).
     let import_failure: Option<str> = try {
         native_import_project(root.clone(), godot.clone().path, settings.clone().process_timeout_seconds)?
         .None
     } catch {
-        PreflightError { message, .. } => .Some(message.clone())
+        PreflightError { message, .. } => .Some(message.clone()),
+        NativeInterruptError { message } => {
+            return test_interrupt_failure(root_json, message.clone())
+        }
     }
     if import_failure is .Some(detail) {
         return test_infrastructure_failure(root_json, test_infrastructure_code(), detail.clone(), 2)
@@ -415,6 +420,9 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     } catch {
         PreflightError { message, .. } => {
             return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
+        },
+        NativeInterruptError { message } => {
+            return test_interrupt_failure(root_json, message.clone())
         }
     }
     if native_preflight_status_text(preflight.clone().result.status) != "ok" {

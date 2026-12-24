@@ -184,13 +184,50 @@ priv fn native_message_lines(message: str) -> Vec<str> {
     return lines
 }
 
-/// Keep the first `limit` characters, appending an ellipsis when cut.
-priv fn native_truncate(text: str, limit: u64) -> str {
-    if text.len() <= limit {
+/// Byte index one past the first `count` characters of `text`.
+///
+/// UTF-8 continuation bytes (`0b10xxxxxx`, i.e. 0x80..=0xBF) never start a
+/// character, so the scan always stops on a character boundary.
+priv fn native_char_byte_index(text: str, count: u64) -> u64 {
+    let len = text.len()
+    let index: u64 = 0
+    let seen: u64 = 0
+    while index < len {
+        let byte = std.text.byte(text, index)
+        if byte < 128 || byte > 191 {
+            if seen >= count {
+                return index
+            }
+            seen = seen + 1
+        }
+        index = index + 1
+    }
+    return len
+}
+
+/// First `limit` characters of `text`, counted by character and never cut
+/// inside a UTF-8 sequence (NFR-3, NFR-5). Shared by the compact message and
+/// snippet limits and the captured stream limit.
+priv fn native_char_prefix(text: str, limit: u64) -> str {
+    if std.text.char_count(text.clone()) <= limit {
         return text.clone()
     }
     let out = std.text.Builder.new()
-    out.push_str_range(text, 0, limit - 1)
+    out.push_str_range(text.clone(), 0, native_char_byte_index(text.clone(), limit))
+    return out.finish()
+}
+
+/// Keep the first `limit` characters, appending an ellipsis when cut.
+///
+/// Byte length is a poor proxy for the oracle's character-based limits
+/// (`first_line[:limit-1]`), so both the comparison and the cut count
+/// characters and never split a UTF-8 sequence.
+priv fn native_truncate(text: str, limit: u64) -> str {
+    if std.text.char_count(text.clone()) <= limit {
+        return text.clone()
+    }
+    let out = std.text.Builder.new()
+    out.push_str(native_char_prefix(text.clone(), limit - 1))
     out.push_str(native_ellipsis())
     return out.finish()
 }
@@ -611,6 +648,21 @@ priv fn native_error_payload_json(status: str) -> str {
     return out.finish()
 }
 
+/// Index one past the UTF-8 sequence starting at `index`.
+///
+/// XML escapes are ASCII, but the copied runs are not: stepping by one byte
+/// would cut a multi-byte character and trip the builder's boundary check.
+priv fn native_char_end(value: str, index: u64) -> u64 {
+    let next: u64 = index + 1
+    while next < value.len() {
+        if std.text.is_char_boundary(value, next) {
+            break
+        }
+        next = next + 1
+    }
+    return next
+}
+
 /// Escape XML character data like `xml.etree.ElementTree`.
 priv fn native_xml_text(value: str) -> str {
     let out = std.text.Builder.new()
@@ -626,7 +678,10 @@ priv fn native_xml_text(value: str) -> str {
         } else if byte == 13 {
             out.push_str("&#13;")
         } else {
-            out.push_str_range(value, i, 1)
+            let stop = native_char_end(value, i)
+            out.push_str_range(value, i, stop - i)
+            i = stop
+            continue
         }
         i = i + 1
     }
@@ -654,7 +709,10 @@ priv fn native_xml_attribute(value: str) -> str {
         } else if byte == 9 {
             out.push_str("&#09;")
         } else {
-            out.push_str_range(value, i, 1)
+            let stop = native_char_end(value, i)
+            out.push_str_range(value, i, stop - i)
+            i = stop
+            continue
         }
         i = i + 1
     }
@@ -751,13 +809,14 @@ priv fn native_write_junit_xml(path: str, details: Vec<NativeResultDetail>, dura
     return atomic_write_bytes(path.clone(), native_junit_bytes(details.clone(), duration, artifact_index_path.clone()))?
 }
 
-/// Truncate captured output at the pinned limit.
+/// Truncate captured output at the pinned limit, counted in characters like
+/// the oracle's `text[:5000]` slice (NFR-3).
 priv fn native_truncate_output(text: str) -> str {
-    if text.len() <= native_stream_limit() {
+    if std.text.char_count(text.clone()) <= native_stream_limit() {
         return text.clone()
     }
     let out = std.text.Builder.new()
-    out.push_str_range(text, 0, native_stream_limit())
+    out.push_str(native_char_prefix(text.clone(), native_stream_limit()))
     out.push_str("\n... (truncated)")
     return out.finish()
 }
