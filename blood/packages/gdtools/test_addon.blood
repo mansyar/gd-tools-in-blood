@@ -65,6 +65,11 @@ priv fn addon_backup_path(project_root: str, name: str) -> str {
 }
 
 /// Version marker content written for the bundled addon.
+///
+/// Intentional divergence from upstream: upstream writes `1.0.0\n`, while the
+/// port writes the `gdtools` package version (`0.1.0\n`). Only the nine `.gd`
+/// addon files are byte-identical to the snapshot; the comparator pins this
+/// marker separately. See `docs/native-test-runner.md`.
 priv fn addon_version_content() -> str {
     return bundled_addon_version()
 }

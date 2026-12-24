@@ -20,6 +20,7 @@ Implemented commands:
 | `config show` | Show the resolved configuration (human table, `--format toml`, or `--json`). |
 | `config validate` | Load and validate `gd-tools.toml`, reporting schema errors and advisory path warnings. |
 | `config schema` | Print the deterministic JSON Schema for `gd-tools.toml`, or write it with `--output/-o PATH`. |
+| `test` | Run the native GdToolsTest suites (see [`native-test-runner.md`](native-test-runner.md)). |
 
 Root usage:
 
@@ -35,6 +36,7 @@ Options:
 
 Commands:
   config         Configuration management commands.
+  test           Run the native test suites.
 ```
 
 Command-local options:
@@ -43,6 +45,10 @@ Command-local options:
   are mutually exclusive; combining them exits 2.
 - `config validate`: `--help`.
 - `config schema`: `-o/--output PATH`, `--help`.
+- `test`: `PATHS...`, `--runtime [native|gut]`, `--suite TEXT`, `--test TEXT`,
+  `--tag TEXT`, `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
+  `--no-exit-code`, `--help`. See
+  [`native-test-runner.md`](native-test-runner.md) for the full `test` contract.
 
 Root flags conflict/parse behavior:
 
@@ -85,14 +91,16 @@ Root flags conflict/parse behavior:
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config). |
-| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures. |
-| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"` validation, missing project root, option conflicts, `config schema --output` write failures. |
-| `130` | Reserved for interrupt (`NativeInterruptError`); no current command raises it. |
+| `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config) and a `test` run with no failing tests (including an all-skipped run). |
+| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures, and `test` runs with failing tests (`--no-exit-code` suppresses this to 0). |
+| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"`/`--runtime` validation, missing project root, option conflicts, `config schema --output` write failures, and `test` infrastructure failures (Godot resolution/version gate, addon deployment, import, preflight, JUnit write, no suites found). |
+| `130` | Interrupt: a `test` run cancelled by SIGINT/SIGTERM (`NativeInterruptError`); no other current command raises it. |
 
 Error codes map to exits in the envelope layer: `NativeInterruptError` → 130;
 `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`,
-`BadParameter`, `UsageError` → 2; everything else → 1.
+`BadParameter`, `UsageError` → 2; everything else → 1. `test` infrastructure
+failures use `GdToolsError` (or `NativePreflightError` for preflight) with exit
+2.
 
 ## Project-root resolution
 
@@ -307,10 +315,12 @@ deferred (see divergences below).
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
 - **Deferred lifecycle surface.** `version`, `doctor`, parser, linter,
-  formatter, test-runner, coverage, watch, `init`, `addons`, `clean`,
+  formatter, coverage, watch, `init`, `addons`, `clean`,
   `install-hooks`, `completion`, `migrate`, and `check` are not implemented in
-  this track. `version --json`, doctor checks, and release identity remain
-  deferred (RM-12).
+  this track. The `test` command is implemented as a native runner vertical
+  slice; its deferred flags and surface are listed in
+  [`native-test-runner.md`](native-test-runner.md). `version --json`, doctor
+  checks, and release identity remain deferred (RM-12).
 - **Linux-first; Windows deferred.** Linux is the authoritative platform and
   is what is verified. Windows path behavior is written with portable
   primitives in mind, but Windows runtime validation is deferred under RM-18.
@@ -342,11 +352,13 @@ blood build gdtools.main -o .blood/bin/gdtools
 From the repository root:
 
 ```bash
-compat/.venv/bin/python -m gdtools_oracle manifest
+compat/.venv/bin/python -m gdtools_oracle manifest --check
 compat/.venv/bin/python -m gdtools_oracle generate
 compat/.venv/bin/python -m gdtools_oracle verify
-compat/.venv/bin/python -m unittest discover -s compat/tests
+GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 \
+  compat/.venv/bin/python -m unittest discover -s compat/tests
 compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
+compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
 ```
 
 - `manifest` regenerates `compat/corpus/manifest.json`; `manifest --check`
@@ -362,6 +374,14 @@ compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/b
   (exit code, `exact` stdout/stderr, expected files) are compared byte-exact
   after documented temp-path normalization; `exit_only` human surfaces compare
   exit code only.
+- `compare-native-test-runner --binary PATH` runs the committed deterministic
+  test-runner vectors (CLI/JSON payloads, JUnit bytes, and addon file hashes)
+  against a supplied executable using a stdlib-only fake Godot. It prints the
+  same `{command, status, binary, checked, mismatches}` JSON shape and exits
+  nonzero on mismatch or a missing/non-executable binary. Real-Godot behavior is
+  exercised separately by the integration tests under `compat/tests/` against
+  `compat/fixtures/native_test_project/` and the pinned Godot 4.8 binary
+  (`GODOT_BIN`). See [`native-test-runner.md`](native-test-runner.md).
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
   0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,

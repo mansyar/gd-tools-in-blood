@@ -52,6 +52,8 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `manifest --check` | Verify manifest files, hashes, and provenance | 0 ok, 1 drift/corruption/missing |
 | `generate` | Generate deterministic golden baselines | 0 ok, 1 error |
 | `verify` | Verify committed golden baselines offline | 0 ok, 1 mismatch/error |
+| `addon-assets` | Regenerate the bundled addon assets module (`blood/packages/gdtools/test_addon_assets.blood`) from the gd-tools snapshot | 0 ok, 1 error |
+| `addon-assets --check` | Verify the bundled addon assets module is byte-identical to the snapshot | 0 ok, 1 drift/error |
 | `compare-native --binary PATH` | Dev-only comparison of contract vectors against a native executable | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-parser --binary PATH` | Dev-only comparison of 487 corpus + 12 edge parser observations against `gdscriptprobe` | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-test-runner --binary PATH` | Dev-only comparison of deterministic test-runner CLI vectors, JUnit bytes, and addon hashes against a native executable | 0 ok, 1 mismatch/error/missing binary |
@@ -116,6 +118,13 @@ read-only snapshot.
 - The harness code itself is declared `MIT` in `compat/pyproject.toml`.
 - `compat/corpus/manifest.json` records the provenance and SHA-256 of both
   corpus sources and of the vendored `LICENSE` and `PROVENANCE.md`.
+- The bundled native-test addon (`addons/gd-tools-test/`, embedded as
+  `blood/packages/gdtools/test_addon_assets.blood`) is derived from the same
+  MIT gd-tools snapshot and carries its attribution here; the port ships no
+  third-party binary assets, no vendored fonts, and declares no network
+  capability (equivalent to `GD_TOOLS_NO_UPDATE_CHECK=1`). The only non-source
+  runtime dependency for real-Godot verification is the user-provisioned Godot
+  binary, which is not redistributed.
 
 ## Regeneration workflow
 
@@ -258,6 +267,23 @@ when declared `verify_addon` addon file hashes/sizes are compared. Stable error
 codes include `test_runner_baseline_missing`, `test_runner_baseline_invalid`,
 `native_binary_missing`, and `native_binary_not_executable`.
 
+The bundled native-test addon deployed to `addons/gd-tools-test/` originates
+from the read-only `gd-tools/` snapshot
+(`gd-tools/src/gd_tools/addons/gd-tools-test/`, part of the 107 hashed `.gd`
+files, MIT). It is embedded in the product as generated constants in
+`blood/packages/gdtools/test_addon_assets.blood`, reproduced byte-for-byte by
+the dev-only `addon-assets` command from `addon_assets.py`. The nine `.gd`
+files are byte-identical to the snapshot; the tenth deployed file, `_version.txt`,
+is intentionally **not** identical: upstream writes `1.0.0\n`, while the Blood
+port writes its package version `0.1.0\n` (matching
+`blood/packages/gdtools/package.blood`). The comparator pins that marker
+separately via `ADDON_VERSION_MARKER` in
+`compat/src/gdtools_oracle/test_runner_compare.py`, so byte-equality is asserted
+for the nine `.gd` files only. The pinned engine addon
+(`gd-tools-coverage/coverage_core.gd`) is preloaded by the test addon but is
+deployed by no port command; the integration harness stages it from the snapshot
+when needed (tracked as RM-26).
+
 `compat/fixtures/native_test_project/` is a small deterministic real-Godot
 project fixture. Tests copy it to temporary directories before invoking a
 native binary so generated `addons/`, `.gd-tools/`, `.godot/`, marker, and log
@@ -286,6 +312,9 @@ executable SHA-256
 and `--version` output `4.8.stable.official.6b1d9928d` (the runtime may emit a
 libfontconfig warning on stderr). Test commands expect the executable at
 `/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` and check `--version`.
+Set `GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` to run the
+real-Godot integration tests in `compat/tests/`; without it, those tests skip
+and the offline fake-Godot vectors still run.
 
 ## Formatter, parser, linter, coverage, contract, and test-runner goldens
 
