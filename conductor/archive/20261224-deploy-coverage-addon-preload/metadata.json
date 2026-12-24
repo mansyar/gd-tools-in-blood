@@ -2,13 +2,13 @@
   "id": "20261224-deploy-coverage-addon-preload",
   "title": "Deploy coverage addon dependency for the native test runner engine preload",
   "type": "bug",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "high",
   "depends_on": [
     "20261224-native-test-runner-vertical-slice"
   ],
   "created_at": "2026-12-24T12:35:36+07:00",
-  "updated_at": "2026-12-24T14:05:00+07:00",
+  "updated_at": "2026-12-24T14:15:00+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261224-deploy-coverage-addon-preload",
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 1,
   "doc_sync": "none",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/7",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-24T14:15:00+07:00",
+  "archive_path": "conductor/archive/20261224-deploy-coverage-addon-preload"
 }
