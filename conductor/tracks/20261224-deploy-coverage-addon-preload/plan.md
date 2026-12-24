@@ -42,14 +42,14 @@ cd blood && blood check && blood lint && blood test && cd .. \
        compat/.venv/bin/python -m unittest discover -s compat/tests
 ```
 
-**Status:** pending | **Result:** — | **Checkpoint:** — | **Evidence:** —
+**Status:** verified | **Result:** verified | **Checkpoint:** ec4216e | **Evidence:** conductor/tracks/20261224-deploy-coverage-addon-preload/verification/phase-1.md
 
-- [ ] **P1.T1: Extend the dev-only addon-assets generator to both managed addons** — covers: FR-2, NFR-1, NFR-3
-    - [ ] **P1.T1.1: Teach the oracle generator about the coverage addon (`COVERAGE_ADDON_FILES`, snapshot dir, digests) while keeping one deterministic source of truth for both byte sets, and extend its unit tests to cover the second addon's names, hashes, and module round-trip.**
-    - [ ] **P1.T1.2: Emit the generated Blood module for the coverage addon (sibling module to `test_addon_assets.blood`, in pinned `COVERAGE_ADDON_FILES` order) and prove `addon-assets --check`, `generate`, and `verify` are all green with zero drift on the existing nine-file set.**
-- [ ] **P1.T2: Deploy the coverage addon from `gdtools test`** — covers: FR-1, FR-3, FR-4, FR-5, AC-3
-    - [ ] **P1.T2.1: Generalize the managed-addon sync in `test_addon.blood` to a second addon (path, asset list, backup dir, `0.1.0\n` marker) and call it from `test_command.blood` before the Godot import step, propagating `AddonError` as the existing exit-2 infrastructure failure.**
-    - [ ] **P1.T2.2: Add unit tests for the coverage-addon sync matrix: missing files copied, identical files left with unchanged mtime, modified files backed up to `.backups/<name>.bak` and overwritten, `_version.txt` written once and then untouched, unmanaged files preserved, and a failing write mapped to `AddonError` with code `GdToolsError` and exit 2.**
+- [x] **P1.T1: Extend the dev-only addon-assets generator to both managed addons** — covers: FR-2, NFR-1, NFR-3
+    - [x] **P1.T1.1: Teach the oracle generator about the coverage addon (`COVERAGE_ADDON_FILES`, snapshot dir, digests) while keeping one deterministic source of truth for both byte sets, and extend its unit tests to cover the second addon's names, hashes, and module round-trip.**
+    - [x] **P1.T1.2: Emit the generated Blood module for the coverage addon (sibling module to `test_addon_assets.blood`, in pinned `COVERAGE_ADDON_FILES` order) and prove `addon-assets --check`, `generate`, and `verify` are all green with zero drift on the existing nine-file set.**
+- [x] **P1.T2: Deploy the coverage addon from `gdtools test`** — covers: FR-1, FR-3, FR-4, FR-5, AC-3
+    - [x] **P1.T2.1: Generalize the managed-addon sync in `test_addon.blood` to a second addon (path, asset list, backup dir, `0.1.0\n` marker) and call it from `test_command.blood` before the Godot import step, propagating `AddonError` as the existing exit-2 infrastructure failure.**
+    - [x] **P1.T2.2: Add unit tests for the coverage-addon sync matrix: missing files copied, identical files left with unchanged mtime, modified files backed up to `.backups/<name>.bak` and overwritten, `_version.txt` written once and then untouched, unmanaged files preserved, and a failing write mapped to `AddonError` with code `GdToolsError` and exit 2.**
 
 ---
 

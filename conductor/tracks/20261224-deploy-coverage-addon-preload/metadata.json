@@ -8,7 +8,7 @@
     "20261224-native-test-runner-vertical-slice"
   ],
   "created_at": "2026-12-24T12:35:36+07:00",
-  "updated_at": "2026-12-24T12:44:00+07:00",
+  "updated_at": "2026-12-24T13:05:00+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261224-deploy-coverage-addon-preload",
@@ -16,11 +16,11 @@
   "base_sha": "604e80651e8930e7525e732daab62ea79f8c249e",
   "progress": {
     "phases_total": 2,
-    "phases_verified": 0,
+    "phases_verified": 1,
     "tasks_total": 12,
-    "tasks_done": 0
+    "tasks_done": 6
   },
-  "last_checkpoint": null,
+  "last_checkpoint": "ec4216e",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
