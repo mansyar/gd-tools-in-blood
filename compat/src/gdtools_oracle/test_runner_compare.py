@@ -4,10 +4,11 @@ Vectors use fake-Godot fixtures so version probing, imports, preflight,
 runner results, JUnit XML, addon hashes, flag validation, and exit codes
 can be compared deterministically and offline.
 
-Addon comparison reproduces the nine upstream ``.gd`` files byte for byte
-and, separately, pins ``addons/gd-tools-test/_version.txt`` to the Blood
-``gdtools`` package version: the port deliberately stamps its own package
-version instead of the version of the upstream Python installer.
+Addon comparison reproduces all eleven upstream ``.gd`` files byte for byte
+(nine test-addon files and two coverage-addon files) and, separately, pins
+both ``_version.txt`` markers to the Blood ``gdtools`` package version: the
+port deliberately stamps its own package version instead of the version of the
+upstream Python installer.
 """
 
 from __future__ import annotations
@@ -36,12 +37,23 @@ _ALLOWED_STRICTNESS = {"exact", "exit_only", "ignore"}
 _DEFAULT_TIMEOUT_SECONDS = 60
 
 # The Blood runtime stamps the Blood ``gdtools`` package version rather than
-# the upstream Python installer version (spec FR-13, plan P3.T1.2), so
-# ``_version.txt`` is checked against this pin instead of the upstream
-# golden entry in ``baseline["addon_files"]``. The nine ``.gd`` files below
-# are still compared byte for byte against that golden.
+# the upstream Python installer version (spec FR-13, plan P3.T1.2), so both
+# addons' ``_version.txt`` markers are checked against this pin instead of the
+# upstream golden entry in ``baseline["addon_files"]``. The eleven ``.gd``
+# files below are still compared byte for byte against the golden and the
+# coverage snapshot.
 ADDON_VERSION_MARKER = "0.1.0\n"
 ADDON_VERSION_RELATIVE_PATH = "addons/gd-tools-test/_version.txt"
+COVERAGE_ADDON_VERSION_RELATIVE_PATH = "addons/gd-tools-coverage/_version.txt"
+ADDON_VERSION_RELATIVE_PATHS = (
+    ADDON_VERSION_RELATIVE_PATH,
+    COVERAGE_ADDON_VERSION_RELATIVE_PATH,
+)
+COVERAGE_ADDON_SNAPSHOT_RELATIVE_DIR = (
+    Path("gd-tools") / "src" / "gd_tools" / "addons" / "gd-tools-coverage"
+)
+COVERAGE_ADDON_INSTALL_RELATIVE_DIR = Path("addons") / "gd-tools-coverage"
+COVERAGE_ADDON_FILES = ("coverage.gd", "coverage_core.gd")
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -219,21 +231,63 @@ def _subprocess_env() -> dict[str, str]:
     return env
 
 
-def addon_expectations(addons: dict[str, Any]) -> dict[str, Any]:
+def coverage_addon_expectations(root: Path) -> dict[str, Any]:
+    """Return installed coverage-addon expectations from the snapshot.
+
+    Args:
+        root: Repository root containing the read-only ``gd-tools/`` snapshot.
+
+    Returns:
+        Mapping of installed coverage-addon relative paths to SHA-256/size
+        expectations computed from the pinned snapshot files.
+
+    Raises:
+        OracleError: If a pinned coverage snapshot file is missing.
+    """
+    source_dir = root / COVERAGE_ADDON_SNAPSHOT_RELATIVE_DIR
+    expectations: dict[str, Any] = {}
+    for name in COVERAGE_ADDON_FILES:
+        source = source_dir / name
+        if not source.is_file():
+            raise OracleError(
+                "coverage_addon_snapshot_missing",
+                f"coverage addon snapshot file missing: {source}",
+                path=str(source),
+            )
+        data = source.read_bytes()
+        relative = (COVERAGE_ADDON_INSTALL_RELATIVE_DIR / name).as_posix()
+        expectations[relative] = {
+            "sha256": _sha256_bytes(data),
+            "size": len(data),
+        }
+    return expectations
+
+
+def addon_expectations(
+    addons: dict[str, Any],
+    root: Path,
+) -> dict[str, Any]:
     """Return the upstream addon entries the runtime must reproduce.
 
     Args:
         addons: ``baseline["addon_files"]`` from the committed golden.
+        root: Repository root containing the coverage-addon snapshot.
 
     Returns:
-        The nine ``.gd`` entries only. ``_version.txt`` is excluded because
-        the Blood runtime stamps its own package version; it is checked
-        separately by :func:`compare_installed_addons`.
+        The eleven ``.gd`` entries: the nine test-addon files from the golden
+        plus the two coverage-addon files from the pinned snapshot. Both
+        ``_version.txt`` markers are excluded because the Blood runtime stamps
+        its own package version; they are checked separately by
+        :func:`compare_installed_addons`.
     """
-    return {
+    test_addons = {
         rel: record
         for rel, record in addons.items()
         if rel.endswith(".gd")
+    }
+    return {
+        **test_addons,
+        **coverage_addon_expectations(root),
     }
 
 
@@ -242,16 +296,18 @@ def compare_installed_addons(
     work: Path,
     expected_addons: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Compare installed native addon files by hash, size, and marker.
+    """Compare installed addon files by hash, size, and marker.
 
-    The nine ``.gd`` files must match the upstream golden SHA-256 and byte
-    size. ``addons/gd-tools-test/_version.txt`` is a deliberate divergence
-    and must equal :data:`ADDON_VERSION_MARKER` exactly.
+    The eleven ``.gd`` files (nine test addon plus two coverage addon) must
+    match the expected SHA-256 and byte size. Both
+    ``addons/gd-tools-test/_version.txt`` and
+    ``addons/gd-tools-coverage/_version.txt`` are deliberate divergences and
+    must equal :data:`ADDON_VERSION_MARKER` exactly.
 
     Args:
         vector_id: Vector id recorded in mismatch records.
         work: Directory the native binary ran in.
-        expected_addons: Upstream ``.gd`` golden entries.
+        expected_addons: Expected ``.gd`` file entries.
 
     Returns:
         Deterministic mismatch records, empty when the deployment matches.
@@ -276,19 +332,20 @@ def compare_installed_addons(
                     actual,
                 )
             )
-    marker = work / ADDON_VERSION_RELATIVE_PATH
-    installed_marker = (
-        marker.read_text(encoding="utf-8") if marker.is_file() else None
-    )
-    if installed_marker != ADDON_VERSION_MARKER:
-        mismatches.append(
-            _mismatch(
-                vector_id,
-                f"addon:{ADDON_VERSION_RELATIVE_PATH}",
-                ADDON_VERSION_MARKER,
-                installed_marker,
-            )
+    for relative in ADDON_VERSION_RELATIVE_PATHS:
+        marker = work / relative
+        installed_marker = (
+            marker.read_text(encoding="utf-8") if marker.is_file() else None
         )
+        if installed_marker != ADDON_VERSION_MARKER:
+            mismatches.append(
+                _mismatch(
+                    vector_id,
+                    f"addon:{relative}",
+                    ADDON_VERSION_MARKER,
+                    installed_marker,
+                )
+            )
     return mismatches
 
 
@@ -420,7 +477,9 @@ def compare_native_runner(
     baseline = load_test_runner_baseline(root)
     _validate_binary(binary)
     resolved_binary = binary.resolve()
-    expected_addons = addon_expectations(baseline["addon_files"])
+    expected_addons = addon_expectations(
+        baseline["addon_files"], root
+    )
     checked = 0
     mismatches: list[dict[str, Any]] = []
     for vector in baseline["cli_vectors"]:

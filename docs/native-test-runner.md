@@ -136,7 +136,8 @@ failure (exit 2) or an interrupt (exit 130).
    the model but are inert.
 3. **Godot resolution and version gate.** Resolve a Godot binary and probe
    `--version`, then require 4.5+.
-4. **Addon auto-sync.** Deploy the managed native test addon (see below).
+4. **Addon auto-sync.** Deploy both managed addons (the native test addon
+   and the coverage addon it preloads; see below).
 5. **Discovery and filtering.** Find suites under the inputs and apply the
    suite/test/tag filters (see below).
 6. **Project import.** Run Godot `--headless --path <root> --import`. A
@@ -187,29 +188,61 @@ local/integration verification.
 
 ### Addon auto-sync
 
-`gdtools test` deploys the managed addon to
-`<project_root>/addons/gd-tools-test/` before the import. Auto-sync is a
-documented divergence from the upstream `test` command (which does not deploy
-on every run). Semantics:
+`gdtools test` deploys two managed addons into `<project_root>/addons/` before
+the import, after Godot resolution and before discovery/import:
+
+| Addon | Target directory | Bundled files | `_version.txt` |
+| --- | --- | --- | --- |
+| `gd-tools-test` | `addons/gd-tools-test/` | nine `.gd` files (runner, preflight, mocks, coverage collector, snapshot helpers) | `0.1.0\n` |
+| `gd-tools-coverage` | `addons/gd-tools-coverage/` | `coverage.gd`, `coverage_core.gd` | `0.1.0\n` |
+
+**Why the coverage addon is required.** The pinned runner
+(`addons/gd-tools-test/gd_tools_test_runner.gd`) references the
+`GdToolsNativeCoverage` class, and `gd_tools_native_coverage.gd` preloads
+`res://addons/gd-tools-coverage/coverage_core.gd`, so Godot compiles the
+coverage collector for **every** suite even when no coverage plan is supplied.
+On a fresh project with no pre-existing `addons/` directory, a missing coverage
+addon fails suite compilation with
+`SCRIPT ERROR: Compile Error: Failed to compile dep` and exit 2. The shipped
+product therefore syncs both addons as part of `gdtools test`, not only the
+nine test-addon files. The collector is inert unless a coverage plan is
+supplied; no `_GDTCoverage` autoload entry in `project.godot` is needed for
+suites to compile and run, and neither the autoload registration (RM-12) nor
+real coverage execution/thresholds/reports (RM-10) is implemented here.
+
+Auto-sync is a documented divergence from the upstream `test` command (which
+does not deploy on every run). Both addons share the same managed-file
+semantics:
 
 - **Missing** bundled files are written.
 - **Byte-identical** files are left untouched (their mtime is preserved).
 - **Differing** files are backed up to
-  `addons/gd-tools-test/.backups/<name>.bak` and then overwritten, each with a
+  `addons/<addon>/.backups/<name>.bak` and then overwritten, each with a
   warning printed to stdout as `[WARN] <warning>` (suppressed in root `--json`
   mode, where the same warnings appear in the envelope's `warnings` array). The
   warning text is
   `Warning: <name> was modified. Backed up to <backup path> before overwriting.`
-- The version marker `addons/gd-tools-test/_version.txt` is written only when
+- Each addon's version marker `addons/<addon>/_version.txt` is written only when
   its bytes differ, and holds `0.1.0\n` (the Blood package version — see
   [Divergences](#divergences-from-the-pinned-oracle)).
 - **No stale removal**: files not owned by the addon are preserved; files the
   runner no longer ships are not deleted.
 
-The nine bundled `.gd` addon files are embedded byte-for-byte in the generated
-module `blood/packages/gdtools/test_addon_assets.blood` (regenerated and checked
+The nine test-addon `.gd` files and the two coverage-addon `.gd` files are
+embedded byte-for-byte in the generated modules
+`blood/packages/gdtools/test_addon_assets.blood` and
+`blood/packages/gdtools/coverage_addon_assets.blood` (regenerated and checked
 by the dev-only `compat/.venv/bin/python -m gdtools_oracle addon-assets
-[--check]`). Provenance is recorded in [`../compat/NOTICE`](../compat/NOTICE).
+[--check]`). Provenance is recorded in [`../compat/NOTICE`](../compat/NOTICE)
+and [`../compat/README.md`](../compat/README.md).
+
+The real-Godot integration regression copies
+`compat/fixtures/native_test_project/` to a temporary directory with **no**
+pre-existing `addons/` directory and **no** harness pre-staging, then runs the
+built CLI against real Godot 4.8. It asserts exit 0, the fixture's real totals,
+and both addons deployed byte-identically to the snapshot, proving the CLI's
+own sync is what makes a fresh project work (the harness previously masked the
+missing coverage addon by staging it itself).
 
 ## Output
 
@@ -312,15 +345,17 @@ lives in `.conductor/evidence/godot-4.8-download.txt`.
 These are intentional, accepted divergences from the read-only Python
 `gd-tools` snapshot:
 
-1. **`_version.txt` marker.** `gdtools test` writes the Blood package version
-   `0.1.0\n`, not upstream `1.0.0\n`. Byte-for-byte equality with upstream
-   applies to the nine `.gd` addon files only; the oracle comparator pins the
-   marker separately (`ADDON_VERSION_MARKER` in
-   `compat/src/gdtools_oracle/test_runner_compare.py`). The runtime stamps the
+1. **`_version.txt` marker.** Both managed addons write the Blood package
+   version `0.1.0\n`, not upstream `1.0.0\n`. Byte-for-byte equality with
+   upstream applies to the eleven `.gd` addon files (nine test addon plus two
+   coverage addon) only; the oracle comparator pins both markers separately
+   (`ADDON_VERSION_MARKER` in
+   `compat/src/gdtools_oracle/test_runner_compare.py`). The runtime stamps each
    addon with the version of the implementation that wrote it.
-2. **Embedded addon assets.** The addon bytes are embedded as generated Blood
-   constants in `blood/packages/gdtools/test_addon_assets.blood`, regenerated
-   and checked by the dev-only oracle command `gdtools_oracle addon-assets
+2. **Embedded addon assets.** Both addons' bytes are embedded as generated Blood
+   constants in `blood/packages/gdtools/test_addon_assets.blood` and
+   `blood/packages/gdtools/coverage_addon_assets.blood`, regenerated and
+   checked by the dev-only oracle command `gdtools_oracle addon-assets
    [--check]`. There is no runtime dependency on the snapshot.
 3. **Integral floats in protocol integers.** Protocol integer fields accept
    integral floats (Godot's JSON parser types all numbers as float);
@@ -344,11 +379,16 @@ These are intentional, accepted divergences from the read-only Python
    options with exit 2, not silently accepted.
 9. **`--test` last-wins.** Only the **last** `--test` selector is applied
    (the upstream Click option is not repeated); `--tag` remains repeatable.
-10. **Coverage addon gap.** The pinned engine addon `preload`s
-    `res://addons/gd-tools-coverage/coverage_core.gd`, which no port command
-    deploys yet. The integration harness stages it from the snapshot. This
-    out-of-scope gap is tracked as roadmap RM-26; `gdtools test` does not
-    deploy the coverage addon.
+10. **Coverage addon shipped; autoload and coverage execution still deferred.**
+    `gdtools test` deploys the pinned coverage addon (`coverage.gd`,
+    `coverage_core.gd`) because the engine addon `preload`s
+    `res://addons/gd-tools-coverage/coverage_core.gd` and references
+    `GdToolsNativeCoverage` for every suite. `--coverage` and the related
+    coverage flags remain rejected with exit 2, no instrumentation runs, and no
+    `_GDTCoverage` autoload entry is registered in `project.godot`; autoload
+    registration and the lifecycle commands remain with RM-12, and real coverage
+    planning/thresholds/reports with RM-10. The integration harness stages
+    nothing: the fresh-project scenario relies on the CLI's own sync.
 11. **Signal handling.** Interactive SIGINT/SIGTERM uses a
     `std.sys.Signals` watcher; interrupt maps to exit 130 with an `interrupted`
     envelope and no JUnit write.
@@ -360,11 +400,15 @@ These are intentional, accepted divergences from the read-only Python
 
 Not implemented by this vertical slice (the flags are rejected, not accepted):
 
-- Parallel execution, durations/slowest-test limits, coverage, watch/changed
-  modes, snapshots, exit-first, sharding, random ordering/seeding,
-  strict-orphans, isolation, and compact mode (RM-9/10/11/12/18 surface).
+- Parallel execution, durations/slowest-test limits, coverage `--coverage`
+  runs/thresholds/reports (RM-10), watch/changed modes, snapshots, exit-first,
+  sharding, random ordering/seeding, strict-orphans, isolation, and compact
+  mode (RM-9/10/11/12/18 surface).
 - Artifact-index publication.
-- Coverage addon deployment (RM-26).
+- Coverage lifecycle extras: `_GDTCoverage` autoload registration in
+  `project.godot`, `init`/`addons`/`doctor`/`clean` commands, and stale
+  `REMOVED_COVERAGE_FILES` cleanup (RM-12). Deploying the coverage addon files
+  themselves is now part of `gdtools test`.
 - The deferred config fields (`parallel`, `durations`, `random_order`, `seed`,
   `strict_orphans`, `snapshot_check`) are accepted by the config model but do
   not change runner inputs.
