@@ -6,4 +6,4 @@
 - [x] **Track: Implement Shared CLI Contract for Config, Discovery, Exclusions, JSON Envelopes, and Exit Codes** — [20261223-shared-cli-contract](./archive/20261223-shared-cli-contract/index.md) — feature — high
 - [x] **Track: Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery** — [20261223-lossless-gdscript-parser](./archive/20261223-lossless-gdscript-parser/index.md) — feature — high
 - [x] **Track: Implement native test-runner vertical slice** — [20261224-native-test-runner-vertical-slice](./archive/20261224-native-test-runner-vertical-slice/index.md) — feature — high
-- [ ] **Track: Deploy coverage addon dependency for the native test runner engine preload** — [20261224-deploy-coverage-addon-preload](./tracks/20261224-deploy-coverage-addon-preload/index.md) — bug — high
+- [~] **Track: Deploy coverage addon dependency for the native test runner engine preload** — [20261224-deploy-coverage-addon-preload](./tracks/20261224-deploy-coverage-addon-preload/index.md) — bug — high
