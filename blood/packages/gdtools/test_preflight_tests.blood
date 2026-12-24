@@ -569,8 +569,13 @@ test "native import smoke against a real Godot" {
                     "config_version=5\n\n[application]\n\nconfig/name=\"gdtools-smoke\"\n"
                 )?
                 let outcome = native_import_project(root.clone(), godot.clone(), 120)?
-                preflight_test_check(outcome.clone().timed_out == false, "real Godot import completed")
-                preflight_test_check(outcome.clone().interrupted == false, "real Godot import was not interrupted")
+                // A real import either returns a completed outcome or fails on
+                // the interrupt/timeout paths, so the returned outcome is never
+                // timed out or interrupted. The fact left to assert here is that
+                // the engine imported the minimal project successfully; the
+                // interrupted case is covered end to end by the stub-engine
+                // scenarios in compat/tests.
+                preflight_test_check(process_outcome_succeeded(outcome), "real Godot import succeeded")
             }
         }
     }
