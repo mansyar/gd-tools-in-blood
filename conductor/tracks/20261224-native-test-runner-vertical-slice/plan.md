@@ -114,13 +114,16 @@
 - **Covers:** FR-18, FR-19, NFR-1, NFR-6, NFR-7, NFR-8
 - **Touches:** `docs/cli-contract.md`, `docs/native-test-runner.md` (new if helpful), `blood/README.md`, `compat/README.md`, `compat/NOTICE` or attribution docs as needed
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && .blood/bin/gdtools --smoke) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && git diff --check && git diff --exit-code main -- gd-tools blood/packages/gdscript blood/packages/gdtoolkit .github/workflows/ci.yml`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 3a0b1e3
+- **Evidence:** conductor/tracks/20261224-native-test-runner-vertical-slice/verification/phase-6.md
 
-- [ ] **P6.T1: Document test-runner contract, addon sync divergence, and deferred surface** — covers: FR-18, FR-19
-  - [ ] **P6.T1.1: Update `docs/cli-contract.md` and add/publish `docs/native-test-runner.md` content** for command options, config/root/runtime errors, discovery/filter rules, Godot resolution/import/preflight/execution flow, addon auto-sync semantics/backups/version file, JSON payload/envelope and JUnit output, exit codes, process/interrupt behavior, real-Godot test setup, and deferred RM-9/10/11/12/18 features.
-  - [ ] **P6.T1.2: Update `blood/README.md`, `compat/README.md`, and attribution/notice docs** for the new oracle comparator/fixtures/real-Godot verification and bundled addon provenance/MIT audit.
-- [ ] **P6.T2: Perform final native-only, scope, and quality audit** — covers: NFR-1, NFR-6, NFR-7, NFR-8
-  - [ ] **P6.T2.1: Verify no product code imports/invokes Python or `compat/`; generated addon bytes equal upstream; `gd-tools/`, `gdscript`, `gdtoolkit`, and CI workflow remain untouched; run full static/unit/contract/integration commands and final oracle checks; record phase evidence and prepare for review.**
+- [x] **P6.T1: Document test-runner contract, addon sync divergence, and deferred surface** — covers: FR-18, FR-19
+  - [x] **P6.T1.1: Update `docs/cli-contract.md` and add/publish `docs/native-test-runner.md` content** for command options, config/root/runtime errors, discovery/filter rules, Godot resolution/import/preflight/execution flow, addon auto-sync semantics/backups/version file, JSON payload/envelope and JUnit output, exit codes, process/interrupt behavior, real-Godot test setup, and deferred RM-9/10/11/12/18 features.
+  - [x] **P6.T1.2: Update `blood/README.md`, `compat/README.md`, and attribution/notice docs** for the new oracle comparator/fixtures/real-Godot verification and bundled addon provenance/MIT audit.
+- [x] **P6.T2: Perform final native-only, scope, and quality audit** — covers: NFR-1, NFR-6, NFR-7, NFR-8
+  - [x] **P6.T2.1: Verify no product code imports/invokes Python or `compat/`; generated addon bytes equal upstream; `gd-tools/`, `gdscript`, `gdtoolkit`, and CI workflow remain untouched; run full static/unit/contract/integration commands and final oracle checks; record phase evidence and prepare for review.**
 
 <!--
 Review fixes are appended by `conductor-review` as:
