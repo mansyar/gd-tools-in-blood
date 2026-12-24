@@ -3,9 +3,9 @@
 - **Track:** `20261224-native-test-runner-vertical-slice`
 - **Type:** `feature`
 - **Branch:** `feat/20261224-native-test-runner-vertical-slice`
-- **Range:** `33909c9ce1d87aa1eff863524b35f92773673888..51ddeab`
+- **Range:** `33909c9ce1d87aa1eff863524b35f92773673888..9e3b992` (round 1 reviewed `…51ddeab`)
 - **Date:** `2026-12-24`
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS`
 
 ## Summary
 
@@ -22,8 +22,23 @@ continues after Ctrl-C during import, or reports infrastructure exit 2 instead
 of 130 during preflight), and byte-based truncation of non-ASCII failure
 messages/captured streams violates `push_str_range`'s char-boundary contract and
 traps. Both contradict spec requirements (FR-17/AC-8, the spec's unicode
-truncation edge case, NFR-3/NFR-5) and are untested, so the track is blocked
-until the review-fix phase lands.
+truncation edge case, NFR-3/NFR-5) and are untested.
+
+**Round 1 fix.** All three findings were fixed in one checkpoint,
+`4b2d89e` (see `verification/phase-r1.md`): interrupt checks now precede
+timeout/result handling in `native_import_project`/`native_run_preflight` and
+`test_command.blood` routes them to the shared interrupt path before the run
+directory exists; truncation is character-based through
+`native_char_prefix`/`native_char_byte_index` and the JUnit writers copy whole
+characters; the synthetic `<process>` result carries `attempts: 1`.
+
+**Round 2 delta re-review.** Verdict `PASS WITH FINDINGS`: F1/F2/F3 confirmed
+fixed at the root cause with tests that fail on the old code, no regressions and
+no opportunistic changes, and one new Low finding — F4, a dead assertion in the
+gated real-engine import smoke whose condition had moved to the failure path.
+F4 was resolved in the round-2 trivial-fix fast path (`9e3b992`; the adjacent
+`timed_out` assertion was dead for the same reason and was removed with it),
+leaving **no open findings** and verdict `PASS`.
 
 ## Verification
 
@@ -56,7 +71,7 @@ freshness rule.
 | FR-11 | `test_protocol.blood`, `test_results.blood` | `test_protocol_tests.blood`, `test_results_tests.blood`, real-Godot retry/flaky | covered |
 | FR-12, FR-13 | `test_addon.blood`, `test_addon_assets.blood` | `test_addon_tests.blood`, `compat/tests/test_addon_assets.py` | covered |
 | FR-14, FR-15, FR-16 | `test_results.blood`, `test_command.blood`, `cli.blood`, `envelope.blood` | `test_results_tests.blood`, JUnit/JSON goldens, `compare-native-test-runner` | covered |
-| FR-17 | `test_process.blood`, `test_orchestrator.blood`, `test_command.blood` | suite-execution interrupt unit + real-signal E2E | **partial** — import/preflight interrupts not handled (F1) |
+| FR-17 | `test_process.blood`, `test_orchestrator.blood`, `test_command.blood`, `test_preflight.blood` | suite/import/preflight interrupt unit tests + real-signal E2E | covered (fixed in round 1) |
 | FR-18 | `test_options.blood`, `test_validation.blood` | deferred-flag rejection vectors | covered |
 | FR-19 | `docs/cli-contract.md`, `docs/native-test-runner.md`, oracle fixtures/goldens, real-Godot tests | Phase 6 evidence, `compat/README.md`, `compat/NOTICE` | **partial** — truncation divergence undocumented (F2) |
 | NFR-1 | native-only product code | Phase 6 grep audit + boundary check | covered |
@@ -81,6 +96,7 @@ freshness rule.
   - **Why:** Spec FR-17 and AC-8 require SIGINT/SIGTERM during preflight/execution to kill in-flight process trees, stop dispatching suites and exit 130; upstream treats both phases as interrupts. Users currently get an ignored interrupt or a misleading exit 2.
   - **Fix:** Propagate an interrupted outcome from `native_import_project` and check `outcome.interrupted` in `native_run_preflight` right after `process_run_captured` (before timeout/result handling); in `test_command.blood` route the interrupted case to the interrupt failure path (exit 130, pinned message, no JUnit) before any further Godot dispatch.
   - **Requirement:** FR-17, AC-8
+  - **Status:** fixed in round 1 (`4b2d89e`); delta re-review round 2 confirmed fixed
   - **Test gap:** compat integration scenarios sending SIGINT during fake-Godot `--import` and during the preflight script (assert exit 130, `interrupted` envelope, no `results.xml`), plus Blood unit tests that the interrupted outcome is surfaced rather than swallowed.
 
 - **F2 — Byte-based truncation traps on non-ASCII**
@@ -89,6 +105,7 @@ freshness rule.
   - **Why:** A trap (or, with contracts relaxed, invalid output) from ordinary non-ASCII test output violates NFR-5 (no panics/partial output) and the spec's required unicode truncation edge case, and silently diverges from the oracle limits required by NFR-3/NFR-1 documentation.
   - **Fix:** Count and cut by characters on a boundary — compute the byte offset of the (limit-1)-th character start via a byte scan (skipping UTF-8 continuation bytes) or the std boundary helpers, compare against a character count, then `push_str_range(text, 0, cutoff)`; share one helper for both call sites (mirroring the existing `std.text.is_char_boundary` guard in `test_preflight.blood:131`).
   - **Requirement:** NFR-3, NFR-5, FR-19 (documented divergences)
+  - **Status:** fixed in round 1 (`4b2d89e`); delta re-review round 2 confirmed fixed
   - **Test gap:** `test_results_tests.blood` cases with a non-ASCII message longer than the compact limit and a captured stream with non-ASCII bytes at the 5000-byte edge, asserting no trap and character-based, oracle-equal truncation.
 
 ### Medium
@@ -103,7 +120,16 @@ freshness rule.
   - **Why:** Latent only today (no rendering path exposes it), but it would surface as a wrong `attempts` if the synthetic result gained a rendering path or was re-validated.
   - **Fix:** Set `attempts: 1` for the synthetic `<process>` result.
   - **Requirement:** none
+  - **Status:** fixed in round 1 (`4b2d89e`); delta re-review round 2 confirmed fixed
   - **Test gap:** assert `attempts == 1` in the orchestrator engine-failure case.
+
+- **F4 — Dead assertion in the gated real-engine import smoke** (round 2)
+  - **File:** `blood/packages/gdtools/test_preflight_tests.blood:573`
+  - **What:** The smoke asserted `outcome.interrupted == false` (and, adjacent, `outcome.timed_out == false`) on the value returned by `native_import_project`, which the round-1 fix made unobservable: the function now fails `NativeInterruptError` on a consumed interrupt and `PreflightError` on a timeout before returning, so neither condition can be true.
+  - **Why:** An assertion that can no longer fail gives false confidence that an interrupted real import is observed rather than surfaced through the failure path.
+  - **Fix:** Replaced both dead assertions with the observable fact `process_outcome_succeeded(outcome)` about a completed real import, and pointed the comment at the stub-engine interrupt scenarios that cover the interrupted case end to end.
+  - **Requirement:** NFR-4
+  - **Status:** resolved by the primary in the round-2 trivial-fix fast path (`9e3b992`, `verification/phase-r2.md`).
 
 ## Overrides
 
@@ -117,6 +143,11 @@ out-of-phase files. Two plan statements overstate coverage: P4/P5 list FR-17 as
 verified although import/preflight interrupts are unhandled (F1), and P6 claims
 a complete divergence list although byte-vs-character truncation is
 undocumented (F2).
+
+The review-fix phase (`## Phase R1`, checkpoint `4b2d89e`, evidence
+`verification/phase-r1.md`) and the round-2 fast-path fix (`9e3b992`, evidence
+`verification/phase-r2.md`) are recorded in the plan with their findings, so the
+overstated P4/P5/P6 statements are corrected by the fix commits.
 
 ## Out of scope
 
@@ -140,3 +171,5 @@ modules (`envelope.blood`, config/root parsing) and the generated
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 2 | 0 | 1 | 0 |
+| 2 (delta re-review of `4b2d89e`; new reviewer, new delegate) | PASS WITH FINDINGS | 0 | 0 | 0 | 1 | 3 (F1, F2, F3) |
+| 2 (fast-path fix `9e3b992`, F4 resolved) | PASS | 0 | 0 | 0 | 0 | 4 (F1–F4) |

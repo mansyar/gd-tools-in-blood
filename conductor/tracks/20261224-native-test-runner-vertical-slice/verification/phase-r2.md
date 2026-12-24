@@ -34,6 +34,18 @@ test asserts the gate instead. Layers 6–11 of the round-1 chain are unaffected
 (no product, oracle, fixture or golden file changed in this round), and the
 regenerated goldens were byte-identical in Phase R1.
 
+## Primary verification
+
+The primary (not the reviewer) ran the affected configured checks on the fixed
+tree: `blood check` → `ok: check`; `blood lint` → exit 0 with zero
+`warning lint[...]` lines; `GODOT_BIN=… blood test` → `picked=228 executed=88
+passed=228 failed=0 skipped=0 refused=0`; and the focused
+`blood test -k "native import smoke against a real Godot" --exact` run →
+`passed=1`, proving the rewritten assertion executes against the real Godot 4.8
+engine. Phase guard (`--phase r2 --phase-base 99fc5da`, reported commit
+`9e3b992`) returned `ok: true` with a clean working tree, no state/secret or
+outside-`Touches` violations and `can_squash: true`.
+
 ## Notes
 
 - This round used the review-fix trivial fast path: one Low, mechanical,
