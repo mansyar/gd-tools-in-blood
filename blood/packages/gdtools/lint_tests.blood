@@ -1,0 +1,370 @@
+namespace gdtools;
+
+// Phase 2 `gdtools lint` coverage: config/path discovery, deterministic serial
+// runner, CLI parsing, report formats, and root-envelope data shape (AC-3/4/5).
+
+priv fn lint_argv(args: Vec<str>) -> Vec<str> {
+    args.clone()
+}
+
+priv fn lint_write(work: str, rel: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    let parent = std.path.parent(path.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(path, content)?
+}
+
+priv fn lint_make_issue(file: str, line: u64, column: u64, rule: str, message: str, severity: str) -> LintIssue {
+    LintIssue {
+        file: file.clone(),
+        line: line,
+        column: column,
+        rule: rule.clone(),
+        message: message.clone(),
+        severity: severity.clone()
+    }
+}
+
+priv fn lint_result(errors: Vec<LintIssue>, warnings: Vec<LintIssue>, checked: u64) -> LintRunResult {
+    LintRunResult {
+        files_checked: checked,
+        errors: errors.clone(),
+        warnings: warnings.clone()
+    }
+}
+
+test "lint help and root help expose the command" {
+    let text = lint_help_text()
+    assert std.text.contains(text.clone(), "Usage: cli lint")
+    assert std.text.contains(text.clone(), "PATH")
+    assert std.text.contains(text.clone(), "--report-format")
+    assert std.text.contains(text.clone(), "--fix")
+    assert std.text.contains(text.clone(), "--lint-config")
+    assert std.text.contains(text.clone(), "--jobs")
+    assert std.text.contains(text.clone(), "--no-cache")
+    assert std.text.contains(root_help_text(), "lint")
+    assert parse_error_command(lint_argv(["--json", "lint"])) == "lint"
+}
+
+test "lint leaf parser accepts defaults values and order" {
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv([]), false) {
+        LintParseOutcome.Parsed { options } => {
+            assert options.report_format == "text"
+            assert !options.fix
+            assert options.lint_config is .None
+            assert options.jobs is .None
+            assert !options.no_cache
+            assert options.paths.len() == 0
+        }
+        _ => assert false
+    }
+
+    let args = lint_argv([
+        "--report-format", "sarif",
+        "--fix",
+        "--lint-config", "custom.yml",
+        "-j", "3",
+        "--no-cache",
+        "a.gd", "b"
+    ])
+    match parse_lint_leaf_args(Option.None, false, false, args, true) {
+        LintParseOutcome.Parsed { options } => {
+            assert options.report_format == "sarif"
+            assert options.fix
+            assert options.no_cache
+            assert options.root_json
+            assert options.paths.len() == 2
+            assert options.paths[0] == "a.gd"
+            assert options.paths[1] == "b"
+            if options.lint_config is .Some(path) {
+                assert path == "custom.yml"
+            } else {
+                assert false
+            }
+            if options.jobs is .Some(value) {
+                assert value == 3
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--jobs=4", "--", "--fix"]), false) {
+        LintParseOutcome.Parsed { options } => {
+            assert options.paths.len() == 1
+            assert options.paths[0] == "--fix"
+            if options.jobs is .Some(value) {
+                assert value == 4
+            } else {
+                assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "lint leaf parser rejects invalid options with usage errors" {
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--report-format", "yaml"]), true) {
+        LintParseOutcome.Failure { failure, root_json } => {
+            assert root_json
+            assert failure.code == "BadParameter"
+            assert std.text.contains(failure.message.clone(), "--report-format")
+        }
+        _ => assert false
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--jobs", "0"]), false) {
+        LintParseOutcome.Failure { failure, .. } => {
+            assert failure.code == "BadParameter"
+            assert std.text.contains(failure.message.clone(), "x>=1")
+        }
+        _ => assert false
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--jobs", "abc"]), false) {
+        LintParseOutcome.Failure { failure, .. } => assert failure.code == "BadParameter",
+        _ => assert false
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--lint-config"]), false) {
+        LintParseOutcome.Failure { failure, .. } => assert failure.code == "BadOptionUsage",
+        _ => assert false
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--bogus"]), false) {
+        LintParseOutcome.Failure { failure, .. } => assert failure.code == "NoSuchOption",
+        _ => assert false
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["-x"]), false) {
+        LintParseOutcome.Failure { failure, .. } => assert failure.code == "NoSuchOption",
+        _ => assert false
+    }
+}
+
+test "lint config discovery precedence and errors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lintcfg")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        let project = std.path.join(work.clone(), "project")
+        let nested = std.path.join(project.clone(), "nested")
+        lint_write(work.clone(), "gdlintrc", "disable:\n  - unused-variable\n")?
+        lint_write(work.clone(), ".gdlintrc", "disable:\n  - function-name\n")?
+        lint_write(work.clone(), "custom.yml", "disable:\n  - unused-argument\n")?
+        lint_write(project.clone(), "gdlintrc", "disable:\n  - unused-variable\n")?
+        std.sys.Fs.make_dir_all(nested.clone())?
+
+        // Explicit path wins over project config.
+        let explicit = resolve_lint_config(Option.Some("custom.yml"), Option.Some(project.clone()), work.clone())
+        match explicit {
+            LintConfigOutcome.Ok { config } => {
+                assert gdtoolkit.config_is_disabled(config.clone(), "unused-argument")
+                assert !gdtoolkit.config_is_disabled(config, "unused-variable")
+            }
+            _ => assert false
+        }
+
+        // Project root uses its own rc and does not search parents.
+        let project_loaded = resolve_lint_config(Option.None, Option.Some(project.clone()), work.clone())
+        match project_loaded {
+            LintConfigOutcome.Ok { config } => {
+                assert gdtoolkit.config_is_disabled(config.clone(), "unused-variable")
+                assert !gdtoolkit.config_is_disabled(config, "function-name")
+            }
+            _ => assert false
+        }
+
+        // Outside a project, walking up finds gdlintrc before .gdlintrc.
+        let walked = resolve_lint_config(Option.None, Option.None, nested.clone())
+        match walked {
+            LintConfigOutcome.Ok { config } => {
+                assert gdtoolkit.config_is_disabled(config.clone(), "unused-variable")
+                assert !gdtoolkit.config_is_disabled(config, "function-name")
+            }
+            _ => assert false
+        }
+
+        // No config anywhere falls back to defaults.
+        let empty = tmp.join("empty")?
+        std.sys.Fs.make_dir_all(empty.clone())?
+        let defaults = resolve_lint_config(Option.None, Option.None, empty.clone())
+        match defaults {
+            LintConfigOutcome.Ok { config } => {
+                assert !gdtoolkit.config_is_disabled(config, "unused-variable")
+            }
+            _ => assert false
+        }
+
+        // Missing, directory, unreadable-invalid configs are structured errors.
+        match resolve_lint_config(Option.Some("missing.yml"), Option.None, work.clone()) {
+            LintConfigOutcome.Error { message } => assert std.text.contains(message, "does not exist"),
+            _ => assert false
+        }
+        match resolve_lint_config(Option.Some("project"), Option.None, work.clone()) {
+            LintConfigOutcome.Error { message } => assert std.text.contains(message, "directory"),
+            _ => assert false
+        }
+        lint_write(work.clone(), "bad.yml", "disable: [\n")?
+        match resolve_lint_config(Option.Some("bad.yml"), Option.None, work.clone()) {
+            LintConfigOutcome.Error { message } => assert std.text.contains(message, "Invalid gdlint config"),
+            _ => assert false
+        }
+    }
+}
+
+test "serial lint runner preserves discovery order and maps issues" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lintrun")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        lint_write(work.clone(), "project/clean.gd", "extends Node\n\nfunc _ready():\n\tpass\n")?
+        lint_write(work.clone(), "project/lint_issues.gd", "func BadName(unused_arg):\n\tvar unused_local = 1\n\treturn 2\n")?
+        lint_write(work.clone(), "project/invalid_indent.gd", "func broken():\n\tpass\n  pass\n")?
+        lint_write(work.clone(), "project/addons/ignored.gd", "func AlsoBad():\n\tpass\n")?
+
+        let outcome = run_lint_files(
+            gdtoolkit.default_config(),
+            ["project"],
+            default_excludes(),
+            work.clone()
+        )
+        let result = outcome.result.clone()
+        assert result.files_checked == 3
+        assert result.warnings.len() == 0
+        assert result.errors.len() == 4
+        // Directory walking is deterministic/lexicographic.
+        assert result.errors[0].file == "project/invalid_indent.gd"
+        assert result.errors[0].line == 0
+        assert result.errors[0].column == 0
+        assert result.errors[0].rule == "SYNTAX_ERROR"
+        assert result.errors[0].message == "Unexpected dedent to column 2. Expected dedent to 0"
+        assert result.errors[1].file == "project/lint_issues.gd"
+        assert result.errors[1].line == 1
+        assert result.errors[1].column == 6
+        assert result.errors[1].rule == "function-name"
+        assert result.errors[1].message == "Function name \"BadName\" is not valid"
+        assert result.errors[2].rule == "unused-argument"
+        assert result.errors[3].rule == "unused-variable"
+
+        // Explicit paths preserve the caller order, keep excludes, and deduplicate first-seen.
+        let ordered = run_lint_files(
+            gdtoolkit.default_config(),
+            ["project/lint_issues.gd", "project/invalid_indent.gd"],
+            default_excludes(),
+            work.clone()
+        )
+        let ordered_result = ordered.result.clone()
+        assert ordered_result.files_checked == 2
+        assert ordered_result.errors.len() == 4
+        assert ordered_result.errors[0].file == "project/lint_issues.gd"
+        assert ordered_result.errors[3].file == "project/invalid_indent.gd"
+
+        let deduped = run_lint_files(
+            gdtoolkit.default_config(),
+            ["project/invalid_indent.gd", "project/invalid_indent.gd", "project/addons/ignored.gd"],
+            default_excludes(),
+            work.clone()
+        )
+        let deduped_result = deduped.result.clone()
+        assert deduped_result.files_checked == 1
+        assert deduped_result.errors.len() == 1
+        assert deduped_result.errors[0].file == "project/invalid_indent.gd"
+    }
+}
+
+test "serial lint runner skips invalid UTF-8 with a warning and excludes it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lintskip")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        lint_write(work.clone(), "project/ok.gd", "func _ready():\n\tpass\n")?
+        lint_write(work.clone(), "project/bad.gd", "placeholder\n")?
+        let bad_path = std.path.join(work.clone(), "project/bad.gd")
+        let invalid: Vec<u8> = [255u8, 254u8, 0u8]
+        std.sys.Fs.write(bad_path, invalid)?
+
+        let outcome = run_lint_files(
+            gdtoolkit.default_config(),
+            ["project"],
+            default_excludes(),
+            work.clone()
+        )
+        assert outcome.result.clone().files_checked == 1
+        assert outcome.result.clone().errors.len() == 0
+        assert outcome.warnings.len() == 1
+        assert std.text.starts_with(outcome.warnings[0].clone(), "Warning: Skipping project/bad.gd:")
+    }
+}
+
+test "text renderer covers clean empty sorted issues and warnings" {
+    let empty: Vec<LintIssue> = []
+    assert format_lint_text(lint_result(empty.clone(), empty.clone(), 0)) == "No GDScript files found.\n"
+    assert format_lint_text(lint_result(empty.clone(), empty.clone(), 2)) == "[OK] No lint issues found.\n"
+
+    let errors: Vec<LintIssue> = [
+        lint_make_issue("b.gd", 2, 1, "unused-variable", "second", "error"),
+        lint_make_issue("a.gd", 10, 2, "function-name", "first", "error")
+    ]
+    let warnings: Vec<LintIssue> = [
+        lint_make_issue("a.gd", 3, 1, "warn-rule", "maybe", "warning")
+    ]
+    let text = format_lint_text(lint_result(errors.clone(), warnings.clone(), 2))
+    assert text == "a.gd:3:1: warn-rule: maybe  [WARN]\na.gd:10:2: function-name: first  [ERROR]\nb.gd:2:1: unused-variable: second  [ERROR]\n\n2 errors, 1 warnings, 2 files checked\n"
+}
+
+test "json renderer preserves issue order and exact bytes" {
+    let errors: Vec<LintIssue> = [
+        lint_make_issue("b.gd", 1, 6, "function-name", "Function name \"Bad\" is not valid", "error")
+    ]
+    let warnings: Vec<LintIssue> = []
+    let actual = format_lint_json(lint_result(errors, warnings, 3))
+    let expected = "{\n  \"files_checked\": 3,\n  \"errors\": [\n    {\n      \"file\": \"b.gd\",\n      \"line\": 1,\n      \"column\": 6,\n      \"rule\": \"function-name\",\n      \"message\": \"Function name \\\"Bad\\\" is not valid\",\n      \"severity\": \"error\"\n    }\n  ],\n  \"warnings\": []\n}"
+    assert actual == expected
+}
+
+test "sarif renderer matches pinned 2.1.0 shape and ordering" {
+    let errors: Vec<LintIssue> = [
+        lint_make_issue("res://./src\\b.gd", 2, 3, "z-rule", "later", "error"),
+        lint_make_issue("src/a.gd", 0, 0, "SYNTAX_ERROR", "bad parse", "error"),
+        lint_make_issue("src/a.gd", 1, 0, "a-rule", "line only", "error")
+    ]
+    let warnings: Vec<LintIssue> = []
+    let actual = format_lint_sarif(lint_result(errors, warnings, 3))
+    assert std.text.contains(actual.clone(), "\"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\"")
+    assert std.text.contains(actual.clone(), "\"version\": \"1.0.0\"")
+    assert std.text.contains(actual.clone(), "\"semanticVersion\": \"1.0.0\"")
+    assert std.text.contains(actual.clone(), "\"name\": \"gd-tools\"")
+    assert std.text.contains(actual.clone(), "\"uri\": \"src/b.gd\"")
+    assert std.text.contains(actual.clone(), "\"ruleId\": \"SYNTAX_ERROR\"")
+    let syntax_pos = std.text.find(actual.clone(), "\"ruleId\": \"SYNTAX_ERROR\"") ?? 999999
+    let a_rule_pos = std.text.find(actual.clone(), "\"ruleId\": \"a-rule\"") ?? 999999
+    let z_rule_pos = std.text.find(actual.clone(), "\"ruleId\": \"z-rule\"") ?? 999999
+    assert z_rule_pos < syntax_pos && syntax_pos < a_rule_pos
+    // Rules are sorted by id in the descriptor list.
+    let rules_pos = std.text.find(actual.clone(), "\"rules\": [") ?? 999999
+    let first_rule_pos = std.text.find(actual.clone(), "\"id\": \"SYNTAX_ERROR\"") ?? 999999
+    assert rules_pos < first_rule_pos
+    // Region omitted for 0/0; only startLine for line-only issue.
+    assert std.text.contains(actual.clone(), "\"region\": {\n                  \"startLine\": 1\n                }")
+}
+
+test "github actions renderer sorts escapes normalizes and emits clean empty" {
+    let errors: Vec<LintIssue> = [
+        lint_make_issue("src\\b.gd", 4, 2, "r%1,x:y", "bad 100%\nnext\rline", "error"),
+        lint_make_issue("src/a.gd", 1, 1, "note", "plain", "warning")
+    ]
+    let warnings: Vec<LintIssue> = []
+    let actual = format_lint_github_actions(lint_result(errors, warnings, 2))
+    let expected = "::warning file=src/a.gd,line=1,col=1,title=note::plain\n::error file=src/b.gd,line=4,col=2,title=r%251%2Cx%3Ay::bad 100%25%0Anext%0Dline\n"
+    assert actual == expected
+
+    let empty: Vec<LintIssue> = []
+    assert format_lint_github_actions(lint_result(empty.clone(), empty.clone(), 1)) == ""
+}
+
+test "root json data payload has pinned compact shape" {
+    let errors: Vec<LintIssue> = [
+        lint_make_issue("a.gd", 1, 2, "rule", "msg \"q\"", "error")
+    ]
+    let warnings: Vec<LintIssue> = []
+    let data = lint_data_json(lint_result(errors, warnings, 1))
+    let expected = "{\"files_checked\": 1, \"error_count\": 1, \"warning_count\": 0, \"errors\": [{\"file\": \"a.gd\", \"line\": 1, \"column\": 2, \"rule\": \"rule\", \"message\": \"msg \\\"q\\\"\", \"severity\": \"error\"}], \"warnings\": []}"
+    assert data == expected
+}

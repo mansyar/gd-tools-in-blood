@@ -1,0 +1,231 @@
+namespace gdtools;
+
+/// A single lint finding rendered by every report format.
+pub struct LintIssue {
+    pub file: str,
+    pub line: u64,
+    pub column: u64,
+    pub rule: str,
+    pub message: str,
+    pub severity: str
+}
+
+/// Aggregated result of one deterministic serial lint run.
+pub struct LintRunResult {
+    pub files_checked: u64,
+    pub errors: Vec<LintIssue>,
+    pub warnings: Vec<LintIssue>
+}
+
+/// Result of resolving the gdlint YAML configuration.
+priv enum LintConfigOutcome {
+    Ok { config: gdtoolkit.LintConfig },
+    Error { message: str }
+}
+
+/// Result of reading one discovered source file.
+priv enum LintSourceRead {
+    Read(str),
+    Skip(str)
+}
+
+/// Lint run plus the skip warnings emitted to stderr while reading files.
+priv struct LintRunOutcome {
+    priv result: LintRunResult,
+    priv warnings: Vec<str>
+}
+
+priv fn resolve_lint_path(path: str, cwd: str) -> str {
+    if std.path.is_abs(path.clone()) {
+        return path.clone()
+    }
+    std.path.join(cwd.clone(), path.clone())
+}
+
+priv fn read_lint_source(display_path: str, full_path: str) -> LintSourceRead needs { std.sys.Fs } {
+    try {
+        LintSourceRead.Read(std.sys.Fs.read_text(full_path.clone())?)
+    } catch {
+        std.sys.IoError { kind, .. } => LintSourceRead.Skip(
+            "Warning: Skipping $display_path: ${std.sys.IoKind.message(kind)}"
+        ),
+        std.Malformed { .. } => LintSourceRead.Skip(
+            "Warning: Skipping $display_path: 'utf-8' codec can't decode byte"
+        )
+    }
+}
+
+/// Load a gdlint configuration file and turn both I/O and YAML/schema
+/// failures into structured CLI config errors (exit 2), never a raw failure.
+priv fn load_lint_config_file(display_path: str, full_path: str) -> LintConfigOutcome needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(full_path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return LintConfigOutcome.Error {
+            message: "Invalid value for '--lint-config': Path '$display_path' is not readable."
+        },
+        std.Malformed { .. } => return LintConfigOutcome.Error {
+            message: "Invalid value for '--lint-config': Path '$display_path' is not readable."
+        }
+    }
+    match gdtoolkit.load_config_text(text) {
+        gdtoolkit.ConfigResult.Ok { config: parsed } => LintConfigOutcome.Ok { config: parsed },
+        gdtoolkit.ConfigResult.Err { error: err } => LintConfigOutcome.Error {
+            message: "Invalid gdlint config '$display_path': ${err.message}"
+        }
+    }
+}
+
+/// Find the first existing `gdlintrc` / `.gdlintrc` directly in `directory`.
+/// Returns the full file path when present, otherwise `.None`.
+priv fn lint_rc_in_directory(directory: str) -> Option<str> needs { std.sys.Fs } {
+    let bare = std.path.join(directory.clone(), "gdlintrc")
+    if path_is_file(bare.clone()) {
+        return .Some(bare)
+    }
+    let dotted = std.path.join(directory.clone(), ".gdlintrc")
+    if path_is_file(dotted.clone()) {
+        return .Some(dotted)
+    }
+    .None
+}
+
+/// Resolve gdlint configuration with the pinned precedence:
+/// explicit path, project-root rc (bounded at the project), CWD-walk rc
+/// outside a project, then engine defaults.
+priv fn resolve_lint_config(
+    explicit: Option<str>,
+    project_root: Option<str>,
+    cwd: str
+) -> LintConfigOutcome needs { std.sys.Fs } {
+    if explicit is .Some(raw_path) {
+        let full = resolve_lint_path(raw_path.clone(), cwd.clone())
+        if !path_is_file(full.clone()) {
+            if path_is_dir(full.clone()) {
+                return LintConfigOutcome.Error {
+                    message: "Invalid value for '--lint-config': File '$raw_path' is a directory."
+                }
+            }
+            return LintConfigOutcome.Error {
+                message: "Invalid value for '--lint-config': File '$raw_path' does not exist."
+            }
+        }
+        return load_lint_config_file(raw_path, full)
+    }
+
+    if project_root is .Some(root) {
+        let found = lint_rc_in_directory(root.clone())
+        if found is .Some(rc_path) {
+            return load_lint_config_file(rc_path.clone(), rc_path)
+        }
+        return LintConfigOutcome.Ok { config: gdtoolkit.default_config() }
+    }
+
+    let start = try {
+        std.path.resolve(cwd.clone())?
+    } catch {
+        std.sys.IoError { .. } => cwd.clone()
+    }
+    let current = start
+    let found: Option<str> = .None
+    while found is .None {
+        let candidate = lint_rc_in_directory(current.clone())
+        if candidate is .Some(_) {
+            found = candidate
+            break
+        }
+        let parent_opt: Option<str> = try {
+            Option.Some(std.path.parent(current.clone())?)
+        } catch {
+            std.NotFound { .. } => Option.None,
+        }
+        if parent_opt is .Some(parent) {
+            if parent == current {
+                break
+            }
+            current = parent
+        } else {
+            break
+        }
+    }
+    if found is .Some(rc_path) {
+        return load_lint_config_file(rc_path.clone(), rc_path)
+    }
+    LintConfigOutcome.Ok { config: gdtoolkit.default_config() }
+}
+
+/// Map a parsed engine syntax error to the runner's pinned SYNTAX_ERROR issue.
+priv fn syntax_error_issue(file: str, error: gdtoolkit.SyntaxErrorInfo) -> LintIssue {
+    let line: u64 = 0
+    let column: u64 = 0
+    if error.line is .Some(value) {
+        line = value
+    }
+    if error.column is .Some(value) {
+        column = value
+    }
+    LintIssue {
+        file: file.clone(),
+        line: line,
+        column: column,
+        rule: "SYNTAX_ERROR",
+        message: error.message.clone(),
+        severity: "error"
+    }
+}
+
+/// Lint discovered files in discovery order, serially. Unreadable and
+/// non-UTF-8 files are skipped with a warning and are not counted as checked.
+priv fn run_lint_files(
+    lint_config: gdtoolkit.LintConfig,
+    paths: Vec<str>,
+    excludes: Vec<str>,
+    cwd: str
+) -> LintRunOutcome needs { std.sys.Fs } {
+    let files = discover_gd_files_many_in(paths.clone(), Option.Some(excludes.clone()), cwd.clone())
+    let errors: Vec<LintIssue> = []
+    let warnings: Vec<str> = []
+    let checked: u64 = 0
+    for i in 0..files.len() {
+        let file = files[i].clone()
+        let full_file = resolve_lint_path(file, cwd)
+        match read_lint_source(file.clone(), full_file.clone()) {
+            LintSourceRead.Skip(warning) => {
+                warnings.push(warning)
+            }
+            LintSourceRead.Read(source) => {
+                checked = checked + 1
+                match gdtoolkit.lint_code(source, lint_config) {
+                    gdtoolkit.LintResult.Ok { issues: found } => {
+                        for j in 0..found.len() {
+                            let issue = found[j].clone()
+                            errors.push(LintIssue {
+                                file: file.clone(),
+                                line: issue.line,
+                                column: issue.column,
+                                rule: issue.rule.clone(),
+                                message: issue.message.clone(),
+                                severity: issue.severity.clone()
+                            })
+                        }
+                    }
+                    gdtoolkit.LintResult.SyntaxError { error: parse_error } => {
+                        errors.push(syntax_error_issue(file.clone(), parse_error.clone()))
+                    }
+                    gdtoolkit.LintResult.ConfigError { error: cfg_error } => {
+                        warnings.push("Warning: Skipping $file: ${cfg_error.message}")
+                    }
+                }
+            }
+        }
+    }
+    let result_warnings: Vec<LintIssue> = []
+    LintRunOutcome {
+        result: LintRunResult {
+            files_checked: checked,
+            errors: errors,
+            warnings: result_warnings
+        },
+        warnings: warnings
+    }
+}

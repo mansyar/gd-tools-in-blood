@@ -1,0 +1,433 @@
+namespace gdtools;
+
+/// Parsed options for the `lint` command front half.
+priv struct LintCommandOptions {
+    priv paths: Vec<str>,
+    priv report_format: str,
+    priv fix: bool,
+    priv lint_config: Option<str>,
+    priv jobs: Option<i64>,
+    priv no_cache: bool,
+    priv project: Option<str>,
+    priv verbose: bool,
+    priv quiet: bool,
+    priv root_json: bool
+}
+
+/// Result of parsing `lint` command arguments.
+priv enum LintParseOutcome {
+    Help,
+    Parsed { options: LintCommandOptions },
+    Failure { failure: EnvelopeError, root_json: bool }
+}
+
+priv fn lint_help_text() -> str {
+    r##"Usage: cli lint [OPTIONS] [PATHS]...
+
+  Lint GDScript files.
+
+Options:
+  --report-format [text|json|github-actions|sarif]
+                                  Output format for lint results.
+  --fix                           Accepted for compatibility; gdlint is
+                                  read-only.
+  --lint-config PATH              Path to a gdlint configuration file.
+  -j, --jobs INTEGER              Worker count to validate (execution is
+                                  deterministic serial).
+  --no-cache                      Disable the lint result cache.
+  --help                          Show this message and exit.
+"##
+}
+
+priv fn empty_lint_options(project: Option<str>, verbose: bool, quiet: bool, root_json: bool) -> LintCommandOptions {
+    let paths: Vec<str> = []
+    LintCommandOptions {
+        paths: paths,
+        report_format: "text",
+        fix: false,
+        lint_config: .None,
+        jobs: .None,
+        no_cache: false,
+        project: project.clone(),
+        verbose: verbose,
+        quiet: quiet,
+        root_json: root_json
+    }
+}
+
+priv fn lint_parse_failure(root_json: bool, failure: EnvelopeError) -> u8 needs { std.sys.Stdio } {
+    let code = source_exit_code(failure.code.clone())
+    write_stderr("Error: ${failure.message}\n")
+    if root_json {
+        write_stdout(single_failure_envelope("lint", code, "{}", failure))
+    }
+    code
+}
+
+priv fn lint_config_failure(root_json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    write_stderr("Error: ${message.clone()}\n")
+    if root_json {
+        let failure = config_error_entry(message.clone())
+        write_stdout(single_failure_envelope("lint", 2, "{}", failure))
+    }
+    2
+}
+
+priv fn parse_lint_jobs(raw: str) -> (Option<i64>, Option<EnvelopeError>) {
+    let parsed = try {
+        std.num.parse_i64(raw.clone())?
+    } catch {
+        std.Malformed { .. } => return (.None, .Some(bad_parameter_entry(
+            "Invalid value for '--jobs': '$raw' is not a valid integer."
+        ))),
+        std.Overflow { .. } => return (.None, .Some(bad_parameter_entry(
+            "Invalid value for '--jobs': '$raw' is not a valid integer."
+        ))),
+    }
+    if parsed >= 1 {
+        return (.Some(parsed), .None)
+    }
+    (.None, .Some(bad_parameter_entry(
+        "Invalid value for '--jobs': $parsed is not in the range x>=1."
+    )))
+}
+
+priv fn validate_lint_report_format(value: str) -> Option<EnvelopeError> {
+    if lint_report_format_supported(value.clone()) {
+        return .None
+    }
+    .Some(bad_parameter_entry(
+        "Invalid value for '--report-format': '$value' is not one of 'text', 'json', 'github-actions', 'sarif'."
+    ))
+}
+
+/// Parse `lint` arguments after any root flags and the `lint` subcommand.
+priv fn parse_lint_leaf_args(project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>, root_json: bool) -> LintParseOutcome {
+    let options = empty_lint_options(project.clone(), verbose, quiet, root_json)
+    let end_of_options = false
+    let i: u64 = 0
+    while i < rest.len() {
+        let arg = rest[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--help" {
+            return LintParseOutcome.Help
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return LintParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--help' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                return LintParseOutcome.Help
+            }
+            if name == "--fix" {
+                if explicit is .Some(_) {
+                    return LintParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--fix' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                options.fix = true
+                i = i + 1
+                continue
+            }
+            if name == "--no-cache" {
+                if explicit is .Some(_) {
+                    return LintParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--no-cache' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                options.no_cache = true
+                i = i + 1
+                continue
+            }
+            let value_options: Vec<str> = ["--report-format", "--lint-config", "--jobs"]
+            if lint_str_list_contains(value_options, name.clone()) {
+                let taken = take_option_value(rest, i, explicit, name.clone())
+                if taken.2 is .Some(err) {
+                    return LintParseOutcome.Failure { failure: err, root_json: root_json }
+                }
+                let value = taken.1
+                if value is .Some(raw) {
+                    if name == "--report-format" {
+                        let invalid = validate_lint_report_format(raw.clone())
+                        if invalid is .Some(err) {
+                            return LintParseOutcome.Failure { failure: err, root_json: root_json }
+                        }
+                        options.report_format = raw.clone()
+                    } else if name == "--lint-config" {
+                        options.lint_config = .Some(raw.clone())
+                    } else if name == "--jobs" {
+                        let parsed = parse_lint_jobs(raw.clone())
+                        if parsed.1 is .Some(err) {
+                            return LintParseOutcome.Failure { failure: err, root_json: root_json }
+                        }
+                        options.jobs = parsed.0
+                    }
+                }
+                if taken.0 {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+                continue
+            }
+            return LintParseOutcome.Failure {
+                failure: no_such_option_entry(name.clone()),
+                root_json: root_json
+            }
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            if arg.starts_with("-j") {
+                let attached: Option<str> = if arg.len() > 2 {
+                    .Some(arg[2..arg.len()].clone())
+                } else {
+                    .None
+                }
+                let taken = take_option_value(rest, i, attached, "-j")
+                if taken.2 is .Some(err) {
+                    return LintParseOutcome.Failure { failure: err, root_json: root_json }
+                }
+                let raw = taken.1
+                if raw is .Some(value) {
+                    let parsed = parse_lint_jobs(value.clone())
+                    if parsed.1 is .Some(err) {
+                        return LintParseOutcome.Failure { failure: err, root_json: root_json }
+                    }
+                    options.jobs = parsed.0
+                }
+                if taken.0 {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+                continue
+            }
+            let short: str = arg[1..2].clone()
+            return LintParseOutcome.Failure {
+                failure: no_such_option_entry("-$short"),
+                root_json: root_json
+            }
+        }
+        options.paths.push(arg.clone())
+        i = i + 1
+    }
+    LintParseOutcome.Parsed { options: options }
+}
+
+priv fn resolve_lint_project(explicit: Option<str>) -> (Option<str>, Option<str>) needs { std.sys.Fs } {
+    if explicit is .Some(_) {
+        let resolved = try {
+            find_project_root(explicit, Option.None)?
+        } catch {
+            ConfigError.Message(message) => return (.None, .Some(message.clone()))
+        }
+        return (.Some(resolved), .None)
+    }
+    let found: Option<str> = try {
+        Option.Some(find_project_root(Option.None, Option.None)?)
+    } catch {
+        ConfigError.Message(_) => Option.None
+    }
+    (found, .None)
+}
+
+priv fn load_lint_gd_config(project_root: Option<str>) -> (Option<GdToolsConfig>, Option<str>) needs { std.sys.Fs } {
+    if project_root is .None {
+        return (.Some(default_config()), .None)
+    }
+    let root = project_root
+    if root is .Some(root_path) {
+        match load_config(root_path.clone()) {
+            ConfigLoadResult.Missing { config_file: _, config: loaded } => {
+                return (.Some(loaded), .None)
+            }
+            ConfigLoadResult.Loaded { config_file: _, config: loaded } => {
+                return (.Some(loaded), .None)
+            }
+            ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+                return (.None, .Some("Invalid TOML in $file: $message"))
+            }
+            ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+                let detail = format_pydantic_issues(list)
+                return (.None, .Some("Invalid configuration in $file: $detail"))
+            }
+        }
+    }
+    (.Some(default_config()), .None)
+}
+
+priv fn push_lint_data_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    out.push_str(json_escape(value.clone()))
+    out.push_str("\"")
+}
+
+priv fn push_lint_data_issue(mut out: std.text.Builder, issue: LintIssue) {
+    out.push_str("{\"file\": ")
+    push_lint_data_string(mut out, issue.file.clone())
+    out.push_str(", \"line\": ${issue.line}, \"column\": ${issue.column}, \"rule\": ")
+    push_lint_data_string(mut out, issue.rule.clone())
+    out.push_str(", \"message\": ")
+    push_lint_data_string(mut out, issue.message.clone())
+    out.push_str(", \"severity\": ")
+    push_lint_data_string(mut out, issue.severity.clone())
+    out.push_str("}")
+}
+
+/// Compact data payload embedded in the root `--json` envelope.
+priv fn lint_data_json(result: LintRunResult) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"files_checked\": ${result.files_checked}, \"error_count\": ${result.errors.len()}, \"warning_count\": ${result.warnings.len()}, \"errors\": [")
+    for i in 0..result.errors.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        push_lint_data_issue(mut out, result.errors[i].clone())
+    }
+    out.push_str("], \"warnings\": [")
+    for i in 0..result.warnings.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        push_lint_data_issue(mut out, result.warnings[i].clone())
+    }
+    out.push_str("]}")
+    out.finish()
+}
+
+priv fn emit_lint_report(report_format: str, result: LintRunResult, root_json: bool) needs { std.sys.Stdio } {
+    if report_format == "json" {
+        let rendered = "${format_lint_json(result.clone())}\n"
+        if root_json {
+            write_stderr(rendered)
+        } else {
+            write_stdout(rendered)
+        }
+        return
+    }
+    if report_format == "sarif" {
+        let rendered = "${format_lint_sarif(result.clone())}\n"
+        if root_json {
+            write_stderr(rendered)
+        } else {
+            write_stdout(rendered)
+        }
+        return
+    }
+    if report_format == "github-actions" {
+        let rendered = format_lint_github_actions(result.clone())
+        if root_json {
+            if rendered.len() > 0 {
+                write_stderr(rendered)
+            }
+        } else {
+            if rendered.len() > 0 {
+                write_stdout(rendered)
+            }
+        }
+        return
+    }
+    let rendered = format_lint_text(result.clone())
+    if root_json {
+        write_stderr(rendered)
+    } else {
+        write_stdout(rendered)
+    }
+    return
+}
+
+priv fn run_lint_pipeline(options: LintCommandOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let root_json = options.root_json
+    if options.fix {
+        write_stderr("Warning: gdlint is read-only; --fix has no effect.\n")
+    }
+    let cwd = current_directory()
+    let project_resolved = resolve_lint_project(options.project.clone())
+    if project_resolved.1 is .Some(message) {
+        return lint_config_failure(root_json, message.clone())
+    }
+    let project_root = project_resolved.0
+    let gd_config_resolved = load_lint_gd_config(project_root.clone())
+    if gd_config_resolved.1 is .Some(message) {
+        return lint_config_failure(root_json, message.clone())
+    }
+    let gd_config = default_config()
+    if gd_config_resolved.0 is .Some(loaded) {
+        gd_config = loaded
+    }
+
+    let resolved_lint = resolve_lint_config(options.lint_config.clone(), project_root.clone(), cwd.clone())
+    let lint_config = gdtoolkit.default_config()
+    match resolved_lint {
+        LintConfigOutcome.Error { message } => {
+            return lint_config_failure(root_json, message.clone())
+        }
+        LintConfigOutcome.Ok { config: loaded } => {
+            lint_config = loaded
+        }
+    }
+
+    let paths: Vec<str> = []
+    if options.paths.len() == 0 {
+        if project_root is .Some(root_path) {
+            paths.push(root_path.clone())
+        } else {
+            paths.push(".")
+        }
+    } else {
+        for i in 0..options.paths.len() {
+            paths.push(options.paths[i].clone())
+        }
+    }
+
+    let outcome = run_lint_files(lint_config, paths, gd_config.lint.exclude.clone(), cwd)
+    for i in 0..outcome.warnings.len() {
+        write_stderr("${outcome.warnings[i].clone()}\n")
+    }
+
+    emit_lint_report(options.report_format.clone(), outcome.result.clone(), root_json)
+
+    let exit_code: u8 = if outcome.result.errors.len() > 0 { 1 } else { 0 }
+    if root_json {
+        let data = lint_data_json(outcome.result.clone())
+        let env_errors: Vec<EnvelopeError> = []
+        if exit_code != 0 {
+            env_errors.push(command_error_entry("lint", exit_code))
+        }
+        let env_warnings: Vec<str> = []
+        write_stdout(serialize_envelope(build_envelope("lint", exit_code, data, env_warnings, env_errors)))
+    }
+    exit_code
+}
+
+/// The `lint` command: parse leaf arguments, then run the deterministic serial
+/// pipeline.
+priv fn run_lint_command(
+    root_json: bool,
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    rest: Vec<str>
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    match parse_lint_leaf_args(project.clone(), verbose, quiet, rest.clone(), root_json) {
+        LintParseOutcome.Help => {
+            write_stdout(lint_help_text())
+            0
+        }
+        LintParseOutcome.Failure { failure, root_json: failure_json } => {
+            lint_parse_failure(failure_json, failure.clone())
+        }
+        LintParseOutcome.Parsed { options } => run_lint_pipeline(options.clone())
+    }
+}

@@ -1,0 +1,332 @@
+namespace gdtools;
+
+/// Report formats supported by the lint command.
+priv fn lint_report_format_supported(value: str) -> bool {
+    value == "text" || value == "json" || value == "github-actions" || value == "sarif"
+}
+
+/// Stable comparison used by every report format that sorts findings:
+/// `(file, line, column)`, matching the Python `(i.file, i.line, i.column)`
+/// key while leaving ties in discovery order.
+priv fn lint_issue_less(a: LintIssue, b: LintIssue) -> bool {
+    if a.file != b.file {
+        return std.text.cmp(a.file, b.file) == Ordering.Less
+    }
+    if a.line != b.line {
+        return a.line < b.line
+    }
+    a.column < b.column
+}
+
+/// Copy an issue out of an indexed vector. Keeping the copy in one helper
+/// makes the ownership transfer explicit and keeps report loops allocation-clean.
+priv fn clone_lint_issue(issue: LintIssue) -> LintIssue {
+    issue.clone()
+}
+
+/// Return `errors + warnings` stably sorted by `(file, line, column)`.
+priv fn sorted_lint_issues(result: LintRunResult) -> Vec<LintIssue> {
+    let all: Vec<LintIssue> = []
+    for i in 0..result.errors.len() {
+        all.push(clone_lint_issue(result.errors[i]))
+    }
+    for i in 0..result.warnings.len() {
+        all.push(clone_lint_issue(result.warnings[i]))
+    }
+    // Insertion sort is stable and the lint sets are small; keeping it local
+    // avoids a dependency on a generic comparator slot.
+    for i in 1..all.len() {
+        let item = clone_lint_issue(all[i])
+        let j = i
+        while j > 0 {
+            let previous = clone_lint_issue(all[j - 1])
+            if !lint_issue_less(item, previous) {
+                break
+            }
+            all[j] = previous
+            j = j - 1
+        }
+        all[j] = item
+    }
+    all
+}
+
+/// Stable sort of rule ids by ascending code-unit order.
+priv fn sorted_rule_ids(ids: Vec<str>) -> Vec<str> {
+    let sorted = ids.clone()
+    sorted.sort()
+    sorted
+}
+
+priv fn lint_str_list_contains(values: Vec<str>, value: str) -> bool {
+    for i in 0..values.len() {
+        if values[i] == value {
+            return true
+        }
+    }
+    false
+}
+
+/// Plain non-TTY text report. The returned string always ends in a newline,
+/// matching the Rich console lines captured by the parity oracle.
+priv fn format_lint_text(result: LintRunResult) -> str {
+    if result.files_checked == 0 {
+        return "No GDScript files found.\n"
+    }
+    if result.errors.len() == 0 && result.warnings.len() == 0 {
+        return "[OK] No lint issues found.\n"
+    }
+    let issues = sorted_lint_issues(result.clone())
+    let out = std.text.Builder.new()
+    for i in 0..issues.len() {
+        let issue = issues[i].clone()
+        let label = if issue.severity == "error" { "ERROR" } else { "WARN" }
+        out.push_str("${issue.file}:${issue.line}:${issue.column}: ${issue.rule}: ${issue.message}  [$label]\n")
+    }
+    out.push_str("\n")
+    out.push_str("${result.errors.len()} errors, ${result.warnings.len()} warnings, ${result.files_checked} files checked\n")
+    out.finish()
+}
+
+priv fn push_lint_json_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    out.push_str(json_escape_ascii(value.clone()))
+    out.push_str("\"")
+}
+
+priv fn push_lint_issue_pretty(mut out: std.text.Builder, issue: LintIssue, base_indent: str) {
+    out.push_str("${base_indent}{\n")
+    out.push_str("${base_indent}  \"file\": ")
+    push_lint_json_string(mut out, issue.file.clone())
+    out.push_str(",\n${base_indent}  \"line\": ${issue.line},\n")
+    out.push_str("${base_indent}  \"column\": ${issue.column},\n")
+    out.push_str("${base_indent}  \"rule\": ")
+    push_lint_json_string(mut out, issue.rule.clone())
+    out.push_str(",\n${base_indent}  \"message\": ")
+    push_lint_json_string(mut out, issue.message.clone())
+    out.push_str(",\n${base_indent}  \"severity\": ")
+    push_lint_json_string(mut out, issue.severity.clone())
+    out.push_str("\n${base_indent}}")
+}
+
+/// Pretty JSON issues report (`indent=2`), preserving runner issue order and
+/// without a trailing newline, matching `format_lint_json`.
+priv fn format_lint_json(result: LintRunResult) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"files_checked\": ${result.files_checked},\n")
+    out.push_str("  \"errors\": [")
+    if result.errors.len() > 0 {
+        out.push_str("\n")
+        for i in 0..result.errors.len() {
+            push_lint_issue_pretty(mut out, result.errors[i].clone(), "    ")
+            if i + 1 < result.errors.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+        out.push_str("  ],\n")
+    } else {
+        out.push_str("],\n")
+    }
+    out.push_str("  \"warnings\": [")
+    if result.warnings.len() > 0 {
+        out.push_str("\n")
+        for i in 0..result.warnings.len() {
+            push_lint_issue_pretty(mut out, result.warnings[i].clone(), "    ")
+            if i + 1 < result.warnings.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+        out.push_str("  ]\n")
+    } else {
+        out.push_str("]\n")
+    }
+    out.push_str("}")
+    out.finish()
+}
+
+priv fn normalize_sarif_uri(uri: str) -> str {
+    let normalized = std.text.replace(uri, "\\", "/")
+    let lowered = std.text.ascii_lower_str(normalized.clone())
+    if lowered.starts_with("res://") {
+        normalized = normalized[6..normalized.len()].clone()
+    }
+    while normalized.starts_with("./") && normalized.len() >= 2 {
+        normalized = normalized[2..normalized.len()].clone()
+    }
+    normalized
+}
+
+/// Escape a GitHub Actions workflow-command property value.
+priv fn gh_escape_property(value: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < value.len() {
+        let b = std.text.byte(value, i)
+        if b == 37 {
+            out.push_str("%25")
+        } else if b == 13 {
+            out.push_str("%0D")
+        } else if b == 10 {
+            out.push_str("%0A")
+        } else if b == 44 {
+            out.push_str("%2C")
+        } else if b == 58 {
+            out.push_str("%3A")
+        } else {
+            out.push_str_range(value, i, 1)
+        }
+        i = i + 1
+    }
+    out.finish()
+}
+
+/// Escape a GitHub Actions workflow-command message value.
+priv fn gh_escape_message(value: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < value.len() {
+        let b = std.text.byte(value, i)
+        if b == 37 {
+            out.push_str("%25")
+        } else if b == 13 {
+            out.push_str("%0D")
+        } else if b == 10 {
+            out.push_str("%0A")
+        } else {
+            out.push_str_range(value, i, 1)
+        }
+        i = i + 1
+    }
+    out.finish()
+}
+
+/// GitHub Actions annotations, or an empty string when there are no issues.
+priv fn format_lint_github_actions(result: LintRunResult) -> str {
+    let issues = sorted_lint_issues(result.clone())
+    if issues.len() == 0 {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    for i in 0..issues.len() {
+        let issue = issues[i].clone()
+        let command = if issue.severity == "error" { "error" } else { "warning" }
+        let path = std.text.replace(issue.file.clone(), "\\", "/")
+        out.push_str("::$command file=${gh_escape_property(path)},line=${issue.line},col=${issue.column},title=${gh_escape_property(issue.rule.clone())}::${gh_escape_message(issue.message.clone())}\n")
+    }
+    out.finish()
+}
+
+priv fn sarif_level(severity: str) -> str {
+    if severity == "warning" || severity == "note" || severity == "none" {
+        return severity.clone()
+    }
+    "error"
+}
+
+/// Build the SARIF 2.1.0 report as a pretty JSON string with the pinned key
+/// order and `indent=2` bytes. The tool version is the pinned gd-tools release
+/// captured by the golden baseline rather than the native package version.
+priv fn format_lint_sarif(result: LintRunResult) -> str {
+    let issues = sorted_lint_issues(result.clone())
+
+    // Derive referenced rule ids in alphabetical order, matching
+    // `format_sarif_report`'s automatic descriptor generation.
+    let rules: Vec<str> = []
+    for i in 0..issues.len() {
+        let rule = issues[i].clone().rule
+        if rule.len() > 0 && !lint_str_list_contains(rules.clone(), rule.clone()) {
+            rules.push(rule.clone())
+        }
+    }
+    let sorted_rules = sorted_rule_ids(rules)
+
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\",\n")
+    out.push_str("  \"version\": \"2.1.0\",\n")
+    out.push_str("  \"runs\": [\n    {\n      \"tool\": {\n        \"driver\": {\n")
+    out.push_str("          \"name\": \"gd-tools\",\n")
+    out.push_str("          \"rules\": [")
+    if sorted_rules.len() > 0 {
+        out.push_str("\n")
+        for i in 0..sorted_rules.len() {
+            let rule = sorted_rules[i].clone()
+            out.push_str("            {\n")
+            out.push_str("              \"id\": ")
+            push_lint_json_string(mut out, rule.clone())
+            out.push_str(",\n              \"name\": ")
+            push_lint_json_string(mut out, rule.clone())
+            out.push_str(",\n              \"shortDescription\": {\n                \"text\": ")
+            push_lint_json_string(mut out, rule.clone())
+            out.push_str("\n              },\n")
+            out.push_str("              \"defaultConfiguration\": {\n                \"level\": \"error\"\n              }\n")
+            out.push_str("            }")
+            if i + 1 < sorted_rules.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+        out.push_str("          ],\n")
+    } else {
+        out.push_str("],\n")
+    }
+    out.push_str("          \"version\": \"1.0.0\",\n")
+    out.push_str("          \"semanticVersion\": \"1.0.0\"\n")
+    out.push_str("        }\n      },\n")
+    out.push_str("      \"results\": [")
+    if issues.len() > 0 {
+        out.push_str("\n")
+        for i in 0..issues.len() {
+            let issue = issues[i].clone()
+            let level = sarif_level(issue.severity.clone())
+            out.push_str("        {\n")
+            out.push_str("          \"level\": ")
+            push_lint_json_string(mut out, level.clone())
+            out.push_str(",\n          \"message\": {\n            \"text\": ")
+            push_lint_json_string(mut out, issue.message.clone())
+            out.push_str("\n          }")
+            if issue.rule.len() > 0 {
+                out.push_str(",\n          \"ruleId\": ")
+                push_lint_json_string(mut out, issue.rule.clone())
+            }
+            let uri = normalize_sarif_uri(issue.file.clone())
+            if uri.len() > 0 {
+                out.push_str(",\n          \"locations\": [\n            {\n              \"physicalLocation\": {\n")
+                out.push_str("                \"artifactLocation\": {\n                  \"uri\": ")
+                push_lint_json_string(mut out, uri)
+                out.push_str("\n                }")
+                if issue.line >= 1 || issue.column >= 1 {
+                    out.push_str(",\n                \"region\": {")
+                    let first = true
+                    if issue.line >= 1 {
+                        out.push_str("\n                  \"startLine\": ${issue.line}")
+                        first = false
+                    }
+                    if issue.column >= 1 {
+                        if !first {
+                            out.push_str(",")
+                        }
+                        out.push_str("\n                  \"startColumn\": ${issue.column}")
+                    }
+                    out.push_str("\n                }")
+                }
+                out.push_str("\n              }\n            }\n          ]")
+            }
+            out.push_str("\n        }")
+            if i + 1 < issues.len() {
+                out.push_str(",\n")
+            } else {
+                out.push_str("\n")
+            }
+        }
+        out.push_str("      ]\n")
+    } else {
+        out.push_str("]\n")
+    }
+    out.push_str("    }\n  ]\n}")
+    out.finish()
+}
