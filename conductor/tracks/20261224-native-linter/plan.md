@@ -106,6 +106,18 @@
 **Checkpoint:** 26f3ce2
 **Evidence:** conductor/tracks/20261224-native-linter/verification/phase-4.md
 
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F2 from round 1 while preserving pinned parity and documented scope limits.
+- **Depends on:** Phase 4
+- **Covers:** F1, F2
+- **Touches:** `blood/packages/gdtoolkit/regex.blood`, `blood/packages/gdtoolkit/config.blood`, `blood/packages/gdtoolkit/tests.blood`, `blood/packages/gdtools/lint_runner.blood`, `blood/packages/gdtools/lint_tests.blood`, `docs/native-linter.md`
+- **Verification:** `cd blood && blood check && blood lint && blood test && blood build lintprobe.main -o .blood/bin/lintprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && git diff --exit-code origin/main -- gd-tools compat/goldens`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 naming regex Python semantics** — covers: F1
+- [ ] **R1.T2: Resolve F2 skipped-file warning bytes** — covers: F2
+
 <!--
 The primary appends after acceptance:
 **Result:** verified
