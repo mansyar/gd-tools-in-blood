@@ -14,20 +14,24 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-2, NFR-3, NFR-4, AC-2
 - **Touches:** `blood/packages/gdtoolkit/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** in_progress
 
-- [ ] **P1.T1: Model pinned lint configuration and safe YAML loading** — covers: FR-2
-  - [ ] **P1.T1.1: Add exact `DEFAULT_CONFIG` values and typed config access/merge behavior**
-  - [ ] **P1.T1.2: Add safe YAML loading, missing-default fill, unknown-key tolerance, and validation errors for bad YAML/mappings/types/regexes**
-- [ ] **P1.T2: Implement all pinned rule families in exact evaluation order** — covers: FR-1
-  - [ ] **P1.T2.1: Implement design, format, and class-definition-order checks with pinned messages and positions**
-  - [ ] **P1.T2.2: Implement naming, basic, if/return, and misc checks, including disabled rules and configurable patterns/thresholds**
-- [ ] **P1.T3: Add directive filtering and syntax-error result API** — covers: FR-3, FR-1
-  - [ ] **P1.T3.1: Implement `# gdlint: ignore/disable/enable` parsing and pinned line/range filtering**
-  - [ ] **P1.T3.2: Expose the public lint API returning ordered issues or a structured native parser syntax error**
-- [ ] **P1.T4: Add engine tests and edge fixtures** — covers: FR-1, FR-2, FR-3
-  - [ ] **P1.T4.1: Cover every rule/rule family, default vs configured behavior, class ordering, and name patterns**
-  - [ ] **P1.T4.2: Cover directives, whitespace/tabs/multiline strings, Unicode/CRLF/empty source, malformed config, and syntax errors**
+- [x] **P1.T1: Model pinned lint configuration and safe YAML loading** — covers: FR-2
+  - [x] **P1.T1.1: Add exact `DEFAULT_CONFIG` values and typed config access/merge behavior**
+  - [x] **P1.T1.2: Add safe YAML loading, missing-default fill, unknown-key tolerance, and validation errors for bad YAML/mappings/types/regexes**
+- [x] **P1.T2: Implement all pinned rule families in exact evaluation order** — covers: FR-1
+  - [x] **P1.T2.1: Implement design, format, and class-definition-order checks with pinned messages and positions**
+  - [x] **P1.T2.2: Implement naming, basic, if/return, and misc checks, including disabled rules and configurable patterns/thresholds**
+- [x] **P1.T3: Add directive filtering and syntax-error result API** — covers: FR-3, FR-1
+  - [x] **P1.T3.1: Implement `# gdlint: ignore/disable/enable` parsing and pinned line/range filtering**
+  - [x] **P1.T3.2: Expose the public lint API returning ordered issues or a structured native parser syntax error**
+- [x] **P1.T4: Add engine tests and edge fixtures** — covers: FR-1, FR-2, FR-3
+  - [x] **P1.T4.1: Cover every rule/rule family, default vs configured behavior, class ordering, and name patterns**
+  - [x] **P1.T4.2: Cover directives, whitespace/tabs/multiline strings, Unicode/CRLF/empty source, malformed config, and syntax errors**
+
+**Result:** verified
+**Checkpoint:** e2ac825
+**Evidence:** conductor/tracks/20261224-native-linter/verification/phase-1.md
 
 ## Phase 2: `gdtools lint` CLI, runner, and report formats
 
