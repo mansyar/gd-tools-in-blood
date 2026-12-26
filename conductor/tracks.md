@@ -7,4 +7,4 @@
 - [x] **Track: Implement lossless GDScript parser with spans, trivia, diagnostics, and recovery** — [20261223-lossless-gdscript-parser](./archive/20261223-lossless-gdscript-parser/index.md) — feature — high
 - [x] **Track: Implement native test-runner vertical slice** — [20261224-native-test-runner-vertical-slice](./archive/20261224-native-test-runner-vertical-slice/index.md) — feature — high
 - [x] **Track: Deploy coverage addon dependency for the native test runner engine preload** — [20261224-deploy-coverage-addon-preload](./archive/20261224-deploy-coverage-addon-preload/index.md) — bug — high
-- [ ] **Track: Implement native linter with pinned gdtoolkit parity** — [20261224-native-linter](./tracks/20261224-native-linter/index.md) — feature — high
+- [~] **Track: Implement native linter with pinned gdtoolkit parity** — [20261224-native-linter](./tracks/20261224-native-linter/index.md) — feature — high
