@@ -90,17 +90,21 @@
 - **Covers:** FR-10, FR-11, FR-12, NFR-1, NFR-6, AC-6, AC-7
 - **Touches:** `.github/workflows/ci.yml`, `README.md`, `blood/README.md`, `docs/cli-contract.md`, `docs/native-linter.md`, `compat/README.md`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build lintprobe.main -o .blood/bin/lintprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))" && git diff --exit-code origin/main -- gd-tools compat/goldens`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Wire linter probe build and comparator into CI contract job** — covers: FR-11
-  - [ ] **P4.T1.1: Add build step for `lintprobe` and run `compare-native-linter` beside parser parity**
-  - [ ] **P4.T1.2: Validate workflow YAML and confirm existing parser/contract steps remain intact**
-- [ ] **P4.T2: Update product and compatibility documentation** — covers: FR-12
-  - [ ] **P4.T2.1: Document lint engine API, config/gdlintrc resolution, rules, directives, CLI options, envelopes, exit codes, formats, and errors**
-  - [ ] **P4.T2.2: Document comparator commands/evidence, intentional divergences (structured config errors, ANSI styling), serial/no-cache behavior, and follow-up debt**
-- [ ] **P4.T3: Run final parity and scope audit** — covers: FR-10, FR-11, FR-12, NFR-1, NFR-6
-  - [ ] **P4.T3.1: Run all configured static/unit/contract checks, comparator, manifest verification, and confirm `gd-tools/` and goldens are untouched**
-  - [ ] **P4.T3.2: Record follow-up cache/parallel-performance debt at completion and prepare phase evidence**
+- [x] **P4.T1: Wire linter probe build and comparator into CI contract job** — covers: FR-11
+  - [x] **P4.T1.1: Add build step for `lintprobe` and run `compare-native-linter` beside parser parity**
+  - [x] **P4.T1.2: Validate workflow YAML and confirm existing parser/contract steps remain intact**
+- [x] **P4.T2: Update product and compatibility documentation** — covers: FR-12
+  - [x] **P4.T2.1: Document lint engine API, config/gdlintrc resolution, rules, directives, CLI options, envelopes, exit codes, formats, and errors**
+  - [x] **P4.T2.2: Document comparator commands/evidence, intentional divergences (structured config errors, ANSI styling), serial/no-cache behavior, and follow-up debt**
+- [x] **P4.T3: Run final parity and scope audit** — covers: FR-10, FR-11, FR-12, NFR-1, NFR-6
+  - [x] **P4.T3.1: Run all configured static/unit/contract checks, comparator, manifest verification, and confirm `gd-tools/` and goldens are untouched**
+  - [x] **P4.T3.2: Record follow-up cache/parallel-performance debt at completion and prepare phase evidence**
+
+**Result:** verified
+**Checkpoint:** 26f3ce2
+**Evidence:** conductor/tracks/20261224-native-linter/verification/phase-4.md
 
 <!--
 The primary appends after acceptance:
