@@ -336,6 +336,22 @@ test "skipped source warnings match Python UTF-8 and OSError bytes" {
             LintSourceRead.Skip(_) => assert false
         }
 
+        let escaped_display = "project/\u{00a0}missing\u{200b}.gd"
+        let escaped_path = std.path.join(work.clone(), escaped_display.clone())
+        match read_lint_source(escaped_display, escaped_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/\u{00a0}missing\u{200b}.gd: [Errno 2] No such file or directory: 'project/\\xa0missing\\u200b.gd'",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        let supplemental_display = "project/\u{1d173}missing.gd"
+        let supplemental_path = std.path.join(work.clone(), supplemental_display.clone())
+        match read_lint_source(supplemental_display, supplemental_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/\u{1d173}missing.gd: [Errno 2] No such file or directory: 'project/\\U0001d173missing.gd'",
+            LintSourceRead.Read(_) => assert false
+        }
+
         let missing_path = std.path.join(work.clone(), "project/missing.gd")
         match read_lint_source("project/missing.gd", missing_path) {
             LintSourceRead.Skip(warning) => assert warning

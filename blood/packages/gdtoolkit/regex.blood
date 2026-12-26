@@ -16,7 +16,8 @@ priv struct RFlags {
     ignore_case: bool,
     multiline: bool,
     dotall: bool,
-    ascii: bool
+    ascii: bool,
+    explicit_unicode: bool
 }
 
 @derive(Copy, Eq)
@@ -144,14 +145,17 @@ priv fn flag_apply(flags: RFlags, letter: u32, enable: bool) -> Option<RFlags> {
         return .Some(out)
     }
     if letter == 97u32 {
-        out.ascii = enable
+        if !enable || out.explicit_unicode {
+            return .None
+        }
+        out.ascii = true
         return .Some(out)
     }
     if letter == 117u32 {
-        if !enable {
+        if !enable || out.ascii {
             return .None
         }
-        out.ascii = false
+        out.explicit_unicode = true
         return .Some(out)
     }
     // L (locale), x (verbose), and unknown flags are unsupported.
@@ -882,7 +886,8 @@ pub fn compile_regex(pattern: str) -> Option<Regex> {
             ignore_case: false,
             multiline: false,
             dotall: false,
-            ascii: false
+            ascii: false,
+            explicit_unicode: false
         },
         at_start: true,
         error: .None

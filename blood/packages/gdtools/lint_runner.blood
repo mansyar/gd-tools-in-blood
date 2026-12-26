@@ -189,6 +189,95 @@ priv fn errno_info(kind: std.sys.IoKind) -> (i32, str) {
     }
 }
 
+priv fn push_hex_width(mut out: std.text.Builder, value: u64, width: u64) {
+    let divisor: u64 = if width == 8u64 {
+        268435456u64
+    } else if width == 4u64 {
+        4096u64
+    } else {
+        16u64
+    }
+    let i: u64 = 0
+    while i < width {
+        out.push_str(hex_digit_lower((value / divisor) % 16u64))
+        divisor = divisor / 16u64
+        i += 1u64
+    }
+}
+
+priv fn is_nonprintable_cp(cp: u32) -> bool {
+    if cp == 32u32 {
+        return false
+    }
+    if cp < 32u32 || (cp >= 127u32 && cp <= 159u32) {
+        return true
+    }
+    if cp >= 55296u32 && cp <= 57343u32 {
+        return true
+    }
+    if cp >= 57344u32 && cp <= 63743u32 {
+        return true
+    }
+    if cp >= 983040u32 && cp <= 1114109u32 {
+        return true
+    }
+    if std.text.is_whitespace(std.text.Char(cp)) {
+        return true
+    }
+    if cp == 173u32 {
+        return true
+    }
+    if cp >= 1536u32 && cp <= 1541u32 {
+        return true
+    }
+    if cp == 1564u32 || cp == 1757u32 || cp == 1807u32 {
+        return true
+    }
+    if cp == 2192u32 || cp == 2193u32 || cp == 2274u32 {
+        return true
+    }
+    if cp == 6158u32 {
+        return true
+    }
+    if cp >= 8203u32 && cp <= 8207u32 {
+        return true
+    }
+    if cp >= 8234u32 && cp <= 8238u32 {
+        return true
+    }
+    if cp >= 8288u32 && cp <= 8292u32 {
+        return true
+    }
+    if cp >= 8294u32 && cp <= 8303u32 {
+        return true
+    }
+    if cp >= 65529u32 && cp <= 65531u32 {
+        return true
+    }
+    if cp == 65279u32 {
+        return true
+    }
+    if cp == 69821u32 || cp == 69837u32 {
+        return true
+    }
+    if cp >= 78896u32 && cp <= 78911u32 {
+        return true
+    }
+    if cp >= 113824u32 && cp <= 113827u32 {
+        return true
+    }
+    if cp >= 119155u32 && cp <= 119162u32 {
+        return true
+    }
+    if cp == 917505u32 {
+        return true
+    }
+    if cp >= 917536u32 && cp <= 917631u32 {
+        return true
+    }
+    false
+}
+
 priv fn python_path_repr(value: str) -> str {
     let quote: u8 = if value.contains("'") && !value.contains("\"") { 34u8 } else { 39u8 }
     let quote_text = if quote == 34u8 { "\"" } else { "'" }
@@ -206,24 +295,35 @@ priv fn python_path_repr(value: str) -> str {
             out.push_str_range(value, i, 1u64)
             i += 1u64
             raw_start = i
-        } else if b < 32u8 || b == 127u8 {
+            continue
+        }
+        let decoded = std.text.decode_char(value, i)
+        let cp = decoded.c
+        let next = i + decoded.len
+        if is_nonprintable_cp(cp) {
             if raw_start < i {
                 out.push_str_range(value, raw_start, i - raw_start)
             }
-            if b == 10u8 {
+            if cp == 10u32 {
                 out.push_str("\\n")
-            } else if b == 13u8 {
+            } else if cp == 13u32 {
                 out.push_str("\\r")
-            } else if b == 9u8 {
+            } else if cp == 9u32 {
                 out.push_str("\\t")
-            } else {
+            } else if cp <= 255u32 {
                 out.push_str("\\x")
-                push_byte_hex(mut out, b.to_u64())
+                push_hex_width(mut out, cp.to_u64(), 2u64)
+            } else if cp <= 65535u32 {
+                out.push_str("\\u")
+                push_hex_width(mut out, cp.to_u64(), 4u64)
+            } else {
+                out.push_str("\\U")
+                push_hex_width(mut out, cp.to_u64(), 8u64)
             }
-            i += 1u64
+            i = next
             raw_start = i
         } else {
-            i += 1u64
+            i = next
         }
     }
     if raw_start < value.len() {

@@ -99,7 +99,9 @@ surface. Supported syntax:
 - Capturing `(...)` and non-capturing `(?:...)` groups, alternation, greedy or
   lazy repetition (`*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` with optional `?`), and
   inline flags: global `(?imsau)` at the start of the pattern and scoped
-  `(?imsau-ims:...)`. Ignore-case uses simple case folding via
+  `(?imsau-ims:...)`. `a` (ASCII) and `u` (Unicode) cannot be combined, `a`/`u`
+  cannot be turned off, and repeated same flags are allowed; scoped flags
+  restore after `)`. Ignore-case uses simple case folding via
   `lower_char`/`upper_char`.
 
 Unsupported Python constructs are rejected as invalid regex configuration rather
@@ -239,11 +241,13 @@ the development comparator and tests to pin deterministic non-TTY capture.
   `<display_path>` is the path as discovered and `<detail>` reproduces Python's
   error text:
   - filesystem errors use Python `OSError` form
-    `[Errno N] strerror: '<display_path>'` (for example
-    `[Errno 2] No such file or directory: '...'`,
-    `[Errno 21] Is a directory: '...'`,
-    `[Errno 20] Not a directory: '...'`, or
-    `[Errno 13] Permission denied: '...'`); mapped Blood I/O kinds use their
+    `[Errno N] strerror: '<display_path>'`, where `<display_path>` uses Python
+    `repr` quoting and escaping (backslash/quote escapes, `\n`/`\r`/`\t`, and
+    `\xNN`/`\uNNNN`/`\UNNNNNNNN` for non-printable code points including
+    control, separator, format, and private-use ranges; ASCII space stays
+    unescaped). For example `[Errno 2] No such file or directory: '...'`,
+    `[Errno 21] Is a directory: '...'`, `[Errno 20] Not a directory: '...'`, or
+    `[Errno 13] Permission denied: '...'`; mapped Blood I/O kinds use their
     standard OS errno/strerror, with a deterministic fallback for unmapped
     codes;
   - invalid UTF-8 uses strict Python decode-error form:
