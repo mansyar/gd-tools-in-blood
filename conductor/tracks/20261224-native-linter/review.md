@@ -119,7 +119,9 @@ regex engine, lint runner warnings, tests, and related docs.
 
 ## Doc sync
 
-`pending` — post-review documentation sync occurs after review passes.
+`none` — behavioral docs (`docs/native-linter.md`) were updated with the review
+fixes in `409cd0b`; no additional post-review documentation changes were
+required.
 
 ## History
 
