@@ -1,0 +1,35 @@
+{
+  "id": "20261226-native-formatter",
+  "title": "Implement native formatter with byte parity and safety gates",
+  "type": "feature",
+  "status": "new",
+  "priority": "high",
+  "depends_on": [
+    "20261223-gdtoolkit-compatibility-oracle-harness",
+    "20261223-shared-cli-contract",
+    "20261223-lossless-gdscript-parser"
+  ],
+  "created_at": "2026-12-27T04:57:12+07:00",
+  "updated_at": "2026-12-27T04:57:12+07:00",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261226-native-formatter",
+  "base_branch": "main",
+  "base_sha": "2b36678a244bb0a667c7ce24bf7876f457358a11",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 0,
+    "tasks_total": 55,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
