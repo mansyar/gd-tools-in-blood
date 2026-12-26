@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 28 -->
+<!-- next-rm-id: 29 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -36,6 +36,7 @@
 | RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-27 | Add native parity comparators to the CI contract job | chore | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
+| RM-28 | Add persistent lint cache and parallel worker execution | feature | medium | 20261224-native-linter | — | implement:20261224-native-linter |
 
 ## Later
 
