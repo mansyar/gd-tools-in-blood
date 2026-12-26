@@ -1,0 +1,276 @@
+namespace lintprobe;
+
+// Dev-only observation probe for the native GDScript linter.
+//
+// Usage: lintprobe --batch <config.yaml> <path>...
+//
+// Emits deterministic JSON direct `gdtoolkit.lint_code` observations for one
+// materialized gdlint YAML configuration and the provided input files.
+
+priv fn hex_digit(value: u64) -> str {
+    match value {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f"
+    }
+}
+
+priv fn push_hex2(mut out: std.text.Builder, value: u64) {
+    out.push_str(hex_digit((value / 16) % 16))
+    out.push_str(hex_digit(value % 16))
+}
+
+priv fn push_json_string(mut out: std.text.Builder, value: str) {
+    out.push_str("\"")
+    let n = value.len()
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < n {
+        let b = std.text.byte(value, i)
+        let needs_escape = b == 92 || b == 34 || b == 10 || b == 13 || b == 9 || b == 8 || b == 12 || b < 32
+        if needs_escape {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if b == 92 {
+                out.push_str("\\\\")
+            } else if b == 34 {
+                out.push_str("\\\"")
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 9 {
+                out.push_str("\\t")
+            } else if b == 8 {
+                out.push_str("\\b")
+            } else if b == 12 {
+                out.push_str("\\f")
+            } else {
+                out.push_str("\\u00")
+                push_hex2(mut out, b.to_u64())
+            }
+            i += 1
+            raw_start = i
+        } else {
+            i += 1
+        }
+    }
+    if raw_start < n {
+        out.push_str_range(value, raw_start, n - raw_start)
+    }
+    out.push_str("\"")
+}
+
+priv fn push_u64(mut out: std.text.Builder, value: u64) {
+    out.push_str("${value}")
+}
+
+priv fn push_optional_u64_field(mut out: std.text.Builder, name: str, value: Option<u64>) {
+    out.push_str(",\"${name}\":")
+    match value {
+        Option.Some(number) => push_u64(mut out, number),
+        Option.None => out.push_str("null")
+    }
+}
+
+priv fn sorted_names(names: Vec<str>) -> Vec<str> {
+    let sorted = names.clone()
+    sorted.sort()
+    sorted
+}
+
+priv fn push_name_array(mut out: std.text.Builder, names: Vec<str>) {
+    out.push_str("[")
+    for i in 0..names.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        push_json_string(mut out, names[i].clone())
+    }
+    out.push_str("]")
+}
+
+priv fn push_token_json(mut out: std.text.Builder, token: gdtoolkit.SyntaxTokenInfo) {
+    out.push_str("{\"type\":")
+    push_json_string(mut out, token.token_type.clone())
+    out.push_str(",\"value\":")
+    push_json_string(mut out, token.value.clone())
+    out.push_str("}")
+}
+
+priv fn push_history_json(mut out: std.text.Builder, tokens: Vec<gdtoolkit.SyntaxTokenInfo>) {
+    out.push_str("[")
+    for i in 0..tokens.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        push_token_json(mut out, tokens[i].clone())
+    }
+    out.push_str("]")
+}
+
+/// Serialize one structured syntax error with the committed baseline's
+/// field presence rules: line/column/offset are always present (null when
+/// absent), while token/expected/char/allowed/previous_tokens are emitted
+/// only when present, with expected/allowed sets canonically sorted.
+priv fn push_error_json(mut out: std.text.Builder, error: gdtoolkit.SyntaxErrorInfo) {
+    out.push_str("{\"error_kind\":")
+    push_json_string(mut out, error.error_kind.clone())
+    out.push_str(",\"message\":")
+    push_json_string(mut out, error.message.clone())
+    push_optional_u64_field(mut out, "line", error.line)
+    push_optional_u64_field(mut out, "column", error.column)
+    push_optional_u64_field(mut out, "offset", error.offset)
+    if error.token is .Some(token) {
+        out.push_str(",\"token\":")
+        push_token_json(mut out, token.clone())
+    }
+    if error.expected.len() > 0 {
+        out.push_str(",\"expected\":")
+        push_name_array(mut out, sorted_names(error.expected.clone()))
+    }
+    if error.char is .Some(ch) {
+        out.push_str(",\"char\":")
+        push_json_string(mut out, ch.clone())
+    }
+    if error.allowed.len() > 0 {
+        out.push_str(",\"allowed\":")
+        push_name_array(mut out, sorted_names(error.allowed.clone()))
+    }
+    if error.previous_tokens.len() > 0 {
+        out.push_str(",\"previous_tokens\":")
+        push_history_json(mut out, error.previous_tokens.clone())
+    }
+    out.push_str("}")
+}
+
+priv fn push_issue_json(mut out: std.text.Builder, issue: gdtoolkit.Issue) {
+    out.push_str("{\"line\":")
+    push_u64(mut out, issue.line)
+    out.push_str(",\"column\":")
+    push_u64(mut out, issue.column)
+    out.push_str(",\"rule\":")
+    push_json_string(mut out, issue.rule.clone())
+    out.push_str(",\"message\":")
+    push_json_string(mut out, issue.message.clone())
+    out.push_str(",\"severity\":")
+    push_json_string(mut out, issue.severity.clone())
+    out.push_str("}")
+}
+
+priv fn config_error_kind_name(kind: gdtoolkit.ConfigErrorKind) -> str {
+    match kind {
+        gdtoolkit.ConfigErrorKind.YamlSyntax => "YamlSyntax",
+        gdtoolkit.ConfigErrorKind.NonMapping => "NonMapping",
+        gdtoolkit.ConfigErrorKind.InvalidType => "InvalidType",
+        gdtoolkit.ConfigErrorKind.InvalidValue => "InvalidValue",
+        gdtoolkit.ConfigErrorKind.InvalidRegex => "InvalidRegex"
+    }
+}
+
+priv fn push_observation_json(
+    mut out: std.text.Builder,
+    path: str,
+    result: gdtoolkit.LintResult
+) {
+    out.push_str("{\"path\":")
+    push_json_string(mut out, path.clone())
+    match result {
+        gdtoolkit.LintResult.Ok { issues } => {
+            out.push_str(",\"status\":\"ok\",\"issues\":[")
+            for i in 0..issues.len() {
+                if i > 0 {
+                    out.push_str(",")
+                }
+                push_issue_json(mut out, issues[i].clone())
+            }
+            out.push_str("]}")
+        }
+        gdtoolkit.LintResult.SyntaxError { error } => {
+            out.push_str(",\"status\":\"syntax_error\",\"issues\":[],\"error\":")
+            push_error_json(mut out, error.clone())
+            out.push_str("}")
+        }
+        gdtoolkit.LintResult.ConfigError { error } => {
+            out.push_str(",\"status\":\"config_error\",\"issues\":[],\"config_error\":{\"kind\":")
+            push_json_string(mut out, config_error_kind_name(error.kind))
+            out.push_str(",\"message\":")
+            push_json_string(mut out, error.message.clone())
+            out.push_str("}}")
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() < 2 || args[0] != "--batch" {
+        std.sys.Stdio.eprintln("usage: lintprobe --batch <config.yaml> <path>...")
+        return 2
+    }
+    let config_path = args[1].clone()
+    let config_text = try {
+        std.sys.Fs.read_text(config_path.clone())?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("lintprobe: failed to read ${config_path}")
+            return 1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("lintprobe: invalid utf-8 in ${config_path}")
+            return 1
+        },
+    }
+    let config = match gdtoolkit.load_config_text(config_text) {
+        gdtoolkit.ConfigResult.Ok { config: loaded } => loaded,
+        gdtoolkit.ConfigResult.Err { error } => {
+            std.sys.Stdio.eprintln("lintprobe: invalid config: ${error.message}")
+            return 1
+        }
+    }
+    let out = std.text.Builder.new()
+    out.push_str("{\"schema_version\":1,\"inputs\":[")
+    let i: u64 = 2
+    while i < args.len() {
+        let path = args[i].clone()
+        let source = try {
+            std.sys.Fs.read_text(path.clone())?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("lintprobe: failed to read ${path}")
+                return 1
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("lintprobe: invalid utf-8 in ${path}")
+                return 1
+            },
+        }
+        if i > 2 {
+            out.push_str(",")
+        }
+        let result = gdtoolkit.lint_code(source, config)
+        push_observation_json(mut out, path, result)
+        i += 1
+    }
+    out.push_str("]}")
+    try {
+        std.sys.Stdio.write_out(out.finish())?
+        std.sys.Stdio.write_out("\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

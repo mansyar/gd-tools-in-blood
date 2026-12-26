@@ -5,17 +5,23 @@ Rebuilding [`gd-tools`](https://github.com/mansyar/gd-tools) and the parts of
 [Blood](https://github.com/anomalyco/blood) — Anomaly's pre-alpha systems
 language.
 
-**Status:** active implementation (2026-12-23). The pure-Blood lossless
-GDScript lexer/parser (`gdscript`), the shared config/CLI/discovery slice
-(`gdtools`), the dev-only parser observation probe (`gdscriptprobe`) and
-runtime capability probes (`runtimeprobes`) are implemented and tested on Linux.
-The pinned Python/gdtoolkit compatibility harness under `compat/` verifies
-goldens and native parity for the parser (`compare-native-parser`) and CLI
-contract (`compare-native`). The linter, formatter, test runner, and coverage
-planner are the remaining product work; Windows validation is deferred (RM-18).
+**Status:** active implementation (2026-12-26). The pure-Blood lossless
+GDScript lexer/parser (`gdscript`), the native linter/search toolkit
+(`gdtoolkit`), the shared config/CLI/discovery slice and native test runner
+(`gdtools`, including `gdtools lint` and `gdtools test`), the dev-only parser
+and linter observation probes (`gdscriptprobe`, `lintprobe`), and runtime
+capability probes (`runtimeprobes`) are implemented and tested on Linux. The
+pinned Python/gdtoolkit compatibility harness under `compat/` verifies goldens
+and native parity for the parser (`compare-native-parser`), linter
+(`compare-native-linter`), CLI contract (`compare-native`), and test runner
+(`compare-native-test-runner`). The formatter and coverage planner are the
+remaining product work (persistent lint cache and parallel workers are deferred
+optimization debt); Windows validation is deferred (RM-18).
 
 Authoritative contracts: [`docs/parser-contract.md`](docs/parser-contract.md)
-(parser API, CST/trivia, diagnostics, recovery/limits, probe/comparator) and
+(parser API, CST/trivia, diagnostics, recovery/limits, probe/comparator),
+[`docs/native-linter.md`](docs/native-linter.md) (linter engine API, config,
+rules/directives, CLI, formats, probe/comparator, divergences), and
 [`docs/cli-contract.md`](docs/cli-contract.md) (shared config/CLI contract).
 
 ## Goal
@@ -60,10 +66,10 @@ gd-tools-in-blood/
 ├── blood/           ← Blood workspace (workspace.blood)
 │   ├── AGENTS.md
 │   ├── workspace.blood
-│   ├── packages/    ← gdscript, gdtoolkit, gdtools, gdscriptprobe, runtimeprobes
+│   ├── packages/    ← gdscript, gdtoolkit, gdtools, gdscriptprobe, lintprobe, runtimeprobes
 │   └── README.md    ← package boundaries, commands, CI status
 ├── compat/          ← dev/CI-only Python/gdtoolkit oracle (venv, corpus, goldens, CLI)
-├── docs/            ← parser-contract.md, cli-contract.md, runtime-capabilities.md
+├── docs/            ← parser-contract.md, native-linter.md, cli-contract.md, runtime-capabilities.md
 ├── conductor/       ← Conductor tracks, specs, plans, verification evidence
 ├── .github/workflows/ci.yml  ← Linux Blood job + Python contract/parity job
 └── gd-tools/        ← upstream Python snapshot, unmodified reference
@@ -137,28 +143,35 @@ blood check                                                   # typecheck + owne
 blood lint                                                    # lint findings
 blood test                                                    # parser/tooling/CLI tests
 blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe    # dev-only parser probe
+blood build lintprobe.main -o .blood/bin/lintprobe            # dev-only linter probe
 blood build gdtools.main -o .blood/bin/gdtools                # standalone native CLI
 .blood/bin/gdtools --smoke                                    # hidden smoke marker
+.blood/bin/gdtools lint path/to/script.gd                     # lint GDScript files
 
 # Compatibility/parity harness (from repository root, after bash compat/bootstrap.sh)
 compat/.venv/bin/python -m gdtools_oracle verify
 compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
+compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m unittest discover -s compat/tests
 ```
 
 Parser parity currently checks all 487 corpus files plus 12 declared edge inputs
-(461 corpus ok / 26 corpus errors; 5 edge ok / 7 edge errors). See
+(461 corpus ok / 26 corpus errors; 5 edge ok / 7 edge errors). Linter parity
+checks 986 direct config/input observations (487 corpus + 6 edge inputs under
+default and configured gdlint configs) plus 8 runner comparisons
+(`checked: 994`). See
 [`docs/parser-contract.md`](docs/parser-contract.md) for the public API,
 grammar/trivia/CST model, spans/locations, diagnostic schema, recovery and
-limits, probe/comparator workflow, and documented divergences.
+limits, probe/comparator workflow, and documented divergences, and
+[`docs/native-linter.md`](docs/native-linter.md) for the linter contract.
 
 ## Open questions for the design thread
 
 _Most strategy questions below were resolved during foundation and parser
 tracks; kept as historical context. Current status and contracts are in
-`docs/parser-contract.md`, `docs/cli-contract.md`, `blood/README.md`, and
-`compat/README.md`._
+`docs/parser-contract.md`, `docs/native-linter.md`, `docs/cli-contract.md`,
+`blood/README.md`, and `compat/README.md`._
 
 1. **Package layout** in `blood/workspace.blood`: single `gd-tools` package vs
    split (`gdtoolkit`-equivalent parser/linter/formatter packages + `gd-tools`

@@ -7,12 +7,15 @@ corpus.
 
 It is the reference oracle for the native Blood implementation. The shared
 config/CLI contract (`blood/packages/gdtools`) is compared against these goldens
-with `compare-native`, and the pure-Blood lossless parser
+with `compare-native`, the pure-Blood lossless parser
 (`blood/packages/gdscript`, observed through the dev-only `gdscriptprobe`) is
-compared with `compare-native-parser`. Remaining native linter, formatter, and
-coverage parity work builds on the same goldens. No Blood package depends on
-`compat/` or Python, and no shipped Blood binary invokes Python or reads
-`compat/` at build or runtime.
+compared with `compare-native-parser`, and the native linter engine
+(`blood/packages/gdtoolkit`) plus its CLI runner are compared with
+`compare-native-linter` using the dev-only `lintprobe`. The native test runner
+is compared with `compare-native-test-runner`. Remaining formatter and coverage
+parity work builds on the same goldens. No Blood package depends on `compat/`
+or Python, and no shipped Blood binary invokes Python or reads `compat/` at
+build or runtime.
 
 ## Requirements and isolation
 
@@ -23,8 +26,8 @@ coverage parity work builds on the same goldens. No Blood package depends on
   hash-pinned distributions from `compat/requirements.lock` into the
   gitignored `compat/.venv`.
 - After bootstrap, `manifest --check`, `generate`, `verify`,
-  `compare-native-parser`, `compare-native`, `compare-native-test-runner`,
-  and the unit tests are fully offline.
+  `compare-native-parser`, `compare-native-linter`, `compare-native`,
+  `compare-native-test-runner`, and the unit tests are fully offline.
 
 ## Bootstrap
 
@@ -56,6 +59,7 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `addon-assets --check` | Verify the bundled addon assets module is byte-identical to the snapshot | 0 ok, 1 drift/error |
 | `compare-native --binary PATH` | Dev-only comparison of contract vectors against a native executable | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-parser --binary PATH` | Dev-only comparison of 487 corpus + 12 edge parser observations against `gdscriptprobe` | 0 ok, 1 mismatch/error/missing binary |
+| `compare-native-linter --probe PATH --binary PATH` | Dev-only comparison of 986 direct linter observations + 8 runner comparisons against `lintprobe` and `gdtools` | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-test-runner --binary PATH` | Dev-only comparison of deterministic test-runner CLI vectors, JUnit bytes, and addon hashes against a native executable | 0 ok, 1 mismatch/error/missing binary |
 
 Output is deterministic JSON. The `manifest --check` command reports
@@ -77,7 +81,11 @@ native parser probe (`blood/packages/gdscriptprobe`) once over all corpus and
 declared edge inputs and reports deterministic JSON with `checked` and
 `mismatches`; it exits nonzero on mismatches, probe failure/invalid output, or
 a missing/invalid baseline, manifest, or binary. See "Native parser comparator"
-below.
+below. `compare-native-linter --probe PATH --binary PATH` runs the dev-only
+`lintprobe` and `gdtools lint` against the committed linter baseline (994
+checks total) and exits nonzero on mismatches, child failures/invalid output,
+or a missing/invalid baseline, manifest, probe, or CLI binary. See "Native
+linter comparator" below.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -223,6 +231,67 @@ Comparator test coverage (`compat/tests/test_parser_compare.py`) exercises a
 passing dummy probe, injected status/diagnostic/round-trip mismatches with
 deterministic mismatch records, probe crash/invalid output errors, and
 missing/non-executable binary errors.
+
+## Native linter comparator
+
+The native linter engine (`blood/packages/gdtoolkit`) and `gdtools lint` are
+implemented in pure Blood and documented in
+[`docs/native-linter.md`](../docs/native-linter.md). The comparator is dev-only
+and never enters product code or the `gdtools` binary.
+
+Workflow (from the repository root, after `bash compat/bootstrap.sh`):
+
+```sh
+cd blood
+blood pkg fetch
+blood build lintprobe.main -o .blood/bin/lintprobe
+blood build gdtools.main -o .blood/bin/gdtools
+cd ..
+compat/.venv/bin/python -m gdtools_oracle compare-native-linter \
+  --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools
+```
+
+`lintprobe` is a dev-only workspace member (`blood/packages/lintprobe`) used as
+`lintprobe --batch <config.yaml> <path>...`; it emits deterministic JSON
+`{"schema_version": 1, "inputs": [...]}` with per-input `path`, `status`
+(`ok`, `syntax_error`, or `config_error`), ordered `issues`, and structured
+canonical syntax/config error records (optional absent fields omitted, sorted
+`expected`/`allowed`). Exit codes are `0` success, `1` read/UTF-8/config
+failure, and `2` usage error.
+
+`compare-native-linter` validates the committed
+`compat/goldens/linter/baseline.json` and manifest, materializes the two gdlint
+configs (`default`, `configured`) and 6 declared edge inputs, and invokes the
+probe once per config over all 487 corpus paths plus 6 edge paths (986 direct
+observations). For each observation it compares presence, status, exact ordered
+issue fields/messages/locations/severity, and canonicalized structured error
+records. It then materializes the 3 runner fixtures (`clean.gd`,
+`lint_issues.gd`, `invalid_indent.gd`) and runs `gdtools lint --no-cache -j 1
+--report-format <format>` for `text`, `json`, `sarif`, and `github-actions`,
+both directly and with root `--json` (8 runner comparisons), comparing exit
+codes, normalized stdout/stderr bytes, JSON result counts/issues, envelope
+values, and envelope/data/issue/error key order. Total `checked` is `994`.
+
+Child invocations use a 120-second timeout and sanitized environment
+`GD_TOOLS_NO_UPDATE_CHECK=1`, `COLUMNS=10000`, `NO_COLOR=1`, and
+`PYTHONDONTWRITEBYTECODE=1`. Temporary fixture paths and checkout roots are
+normalized to `<TEMP_DIR>`; everything else, including JSON key order, is
+strict. The comparator reports
+`{command: "compare-native-linter", status: "ok"|"mismatch", probe, binary,
+checked, mismatches: [{id, surface, expected, actual}]}` and exits `0` only on
+zero mismatches, `1` on mismatch, child failure/invalid output, timeout,
+missing/invalid baseline or manifest, or missing/non-executable probe/CLI
+binary. Stable error codes include `linter_baseline_missing`,
+`linter_baseline_invalid`, `native_binary_missing`,
+`native_binary_not_executable`, `native_linter_probe_failed`,
+`native_linter_probe_invalid`, `native_linter_cli_failed`, and
+`native_linter_cli_invalid`.
+
+Comparator test coverage (`compat/tests/test_linter_compare.py`) exercises a
+passing dummy probe/CLI, injected direct status/issue/error/missing-observation
+mismatches, runner stdout/stderr/exit/envelope/key-order mismatches, structured
+child failures, missing/non-executable binaries, missing baseline, CLI help,
+and canonical error/normalization behavior.
 
 ## Native test-runner oracle and fixture project
 
@@ -413,9 +482,11 @@ compat/goldens/
   order. `format_lint_text` prints directly to the shared
   `gd_tools.output.console` and returns `None`; capture pins a 10000-column
   non-TTY Rich console. Godot dependency is not required for any captured
-  pure-Python surface. Project-root/gdlintrc discovery, persistent cache
-  hits, parallel worker scheduling, CLI exit codes, and external terminal
-  styling are documented limitations rather than captured output.
+  pure-Python surface. The native comparator covers project-root/gdlintrc
+  discovery, CLI exits/envelopes/formats, and structured config errors through
+  its materialized runner fixtures; persistent cache hits, parallel worker
+  scheduling, and interactive external terminal styling remain documented
+  limitations rather than captured output.
 - `compat/goldens/coverage/baseline.json` and
   `compat/goldens/coverage/plans/*.json` capture the gd-tools coverage planner
   (`gd_tools.coverage.plan_generator.generate_plan`, `read_plan_json`, and
@@ -518,7 +589,10 @@ cover the oracle CLI, environment checks, manifest/corpus integrity, all golden
 generators/verifiers, `compare-native` (including missing/invalid binaries and
 deterministic mismatch records), `compare-native-parser` (passing dummy
 probe, injected status/diagnostic/round-trip mismatches, probe crash/invalid
-output, and missing/non-executable binary), and
+output, and missing/non-executable binary), `compare-native-linter` (passing
+dummy probe/CLI, injected direct and runner mismatches, structured child
+failures, missing/non-executable binaries, missing baseline, and canonical
+error/normalization behavior), and
 `compare-native-test-runner` (passing dummy binary, strict exit/stdout/stderr/
 file/addon mismatches, deterministic mismatch reports, invalid/missing
 baseline, and missing/non-executable binary). Test-runner baseline tests also
@@ -534,17 +608,19 @@ determinism, and fixture-project discovery on temporary copies.
   assertion). It is unchanged and runs without Python.
 - `contract` — a separate `ubuntu-latest` job that provisions Python 3.11 with
   `actions/setup-python@v5`, installs Clang/LLD 18 and pinned Blood 0.0.19,
-  runs `blood pkg fetch` and builds `gdscriptprobe.main`, runs
-  `bash compat/bootstrap.sh`, then runs
+  runs `blood pkg fetch` and builds `gdscriptprobe.main`, `lintprobe.main`,
+  and `gdtools.main`, runs `bash compat/bootstrap.sh`, then runs
   `compat/.venv/bin/python -m gdtools_oracle manifest --check`,
   `compat/.venv/bin/python -m gdtools_oracle verify`,
   `compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary
-  blood/.blood/bin/gdscriptprobe`, and
+  blood/.blood/bin/gdscriptprobe`,
+  `compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe
+  blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools`, and
   `compat/.venv/bin/python -m unittest discover -s compat/tests`.
 
 The `contract` job never feeds Python or `compat/` into the `linux` job, build,
-or binary. The `linux` (Blood) job stays Python-free; parser parity is enforced
-in the Linux `contract` job with pinned Blood and Python tooling.
+or binary. The `linux` (Blood) job stays Python-free; parser and linter parity
+are enforced in the Linux `contract` job with pinned Blood and Python tooling.
 
 **Live-CI limitation:** this repository currently has no git remote, so the
 workflow has not executed on GitHub-hosted runners. The workflow file is
@@ -553,16 +629,18 @@ verified locally on Linux with Python 3.11 and the pinned oracle environment.
 
 ## Downstream native-parity usage
 
-The native Blood parser and config/CLI implementations and future linter,
-formatter, coverage, and diagnostic tracks use `compat/goldens/` as the parity
-oracle:
+The native Blood parser, linter, config/CLI, and test-runner implementations
+and future formatter, coverage, and diagnostic tracks use `compat/goldens/` as
+the parity oracle:
 
 - Match structured JSON fields (ordering, issue records, diagnostics, hashes)
   and CLI/library exit codes exactly as committed. Parser parity uses
-  `compare-native-parser` over all 487 corpus + 12 edge observations;
-  documented native-only extensions (recovery, explicit `Error` nodes,
-  `LimitExceeded` depth/diagnostic-cap markers, native CST node kinds) are
-  listed in `docs/parser-contract.md`.
+  `compare-native-parser` over all 487 corpus + 12 edge observations; linter
+  parity uses `compare-native-linter` over 986 direct observations plus 8
+  runner comparisons (`checked: 994`); documented native-only parser extensions
+  (recovery, explicit `Error` nodes, `LimitExceeded` depth/diagnostic-cap
+  markers, native CST node kinds) are listed in `docs/parser-contract.md` and
+  linter divergences are listed in `docs/native-linter.md`.
 - Match formatter output bytes and coverage plan bytes exactly, including line
   endings, trailing newlines, and compact JSON separators.
 - Match config semantics for the captured default and representative
@@ -612,9 +690,19 @@ implementation or runtime dependency. The native implementation lives under
   Missing or non-executable binaries fail with structured errors rather than
   skipped observations. Native-only recovery and limit behavior is covered by
   Blood tests and documented in `docs/parser-contract.md`.
+- **Linter comparison limits:** `compare-native-linter --probe PATH --binary
+  PATH` is a dev-only comparator over committed direct linter observations and
+  materialized runner fixtures; it does not capture persistent cache hits,
+  parallel worker scheduling, interactive terminal/ANSI styling, or
+  standalone `gdlint` behavior. It requires working `lintprobe` and `gdtools`
+  executables plus a valid committed baseline/manifest; missing or
+  non-executable binaries, child failures, and baseline mismatches fail with
+  structured errors rather than being skipped. Structured config errors are
+  intentionally documented divergences rather than byte-matched tracebacks.
 - **No live CI yet:** no git remote exists, so GitHub Actions has not run;
   evidence is local Linux execution plus YAML validation. The `contract` job's
-  Blood build steps mirror the locally verified parser-parity commands.
+  Blood build steps mirror the locally verified parser- and linter-parity
+  commands.
 - **Linux only:** Linux is the authoritative platform. Windows is unverified
   and deferred under roadmap item RM-18.
 - **Product boundary:** `compat/` and Python are development/CI-only; Blood

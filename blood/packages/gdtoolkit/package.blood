@@ -1,7 +1,8 @@
 Package {
-    name: "gdtoolkit"
-    version: "0.1.0"
+    name: "gdtoolkit",
+    version: "0.1.0",
     deps: [
-        Dep { name: "gdscript" }
+        Dep { name: "gdscript" },
+        Dep { name: "yaml", source: .Blood }
     ]
 }

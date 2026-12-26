@@ -2,12 +2,16 @@
 
 This directory is the Blood workspace for the native `gd-tools` replacement.
 It contains three product packages (including `gdscript`, the implemented
-lossless GDScript parser, and `gdtools`, which implements the shared config/CLI
-contract and the native test runner), two dev-only members (`gdscriptprobe`
-and `runtimeprobes`), and pinned Linux CI. Remaining feature work (linter,
-formatter, coverage) is tracked by later tracks. Authoritative contracts:
+lossless GDScript parser; `gdtoolkit`, which implements the linter engine; and
+`gdtools`, which implements the shared config/CLI contract, `gdtools lint`, and
+the native test runner), three dev-only members (`gdscriptprobe`, `lintprobe`,
+and `runtimeprobes`), and pinned Linux CI. Remaining feature work (formatter,
+coverage) is tracked by later tracks; persistent lint cache and parallel worker
+execution are deferred optimization debt. Authoritative contracts:
 [`../docs/parser-contract.md`](../docs/parser-contract.md) for the parser
 API/CST/diagnostics/probe/comparator,
+[`../docs/native-linter.md`](../docs/native-linter.md) for the linter engine,
+config, rules/directives, CLI formats, probe/comparator, and divergences,
 [`../docs/cli-contract.md`](../docs/cli-contract.md) for the shared CLI, and
 [`../docs/native-test-runner.md`](../docs/native-test-runner.md) for the
 native `gdtools test` runner.
@@ -15,23 +19,25 @@ native `gdtools test` runner.
 ## Layout and package boundaries
 
 `workspace.blood` declares three product members plus the dev-only
-`gdscriptprobe` and `runtimeprobes` members:
+`gdscriptprobe`, `lintprobe`, and `runtimeprobes` members:
 
 | Package | Path | Responsibility | Depends on |
 | --- | --- | --- | --- |
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser, CST/trivia, diagnostics, recovery | none |
-| `gdtoolkit` | `packages/gdtoolkit` | Formatter, linter, coverage planning | `gdscript` |
-| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON, native test runner | `gdscript`, `gdtoolkit`, `toml` |
+| `gdtoolkit` | `packages/gdtoolkit` | Native linter engine/config/directives; formatter and coverage planning | `gdscript`, `yaml` |
+| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON, `lint` command/reports, native test runner | `gdscript`, `gdtoolkit`, `toml` |
 | `gdscriptprobe` | `packages/gdscriptprobe` | Dev-only parser observation probe for `compare-native-parser` | `gdscript` |
+| `lintprobe` | `packages/lintprobe` | Dev-only linter observation probe for `compare-native-linter` | `gdscript`, `gdtoolkit` |
 | `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
 `gdtools`. `gdtools` is the only product package with an entry point
-(`entry: "gdtools.main"`); `gdscriptprobe` (`entry: "gdscriptprobe.main"`) and
-`runtimeprobes` (`entry: "runtimeprobes.main"`) have dev-only entry points. No
-product package depends on `gdscriptprobe` or `runtimeprobes`. Each package
+(`entry: "gdtools.main"`); `gdscriptprobe` (`entry: "gdscriptprobe.main"`),
+`lintprobe` (`entry: "lintprobe.main"`), and `runtimeprobes`
+(`entry: "runtimeprobes.main"`) have dev-only entry points. No product package
+depends on `gdscriptprobe`, `lintprobe`, or `runtimeprobes`. Each package
 exposes tested public surface (including the shared config/CLI contract in
-`gdtools`) so workspace test discovery covers all five members, including the
+`gdtools`) so workspace test discovery covers all six members, including the
 cross-package edges.
 
 Capabilities are declared explicitly and kept minimal for the code present.
@@ -41,6 +47,11 @@ its public API/diagnostic/CST contract is documented in
 `gdscriptprobe.main` entry point uses `std.sys.Env`, `std.sys.Stdio`, and
 `std.sys.Fs` to read UTF-8 files and emit deterministic JSON; its manifest
 declares `ffi: Ffi {}` and it depends only on `gdscript` (no Python/`compat`).
+The dev-only `lintprobe.main` entry point uses `std.sys.Env`, `std.sys.Stdio`,
+and `std.sys.Fs` to read a materialized gdlint YAML config and UTF-8 inputs and
+emit deterministic JSON lint observations; its manifest declares
+`ffi: Ffi {}` and it depends only on `gdscript` and `gdtoolkit` (no
+Python/`compat`).
 The `gdtools.main` entry point uses `std.sys.Env` (for `std.os.args()`),
 `std.sys.Stdio`, and `std.sys.Fs` (for project/config discovery and schema
 output), plus `std.sys.Clock`, `std.sys.Process`, and `std.sys.Signals` for the
@@ -68,13 +79,15 @@ blood check                                            # typecheck + ownership
 blood lint                                             # lint findings
 blood test                                             # package tests
 blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe  # dev-only parser probe
+blood build lintprobe.main -o .blood/bin/lintprobe     # dev-only linter probe
 blood build gdtools.main -o .blood/bin/gdtools         # standalone native binary
 .blood/bin/gdtools --smoke                             # prints gdtools-dev-smoke-ok, exits 0
 ```
 
-The build output path is `blood/.blood/bin/gdtools` (and
-`blood/.blood/bin/gdscriptprobe` for the dev-only probe). Build caches and
-binaries under `blood/.blood/` are disposable and gitignored.
+The build output paths are `blood/.blood/bin/gdtools`,
+`blood/.blood/bin/gdscriptprobe`, and `blood/.blood/bin/lintprobe` for the
+dev-only probes. Build caches and binaries under `blood/.blood/` are disposable
+and gitignored.
 
 ## Native parser (`gdscript`) and probe (`gdscriptprobe`)
 
@@ -108,6 +121,40 @@ diagnostic schema, recovery/limits, probe JSON schema/exit codes, comparator
 behavior, intentional divergences, and Linux/RM-18 limits — is in
 [`../docs/parser-contract.md`](../docs/parser-contract.md).
 
+## Native linter (`gdtoolkit` and `lintprobe`)
+
+`packages/gdtoolkit` implements the pure-Blood linter engine: pinned
+`LintConfig`/`DEFAULT_CONFIG`, safe YAML config loading with structured
+`ConfigError` results, the rule families in pinned order (design, format,
+naming, `class-definitions-order`, basic, if/return), inline
+`# gdlint: ignore/disable/enable` directives, and syntax-error mapping through
+strict parsing. Public entries include `lint_code`, `lint_code_default`,
+`lint_code_with_config_text`, `lint_source`, `default_config`,
+`load_config_text`, and `config_is_disabled`.
+
+`lintprobe` is dev-only (not a product artifact; no product package depends on
+it). It reads a materialized gdlint YAML config and UTF-8 inputs and emits
+deterministic JSON observations for `compare-native-linter`:
+
+```bash
+cd blood
+blood build lintprobe.main -o .blood/bin/lintprobe
+blood build gdtools.main -o .blood/bin/gdtools
+cd ..
+compat/.venv/bin/python -m gdtools_oracle compare-native-linter \
+  --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools
+```
+
+The comparator checks 986 direct config/input observations (487 corpus + 6 edge
+inputs under default and configured gdlint configs) plus 8 CLI runner
+comparisons (`checked: 994`) against `compat/goldens/linter/baseline.json`.
+The engine API, config/gdlintrc resolution, rules/directives, CLI options,
+report formats, envelopes, errors, comparator details, intentional divergences
+(structured config errors with exit 2, non-byte-matched interactive ANSI
+styling, deterministic serial execution without persistent cache or parallel
+workers), and format examples are in
+[`../docs/native-linter.md`](../docs/native-linter.md).
+
 ## Native CLI (`gdtools`)
 
 The `gdtools` executable implements the shared config/CLI contract documented
@@ -123,14 +170,31 @@ in [docs/cli-contract.md](../docs/cli-contract.md):
 .blood/bin/gdtools test                           # run the native GdToolsTest suites
 .blood/bin/gdtools test --junit-xml results.xml   # write a JUnit report
 .blood/bin/gdtools --json test                    # one JSON envelope with the payload
+.blood/bin/gdtools lint path/to/file.gd           # lint GDScript files (text report)
+.blood/bin/gdtools lint --report-format sarif .   # machine-readable lint report
+.blood/bin/gdtools lint --lint-config gdlintrc .  # explicit gdlint config
+.blood/bin/gdtools --json lint .                  # one JSON envelope with lint counts/issues
 ```
 
 Run it from any directory inside a Godot project (a directory tree containing
 `project.godot`), or pass `--project/-p DIRECTORY`. Root flags include
 `--verbose/-v`, `--quiet/-q`, `--json`, and `--help`; `config show` also
 accepts `--format toml` or `--json` (mutually exclusive; `--format` only
-accepts `toml`), and `test` accepts `PATHS...`, `--runtime`, `--suite`, `--test`,
-`--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, and `--no-exit-code`.
+accepts `toml`), `test` accepts `PATHS...`, `--runtime`, `--suite`, `--test`,
+`--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, and `--no-exit-code`,
+and `lint` accepts `PATHS...`, `--report-format [text|json|github-actions|sarif]`,
+`--fix` (accepted read-only warning), `--lint-config PATH`, `-j/--jobs INTEGER`,
+and `--no-cache`.
+
+`gdtools lint` resolves gdlint config from `--lint-config`, then project-root
+`gdlintrc`/`.gdlintrc` (or walks upward from cwd outside a project), then
+defaults; discovers `.gd` files with `lint.exclude` (default
+`["addons", ".godot", ".gd-tools", ".git"]`), runs the deterministic serial
+runner, emits strict non-TTY `text`/`json`/`sarif`/`github-actions` reports or
+a single root v1 JSON envelope, and exits 0 (no issues), 1 (lint errors), or 2
+(usage/config/discovery failures). See
+[`../docs/native-linter.md`](../docs/native-linter.md) and
+[`../docs/cli-contract.md`](../docs/cli-contract.md).
 
 `gdtools test` runs the native runner: it resolves Godot (4.5+), auto-syncs the
 bundled test and coverage addons into `addons/gd-tools-test/` and
@@ -146,10 +210,12 @@ discovery/filtering, the pipeline, both addons' sync semantics, JSON/JUnit
 outputs, and the intentional divergences — is in
 [docs/native-test-runner.md](../docs/native-test-runner.md).
 
-Exit codes are 0 for success/warnings-only (including an all-skipped run), 1 for
-schema/validation failures and failing tests, 2 for config/usage/root and
-runner-infrastructure exits, and 130 for an interrupted run (see the contract
-docs for the full tables, envelope shape, config defaults, and discovery rules).
+Exit codes are 0 for success/warnings-only (including an all-skipped test run
+and lint runs with no issues or no `.gd` files), 1 for schema/validation
+failures, failing tests, and lint runs with errors, 2 for config/usage/root,
+lint usage/config/discovery, and runner-infrastructure exits, and 130 for an
+interrupted test run (see the contract docs for the full tables, envelope
+shape, config defaults, and discovery rules).
 
 The binary still accepts the hidden internal `--smoke` flag, which prints
 `gdtools-dev-smoke-ok` with exit 0 for startup/linkage/CI smoke checks. It is
@@ -220,11 +286,14 @@ releases.
 - `contract`: provisions Python 3.11, runs `bash compat/bootstrap.sh`, and then
   checks the oracle manifest, verifies committed goldens, and runs the oracle
   unit tests. It also uses pinned Blood 0.0.19 (with Clang/LLD 18 and
-  `blood pkg fetch`) to build `gdscriptprobe.main` and run
-  `compare-native-parser --binary blood/.blood/bin/gdscriptprobe`, so parser
-  parity is enforced with pinned tooling while the `linux` job remains
-  Python-free. It never feeds Python or `compat/` into the `linux` job or the
-  shipped binary; `compat/` is not present in either Blood package manifest.
+  `blood pkg fetch`) to build `gdscriptprobe.main`, `lintprobe.main`, and
+  `gdtools.main`, runs
+  `compare-native-parser --binary blood/.blood/bin/gdscriptprobe`, and runs
+  `compare-native-linter --probe blood/.blood/bin/lintprobe --binary
+  blood/.blood/bin/gdtools`, so parser and linter parity are enforced with
+  pinned tooling while the `linux` job remains Python-free. It never feeds
+  Python or `compat/` into the `linux` job or the shipped binary; `compat/` is
+  not present in either Blood package manifest.
 
 - The repository currently has no git remote, so live GitHub Actions execution
   is pending. Local Linux verification provides the current evidence.
@@ -245,11 +314,15 @@ releases.
 
 ## Limitations and repository hygiene
 
-Out of scope for the current native implementation (the parser, shared
-config/CLI, and the native test-runner vertical slice are implemented):
+Out of scope for the current native implementation (the parser, linter, shared
+config/CLI, and native test-runner vertical slice are implemented):
 
-- Linter, formatter, coverage, and watch behaviour, and their gd-tools
-  commands. The native test runner's deferred flags and surface (parallel,
+- Formatter, coverage, and watch behaviour, and their gd-tools commands.
+  Linter cache hits, parallel worker scheduling, and interactive ANSI styling
+  are deferred (the linter currently runs deterministically and serially, and
+  `--jobs`/`--no-cache`/`lint.jobs`/`lint.cache` are accepted and validated
+  without a persistent cache or parallel workers). The native test runner's
+  deferred flags and surface (parallel,
   durations, coverage runs/thresholds/reports, watch/changed, snapshots,
   sharding, random order, isolation, compact mode, artifact-index publication,
   and coverage lifecycle extras such as `_GDTCoverage` autoload registration and

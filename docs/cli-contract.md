@@ -20,6 +20,7 @@ Implemented commands:
 | `config show` | Show the resolved configuration (human table, `--format toml`, or `--json`). |
 | `config validate` | Load and validate `gd-tools.toml`, reporting schema errors and advisory path warnings. |
 | `config schema` | Print the deterministic JSON Schema for `gd-tools.toml`, or write it with `--output/-o PATH`. |
+| `lint` | Lint GDScript files with the native linter (see [`native-linter.md`](native-linter.md)). |
 | `test` | Run the native GdToolsTest suites (see [`native-test-runner.md`](native-test-runner.md)). |
 
 Root usage:
@@ -36,6 +37,7 @@ Options:
 
 Commands:
   config         Configuration management commands.
+  lint           Lint GDScript files.
   test           Run the native test suites.
 ```
 
@@ -45,6 +47,12 @@ Command-local options:
   are mutually exclusive; combining them exits 2.
 - `config validate`: `--help`.
 - `config schema`: `-o/--output PATH`, `--help`.
+- `lint`: `PATHS...`, `--report-format [text|json|github-actions|sarif]`,
+  `--fix` (accepted read-only warning), `--lint-config PATH`,
+  `-j/--jobs INTEGER` (integer >= 1, validated; execution stays serial),
+  `--no-cache`, `--help`. See [`native-linter.md`](native-linter.md) for the
+  full `lint` contract (config/gdlintrc resolution, rules/directives, report
+  formats, envelopes, errors).
 - `test`: `PATHS...`, `--runtime [native|gut]`, `--suite TEXT`, `--test TEXT`,
   `--tag TEXT`, `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
   `--no-exit-code`, `--help`. See
@@ -66,7 +74,9 @@ Root flags conflict/parse behavior:
 - `--` ends option parsing at the root, `config`, and leaf subcommand levels.
   Leaf extra positionals exit 2 with `Got unexpected extra argument (<arg>)`
   (or plural `Got unexpected extra arguments (<args>)`); at group levels a
-  leading `-- --help` still prints help.
+  leading `-- --help` still prints help. For `lint`, `PATHS...` accepts
+  multiple positional paths and `--` makes subsequent tokens (including
+  `--fix`) paths.
 - Only `--help` is accepted; `-h` is an unknown option (`NoSuchOption`
   `No such option '-h'.`) at the root, `config`, and every config subcommand.
 - An unknown root option exits 2 (`NoSuchOption`), an unknown root command exits
@@ -91,16 +101,18 @@ Root flags conflict/parse behavior:
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config) and a `test` run with no failing tests (including an all-skipped run). |
-| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures, and `test` runs with failing tests (`--no-exit-code` suppresses this to 0). |
-| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"`/`--runtime` validation, missing project root, option conflicts, `config schema --output` write failures, and `test` infrastructure failures (Godot resolution/version gate, addon deployment, import, preflight, JUnit write, no suites found). |
+| `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config), `lint` runs with no error issues (including when no `.gd` files are found), and a `test` run with no failing tests (including an all-skipped run). |
+| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures, `lint` runs with error issues, and `test` runs with failing tests (`--no-exit-code` suppresses this to 0). |
+| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"`/`--runtime` validation, missing project root, option conflicts, `config schema --output` write failures, `lint` usage/config/discovery/gdlintrc failures, and `test` infrastructure failures (Godot resolution/version gate, addon deployment, import, preflight, JUnit write, no suites found). |
 | `130` | Interrupt: a `test` run cancelled by SIGINT/SIGTERM (`NativeInterruptError`); no other current command raises it. |
 
 Error codes map to exits in the envelope layer: `NativeInterruptError` → 130;
 `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`,
-`BadParameter`, `UsageError` → 2; everything else → 1. `test` infrastructure
-failures use `GdToolsError` (or `NativePreflightError` for preflight) with exit
-2.
+`BadParameter`, `UsageError` → 2; everything else → 1. `lint` errors (config,
+explicit `--lint-config` resolution, report-format/jobs validation) map to
+exit 2; lint errors in files map to exit 1 with `CommandError` in root
+envelopes. `test` infrastructure failures use `GdToolsError` (or
+`NativePreflightError` for preflight) with exit 2.
 
 ## Project-root resolution
 
@@ -139,9 +151,9 @@ Sections and defaults:
 | `test` | `seed` | `None` | Optional integer >= 0. |
 | `test` | `strict_orphans` | `false` | Boolean. |
 | `test` | `snapshot_check` | `false` | Boolean. |
-| `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list. |
-| `lint` | `jobs` | `None` | Optional integer >= 1. |
-| `lint` | `cache` | `true` | Boolean. |
+| `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native lint discovery. |
+| `lint` | `jobs` | `None` | Optional integer >= 1; accepted/validated, execution is serial. |
+| `lint` | `cache` | `true` | Boolean; accepted/validated, no persistent lint cache is implemented. |
 | `format` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list. |
 | `format` | `max_line_length` | `100` | Integer. |
 | `format` | `jobs` | `None` | Optional integer >= 1. |
@@ -262,6 +274,15 @@ Command-local `config show --json` emits pretty 2-space config JSON on stdout
 the supplied `--output` value (or `null` when printing), and the schema object
 preserves key order compactly.
 
+`lint` root-`--json` data `{}` on failure envelopes; on a completed lint run
+the data key order is `files_checked, error_count, warning_count, errors,
+warnings`, with each issue object keyed `file, line, column, rule, message,
+severity`. `warning_count` is always the length of the (currently empty)
+warnings array; all lint issues are errors. Exit 1 envelopes carry one
+`CommandError` (`Command 'lint' exited with status 1.`). The selected report
+format rendering and human diagnostics are routed to stderr when root `--json`
+is active.
+
 ## Discovery and exclusion contract
 
 The native discovery module (`discovery.blood`) mirrors the Python oracle
@@ -314,13 +335,22 @@ deferred (see divergences below).
   update checks or addon-version notices. This is equivalent to running the
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
-- **Deferred lifecycle surface.** `version`, `doctor`, parser, linter,
-  formatter, coverage, watch, `init`, `addons`, `clean`,
-  `install-hooks`, `completion`, `migrate`, and `check` are not implemented in
-  this track. The `test` command is implemented as a native runner vertical
-  slice; its deferred flags and surface are listed in
+- **Deferred lifecycle surface.** `version`, `doctor`, formatter, coverage,
+  watch, `init`, `addons`, `clean`, `install-hooks`, `completion`, `migrate`,
+  and `check` are not implemented in this track. The parser, linter (`lint`),
+  and test runner (`test`) are implemented as native vertical slices. The
+  linter's persistent cache hits, parallel worker scheduling, interactive ANSI
+  styling, and standalone `gdlint` executable are intentionally not implemented
+  (see [`native-linter.md`](native-linter.md)); the `test` command's deferred
+  flags and surface are listed in
   [`native-test-runner.md`](native-test-runner.md). `version --json`, doctor
   checks, and release identity remain deferred (RM-12).
+- **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
+  instead of bare Python tracebacks; interactive ANSI styling is not
+  byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
+  strict; execution is deterministic serial and accepts `--jobs`/`--no-cache`/
+  `lint.jobs`/`lint.cache` without a persistent cache or parallel workers;
+  `--fix` only emits the pinned read-only warning.
 - **Linux-first; Windows deferred.** Linux is the authoritative platform and
   is what is verified. Windows path behavior is written with portable
   primitives in mind, but Windows runtime validation is deferred under RM-18.
@@ -345,6 +375,8 @@ From `blood/`:
 blood check
 blood lint
 blood test
+blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe
+blood build lintprobe.main -o .blood/bin/lintprobe
 blood build gdtools.main -o .blood/bin/gdtools
 .blood/bin/gdtools --smoke
 ```
@@ -358,6 +390,8 @@ compat/.venv/bin/python -m gdtools_oracle verify
 GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 \
   compat/.venv/bin/python -m unittest discover -s compat/tests
 compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
+compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
+compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
 ```
 
@@ -382,8 +416,16 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary bl
   exercised separately by the integration tests under `compat/tests/` against
   `compat/fixtures/native_test_project/` and the pinned Godot 4.8 binary
   (`GODOT_BIN`). See [`native-test-runner.md`](native-test-runner.md).
+- `compare-native-linter --probe PATH --binary PATH` runs the dev-only
+  `lintprobe` and `gdtools lint` over 986 direct config/input observations plus
+  8 runner comparisons (`checked: 994`) using committed goldens; see
+  [`native-linter.md`](native-linter.md) and
+  [`../compat/README.md`](../compat/README.md).
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
   0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,
-  `manifest --check`, `verify`, and oracle unit tests). `compat/` never feeds
-  Python or dependencies into the `linux` job or the shipped binary.
+  pinned Blood `blood pkg fetch`, builds `gdscriptprobe.main`,
+  `lintprobe.main`, and `gdtools.main`, `manifest --check`, `verify`,
+  `compare-native-parser`, `compare-native-linter`, and oracle unit tests).
+  `compat/` never feeds Python or dependencies into the `linux` job or the
+  shipped binary.

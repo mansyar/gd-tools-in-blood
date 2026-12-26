@@ -1,0 +1,549 @@
+namespace gdtools;
+
+/// A single lint finding rendered by every report format.
+pub struct LintIssue {
+    pub file: str,
+    pub line: u64,
+    pub column: u64,
+    pub rule: str,
+    pub message: str,
+    pub severity: str
+}
+
+/// Aggregated result of one deterministic serial lint run.
+pub struct LintRunResult {
+    pub files_checked: u64,
+    pub errors: Vec<LintIssue>,
+    pub warnings: Vec<LintIssue>
+}
+
+/// Result of resolving the gdlint YAML configuration.
+priv enum LintConfigOutcome {
+    Ok { config: gdtoolkit.LintConfig },
+    Error { message: str }
+}
+
+/// Result of reading one discovered source file.
+priv enum LintSourceRead {
+    Read(str),
+    Skip(str)
+}
+
+/// Lint run plus the skip warnings emitted to stderr while reading files.
+priv struct LintRunOutcome {
+    priv result: LintRunResult,
+    priv warnings: Vec<str>
+}
+
+priv fn resolve_lint_path(path: str, cwd: str) -> str {
+    if std.path.is_abs(path.clone()) {
+        return path.clone()
+    }
+    std.path.join(cwd.clone(), path.clone())
+}
+
+priv fn hex_digit_lower(digit: u64) -> str {
+    if digit < 10u64 {
+        return "${digit}"
+    }
+    if digit == 10u64 { return "a" }
+    if digit == 11u64 { return "b" }
+    if digit == 12u64 { return "c" }
+    if digit == 13u64 { return "d" }
+    if digit == 14u64 { return "e" }
+    if digit == 15u64 { return "f" }
+    "0"
+}
+
+priv fn push_byte_hex(mut out: std.text.Builder, value: u64) {
+    out.push_str(hex_digit_lower((value / 16u64) % 16u64))
+    out.push_str(hex_digit_lower(value % 16u64))
+}
+
+priv fn is_utf8_continuation(byte: u8) -> bool {
+    byte >= 0x80u8 && byte <= 0xbfu8
+}
+
+priv fn utf8_error_text(raw: Vec<u8>, start: u64, end: u64, reason: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("'utf-8' codec can't decode ")
+    if end - start == 1u64 {
+        out.push_str("byte 0x")
+        push_byte_hex(mut out, raw[start].to_u64())
+        out.push_str(" in position $start")
+    } else {
+        out.push_str("bytes in position $start-${end - 1u64}")
+    }
+    out.push_str(": ")
+    out.push_str(reason.clone())
+    out.finish()
+}
+
+priv fn reject_utf8(raw: Vec<u8>, start: u64, end: u64, reason: str) -> Option<str> {
+    .Some(utf8_error_text(raw, start, end, reason.clone()))
+}
+
+/// Return Python-compatible UnicodeDecodeError detail for invalid UTF-8 bytes.
+priv fn utf8_decode_error(raw: Vec<u8>) -> Option<str> {
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw[i]
+        if b < 0x80u8 {
+            i += 1u64
+            continue
+        }
+        if b >= 0xc2u8 && b <= 0xdfu8 {
+            if i + 1u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 1u64, "unexpected end of data")
+            }
+            if !is_utf8_continuation(raw[i + 1u64]) {
+                return reject_utf8(raw, i, i + 1u64, "invalid continuation byte")
+            }
+            i += 2u64
+            continue
+        }
+        if b >= 0xe0u8 && b <= 0xefu8 {
+            let lo: u8 = if b == 0xe0u8 { 0xa0u8 } else { 0x80u8 }
+            let hi: u8 = if b == 0xedu8 { 0x9fu8 } else { 0xbfu8 }
+            if i + 1u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 1u64, "unexpected end of data")
+            }
+            let b1 = raw[i + 1u64]
+            if b1 < lo || b1 > hi {
+                return reject_utf8(raw, i, i + 1u64, "invalid continuation byte")
+            }
+            if i + 2u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 2u64, "unexpected end of data")
+            }
+            let b2 = raw[i + 2u64]
+            if !is_utf8_continuation(b2) {
+                return reject_utf8(raw, i, i + 2u64, "invalid continuation byte")
+            }
+            i += 3u64
+            continue
+        }
+        if b >= 0xf0u8 && b <= 0xf4u8 {
+            let lo: u8 = if b == 0xf0u8 { 0x90u8 } else { 0x80u8 }
+            let hi: u8 = if b == 0xf4u8 { 0x8fu8 } else { 0xbfu8 }
+            if i + 1u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 1u64, "unexpected end of data")
+            }
+            let b1 = raw[i + 1u64]
+            if b1 < lo || b1 > hi {
+                return reject_utf8(raw, i, i + 1u64, "invalid continuation byte")
+            }
+            if i + 2u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 2u64, "unexpected end of data")
+            }
+            let b2 = raw[i + 2u64]
+            if !is_utf8_continuation(b2) {
+                return reject_utf8(raw, i, i + 2u64, "invalid continuation byte")
+            }
+            if i + 3u64 >= raw.len() {
+                return reject_utf8(raw, i, i + 3u64, "unexpected end of data")
+            }
+            let b3 = raw[i + 3u64]
+            if !is_utf8_continuation(b3) {
+                return reject_utf8(raw, i, i + 3u64, "invalid continuation byte")
+            }
+            i += 4u64
+            continue
+        }
+        return reject_utf8(raw, i, i + 1u64, "invalid start byte")
+    }
+    .None
+}
+
+priv fn strerror_for_errno(code: i32) -> str {
+    if code == 5 { return "Input/output error" }
+    if code == 12 { return "Cannot allocate memory" }
+    if code == 13 { return "Permission denied" }
+    if code == 17 { return "File exists" }
+    if code == 20 { return "Not a directory" }
+    if code == 21 { return "Is a directory" }
+    if code == 22 { return "Invalid argument" }
+    if code == 23 { return "Too many open files in system" }
+    if code == 24 { return "Too many open files" }
+    if code == 36 { return "File name too long" }
+    if code == 39 { return "Directory not empty" }
+    if code == 40 { return "Too many levels of symbolic links" }
+    if code == 75 { return "Value too large for defined data type" }
+    if code == 110 { return "Connection timed out" }
+    "Unknown error $code"
+}
+
+priv fn errno_info(kind: std.sys.IoKind) -> (i32, str) {
+    match kind {
+        std.sys.IoKind.NotFound => (2, "No such file or directory"),
+        std.sys.IoKind.Denied => (13, "Permission denied"),
+        std.sys.IoKind.Exists => (17, "File exists"),
+        std.sys.IoKind.NotDir => (20, "Not a directory"),
+        std.sys.IoKind.IsDir => (21, "Is a directory"),
+        std.sys.IoKind.Invalid => (22, "Invalid argument"),
+        std.sys.IoKind.Other { code: code } => (code, strerror_for_errno(code)),
+        std.sys.IoKind.NotEmpty => (39, "Directory not empty"),
+        std.sys.IoKind.TimedOut => (110, "Connection timed out"),
+        std.sys.IoKind.BrokenPipe => (32, "Broken pipe"),
+        std.sys.IoKind.UnexpectedEof => (5, "Input/output error"),
+        std.sys.IoKind.WouldBlock => (11, "Resource temporarily unavailable")
+    }
+}
+
+priv fn push_hex_width(mut out: std.text.Builder, value: u64, width: u64) {
+    let divisor: u64 = if width == 8u64 {
+        268435456u64
+    } else if width == 4u64 {
+        4096u64
+    } else {
+        16u64
+    }
+    let i: u64 = 0
+    while i < width {
+        out.push_str(hex_digit_lower((value / divisor) % 16u64))
+        divisor = divisor / 16u64
+        i += 1u64
+    }
+}
+
+priv fn is_nonprintable_cp(cp: u32) -> bool {
+    if cp == 32u32 {
+        return false
+    }
+    if cp < 32u32 || (cp >= 127u32 && cp <= 159u32) {
+        return true
+    }
+    if cp >= 55296u32 && cp <= 57343u32 {
+        return true
+    }
+    if cp >= 57344u32 && cp <= 63743u32 {
+        return true
+    }
+    if cp >= 983040u32 && cp <= 1114109u32 {
+        return true
+    }
+    if std.text.is_whitespace(std.text.Char(cp)) {
+        return true
+    }
+    if cp == 173u32 {
+        return true
+    }
+    if cp >= 1536u32 && cp <= 1541u32 {
+        return true
+    }
+    if cp == 1564u32 || cp == 1757u32 || cp == 1807u32 {
+        return true
+    }
+    if cp == 2192u32 || cp == 2193u32 || cp == 2274u32 {
+        return true
+    }
+    if cp == 6158u32 {
+        return true
+    }
+    if cp >= 8203u32 && cp <= 8207u32 {
+        return true
+    }
+    if cp >= 8234u32 && cp <= 8238u32 {
+        return true
+    }
+    if cp >= 8288u32 && cp <= 8292u32 {
+        return true
+    }
+    if cp >= 8294u32 && cp <= 8303u32 {
+        return true
+    }
+    if cp >= 65529u32 && cp <= 65531u32 {
+        return true
+    }
+    if cp == 65279u32 {
+        return true
+    }
+    if cp == 69821u32 || cp == 69837u32 {
+        return true
+    }
+    if cp >= 78896u32 && cp <= 78911u32 {
+        return true
+    }
+    if cp >= 113824u32 && cp <= 113827u32 {
+        return true
+    }
+    if cp >= 119155u32 && cp <= 119162u32 {
+        return true
+    }
+    if cp == 917505u32 {
+        return true
+    }
+    if cp >= 917536u32 && cp <= 917631u32 {
+        return true
+    }
+    false
+}
+
+priv fn python_path_repr(value: str) -> str {
+    let quote: u8 = if value.contains("'") && !value.contains("\"") { 34u8 } else { 39u8 }
+    let quote_text = if quote == 34u8 { "\"" } else { "'" }
+    let out = std.text.Builder.new()
+    out.push_str(quote_text)
+    let i: u64 = 0
+    let raw_start: u64 = 0
+    while i < value.len() {
+        let b = value.byte(i)
+        if b == 92u8 || b == quote {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            out.push_str("\\")
+            out.push_str_range(value, i, 1u64)
+            i += 1u64
+            raw_start = i
+            continue
+        }
+        let decoded = std.text.decode_char(value, i)
+        let cp = decoded.c
+        let next = i + decoded.len
+        if is_nonprintable_cp(cp) {
+            if raw_start < i {
+                out.push_str_range(value, raw_start, i - raw_start)
+            }
+            if cp == 10u32 {
+                out.push_str("\\n")
+            } else if cp == 13u32 {
+                out.push_str("\\r")
+            } else if cp == 9u32 {
+                out.push_str("\\t")
+            } else if cp <= 255u32 {
+                out.push_str("\\x")
+                push_hex_width(mut out, cp.to_u64(), 2u64)
+            } else if cp <= 65535u32 {
+                out.push_str("\\u")
+                push_hex_width(mut out, cp.to_u64(), 4u64)
+            } else {
+                out.push_str("\\U")
+                push_hex_width(mut out, cp.to_u64(), 8u64)
+            }
+            i = next
+            raw_start = i
+        } else {
+            i = next
+        }
+    }
+    if raw_start < value.len() {
+        out.push_str_range(value, raw_start, value.len() - raw_start)
+    }
+    out.push_str(quote_text.clone())
+    out.finish()
+}
+
+priv fn io_error_warning(display_path: str, kind: std.sys.IoKind) -> str {
+    let info = errno_info(kind)
+    let errno = info.0
+    let text = info.1
+    "Warning: Skipping $display_path: [Errno $errno] $text: ${python_path_repr(display_path.clone())}"
+}
+
+priv fn read_lint_source(display_path: str, full_path: str) -> LintSourceRead needs { std.sys.Fs } {
+    let os_path = std.path.OsPath.from_str(full_path.clone())
+    let stat = try {
+        std.sys.Fs.stat_follow_os(os_path)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return LintSourceRead.Skip(io_error_warning(display_path, kind))
+        }
+    }
+    if stat.kind == std.sys.FileKind.Dir {
+        return LintSourceRead.Skip(io_error_warning(display_path, std.sys.IoKind.IsDir))
+    }
+    let raw = try {
+        std.sys.Fs.read(full_path.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return LintSourceRead.Skip(io_error_warning(display_path, kind))
+        }
+    }
+    let invalid = utf8_decode_error(raw)
+    if invalid is .Some(detail) {
+        return LintSourceRead.Skip("Warning: Skipping $display_path: $detail")
+    }
+    let text = try {
+        std.text.from_utf8(raw)?
+    } catch {
+        std.Malformed { .. } => {
+            return LintSourceRead.Skip("Warning: Skipping $display_path: 'utf-8' codec can't decode byte")
+        }
+    }
+    LintSourceRead.Read(text)
+}
+
+/// Load a gdlint configuration file and turn both I/O and YAML/schema
+/// failures into structured CLI config errors (exit 2), never a raw failure.
+priv fn load_lint_config_file(display_path: str, full_path: str) -> LintConfigOutcome needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(full_path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return LintConfigOutcome.Error {
+            message: "Invalid value for '--lint-config': Path '$display_path' is not readable."
+        },
+        std.Malformed { .. } => return LintConfigOutcome.Error {
+            message: "Invalid value for '--lint-config': Path '$display_path' is not readable."
+        }
+    }
+    match gdtoolkit.load_config_text(text) {
+        gdtoolkit.ConfigResult.Ok { config: parsed } => LintConfigOutcome.Ok { config: parsed },
+        gdtoolkit.ConfigResult.Err { error: err } => LintConfigOutcome.Error {
+            message: "Invalid gdlint config '$display_path': ${err.message}"
+        }
+    }
+}
+
+/// Find the first existing `gdlintrc` / `.gdlintrc` directly in `directory`.
+/// Returns the full file path when present, otherwise `.None`.
+priv fn lint_rc_in_directory(directory: str) -> Option<str> needs { std.sys.Fs } {
+    let bare = std.path.join(directory.clone(), "gdlintrc")
+    if path_is_file(bare.clone()) {
+        return .Some(bare)
+    }
+    let dotted = std.path.join(directory.clone(), ".gdlintrc")
+    if path_is_file(dotted.clone()) {
+        return .Some(dotted)
+    }
+    .None
+}
+
+/// Resolve gdlint configuration with the pinned precedence:
+/// explicit path, project-root rc (bounded at the project), CWD-walk rc
+/// outside a project, then engine defaults.
+priv fn resolve_lint_config(
+    explicit: Option<str>,
+    project_root: Option<str>,
+    cwd: str
+) -> LintConfigOutcome needs { std.sys.Fs } {
+    if explicit is .Some(raw_path) {
+        let full = resolve_lint_path(raw_path.clone(), cwd.clone())
+        if !path_is_file(full.clone()) {
+            if path_is_dir(full.clone()) {
+                return LintConfigOutcome.Error {
+                    message: "Invalid value for '--lint-config': File '$raw_path' is a directory."
+                }
+            }
+            return LintConfigOutcome.Error {
+                message: "Invalid value for '--lint-config': File '$raw_path' does not exist."
+            }
+        }
+        return load_lint_config_file(raw_path, full)
+    }
+
+    if project_root is .Some(root) {
+        let found = lint_rc_in_directory(root.clone())
+        if found is .Some(rc_path) {
+            return load_lint_config_file(rc_path.clone(), rc_path)
+        }
+        return LintConfigOutcome.Ok { config: gdtoolkit.default_config() }
+    }
+
+    let start = try {
+        std.path.resolve(cwd.clone())?
+    } catch {
+        std.sys.IoError { .. } => cwd.clone()
+    }
+    let current = start
+    let found: Option<str> = .None
+    while found is .None {
+        let candidate = lint_rc_in_directory(current.clone())
+        if candidate is .Some(_) {
+            found = candidate
+            break
+        }
+        let parent_opt: Option<str> = try {
+            Option.Some(std.path.parent(current.clone())?)
+        } catch {
+            std.NotFound { .. } => Option.None,
+        }
+        if parent_opt is .Some(parent) {
+            if parent == current {
+                break
+            }
+            current = parent
+        } else {
+            break
+        }
+    }
+    if found is .Some(rc_path) {
+        return load_lint_config_file(rc_path.clone(), rc_path)
+    }
+    LintConfigOutcome.Ok { config: gdtoolkit.default_config() }
+}
+
+/// Map a parsed engine syntax error to the runner's pinned SYNTAX_ERROR issue.
+priv fn syntax_error_issue(file: str, error: gdtoolkit.SyntaxErrorInfo) -> LintIssue {
+    let line: u64 = 0
+    let column: u64 = 0
+    if error.line is .Some(value) {
+        line = value
+    }
+    if error.column is .Some(value) {
+        column = value
+    }
+    LintIssue {
+        file: file.clone(),
+        line: line,
+        column: column,
+        rule: "SYNTAX_ERROR",
+        message: error.message.clone(),
+        severity: "error"
+    }
+}
+
+/// Lint discovered files in discovery order, serially. Unreadable and
+/// non-UTF-8 files are skipped with a warning and are not counted as checked.
+priv fn run_lint_files(
+    lint_config: gdtoolkit.LintConfig,
+    paths: Vec<str>,
+    excludes: Vec<str>,
+    cwd: str
+) -> LintRunOutcome needs { std.sys.Fs } {
+    let files = discover_gd_files_many_in(paths.clone(), Option.Some(excludes.clone()), cwd.clone())
+    let errors: Vec<LintIssue> = []
+    let warnings: Vec<str> = []
+    let checked: u64 = 0
+    for i in 0..files.len() {
+        let file = files[i].clone()
+        let full_file = resolve_lint_path(file, cwd)
+        match read_lint_source(file.clone(), full_file.clone()) {
+            LintSourceRead.Skip(warning) => {
+                warnings.push(warning)
+            }
+            LintSourceRead.Read(source) => {
+                checked = checked + 1
+                match gdtoolkit.lint_code(source, lint_config) {
+                    gdtoolkit.LintResult.Ok { issues: found } => {
+                        for j in 0..found.len() {
+                            let issue = found[j].clone()
+                            errors.push(LintIssue {
+                                file: file.clone(),
+                                line: issue.line,
+                                column: issue.column,
+                                rule: issue.rule.clone(),
+                                message: issue.message.clone(),
+                                severity: issue.severity.clone()
+                            })
+                        }
+                    }
+                    gdtoolkit.LintResult.SyntaxError { error: parse_error } => {
+                        errors.push(syntax_error_issue(file.clone(), parse_error.clone()))
+                    }
+                    gdtoolkit.LintResult.ConfigError { error: cfg_error } => {
+                        warnings.push("Warning: Skipping $file: ${cfg_error.message}")
+                    }
+                }
+            }
+        }
+    }
+    let result_warnings: Vec<LintIssue> = []
+    LintRunOutcome {
+        result: LintRunResult {
+            files_checked: checked,
+            errors: errors,
+            warnings: result_warnings
+        },
+        warnings: warnings
+    }
+}

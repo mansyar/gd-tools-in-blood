@@ -1,0 +1,566 @@
+namespace gdtoolkit
+
+priv fn issues_of(result: LintResult) -> Vec<Issue> {
+    match result {
+        LintResult.Ok { issues } => issues.clone(),
+        LintResult.SyntaxError { error: e } => {
+            assert false
+            []
+        }
+        LintResult.ConfigError { error: e } => {
+            assert false
+            []
+        }
+    }
+}
+
+priv fn issue_summary(issue: Issue) -> str {
+    "${issue.rule}@${issue.line}:${issue.column}:${issue.severity}:${issue.message}"
+}
+
+priv fn summaries(result: LintResult) -> Vec<str> {
+    let out: Vec<str> = []
+    let list = issues_of(result)
+    let i = 0
+    while i < list.len() {
+        out.push(issue_summary(list[i].clone()))
+        i += 1
+    }
+    out
+}
+
+priv fn joined(result: LintResult) -> str {
+    let out: Vec<str> = summaries(result)
+    let b = std.text.Builder.new()
+    let i = 0
+    while i < out.len() {
+        if i > 0 {
+            b.push_str(" | ")
+        }
+        b.push_str(out[i].clone())
+        i += 1
+    }
+    b.finish()
+}
+
+priv fn has_summary(result: LintResult, expected: str) -> bool {
+    let list = summaries(result)
+    let i = 0
+    while i < list.len() {
+        if list[i] == expected {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn configured() -> LintConfig {
+    let cfg = default_config()
+    cfg.disable = ["function-name", "unused-variable", "trailing-whitespace"]
+    cfg.function_arguments_number = 5
+    cfg.max_file_lines = 200
+    cfg.max_line_length = 80
+    cfg.max_returns = 3
+    cfg
+}
+
+test "edge clean input has no issues in either config" {
+    let source = "extends Node\n"
+    assert summaries(lint_code(source, default_config())).len() == 0
+    assert summaries(lint_code(source, configured())).len() == 0
+}
+
+test "edge function name issue matches baseline" {
+    let source = "func BadName():\n\tpass\n"
+    let default = lint_code(source, default_config())
+    assert joined(default) == "function-name@1:6:error:Function name \"BadName\" is not valid"
+    let config = lint_code(source, configured())
+    assert summaries(config).len() == 0
+}
+
+test "edge unused variable issue matches baseline" {
+    let source = "func f():\n\tvar unused = 1\n"
+    let default = lint_code(source, default_config())
+    assert joined(default) == "unused-variable@2:6:error:unused variable 'unused'"
+    let config = lint_code(source, configured())
+    assert summaries(config).len() == 0
+}
+
+test "edge long line threshold differs by config" {
+    let source = "func f():\n\tvar long_value = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+    let default = lint_code(source, default_config())
+    assert joined(default) == "unused-variable@2:6:error:unused variable 'long_value'"
+    let config = lint_code(source, configured())
+    assert joined(config) == "max-line-length@2:0:error:Max allowed line length (80) exceeded"
+}
+
+test "edge configured thresholds produce design issues" {
+    let source = "func many_args(_a, _b, _c, _d, _e, _f):\n\tif true:\n\t\treturn 1\n\tif true:\n\t\treturn 2\n\tif true:\n\t\treturn 3\n\treturn 4\n"
+    let config = lint_code(source, configured())
+    assert joined(config.clone())
+        == "max-returns@8:2:error:Function \"many_args\" has more than 3 return statements | function-arguments-number@1:1:error:Function \"many_args\" has more than 5 arguments"
+    assert summaries(config).len() == 2
+    let default = lint_code(source, default_config())
+    assert summaries(default).len() == 0
+}
+
+test "edge syntax error is structured and has no line or column" {
+    let source = "func f():\n\tpass\n  pass\n"
+    match lint_code(source, default_config()) {
+        LintResult.SyntaxError { error: e } => {
+            assert e.error_kind == "DedentError"
+            assert e.message == "Unexpected dedent to column 2. Expected dedent to 0"
+            assert e.line == .None
+            assert e.column == .None
+            assert e.offset == .None
+        }
+        _ => assert false
+    }
+}
+
+test "format rules" {
+    let cfg = default_config()
+    cfg.max_line_length = 10
+    cfg.tab_characters = 8
+    cfg.max_file_lines = 2
+    let source = "func f():\n\tpass\n"
+    let result = lint_code(source, cfg)
+    // line 2 has a tab (8) plus "pass" (4) = 12 > 10; line 1 is 9; file has 2 lines.
+    assert joined(result) == "max-line-length@2:0:error:Max allowed line length (10) exceeded"
+
+    let trailing = lint_code("func f():\n\tpass \n", default_config())
+    assert summaries(trailing).len() == 1
+    assert joined(trailing) == "trailing-whitespace@2:0:error:Trailing whitespace(s)"
+
+    let mixed = lint_code("func f():\n\t pass\n", default_config())
+    assert has_summary(mixed, "mixed-tabs-and-spaces@2:0:error:Mixed tabs and spaces")
+
+    let multiline = "var s = \"\"\"\n \tinside\n\"\"\"\n"
+    let quiet = lint_code(multiline, default_config())
+    assert summaries(quiet).len() == 0
+}
+
+test "max file lines and empty source" {
+    let cfg = default_config()
+    cfg.max_file_lines = 1
+    assert joined(lint_code("var a = 1\nvar b = 2\n", cfg)) == "max-file-lines@2:0:error:Max allowed file lines num (1) exceeded"
+    assert summaries(lint_code("", default_config())).len() == 0
+    assert summaries(lint_code("# comment only\n", default_config())).len() == 0
+}
+
+test "design max public methods and return counts" {
+    let source = "class Foo:\n\tfunc a():\n\t\tpass\n\tfunc b():\n\t\tpass\n"
+    let cfg = default_config()
+    cfg.max_public_methods = 1
+    let result = lint_code(source, cfg)
+    assert joined(result) == "max-public-methods@1:1:error:\"Class Foo\" has more than 1 public methods (functions)"
+
+    let root_source = "func a():\n\tpass\nfunc b():\n\tpass\n"
+    let root_cfg = default_config()
+    root_cfg.max_public_methods = 1
+    let root_result = lint_code(root_source, root_cfg)
+    assert joined(root_result) == "max-public-methods@1:1:error:\"Class global scope\" has more than 1 public methods (functions)"
+}
+
+test "all naming rule families report pinned messages" {
+    assert joined(lint_code("class_name bad_name\n", default_config()))
+        == "class-name@1:12:error:Class name \"bad_name\" is not valid"
+    assert joined(lint_code("class bad:\n\tpass\n", default_config()))
+        == "sub-class-name@1:7:error:Class name \"bad\" is not valid"
+    assert joined(lint_code("signal BadSignal\n", default_config()))
+        == "signal-name@1:8:error:Signal name \"BadSignal\" is not valid"
+    assert joined(lint_code("enum bad_enum { A }\n", default_config()))
+        == "enum-name@1:6:error:Enum name \"bad_enum\" is not valid"
+    assert joined(lint_code("enum Good { bad_element }\n", default_config()))
+        == "enum-element-name@1:13:error:Enum element name \"bad_element\" is not valid"
+    assert joined(lint_code("func f():\n\tfor BadLoop in []:\n\t\tpass\n", default_config()))
+        == "loop-variable-name@2:6:error:Loop variable name \"BadLoop\" is not valid"
+    assert joined(lint_code("func f(BadArg):\n\treturn BadArg\n", default_config()))
+        == "function-argument-name@1:8:error:Function argument name \"BadArg\" is not valid"
+    assert joined(lint_code("func f():\n\tvar BadVar = 1\n\treturn BadVar\n", default_config()))
+        == "function-variable-name@2:6:error:Function-scope variable name \"BadVar\" is not valid"
+    assert joined(lint_code("func f():\n\tvar Bad_Name = preload(\"x\")\n\treturn Bad_Name\n", default_config()))
+        == "function-preload-variable-name@2:6:error:Function-scope preload variable name \"Bad_Name\" is not valid"
+    assert joined(lint_code("const BadConst = 1\n", default_config()))
+        == "constant-name@1:7:error:Constant name \"BadConst\" is not valid"
+    assert joined(lint_code("const Bad_Const = preload(\"x\")\n", default_config()))
+        == "load-constant-name@1:7:error:Constant (load/preload) name \"Bad_Const\" is not valid"
+    assert joined(lint_code("var BadVar = 1\n", default_config()))
+        == "class-variable-name@1:5:error:Class-scope variable name \"BadVar\" is not valid"
+    assert joined(lint_code("var Bad_Var = preload(\"x\")\n", default_config()))
+        == "class-load-variable-name@1:5:error:Class-scope load/preload variable name \"Bad_Var\" is not valid"
+}
+
+test "naming custom regex and valid edge names" {
+    let source = "func X12():\n\tpass\n"
+    assert summaries(lint_code(source, default_config())).len() == 1
+    let cfg = default_config()
+    cfg.function_name = "X[0-9]+"
+    assert summaries(lint_code(source, cfg)).len() == 0
+
+    let valid = "class_name GoodName\nextends Node\nsignal good_signal\nenum GoodEnum { GOOD_VALUE }\nconst GOOD_CONST = 1\nvar _good_var = 1\n@onready var good_ready = 1\nfunc _on_Button_pressed():\n\tfor _loop in []:\n\t\tpass\n"
+    assert summaries(lint_code(valid, default_config())).len() == 0
+}
+
+test "regex engine supports Python-compatible Unicode naming patterns" {
+    // Literals, dot, repetition, and non-ASCII code points.
+    assert regex_fullmatch(r"\w+", "café")
+    assert regex_fullmatch(r"é+", "éé")
+    assert regex_fullmatch(r"漢字", "漢字")
+    assert regex_fullmatch(r".", "é")
+    assert !regex_fullmatch(r".", "\n")
+    assert regex_fullmatch(r".{2}", "é漢")
+    assert !regex_fullmatch(r".{2}", "é")
+    assert regex_fullmatch(r"é{2}", "éé")
+    assert !regex_fullmatch(r"é{2}", "é")
+    assert regex_fullmatch(r"a{2,3}", "aa")
+    assert regex_fullmatch(r"a{2,3}", "aaa")
+    assert !regex_fullmatch(r"a{2,3}", "a")
+    assert regex_fullmatch(r"a+?", "aaa")
+
+    // Unicode classes, negated classes, and verbatim escapes.
+    assert regex_fullmatch(r"\d+", "١٢٣")
+    assert regex_fullmatch(r"\d+", "１２３")
+    assert !regex_fullmatch(r"\d+", "abc")
+    assert regex_fullmatch(r"\D+", "abc")
+    assert !regex_fullmatch(r"\D+", "١٢٣")
+    assert regex_fullmatch(r"[\d]+", "١٢٣")
+    assert !regex_fullmatch(r"[^\d]+", "١٢٣")
+    assert regex_fullmatch(r"[^\d]+", "abc")
+    assert regex_fullmatch(r"[\D]+", "abc")
+    assert !regex_fullmatch(r"[\D]+", "١٢٣")
+    assert regex_fullmatch(r"[^\D]+", "١٢٣")
+    assert regex_fullmatch(r"\w+", "café")
+    assert !regex_fullmatch(r"\W+", "café")
+    assert regex_fullmatch(r"\W+", "!!")
+    assert regex_fullmatch(r"[^\w]+", "!!")
+    assert regex_fullmatch(r"\s+", "\u{00a0}")
+    assert regex_fullmatch(r"\s+", "\u{2003}")
+    assert !regex_fullmatch(r"\S+", "\u{00a0}")
+    assert regex_fullmatch(r"[^\s]+", "a")
+    assert !regex_fullmatch(r"[\S]+", "\u{00a0}")
+    assert regex_fullmatch(r"[α-ω]+", "βγ")
+    assert !regex_fullmatch(r"[α-ω]+", "a")
+    assert regex_fullmatch(r"[^α-ω]+", "abc")
+    assert regex_fullmatch(r"\.\*\+\?", ".*+?")
+    assert regex_fullmatch(r"a\\b", "a\\b")
+    assert regex_fullmatch(r"\x41\u0042\U00000043", "ABC")
+    assert regex_fullmatch(r"\u00e9", "é")
+    assert regex_fullmatch(r"\n\t", "\n\t")
+
+    // Boundaries, anchors, and flags.
+    assert regex_fullmatch(r"\b\w+\b", "café")
+    assert regex_fullmatch(r"\w\B\w", "ab")
+    assert !regex_fullmatch(r"\w\b\w", "ab")
+    assert regex_fullmatch(r"\Aabc\Z", "abc")
+    assert !regex_fullmatch(r"abc\Z", "abc\n")
+    assert regex_fullmatch(r"(?i)café", "CAFÉ")
+    assert regex_fullmatch(r"(?i:abc)def", "ABCdef")
+    assert !regex_fullmatch(r"(?i:abc)def", "ABCdefX")
+    assert regex_fullmatch(r"(?i:a(?-i:b)c)", "Abc")
+    assert !regex_fullmatch(r"(?i:a(?-i:b)c)", "ABC")
+    assert regex_fullmatch(r"(?a)\w+", "abc")
+    assert !regex_fullmatch(r"(?a)\w+", "café")
+    assert !regex_fullmatch(r"(?a)\d+", "١٢٣")
+    assert regex_fullmatch(r"(?s).+", "a\nb")
+    assert !regex_fullmatch(r".+", "a\nb")
+    assert regex_fullmatch(r"(?m)a$\n^b", "a\nb")
+    assert regex_fullmatch(r"(?im)^café$", "CAFÉ")
+    assert regex_fullmatch(r"(?u)\w+", "café")
+    assert regex_fullmatch(r"(?aa)a", "a")
+    assert regex_fullmatch(r"(?uu)a", "a")
+    assert regex_fullmatch(r"(?a)(?a)a", "a")
+    assert regex_fullmatch(r"(?u)(?u)a", "a")
+    assert regex_fullmatch(r"(?a:a)(?u:u)", "au")
+    assert !regex_is_valid(r"(?au)a")
+    assert !regex_is_valid(r"(?ua)a")
+    assert !regex_is_valid(r"(?au:a)")
+    assert !regex_is_valid(r"(?a)(?u)a")
+    assert !regex_is_valid(r"(?u)(?a)a")
+    assert !regex_is_valid(r"(?-a)a")
+    assert !regex_is_valid(r"(?-u)a")
+    assert !regex_is_valid(r"(?a-u:a)")
+    assert !regex_is_valid(r"(?u-a:a)")
+
+    // Unsupported Python constructs and malformed patterns are rejected cleanly.
+    assert !regex_is_valid(r"(?=a)")
+    assert !regex_is_valid(r"(?!a)")
+    assert !regex_is_valid(r"(?<=a)")
+    assert !regex_is_valid(r"(?<!a)")
+    assert !regex_is_valid(r"(?P<named>a)")
+    assert !regex_is_valid(r"(?P=named)")
+    assert !regex_is_valid(r"(a)\1")
+    assert !regex_is_valid(r"a++")
+    assert !regex_is_valid(r"(?#comment)")
+    assert !regex_is_valid(r"(?(1)a|b)")
+    assert !regex_is_valid(r"(?>a)")
+    assert !regex_is_valid(r"\p{L}")
+    assert !regex_is_valid(r"\q")
+    assert !regex_is_valid(r"\é")
+    assert !regex_is_valid(r"(?x)a b")
+    assert !regex_is_valid(r"(?L)a")
+    assert !regex_is_valid(r"[a-z")
+    assert !regex_is_valid(r"[z-a]")
+    assert !regex_is_valid(r"([")
+    assert !regex_is_valid(r"(abc")
+    assert !regex_is_valid(r"a{3,2}")
+    assert !regex_is_valid(r"*a")
+    assert regex_fullmatch(r"test", "test")
+}
+
+test "class definitions order and annotations" {
+    let ordered = "@tool\nclass_name Foo\nextends Node\n\"\"\"doc\"\"\"\nsignal sig\nenum E { A }\nconst C = 1\nstatic var s = 1\n@export var e = 1\nvar p = 1\nvar _q = 1\n@onready var o = 1\n@onready var _r = 1\nfunc f():\n\tpass\n"
+    assert summaries(lint_code(ordered, default_config())).len() == 0
+
+    let unordered = "signal sig\nfunc f():\n\tpass\nconst C = 1\n"
+    assert joined(lint_code(unordered, default_config()))
+        == "class-definitions-order@4:1:error:Definition out of order in global scope"
+
+    let nested = "class Foo:\n\tfunc f():\n\t\tpass\n\tconst C = 1\n"
+    assert joined(lint_code(nested, default_config()))
+        == "class-definitions-order@4:2:error:Definition out of order in Foo"
+
+    let cfg = default_config()
+    cfg.class_definitions_order = ["tools"]
+    assert joined(lint_code("func f():\n\tpass\n", cfg))
+        == "class-definitions-order@1:1:error:Definition order not specified for 'tools' or 'others', please fix/re-generate your gdlintrc file"
+}
+
+test "basic unnecessary pass and expression not assigned" {
+    let pass_source = "func f():\n\tpass\n\treturn\n"
+    assert joined(lint_code(pass_source, default_config()))
+        == "unnecessary-pass@2:2:error:\"pass\" statement not necessary"
+
+    let expr_source = "func f():\n\t1 + 2\n"
+    assert joined(lint_code(expr_source, default_config()))
+        == "expression-not-assigned@2:2:error:expression is not asigned, and hence it can be removed"
+
+    let allowed = "func f():\n\tfoo()\n\tvar x = 1\n\tx = 2\n\t\"text\"\n"
+    assert summaries(lint_code(allowed, default_config())).len() == 0
+}
+
+test "basic duplicated load" {
+    let source = "var A = preload(\"res://a.gd\")\nvar B = preload(\"res://a.gd\")\n"
+    assert joined(lint_code(source, default_config()))
+        == "duplicated-load@2:17:error:duplicated loading of \"res://a.gd\""
+}
+
+test "basic unused argument and unused variable scopes" {
+    let args = "func f(unused, _ignored):\n\treturn\n"
+    assert joined(lint_code(args, default_config()))
+        == "unused-argument@1:8:error:unused function argument 'unused'"
+
+    let typed = "func f(unused: int, other := 2):\n\tpass\n"
+    let typed_result = lint_code(typed, default_config())
+    assert has_summary(typed_result.clone(), "unused-argument@1:8:error:unused function argument 'unused'")
+    assert has_summary(typed_result.clone(), "unused-argument@1:21:error:unused function argument 'other'")
+
+    let nested = "func f():\n\tvar outer = 1\n\tvar fn = func():\n\t\treturn outer\n\treturn fn\n"
+    assert summaries(lint_code(nested, default_config())).len() == 0
+    let nested_unused = "func f():\n\tvar fn = func():\n\t\tvar inner = 1\n\t\treturn 2\n\treturn fn\n"
+    assert joined(lint_code(nested_unused, default_config()))
+        == "unused-variable@3:7:error:unused variable 'inner'"
+}
+
+test "basic comparison with itself" {
+    assert joined(lint_code("func f(a):\n\tif a == a:\n\t\tpass\n", default_config()))
+        == "comparison-with-itself@2:5:error:Redundant comparison"
+    assert summaries(lint_code("func f(a, b):\n\tif a == b:\n\t\tpass\n", default_config())).len() == 0
+}
+
+test "if return checks" {
+    let elif_source = "func f(a):\n\tif a:\n\t\treturn\n\telif a:\n\t\treturn\n\telif a:\n\t\tpass\n"
+    let elif_result = lint_code(elif_source, default_config())
+    assert has_summary(elif_result.clone(), "no-elif-return@4:2:error:Unnecessary \"elif\" after \"return\"")
+    assert has_summary(elif_result.clone(), "no-elif-return@6:2:error:Unnecessary \"elif\" after \"return\"")
+
+    let else_source = "func f(a):\n\tif a:\n\t\treturn 1\n\telse:\n\t\treturn 2\n"
+    assert joined(lint_code(else_source, default_config()))
+        == "no-else-return@4:2:error:Unnecessary \"else\" after \"return\""
+
+    let shadowed = "func f(a):\n\tvar x = 1\n\tif a:\n\t\treturn x\n\telse:\n\t\tvar x = 2\n\t\treturn x\n"
+    assert summaries(lint_code(shadowed, default_config())).len() == 0
+}
+
+test "directives ignore and comma lists" {
+    let ignored = "# gdlint: ignore=function-name\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(ignored, default_config())).len() == 0
+
+    let inline_ignore = "func BadName(): # gdlint: ignore=function-name\n\tpass\n"
+    assert summaries(lint_code(inline_ignore, default_config())).len() == 0
+
+    let comma = "func BadName():\n\t# gdlint: ignore=function-name, unused-variable\n\tvar unused = 1\n"
+    let comma_result = lint_code(comma, default_config())
+    assert joined(comma_result) == "function-name@1:6:error:Function name \"BadName\" is not valid"
+
+    let unknown = "# gdlint: ignore=unknown-rule\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(unknown, default_config())).len() == 1
+}
+
+test "directives disable enable comment and inline start lines" {
+    let comment_range = "# gdlint: disable=function-name\nfunc BadName():\n\tpass\n# gdlint: enable=function-name\nfunc OtherBad():\n\tpass\n"
+    assert joined(lint_code(comment_range, default_config()))
+        == "function-name@5:6:error:Function name \"OtherBad\" is not valid"
+
+    let comment_trailing = "# gdlint: disable=trailing-whitespace \nvar a = 1\n"
+    assert summaries(lint_code(comment_trailing, default_config())).len() == 0
+
+    let inline_trailing = "var a = 1 # gdlint: disable=trailing-whitespace \n"
+    assert joined(lint_code(inline_trailing, default_config()))
+        == "trailing-whitespace@1:0:error:Trailing whitespace(s)"
+
+    let inline_next = "func f(): # gdlint: disable=unused-variable\n\tvar unused = 1\n"
+    assert summaries(lint_code(inline_next, default_config())).len() == 0
+
+    let eof_disable = "# gdlint: disable=function-name\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(eof_disable, default_config())).len() == 0
+
+    let enable_before = "# gdlint: enable=function-name\n# gdlint: disable=function-name\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(enable_before, default_config())).len() == 0
+}
+
+test "crlf unicode and multiline string edge behavior" {
+    let crlf = "func BadName():\r\n\tpass\r\n"
+    let crlf_result = lint_code(crlf, default_config())
+    assert has_summary(crlf_result.clone(), "function-name@1:6:error:Function name \"BadName\" is not valid")
+
+    let unicode = "func f():\n\tvar café = 1\n\treturn café\n"
+    assert joined(lint_code(unicode, default_config()))
+        == "function-variable-name@2:6:error:Function-scope variable name \"café\" is not valid"
+
+    let multiline = "func f():\n\tvar s = \"\"\"\n\tfoo  \n\"\"\"\n\treturn s\n"
+    let ml = lint_code(multiline, default_config())
+    // trailing whitespace is checked on the raw line inside the multiline string
+    assert has_summary(ml.clone(), "trailing-whitespace@3:0:error:Trailing whitespace(s)")
+}
+
+test "issue ordering follows family and within-family check order" {
+    let source = "func BadName(BadArg):\n\tvar unused = 1\n\tpass\n"
+    assert joined(lint_code(source, default_config()))
+        == "function-name@1:6:error:Function name \"BadName\" is not valid | function-argument-name@1:14:error:Function argument name \"BadArg\" is not valid | unnecessary-pass@3:2:error:\"pass\" statement not necessary | unused-argument@1:14:error:unused function argument 'BadArg' | unused-variable@2:6:error:unused variable 'unused'"
+}
+
+test "config text API and every supported override" {
+    let disabled = lint_code_with_config_text("func BadName():\n\tpass\n",
+        .Some("disable:\n  - function-name\n"))
+    assert summaries(disabled).len() == 0
+
+    let overrides = "max-returns: 2\nmax-public-methods: 1\nfunction-arguments-number: 1\nmax-file-lines: 5\nmax-line-length: 50\ntab-characters: 4\n"
+    let cfg_result = load_config_text(overrides)
+    match cfg_result {
+        ConfigResult.Ok { config } => {
+            assert config.max_returns == 2
+            assert config.max_public_methods == 1
+            assert config.function_arguments_number == 1
+            assert config.max_file_lines == 5
+            assert config.max_line_length == 50
+            assert config.tab_characters == 4
+            assert config.max_line_length == 50
+        }
+        ConfigResult.Err { error } => assert false
+    }
+
+    let bad_yaml = lint_code_with_config_text("var a = 1\n", .Some("max-returns: [1\n"))
+    match bad_yaml {
+        LintResult.ConfigError { error } => assert error.kind == .YamlSyntax,
+        _ => assert false
+    }
+    let bad_type = lint_code_with_config_text("var a = 1\n", .Some("max-returns: nope\n"))
+    match bad_type {
+        LintResult.ConfigError { error } => assert error.kind == .InvalidType,
+        _ => assert false
+    }
+    let bad_regex = lint_code_with_config_text("var a = 1\n", .Some("function-name: \"([\"\n"))
+    match bad_regex {
+        LintResult.ConfigError { error } => assert error.kind == .InvalidRegex,
+        _ => assert false
+    }
+    let none_config = lint_code_with_config_text("func BadName():\n\tpass\n", .None)
+    assert joined(none_config) == "function-name@1:6:error:Function name \"BadName\" is not valid"
+}
+
+test "basic duplicate arguments raw strings and edge bytes" {
+    let duplicate = "func f(unused, unused):\n\treturn\n"
+    let dup_result = lint_code(duplicate, default_config())
+    assert joined(dup_result) == "unused-argument@1:16:error:unused function argument 'unused'"
+
+    let raw_same = "func f(_a):\n\tif r\"x\" == r\"x\":\n\t\tpass\n"
+    assert joined(lint_code(raw_same, default_config()))
+        == "comparison-with-itself@2:5:error:Redundant comparison"
+    let raw_plain = "func f(_a):\n\tif \"x\" == r\"x\":\n\t\tpass\n"
+    assert summaries(lint_code(raw_plain, default_config())).len() == 0
+
+    let nul_comment = "func f():\n\tpass\n# NUL \x00 and control \x01 here\n"
+    match lint_code(nul_comment, default_config()) {
+        LintResult.Ok { issues } => assert issues.len() == 0,
+        _ => assert true
+    }
+    let nul_code = "var x = 1\x00\n"
+    match lint_code(nul_code, default_config()) {
+        LintResult.SyntaxError { error } => {
+            assert error.error_kind == "UnexpectedToken"
+        }
+        _ => assert false
+    }
+    let unicode_space = "var a = 1 #\u{00a0}\n"
+    assert has_summary(lint_code(unicode_space, default_config()),
+        "trailing-whitespace@1:0:error:Trailing whitespace(s)")
+}
+
+test "class definitions order variants and directives inclusive enable line" {
+    let classname_extends = "class_name Foo extends Node\nsignal sig\nfunc f():\n\tpass\n"
+    assert summaries(lint_code(classname_extends, default_config())).len() == 0
+    let classname_unordered = "signal sig\nclass_name Foo extends Node\n"
+    assert joined(lint_code(classname_unordered, default_config()))
+        == "class-definitions-order@2:1:error:Definition out of order in global scope"
+
+    let inclusive_enable = "# gdlint: disable=function-name\nfunc BadName(): # gdlint: enable=function-name\n\tpass\n"
+    assert summaries(lint_code(inclusive_enable, default_config())).len() == 0
+
+    let no_spaces = "#gdlint:ignore=function-name\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(no_spaces, default_config())).len() == 0
+
+    let unicode_directive = "#\u{00a0}gdlint:\u{00a0}ignore=function-name\nfunc BadName():\n\tpass\n"
+    assert summaries(lint_code(unicode_directive, default_config())).len() == 0
+}
+
+test "config default values and safe yaml loading" {
+    let cfg = default_config()
+    assert cfg.max_returns == 6
+    assert cfg.max_public_methods == 20
+    assert cfg.function_arguments_number == 10
+    assert cfg.max_file_lines == 1000
+    assert cfg.max_line_length == 100
+    assert cfg.tab_characters == 1
+    assert cfg.class_definitions_order.len() == 14
+    assert cfg.excluded_directories.len() == 1
+    assert cfg.excluded_directories[0] == ".git"
+    assert cfg.function_name == "(_on_([A-Z][a-z0-9]*)+(_[a-z0-9]+)*|_?[a-z][a-z0-9]*(_[a-z0-9]+)*)"
+    assert cfg.constant_name == "_?[A-Z][A-Z0-9]*(_[A-Z0-9]+)*"
+
+    match load_config_text("max-returns: 3\nunknown_key: 42\n") {
+        ConfigResult.Ok { config } => {
+            assert config.max_returns == 3
+            assert config.max_public_methods == 20
+            assert config.max_line_length == 100
+        }
+        ConfigResult.Err { error } => assert false
+    }
+    match load_config_text("max-returns: nope\n") {
+        ConfigResult.Err { error } => assert error.kind == .InvalidType
+        ConfigResult.Ok { .. } => assert false
+    }
+    match load_config_text("- not\n- mapping\n") {
+        ConfigResult.Err { error } => assert error.kind == .NonMapping
+        ConfigResult.Ok { .. } => assert false
+    }
+    match load_config_text("function-name: \"([\"\n") {
+        ConfigResult.Err { error } => assert error.kind == .InvalidRegex
+        ConfigResult.Ok { .. } => assert false
+    }
+    match load_config_text("unknown: [unclosed\n") {
+        ConfigResult.Err { error } => assert error.kind == .YamlSyntax
+        ConfigResult.Ok { .. } => assert false
+    }
+}

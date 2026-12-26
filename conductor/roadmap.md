@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 28 -->
+<!-- next-rm-id: 29 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -21,7 +21,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-7 | Implement native linter with pinned gdtoolkit parity | feature | high | RM-3, RM-4, RM-6 | — | user |
 | RM-8 | Implement native formatter with byte parity and safety gates | feature | high | RM-3, RM-4, RM-6 | — | user |
 | RM-9 | Complete native test-runner parity | feature | high | RM-5 | — | user |
 | RM-10 | Implement native coverage planner, runtime integration, and reports | feature | high | RM-3, RM-4, RM-5, RM-6, RM-9 | — | user |
@@ -36,6 +35,7 @@
 | RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-27 | Add native parity comparators to the CI contract job | chore | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
+| RM-28 | Add persistent lint cache and parallel worker execution | feature | medium | 20261224-native-linter | — | implement:20261224-native-linter |
 
 ## Later
 
