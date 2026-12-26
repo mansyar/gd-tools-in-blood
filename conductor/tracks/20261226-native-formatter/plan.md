@@ -14,20 +14,23 @@
 - **Covers:** FR-1, FR-3, NFR-1, NFR-2, NFR-3, NFR-4, AC-2
 - **Touches:** `blood/packages/gdtoolkit/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a6d5fe6
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-1.md
 
-- [ ] **P1.T1: Build formatter source/CST view and error adapter** — covers: FR-3
-  - [ ] **P1.T1.1: Inspect/traverse the lossless CST and leaves into formatting nodes/tokens with source lines, trivia, and spans**
-  - [ ] **P1.T1.2: Translate parser failures into structured formatter diagnostics matching the existing pinned error shape; reject unsupported/malformed trees without panics**
-- [ ] **P1.T2: Implement formatting context and statement/declaration renderers** — covers: FR-1
-  - [ ] **P1.T2.1: Add formatting context state (indent, output lines, line length, blank-line tracking) and pinned blank-line tables for global/class/block scopes**
-  - [ ] **P1.T2.2: Render extends/class_name/annotations/signals/enums/classes/vars/consts/properties/accessors/functions and all statements (pass, return, break, breakpoint, continue, expression, docstring, if/elif/else, while, for, match) with pinned indentation and spacing**
-- [ ] **P1.T3: Implement expression, type, and pattern renderers** — covers: FR-1
-  - [ ] **P1.T3.1: Render literals (strings/raw/triple/numeric/bool/null), names, node paths, string names, attributes, calls, subscripts, parens, unary/binary/ternary/assignment/await/cast/test expressions, arrays, dicts, lambdas, and type hints with pinned operator/punctuation spacing and precedence-aware layout**
-  - [ ] **P1.T3.2: Render annotation arguments, match patterns/pattern lists/array/dict patterns, and enum/property/function signatures with pinned token spacing**
-- [ ] **P1.T4: Add engine unit tests and edge fixtures** — covers: FR-1, FR-3
-  - [ ] **P1.T4.1: Cover the full construct matrix, blank-line tables, minimal/empty/comment-only sources, CRLF/newline handling, Unicode, tabs/spaces, and repeated formatting idempotence on representative sources**
-  - [ ] **P1.T4.2: Cover syntax-error inputs and structured error fields without panics; assert `format_code` API defaults/options behavior**
+- [x] **P1.T1: Build formatter source/CST view and error adapter** — covers: FR-3
+  - [x] **P1.T1.1: Inspect/traverse the lossless CST and leaves into formatting nodes/tokens with source lines, trivia, and spans**
+  - [x] **P1.T1.2: Translate parser failures into structured formatter diagnostics matching the existing pinned error shape; reject unsupported/malformed trees without panics**
+- [x] **P1.T2: Implement formatting context and statement/declaration renderers** — covers: FR-1
+  - [x] **P1.T2.1: Add formatting context state (indent, output lines, line length, blank-line tracking) and pinned blank-line tables for global/class/block scopes**
+  - [x] **P1.T2.2: Render extends/class_name/annotations/signals/enums/classes/vars/consts/properties/accessors/functions and all statements (pass, return, break, breakpoint, continue, expression, docstring, if/elif/else, while, for, match) with pinned indentation and spacing**
+- [x] **P1.T3: Implement expression, type, and pattern renderers** — covers: FR-1
+  - [x] **P1.T3.1: Render literals (strings/raw/triple/numeric/bool/null), names, node paths, string names, attributes, calls, subscripts, parens, unary/binary/ternary/assignment/await/cast/test expressions, arrays, dicts, lambdas, and type hints with pinned operator/punctuation spacing and precedence-aware layout**
+  - [x] **P1.T3.2: Render annotation arguments, match patterns/pattern lists/array/dict patterns, and enum/property/function signatures with pinned token spacing**
+- [x] **P1.T4: Add engine unit tests and edge fixtures** — covers: FR-1, FR-3
+  - [x] **P1.T4.1: Cover the full construct matrix, blank-line tables, minimal/empty/comment-only sources, CRLF/newline handling, Unicode, tabs/spaces, and repeated formatting idempotence on representative sources**
+  - [x] **P1.T4.2: Cover syntax-error inputs and structured error fields without panics; assert `format_code` API defaults/options behavior**
 
 ## Phase 2: Wrapping, comments, untouched regions, and safety gates
 

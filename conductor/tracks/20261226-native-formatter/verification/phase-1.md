@@ -61,3 +61,11 @@ Exact verification sequence run synchronously: `cd blood && blood check && blood
 - Implementation renders directly from the lossless typed `gdscript.Cst` rather than the linter-focused `LTree`, preserving expression/pattern nodes needed for canonical formatting.
 - `FmtContext` and `format_code` preserve the pinned signature and blank-line/indentation semantics (`spaces_for_indent=None` -> tabs, `2` global / `1` nested blanks before `class_def`, `func_def`, `static_func_def`; trailing newline).
 - Advisory lints (`needless_clone`, `unmarked_copy`) are pre-existing across the workspace and do not fail `blood lint`.
+
+## Primary verification
+
+- Command: `cd blood && blood check && blood lint && blood test`
+- Exit code: `0`
+- Result: `ok: check`; `blood lint` exit 0 (advisory lints only); `blood test` `ok listed=0 picked=287 executed=113 passed=287 failed=0 skipped=0 refused=0 cached=174`.
+- Deterministic guard: `ok: true`, clean tree, no state/secret/outside-`Touches` violations, `squash_guard.can_squash: true`.
+- Squashed checkpoint: `a6d5fe6`.
