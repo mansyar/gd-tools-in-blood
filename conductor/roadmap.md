@@ -21,7 +21,7 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-7 | Implement native linter with pinned gdtoolkit parity | feature | high | RM-3, RM-4, RM-6 | — | user |
+| RM-7 | Implement native linter with pinned gdtoolkit parity | feature | high | RM-3, RM-4, RM-6 | 20261224-native-linter | user |
 | RM-8 | Implement native formatter with byte parity and safety gates | feature | high | RM-3, RM-4, RM-6 | — | user |
 | RM-9 | Complete native test-runner parity | feature | high | RM-5 | — | user |
 | RM-10 | Implement native coverage planner, runtime integration, and reports | feature | high | RM-3, RM-4, RM-5, RM-6, RM-9 | — | user |
