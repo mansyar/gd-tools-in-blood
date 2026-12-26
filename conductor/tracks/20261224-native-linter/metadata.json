@@ -10,7 +10,7 @@
     "20261223-lossless-gdscript-parser"
   ],
   "created_at": "2026-12-26T13:30:54Z",
-  "updated_at": "2026-12-26T14:15:51Z",
+  "updated_at": "2026-12-26T14:45:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261224-native-linter",
@@ -18,11 +18,11 @@
   "base_sha": "372c86840b769e7f007903630fa052091806fa7d",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 1,
+    "phases_verified": 2,
     "tasks_total": 43,
-    "tasks_done": 12
+    "tasks_done": 25
   },
-  "last_checkpoint": "e2ac825",
+  "last_checkpoint": "9425a7b",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

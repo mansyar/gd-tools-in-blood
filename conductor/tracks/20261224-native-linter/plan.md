@@ -14,7 +14,7 @@
 - **Covers:** FR-1, FR-2, FR-3, NFR-1, NFR-2, NFR-3, NFR-4, AC-2
 - **Touches:** `blood/packages/gdtoolkit/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** in_progress
+- **Status:** verified
 
 - [x] **P1.T1: Model pinned lint configuration and safe YAML loading** — covers: FR-2
   - [x] **P1.T1.1: Add exact `DEFAULT_CONFIG` values and typed config access/merge behavior**
@@ -40,21 +40,25 @@
 - **Covers:** FR-4, FR-5, FR-6, FR-7, FR-8, FR-9, NFR-1, NFR-2, NFR-3, NFR-4, AC-3, AC-4, AC-5
 - **Touches:** `blood/packages/gdtools/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Implement lint config and path discovery** — covers: FR-5, FR-6
-  - [ ] **P2.T1.1: Resolve explicit/project-root/cwd-walking `gdlintrc`/`.gdlintrc` and structured config errors**
-  - [ ] **P2.T1.2: Discover default/explicit paths with `lint.exclude`, recursion, deterministic de-duplication/order, and skipped-file warnings**
-- [ ] **P2.T2: Implement serial runner and issue mapping** — covers: FR-6, FR-7
-  - [ ] **P2.T2.1: Execute files serially, preserve pinned result ordering, map syntax errors to `SYNTAX_ERROR`, and skip unreadable/non-UTF-8 files**
-  - [ ] **P2.T2.2: Accept and validate `--jobs`/`--no-cache`/config job-cache fields without workers or persistent cache, and set exit 0/1/2 semantics**
-- [ ] **P2.T3: Register and wire the `lint` command** — covers: FR-4, FR-9
-  - [ ] **P2.T3.1: Parse `lint` paths/options, `--fix` warning/no-op, root flags, help, usage errors, and root `--json` envelope/stderr routing**
-- [ ] **P2.T4: Implement all four exact report renderers** — covers: FR-8
-  - [ ] **P2.T4.1: Implement text, JSON, SARIF 2.1.0, and GitHub Actions renderers with pinned ordering, escaping, paths, clean/no-file forms, and bytes**
-- [ ] **P2.T5: Add CLI and renderer unit tests** — covers: FR-4, FR-5, FR-6, FR-7, FR-8, FR-9
-  - [ ] **P2.T5.1: Cover CLI parsing/errors/help/envelopes, config discovery, discovery/excludes, exit codes, skip warnings, and jobs/cache flags**
-  - [ ] **P2.T5.2: Cover exact report bytes, issue sorting, escaping, syntax-error rendering, root JSON conflicts, and fix/no-op side effects**
+- [x] **P2.T1: Implement lint config and path discovery** — covers: FR-5, FR-6
+  - [x] **P2.T1.1: Resolve explicit/project-root/cwd-walking `gdlintrc`/`.gdlintrc` and structured config errors**
+  - [x] **P2.T1.2: Discover default/explicit paths with `lint.exclude`, recursion, deterministic de-duplication/order, and skipped-file warnings**
+- [x] **P2.T2: Implement serial runner and issue mapping** — covers: FR-6, FR-7
+  - [x] **P2.T2.1: Execute files serially, preserve pinned result ordering, map syntax errors to `SYNTAX_ERROR`, and skip unreadable/non-UTF-8 files**
+  - [x] **P2.T2.2: Accept and validate `--jobs`/`--no-cache`/config job-cache fields without workers or persistent cache, and set exit 0/1/2 semantics**
+- [x] **P2.T3: Register and wire the `lint` command** — covers: FR-4, FR-9
+  - [x] **P2.T3.1: Parse `lint` paths/options, `--fix` warning/no-op, root flags, help, usage errors, and root `--json` envelope/stderr routing**
+- [x] **P2.T4: Implement all four exact report renderers** — covers: FR-8
+  - [x] **P2.T4.1: Implement text, JSON, SARIF 2.1.0, and GitHub Actions renderers with pinned ordering, escaping, paths, clean/no-file forms, and bytes**
+- [x] **P2.T5: Add CLI and renderer unit tests** — covers: FR-4, FR-5, FR-6, FR-7, FR-8, FR-9
+  - [x] **P2.T5.1: Cover CLI parsing/errors/help/envelopes, config discovery, discovery/excludes, exit codes, skip warnings, and jobs/cache flags**
+  - [x] **P2.T5.2: Cover exact report bytes, issue sorting, escaping, syntax-error rendering, root JSON conflicts, and fix/no-op side effects**
+
+**Result:** verified
+**Checkpoint:** 9425a7b
+**Evidence:** conductor/tracks/20261224-native-linter/verification/phase-2.md
 
 ## Phase 3: Native probe and strict linter parity comparator
 
