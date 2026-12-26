@@ -384,9 +384,9 @@ fn collect_return_in_node(tree: LTree, id: u64, mut out: Vec<u64>) {
     } else if kind == "while_stmt" {
         collect_return_in_body_from(tree, id, 1, mut out)
     } else if kind == "for_stmt" {
-        collect_return_in_body_from(tree, id, 2, mut out)
+        collect_return_in_body_from(tree, id, 1, mut out)
     } else if kind == "for_stmt_typed" {
-        collect_return_in_body_from(tree, id, 3, mut out)
+        collect_return_in_body_from(tree, id, 1, mut out)
     } else if kind == "match_stmt" {
         let branches = direct_node_children(tree, id)
         let i = 1

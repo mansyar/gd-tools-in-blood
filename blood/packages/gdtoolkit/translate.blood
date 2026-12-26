@@ -180,7 +180,68 @@ pub fn build_lint_tree(cst: gdscript.Cst, source: str) -> LTree {
     let root = LBuilder.add_node(mut b, "start", pos.line, pos.column, pos.start)
     translate_container(mut b, cst, source, cst.root, root, false)
     b.tree.root = root
+    rewrite_asless_comparisons(mut b.tree, root, false)
     b.tree
+}
+
+/// Match the pinned Lark grammar's `asless_*` rule naming: comparisons inside
+/// the right-hand side of an expression whose left operand is an
+/// `actual_type_cast` are named `asless_comparison`, not `comparison`.
+/// Parentheses restart the full expression grammar.
+fn node_starts_with_type_cast(tree: LTree, id: u64) -> bool {
+    let kind = tree.node_kind(id)
+    if kind == "type_cast" {
+        return true
+    }
+    if kind != "binary_expr" && kind != "comparison" {
+        return false
+    }
+    let children = tree.node_children(id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => return node_starts_with_type_cast(tree, cid),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    false
+}
+
+fn rewrite_asless_comparisons(
+    mut tree: LTree,
+    id: u64,
+    asless: bool
+) {
+    let kind = tree.node_kind(id)
+    if kind == "comparison" && asless {
+        tree.nodes[id].kind = "asless_comparison"
+    }
+    let trigger = (kind == "binary_expr" || kind == "comparison" || kind == "ternary")
+        && node_starts_with_type_cast(tree, id)
+    let reset = kind == "par_expr"
+    let children = tree.node_children(id)
+    let node_index: u64 = 0
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => {
+                let child_asless = if reset {
+                    false
+                } else if asless {
+                    true
+                } else if (trigger || kind == "comparison") && node_index >= 1 {
+                    true
+                } else {
+                    false
+                }
+                rewrite_asless_comparisons(mut tree, cid, child_asless)
+                node_index += 1
+            }
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
 }
 
 fn translate_container(mut b: LBuilder, cst: gdscript.Cst, source: str, cst_id: u64, parent: u64, in_func: bool) {
@@ -876,7 +937,14 @@ fn translate_func_def(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, 
     } else {
         pos
     }
-    let inner = LBuilder.add_node(mut b, "func_def", inner_pos.line, inner_pos.column, inner_pos.start)
+    let suite = first_direct_node(cst, id, .Suite)
+    let inner = LBuilder.add_node(
+        mut b,
+        if !is_static && suite.is_none() { "abstract_func_def" } else { "func_def" },
+        inner_pos.line,
+        inner_pos.column,
+        inner_pos.start
+    )
     let header = LBuilder.add_node(mut b, "func_header", inner_pos.line, inner_pos.column, inner_pos.start)
     let name_leaf = find_leaf_after_token(cst, id, .KeywordFunc)
     match name_leaf {
@@ -905,7 +973,6 @@ fn translate_func_def(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, 
         .None => {}
     }
     LBuilder.push_node(mut b, inner, header)
-    let suite = first_direct_node(cst, id, .Suite)
     match suite {
         .Some(sid) => translate_container(mut b, cst, source, sid, inner, true),
         .None => {
@@ -1255,6 +1322,14 @@ fn translate_pattern_into(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u
         let i = 0
         while i < nodes.len() {
             let child = translate_expr_value(mut b, cst, source, nodes[i])
+            match child {
+                LChild.Node(cid) => {
+                    if b.tree.nodes[cid].kind == "comparison" {
+                        b.tree.nodes[cid].kind = "comp_pattern"
+                    }
+                }
+                LChild.Token(_) => {}
+            }
             LBuilder.push_child(mut b, elem, child)
             i += 1
         }
