@@ -1,0 +1,487 @@
+namespace gdtoolkit;
+
+@derive(Eq, Copy)
+pub enum ConfigErrorKind {
+    YamlSyntax,
+    NonMapping,
+    InvalidType,
+    InvalidValue,
+    InvalidRegex
+}
+
+pub struct ConfigError {
+    pub kind: ConfigErrorKind,
+    pub message: str
+}
+
+pub enum ConfigResult {
+    Ok { config: LintConfig },
+    Err { error: ConfigError }
+}
+
+pub struct LintConfig {
+    pub disable: Vec<str>,
+    pub function_name: str,
+    pub class_name: str,
+    pub sub_class_name: str,
+    pub signal_name: str,
+    pub class_variable_name: str,
+    pub class_load_variable_name: str,
+    pub function_variable_name: str,
+    pub function_preload_variable_name: str,
+    pub function_argument_name: str,
+    pub loop_variable_name: str,
+    pub enum_name: str,
+    pub enum_element_name: str,
+    pub constant_name: str,
+    pub load_constant_name: str,
+    pub duplicated_load: Option<bool>,
+    pub expression_not_assigned: Option<bool>,
+    pub unnecessary_pass: Option<bool>,
+    pub unused_argument: Option<bool>,
+    pub unused_variable: Option<bool>,
+    pub comparison_with_itself: Option<bool>,
+    pub class_definitions_order: Vec<str>,
+    pub max_returns: u64,
+    pub max_public_methods: u64,
+    pub function_arguments_number: u64,
+    pub max_file_lines: u64,
+    pub trailing_whitespace: Option<bool>,
+    pub max_line_length: u64,
+    pub tab_characters: u64,
+    pub mixed_tabs_and_spaces: Option<bool>,
+    pub excluded_directories: Vec<str>,
+    pub no_elif_return: Option<bool>,
+    pub no_else_return: Option<bool>
+}
+
+pub const DEFAULT_FUNCTION_NAME: str = r##"(_on_([A-Z][a-z0-9]*)+(_[a-z0-9]+)*|_?[a-z][a-z0-9]*(_[a-z0-9]+)*)"##
+pub const DEFAULT_CLASS_NAME: str = r##"([A-Z][a-z0-9]*)+"##
+pub const DEFAULT_SUB_CLASS_NAME: str = r##"_?([A-Z][a-z0-9]*)+"##
+pub const DEFAULT_SIGNAL_NAME: str = r##"[a-z][a-z0-9]*(_[a-z0-9]+)*"##
+pub const DEFAULT_CLASS_VARIABLE_NAME: str = r##"_?[a-z][a-z0-9]*(_[a-z0-9]+)*"##
+pub const DEFAULT_CLASS_LOAD_VARIABLE_NAME: str = r##"(([A-Z][a-z0-9]*)+|_?[a-z][a-z0-9]*(_[a-z0-9]+)*)"##
+pub const DEFAULT_FUNCTION_VARIABLE_NAME: str = r##"_?[a-z][a-z0-9]*(_[a-z0-9]+)*"##
+pub const DEFAULT_FUNCTION_PRELOAD_VARIABLE_NAME: str = r##"(([A-Z][a-z0-9]*)+|_?[a-z][a-z0-9]*(_[a-z0-9]+)*)"##
+pub const DEFAULT_FUNCTION_ARGUMENT_NAME: str = r##"_?[a-z][a-z0-9]*(_[a-z0-9]+)*"##
+pub const DEFAULT_LOOP_VARIABLE_NAME: str = r##"_?[a-z][a-z0-9]*(_[a-z0-9]+)*"##
+pub const DEFAULT_ENUM_NAME: str = r##"([A-Z][a-z0-9]*)+"##
+pub const DEFAULT_ENUM_ELEMENT_NAME: str = r##"[A-Z][A-Z0-9]*(_[A-Z0-9]+)*"##
+pub const DEFAULT_CONSTANT_NAME: str = r##"_?[A-Z][A-Z0-9]*(_[A-Z0-9]+)*"##
+pub const DEFAULT_LOAD_CONSTANT_NAME: str = r##"(([A-Z][a-z0-9]*)+|_?[A-Z][A-Z0-9]*(_[A-Z0-9]+)*)"##
+
+pub fn default_config() -> LintConfig {
+    LintConfig {
+        disable: [],
+        function_name: DEFAULT_FUNCTION_NAME,
+        class_name: DEFAULT_CLASS_NAME,
+        sub_class_name: DEFAULT_SUB_CLASS_NAME,
+        signal_name: DEFAULT_SIGNAL_NAME,
+        class_variable_name: DEFAULT_CLASS_VARIABLE_NAME,
+        class_load_variable_name: DEFAULT_CLASS_LOAD_VARIABLE_NAME,
+        function_variable_name: DEFAULT_FUNCTION_VARIABLE_NAME,
+        function_preload_variable_name: DEFAULT_FUNCTION_PRELOAD_VARIABLE_NAME,
+        function_argument_name: DEFAULT_FUNCTION_ARGUMENT_NAME,
+        loop_variable_name: DEFAULT_LOOP_VARIABLE_NAME,
+        enum_name: DEFAULT_ENUM_NAME,
+        enum_element_name: DEFAULT_ENUM_ELEMENT_NAME,
+        constant_name: DEFAULT_CONSTANT_NAME,
+        load_constant_name: DEFAULT_LOAD_CONSTANT_NAME,
+        duplicated_load: .None,
+        expression_not_assigned: .None,
+        unnecessary_pass: .None,
+        unused_argument: .None,
+        unused_variable: .None,
+        comparison_with_itself: .None,
+        class_definitions_order: [
+            "tools",
+            "classnames",
+            "extends",
+            "docstrings",
+            "signals",
+            "enums",
+            "consts",
+            "staticvars",
+            "exports",
+            "pubvars",
+            "prvvars",
+            "onreadypubvars",
+            "onreadyprvvars",
+            "others"
+        ],
+        max_returns: 6u64,
+        max_public_methods: 20u64,
+        function_arguments_number: 10u64,
+        max_file_lines: 1000u64,
+        trailing_whitespace: .None,
+        max_line_length: 100u64,
+        tab_characters: 1u64,
+        mixed_tabs_and_spaces: .None,
+        excluded_directories: [".git"],
+        no_elif_return: .None,
+        no_else_return: .None
+    }
+}
+
+pub fn config_is_disabled(config: LintConfig, rule: str) -> bool {
+    for i in 0..config.disable.len() {
+        if config.disable[i] == rule { return true }
+    }
+    false
+}
+
+fn invalid_type(key: str, expected: str) -> ConfigResult {
+    ConfigResult.Err {
+        error: ConfigError {
+            kind: ConfigErrorKind.InvalidType,
+            message: "Invalid value for '$key': expected $expected"
+        }
+    }
+}
+
+fn invalid_value(key: str, detail: str) -> ConfigResult {
+    ConfigResult.Err {
+        error: ConfigError {
+            kind: ConfigErrorKind.InvalidValue,
+            message: "Invalid value for '$key': $detail"
+        }
+    }
+}
+
+fn read_bool_or_null(doc: yaml.Doc, id: yaml.NodeId) -> BoolRead {
+    if yaml.Doc.is_null(doc, id) {
+        return BoolRead.Null
+    }
+    match yaml.Doc.as_bool(doc, id) {
+        .Some(v) => BoolRead.Value { value: v },
+        .None => BoolRead.Invalid
+    }
+}
+
+@derive(Copy)
+priv enum BoolRead {
+    Null,
+    Value { value: bool },
+    Invalid
+}
+
+fn parse_string_sequence(doc: yaml.Doc, id: yaml.NodeId, key: str) -> StringSeqRead {
+    if yaml.Doc.kind(doc, id) != yaml.NodeKind.Seq {
+        return StringSeqRead.Invalid
+    }
+    let items: Vec<str> = []
+    let count = yaml.Doc.child_count(doc, id)
+    for i in 0..count {
+        let child = match yaml.Doc.at(doc, id, i) {
+            .Some(v) => v,
+            .None => return StringSeqRead.Invalid
+        }
+        match yaml.Doc.as_str(doc, child) {
+            .Some(s) => items.push(s),
+            .None => return StringSeqRead.Invalid
+        }
+    }
+    StringSeqRead.Value { value: items }
+}
+
+priv enum StringSeqRead {
+    Value { value: Vec<str> },
+    Invalid
+}
+
+fn parse_excluded_directories(doc: yaml.Doc, id: yaml.NodeId) -> StringSeqRead {
+    let kind = yaml.Doc.kind(doc, id)
+    if kind == yaml.NodeKind.Seq {
+        return parse_string_sequence(doc, id, "excluded_directories")
+    }
+    if kind == yaml.NodeKind.Map {
+        let items: Vec<str> = []
+        let pairs = yaml.Doc.pair_count(doc, id)
+        for i in 0..pairs {
+            let key_node = match yaml.Doc.at(doc, id, i * 2u64) {
+                .Some(v) => v,
+                .None => return StringSeqRead.Invalid
+            }
+            let value_node = match yaml.Doc.at(doc, id, i * 2u64 + 1u64) {
+                .Some(v) => v,
+                .None => return StringSeqRead.Invalid
+            }
+            if !yaml.Doc.is_null(doc, value_node) {
+                return StringSeqRead.Invalid
+            }
+            match yaml.Doc.as_str(doc, key_node) {
+                .Some(s) => items.push(s),
+                .None => return StringSeqRead.Invalid
+            }
+        }
+        return StringSeqRead.Value { value: items }
+    }
+    StringSeqRead.Invalid
+}
+
+pub fn load_config_text(text: str) -> ConfigResult {
+    let doc = try {
+        yaml.parse(text)?
+    } catch {
+        yaml.Error { kind, line, col, offset, msg } => return ConfigResult.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.YamlSyntax,
+                message: "Invalid YAML at line $line column $col: $msg"
+            }
+        }
+    }
+    let root = match yaml.Doc.root_id(doc) {
+        .Some(v) => v,
+        .None => return ConfigResult.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.NonMapping,
+                message: "Configuration root must be a mapping"
+            }
+        }
+    }
+    if yaml.Doc.kind(doc, root) != yaml.NodeKind.Map {
+        return ConfigResult.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.NonMapping,
+                message: "Configuration root must be a mapping"
+            }
+        }
+    }
+    let cfg = default_config()
+    return apply_config_fields(doc, root, mut cfg)
+}
+
+fn apply_config_fields(doc: yaml.Doc, root: yaml.NodeId, mut cfg: LintConfig) -> ConfigResult {
+    // disable
+    match yaml.Doc.get(doc, root, "disable") {
+        .Some(id) => match parse_string_sequence(doc, id, "disable") {
+            StringSeqRead.Value { value } => cfg.disable = value,
+            StringSeqRead.Invalid => return invalid_type("disable", "a list of strings")
+        },
+        .None => {}
+    }
+
+    // naming regex fields
+    match regex_field_update(doc, root, "function-name", cfg.function_name) {
+        .Ok { value } => cfg.function_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "class-name", cfg.class_name) {
+        .Ok { value } => cfg.class_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "sub-class-name", cfg.sub_class_name) {
+        .Ok { value } => cfg.sub_class_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "signal-name", cfg.signal_name) {
+        .Ok { value } => cfg.signal_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "class-variable-name", cfg.class_variable_name) {
+        .Ok { value } => cfg.class_variable_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "class-load-variable-name", cfg.class_load_variable_name) {
+        .Ok { value } => cfg.class_load_variable_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "function-variable-name", cfg.function_variable_name) {
+        .Ok { value } => cfg.function_variable_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "function-preload-variable-name", cfg.function_preload_variable_name) {
+        .Ok { value } => cfg.function_preload_variable_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "function-argument-name", cfg.function_argument_name) {
+        .Ok { value } => cfg.function_argument_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "loop-variable-name", cfg.loop_variable_name) {
+        .Ok { value } => cfg.loop_variable_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "enum-name", cfg.enum_name) {
+        .Ok { value } => cfg.enum_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "enum-element-name", cfg.enum_element_name) {
+        .Ok { value } => cfg.enum_element_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "constant-name", cfg.constant_name) {
+        .Ok { value } => cfg.constant_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match regex_field_update(doc, root, "load-constant-name", cfg.load_constant_name) {
+        .Ok { value } => cfg.load_constant_name = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+
+    // toggles
+    cfg.duplicated_load = match read_optional_bool(doc, root, "duplicated-load") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.expression_not_assigned = match read_optional_bool(doc, root, "expression-not-assigned") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.unnecessary_pass = match read_optional_bool(doc, root, "unnecessary-pass") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.unused_argument = match read_optional_bool(doc, root, "unused-argument") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.unused_variable = match read_optional_bool(doc, root, "unused-variable") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.comparison_with_itself = match read_optional_bool(doc, root, "comparison-with-itself") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.trailing_whitespace = match read_optional_bool(doc, root, "trailing-whitespace") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.mixed_tabs_and_spaces = match read_optional_bool(doc, root, "mixed-tabs-and-spaces") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.no_elif_return = match read_optional_bool(doc, root, "no-elif-return") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    cfg.no_else_return = match read_optional_bool(doc, root, "no-else-return") {
+        .Ok { value } => value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+
+    // class-definitions-order
+    match yaml.Doc.get(doc, root, "class-definitions-order") {
+        .Some(id) => match parse_string_sequence(doc, id, "class-definitions-order") {
+            StringSeqRead.Value { value } => {
+                if value.len() == 0u64 {
+                    return invalid_value("class-definitions-order", "must not be empty")
+                }
+                cfg.class_definitions_order = value
+            }
+            StringSeqRead.Invalid => return invalid_type("class-definitions-order", "a list of strings")
+        },
+        .None => {}
+    }
+
+    // thresholds
+    match read_required_u64(doc, root, "max-returns", cfg.max_returns) {
+        .Ok { value } => cfg.max_returns = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match read_required_u64(doc, root, "max-public-methods", cfg.max_public_methods) {
+        .Ok { value } => cfg.max_public_methods = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match read_required_u64(doc, root, "function-arguments-number", cfg.function_arguments_number) {
+        .Ok { value } => cfg.function_arguments_number = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match read_required_u64(doc, root, "max-file-lines", cfg.max_file_lines) {
+        .Ok { value } => cfg.max_file_lines = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match read_required_u64(doc, root, "max-line-length", cfg.max_line_length) {
+        .Ok { value } => cfg.max_line_length = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+    match read_required_u64(doc, root, "tab-characters", cfg.tab_characters) {
+        .Ok { value } => cfg.tab_characters = value,
+        .Err { error } => return ConfigResult.Err { error: error }
+    }
+
+    // excluded-directories
+    match yaml.Doc.get(doc, root, "excluded_directories") {
+        .Some(id) => match parse_excluded_directories(doc, id) {
+            StringSeqRead.Value { value } => cfg.excluded_directories = value,
+            StringSeqRead.Invalid => return invalid_type("excluded_directories", "a list or set of strings")
+        },
+        .None => {}
+    }
+
+    ConfigResult.Ok { config: cfg.clone() }
+}
+
+priv enum RegexUpdate {
+    Ok { value: str },
+    Err { error: ConfigError }
+}
+
+fn regex_field_update(doc: yaml.Doc, root: yaml.NodeId, key: str, current: str) -> RegexUpdate {
+    let id = match yaml.Doc.get(doc, root, key) {
+        .Some(v) => v,
+        .None => return RegexUpdate.Ok { value: current.clone() }
+    }
+    let value = match yaml.Doc.as_str(doc, id) {
+        .Some(v) => v,
+        .None => return RegexUpdate.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.InvalidType,
+                message: "Invalid value for '$key': expected a string regular expression"
+            }
+        }
+    }
+    if !regex_is_valid(value) {
+        return RegexUpdate.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.InvalidRegex,
+                message: "Invalid regular expression for '$key'"
+            }
+        }
+    }
+    RegexUpdate.Ok { value: value }
+}
+
+priv enum U64FieldResult {
+    Ok { value: u64 },
+    Err { error: ConfigError }
+}
+
+fn read_required_u64(doc: yaml.Doc, root: yaml.NodeId, key: str, current: u64) -> U64FieldResult {
+    let id = match yaml.Doc.get(doc, root, key) {
+        .Some(v) => v,
+        .None => return U64FieldResult.Ok { value: current }
+    }
+    match yaml.Doc.as_u64(doc, id) {
+        .Some(v) => U64FieldResult.Ok { value: v },
+        .None => U64FieldResult.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.InvalidType,
+                message: "Invalid value for '$key': expected a non-negative integer"
+            }
+        }
+    }
+}
+
+priv enum OptionalBoolResult {
+    Ok { value: Option<bool> },
+    Err { error: ConfigError }
+}
+
+fn read_optional_bool(doc: yaml.Doc, root: yaml.NodeId, key: str) -> OptionalBoolResult {
+    let id = match yaml.Doc.get(doc, root, key) {
+        .Some(v) => v,
+        .None => return OptionalBoolResult.Ok { value: .None }
+    }
+    match read_bool_or_null(doc, id) {
+        BoolRead.Null => OptionalBoolResult.Ok { value: .None },
+        BoolRead.Value { value } => OptionalBoolResult.Ok { value: .Some(value) },
+        BoolRead.Invalid => OptionalBoolResult.Err {
+            error: ConfigError {
+                kind: ConfigErrorKind.InvalidType,
+                message: "Invalid value for '$key': expected a boolean or null"
+            }
+        }
+    }
+}

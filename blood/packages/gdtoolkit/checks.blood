@@ -1,0 +1,1696 @@
+namespace gdtoolkit;
+
+pub struct Issue {
+    pub rule: str,
+    pub severity: str,
+    pub message: str,
+    pub line: u64,
+    pub column: u64,
+}
+
+pub struct FuncInfo {
+    pub node: u64,
+    pub name: str,
+}
+
+@derive(Copy, Eq)
+pub struct StmtInfo {
+    pub node: u64,
+}
+
+pub struct ClassInfo {
+    pub node: u64,
+    pub name: str,
+    pub statements: Vec<StmtInfo>,
+    pub annotations: Vec<Vec<u64>>,
+}
+
+fn push_issue(mut out: Vec<Issue>, rule: str, message: str, line: u64, column: u64) {
+    out.push(Issue { rule: rule.clone(), severity: "error", message: message.clone(), line: line, column: column })
+}
+
+pub fn lark_order_nodes(tree: LTree, start: u64) -> Vec<u64> {
+    let levels: Vec<Vec<u64>> = []
+    let current: Vec<u64> = []
+    current.push(start)
+    while current.len() > 0 {
+        levels.push(current.clone())
+        let next: Vec<u64> = []
+        let li = 0
+        while li < current.len() {
+            let id = current[li]
+            let children = tree.node_children(id)
+            let ci = 0
+            while ci < children.len() {
+                match children[ci] {
+                    LChild.Node(cid) => next.push(cid),
+                    LChild.Token(_) => {}
+                }
+                ci += 1
+            }
+            li += 1
+        }
+        current = next
+    }
+    let out: Vec<u64> = []
+    let i = levels.len()
+    while i > 0 {
+        i -= 1
+        let level = levels[i].clone()
+        let j = 0
+        while j < level.len() {
+            out.push(level[j])
+            j += 1
+        }
+    }
+    out
+}
+
+fn direct_node_children(tree: LTree, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = tree.node_children(id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => out.push(cid),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn node_kind_ends(tree: LTree, id: u64, suffix: str) -> bool {
+    ends_with(tree.node_kind(id), suffix)
+}
+
+fn class_names(tree: LTree, id: u64, display: str) -> ClassInfo {
+    let stmts: Vec<StmtInfo> = []
+    let anns: Vec<Vec<u64>> = []
+    let pending: Vec<u64> = []
+    let nodes = direct_node_children(tree, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let kind = tree.node_kind(cid)
+        if kind == "annotation" {
+            if is_non_standalone_annotation(tree, cid) {
+                pending.push(cid)
+            } else {
+                stmts.push(StmtInfo { node: cid })
+                anns.push(pending.clone())
+                pending = []
+            }
+        } else if kind == "property_body_def" {
+            // The reference loader skips property bodies without clearing annotations.
+        } else {
+            stmts.push(StmtInfo { node: cid })
+            anns.push(pending.clone())
+            pending = []
+        }
+        i += 1
+    }
+    ClassInfo { node: id, name: display.clone(), statements: stmts, annotations: anns }
+}
+
+fn annotation_name(tree: LTree, ann_id: u64) -> str {
+    let tok = find_name_token_direct(tree, ann_id)
+    match tok {
+        .Some(t) => tree.token_value(t),
+        .None => ""
+    }
+}
+
+fn is_standalone_annotation_name(name: str) -> bool {
+    if name == "abstract" || name == "export_category" || name == "export_group"
+        || name == "export_subgroup" || name == "icon" || name == "tool"
+        || name == "warning_ignore_start" || name == "warning_ignore_restore" {
+        return true
+    }
+    false
+}
+
+fn warning_ignore_is_non_standalone(tree: LTree, ann_id: u64) -> bool {
+    let nodes = direct_node_children(tree, ann_id)
+    if nodes.len() == 0 {
+        return false
+    }
+    let args = nodes[0]
+    let arg_nodes = direct_node_children(tree, args)
+    if arg_nodes.len() == 0 {
+        return false
+    }
+    let first = arg_nodes[0]
+    let s = first_literal_string_trimmed(tree, first)
+    s == "unassigned_variable" || s == "unassigned_variable_op_assign"
+        || s == "unused_parameter" || s == "shadowed_global_identifier"
+        || s == "shadowed_variable" || s == "shadowed_variable_base_class"
+        || s == "unreachable_code" || s == "unreachable_pattern"
+        || s == "standalone_expression" || s == "standalone_ternary"
+        || s == "incompatible_ternary" || s == "untyped_declaration"
+        || s == "inferred_declaration" || s == "unsafe_property_access"
+        || s == "unsafe_method_access" || s == "unsafe_cast"
+        || s == "unsafe_call_argument" || s == "unsafe_void_return"
+        || s == "return_value_discarded" || s == "static_called_on_instance"
+        || s == "redundant_await" || s == "assert_always_true"
+        || s == "assert_always_false" || s == "integer_division"
+        || s == "narrowing_conversion" || s == "int_as_enum_without_cast"
+        || s == "int_as_enum_without_match" || s == "enum_variable_without_default"
+        || s == "deprecated_keyword" || s == "confusable_identifier"
+        || s == "confusable_local_declaration" || s == "confusable_local_usage"
+        || s == "confusable_capture_reassignment" || s == "inference_on_variant"
+        || s == "native_method_override"
+}
+
+fn first_literal_string_trimmed(tree: LTree, id: u64) -> str {
+    let nodes = direct_node_children(tree, id)
+    if nodes.len() == 0 {
+        return ""
+    }
+    let n = nodes[0]
+    let children = tree.node_children(n)
+    if children.len() == 0 {
+        return ""
+    }
+    match children[0] {
+        LChild.Token(t) => {
+            let raw = tree.token_value(t)
+            trim_quotes(raw)
+        }
+        LChild.Node(cid) => first_literal_string_trimmed(tree, cid)
+    }
+    .clone()
+}
+
+fn trim_quotes(raw: str) -> str {
+    let n = raw.len()
+    if n >= 2 {
+        let first = std.text.byte(raw, 0)
+        let last = std.text.byte(raw, n - 1)
+        if (first == '"' || first == '\'') && first == last {
+            let b = std.text.Builder.new()
+            b.push_str_range(raw, 1, n - 2)
+            return b.finish()
+        }
+    }
+    ""
+}
+
+fn is_non_standalone_annotation(tree: LTree, ann_id: u64) -> bool {
+    let name = annotation_name(tree, ann_id)
+    if is_standalone_annotation_name(name.clone()) {
+        return false
+    }
+    if name != "warning_ignore" {
+        return true
+    }
+    warning_ignore_is_non_standalone(tree, ann_id)
+}
+
+fn collect_classes(tree: LTree) -> Vec<ClassInfo> {
+    let out: Vec<ClassInfo> = []
+    let dummy_stmts: Vec<FuncInfo> = []
+    collect_class_rec(tree, tree.root, "global scope", mut out, mut dummy_stmts)
+    out
+}
+
+fn collect_all_functions(tree: LTree) -> Vec<FuncInfo> {
+    let dummy_classes: Vec<ClassInfo> = []
+    let out: Vec<FuncInfo> = []
+    collect_class_rec(tree, tree.root, "global scope", mut dummy_classes, mut out)
+    out
+}
+
+fn collect_class_rec(
+    tree: LTree,
+    class_id: u64,
+    display: str,
+    mut classes: Vec<ClassInfo>,
+    mut functions: Vec<FuncInfo>,
+) {
+    // The class record must be appended before recursing into nested classes.
+    let info = class_names(tree, class_id, display.clone())
+    classes.push(info.clone())
+    let stmts = info.statements.clone()
+    let i = 0
+    while i < stmts.len() {
+        let sid = stmts[i].node
+        let kind = tree.node_kind(sid)
+        if kind == "func_def" || kind == "static_func_def" || kind == "abstract_func_def" {
+            functions.push(FuncInfo { node: sid, name: function_display_name(tree, sid) })
+        } else if kind == "class_def" {
+            let cname = class_def_name(tree, sid)
+            collect_class_rec(tree, sid, cname, mut classes, mut functions)
+        }
+        i += 1
+    }
+}
+
+fn class_def_name(tree: LTree, id: u64) -> str {
+    let tok = find_name_token_direct(tree, id)
+    match tok {
+        .Some(t) => tree.token_value(t),
+        .None => ""
+    }
+}
+
+fn class_display_name(tree: LTree, class_id: u64) -> str {
+    if class_id == tree.root {
+        return "global scope"
+    }
+    let n = class_def_name(tree, class_id)
+    if n == "global scope" {
+        return ""
+    }
+    n
+}
+
+fn function_display_name(tree: LTree, id: u64) -> str {
+    let inner = function_inner(tree, id)
+    let header = first_node_child(tree, inner)
+    match header {
+        .Some(h) => {
+            let tok = find_name_token_direct(tree, h)
+            match tok {
+                .Some(t) => tree.token_value(t),
+                .None => ""
+            }
+        }
+        .None => ""
+    }
+}
+
+fn first_node_child(tree: LTree, id: u64) -> Option<u64> {
+    let children = tree.node_children(id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => return .Some(cid),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+fn function_inner(tree: LTree, id: u64) -> u64 {
+    if tree.node_kind(id) == "static_func_def" {
+        match first_node_child(tree, id) {
+            .Some(cid) => return cid,
+            .None => return id
+        }
+    }
+    id
+}
+
+fn function_body_nodes(tree: LTree, id: u64) -> Vec<u64> {
+    let inner = function_inner(tree, id)
+    let children = tree.node_children(inner)
+    let out: Vec<u64> = []
+    let i = 1
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => out.push(cid),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn function_params(tree: LTree, id: u64) -> Vec<u64> {
+    let inner = function_inner(tree, id)
+    let header = first_node_child(tree, inner)
+    match header {
+        .Some(h) => {
+            let hnodes = direct_node_children(tree, h)
+            let i = 0
+            while i < hnodes.len() {
+                let n = hnodes[i]
+                if tree.node_kind(n) == "func_args" {
+                    let args = direct_node_children(tree, n)
+                    let out: Vec<u64> = []
+                    let j = 0
+                    while j < args.len() {
+                        if tree.node_kind(args[j]) != "trailing_comma" {
+                            out.push(args[j])
+                        }
+                        j += 1
+                    }
+                    return out
+                }
+                i += 1
+            }
+            let out: Vec<u64> = []
+            out
+        }
+        .None => {
+            let out: Vec<u64> = []
+            out
+        }
+    }
+}
+
+fn function_param_name_token(tree: LTree, param_id: u64) -> Option<u64> {
+    if tree.node_kind(param_id) == "func_arg_variadic" {
+        match first_node_child(tree, param_id) {
+            .Some(inner) => find_name_token_direct(tree, inner),
+            .None => .None
+        }
+    } else {
+        find_name_token_direct(tree, param_id)
+    }
+}
+
+fn collect_return_stmts(tree: LTree, body: Vec<u64>, mut out: Vec<u64>) {
+    let i = 0
+    while i < body.len() {
+        collect_return_in_node(tree, body[i], mut out)
+        i += 1
+    }
+}
+
+fn collect_return_in_node(tree: LTree, id: u64, mut out: Vec<u64>) {
+    let kind = tree.node_kind(id)
+    if kind == "return_stmt" {
+        out.push(id)
+    } else if kind == "if_stmt" {
+        let branches = direct_node_children(tree, id)
+        let i = 0
+        while i < branches.len() {
+            collect_return_in_branch(tree, branches[i], mut out)
+            i += 1
+        }
+    } else if kind == "while_stmt" {
+        collect_return_in_body_from(tree, id, 1, mut out)
+    } else if kind == "for_stmt" {
+        collect_return_in_body_from(tree, id, 2, mut out)
+    } else if kind == "for_stmt_typed" {
+        collect_return_in_body_from(tree, id, 3, mut out)
+    } else if kind == "match_stmt" {
+        let branches = direct_node_children(tree, id)
+        let i = 1
+        while i < branches.len() {
+            let body = direct_node_children(tree, branches[i])
+            let start = if body.len() > 0 { 1 } else { 0 }
+            collect_return_in_body_from(tree, branches[i], start, mut out)
+            i += 1
+        }
+    }
+}
+
+fn collect_return_in_branch(tree: LTree, branch_id: u64, mut out: Vec<u64>) {
+    let kind = tree.node_kind(branch_id)
+    let start = if kind == "if_branch" || kind == "elif_branch" { 1 } else { 0 }
+    collect_return_in_body_from(tree, branch_id, start, mut out)
+}
+
+fn collect_return_in_body_from(tree: LTree, id: u64, start: u64, mut out: Vec<u64>) {
+    let nodes = direct_node_children(tree, id)
+    let i = start
+    while i < nodes.len() {
+        collect_return_in_node(tree, nodes[i], mut out)
+        i += 1
+    }
+}
+
+fn params_and_subject(rule: str, config: LintConfig) -> bool {
+    !config_is_disabled(config, rule)
+}
+
+pub fn design_checks(tree: LTree, config: LintConfig) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    let classes = collect_classes(tree)
+    let functions = collect_all_functions(tree)
+    if params_and_subject("max-public-methods", config.clone()) {
+        let ci = 0
+        while ci < classes.len() {
+            let c = classes[ci].clone()
+            let count: u64 = 0
+            let si = 0
+            while si < c.statements.len() {
+                let n = c.statements[si].node
+                let k = tree.node_kind(n)
+                if k == "func_def" || k == "static_func_def" || k == "abstract_func_def" {
+                    let name = function_display_name(tree, n)
+                    let public = if name.len() > 0 && std.text.byte(name, 0) != '_' { true } else { false }
+                    if public {
+                        count += 1
+                    }
+                }
+                si += 1
+            }
+            if count > config.max_public_methods {
+                let cname = if c.node == tree.root {
+                    "Class global scope"
+                } else if c.name.len() == 0 {
+                    "Global scope class"
+                } else {
+                    "Class ${c.name}"
+                }
+                push_issue(mut out, "max-public-methods",
+                    "\"${cname}\" has more than ${config.max_public_methods} public methods (functions)",
+                    tree.node_line(c.node), tree.node_column(c.node))
+            }
+            ci += 1
+        }
+    }
+    if params_and_subject("max-returns", config.clone()) {
+        let fi = 0
+        while fi < functions.len() {
+            let f = functions[fi]
+            let returns: Vec<u64> = []
+            collect_return_stmts(tree, function_body_nodes(tree, f.node), mut returns)
+            if returns.len() > config.max_returns {
+                let last = returns[returns.len() - 1]
+                push_issue(mut out, "max-returns",
+                    "Function \"${f.name}\" has more than ${config.max_returns} return statements",
+                    tree.node_line(last), tree.node_column(last))
+            }
+            fi += 1
+        }
+    }
+    if params_and_subject("function-arguments-number", config.clone()) {
+        let fi = 0
+        while fi < functions.len() {
+            let f = functions[fi]
+            let params = function_params(tree, f.node)
+            if params.len() > config.function_arguments_number {
+                push_issue(mut out, "function-arguments-number",
+                    "Function \"${f.name}\" has more than ${config.function_arguments_number} arguments",
+                    tree.node_line(f.node), tree.node_column(f.node))
+            }
+            fi += 1
+        }
+    }
+    out
+}
+
+fn line_break_len(text: str, i: u64) -> u64 {
+    let n = text.len()
+    let b = std.text.byte(text, i)
+    if b == '\n' || b == '\r' || b == '\x0b' || b == '\x0c'
+        || b == '\x1c' || b == '\x1d' || b == '\x1e' {
+        return 1
+    }
+    if b == 0xc2 && i + 1 < n && std.text.byte(text, i + 1) == 0x85 {
+        return 2
+    }
+    if b == 0xe2 && i + 2 < n && std.text.byte(text, i + 1) == 0x80 {
+        let last = std.text.byte(text, i + 2)
+        if last == 0xa8 || last == 0xa9 {
+            return 3
+        }
+    }
+    0
+}
+
+pub fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = text.len()
+    if n == 0 {
+        return out
+    }
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let brk = line_break_len(text, i)
+        if brk > 0 {
+            let sb = std.text.Builder.new()
+            sb.push_str_range(text, start, i - start)
+            out.push(sb.finish())
+            let b = std.text.byte(text, i)
+            i += brk
+            if b == '\r' && i < n && std.text.byte(text, i) == '\n' {
+                i += 1
+            }
+            start = i
+            continue
+        }
+        i += 1
+    }
+    if start < n {
+        let b = std.text.Builder.new()
+        b.push_str_range(text, start, n - start)
+        out.push(b.finish())
+    }
+    out
+}
+
+fn line_with_expanded_tabs(line: str, tab_width: u64) -> str {
+    let b = std.text.Builder.new()
+    let i: u64 = 0
+    while i < line.len() {
+        let byte = std.text.byte(line, i)
+        if byte == '\t' {
+            let k: u64 = 0
+            while k < tab_width {
+                b.push_str(" ")
+                k += 1
+            }
+            i += 1
+        } else if byte < 128 {
+            b.push_str_range(line, i, 1)
+            i += 1
+        } else {
+            let decoded = std.text.decode_char(line, i)
+            b.push_str_range(line, i, decoded.len)
+            i += decoded.len
+        }
+    }
+    b.finish()
+}
+
+fn ends_with_whitespace(line: str) -> bool {
+    let n = line.len()
+    if n == 0 {
+        return false
+    }
+    let mut_start = n
+    while mut_start > 0 {
+        let b = std.text.byte(line, mut_start - 1)
+        if b >= 0x80 && b < 0xc0 {
+            mut_start -= 1
+        } else {
+            mut_start -= 1
+            break
+        }
+    }
+    let b = std.text.byte(line, mut_start)
+    if b < 128 {
+        return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\x0b' || b == '\x0c'
+            || b == '\x1c' || b == '\x1d' || b == '\x1e' || b == '\x1f'
+    }
+    if b == 0xc2 && mut_start + 1 < n {
+        let b1 = std.text.byte(line, mut_start + 1)
+        return b1 == 0x85 || b1 == 0xa0
+    }
+    if b == 0xe1 && mut_start + 2 < n {
+        return std.text.byte(line, mut_start + 1) == 0x9a
+            && std.text.byte(line, mut_start + 2) == 0x80
+    }
+    if b == 0xe2 && mut_start + 2 < n {
+        let b1 = std.text.byte(line, mut_start + 1)
+        let b2 = std.text.byte(line, mut_start + 2)
+        if b1 == 0x80 {
+            if b2 >= 0x80 && b2 <= 0x8a { return true }
+            if b2 == 0xa8 || b2 == 0xa9 || b2 == 0xaf { return true }
+        }
+        if b1 == 0x81 && b2 == 0x9f { return true }
+    }
+    if b == 0xe3 && mut_start + 2 < n {
+        return std.text.byte(line, mut_start + 1) == 0x80
+            && std.text.byte(line, mut_start + 2) == 0x80
+    }
+    false
+}
+
+fn line_mixed_tabs_spaces(line: str) -> bool {
+    let n = line.len()
+    if n < 2 {
+        return false
+    }
+    let first = std.text.byte(line, 0)
+    if first == '\t' {
+        let i: u64 = 0
+        while i < n && std.text.byte(line, i) == '\t' {
+            i += 1
+        }
+        if i < n && std.text.byte(line, i) == ' ' {
+            return true
+        }
+    } else if first == ' ' {
+        let i: u64 = 0
+        while i < n && std.text.byte(line, i) == ' ' {
+            i += 1
+        }
+        if i < n && std.text.byte(line, i) == '\t' {
+            return true
+        }
+    }
+    false
+}
+
+fn contains_line(lines: Vec<u64>, line: u64) -> bool {
+    let i = 0
+    while i < lines.len() {
+        if lines[i] == line {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn format_checks(
+    tree: LTree,
+    source: str,
+    config: LintConfig,
+    multiline_lines: Vec<u64>,
+) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    let lines = split_lines(source.clone())
+    if !config_is_disabled(config.clone(), "max-line-length") {
+        let i = 0
+        while i < lines.len() {
+            let expanded = line_with_expanded_tabs(lines[i].clone(), config.tab_characters)
+            if std.text.char_count(expanded) > config.max_line_length {
+                push_issue(mut out, "max-line-length",
+                    "Max allowed line length (${config.max_line_length}) exceeded",
+                    i + 1, 0)
+            }
+            i += 1
+        }
+    }
+    if !config_is_disabled(config.clone(), "max-file-lines") {
+        if lines.len() > config.max_file_lines {
+            push_issue(mut out, "max-file-lines",
+                "Max allowed file lines num (${config.max_file_lines}) exceeded",
+                lines.len(), 0)
+        }
+    }
+    if !config_is_disabled(config.clone(), "trailing-whitespace") {
+        let i = 0
+        while i < lines.len() {
+            if ends_with_whitespace(lines[i].clone()) {
+                push_issue(mut out, "trailing-whitespace", "Trailing whitespace(s)", i + 1, 0)
+            }
+            i += 1
+        }
+    }
+    if !config_is_disabled(config.clone(), "mixed-tabs-and-spaces") {
+        let i = 0
+        while i < lines.len() {
+            let line_no = i + 1
+            if !contains_line(multiline_lines, line_no)
+                && line_mixed_tabs_spaces(lines[i].clone()) {
+                push_issue(mut out, "mixed-tabs-and-spaces", "Mixed tabs and spaces", line_no, 0)
+            }
+            i += 1
+        }
+    }
+    let _ = tree
+    out
+}
+
+fn gather_name_tokens(tree: LTree, rules: Vec<str>, mode: str) -> Vec<u64> {
+    // mode: "" all; "notload" excludes load/preload; "preload" only preload
+    let order = lark_order_nodes(tree, tree.root)
+    let out: Vec<u64> = []
+    let i = 0
+    while i < order.len() {
+        let id = order[i]
+        let kind = tree.node_kind(id)
+        let matched = kind == "class_def" || kind == "func_def" || kind == "classname_stmt"
+            || kind == "signal_stmt" || kind == "enum_named" || kind == "enum_element"
+            || kind == "for_stmt" || kind == "for_stmt_typed" || kind == "func_arg_regular"
+            || kind == "func_arg_inf" || kind == "func_arg_typed"
+            || kind == "func_var_stmt" || kind == "const_stmt" || kind == "class_var_stmt"
+        if matched {
+            let wanted = false
+            let ri = 0
+            while ri < rules.len() {
+                if rules[ri] == kind {
+                    wanted = true
+                }
+                ri += 1
+            }
+            if wanted {
+                let direct_tok = find_name_token_direct(tree, id)
+                let tok: Option<u64> = match direct_tok {
+                    .Some(t) => .Some(t),
+                    .None => {
+                        match first_node_child(tree, id) {
+                            .Some(child) => find_name_token_direct(tree, child),
+                            .None => .None
+                        }
+                    }
+                }
+                let pred_target = match direct_tok {
+                    .Some(_) => id,
+                    .None => match first_node_child(tree, id) {
+                        .Some(child) => child,
+                        .None => id
+                    }
+                }
+                let pred_ok = if mode == "notload" {
+                    !has_call_expr_name_in(tree, pred_target, "load", "preload")
+                } else if mode == "preload" {
+                    has_call_expr_name_in(tree, pred_target, "preload", "")
+                } else {
+                    true
+                }
+                match tok {
+                    .Some(t) => {
+                        if pred_ok {
+                            out.push(t)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+fn has_call_expr_name_in(tree: LTree, id: u64, legal1: str, legal2: str) -> bool {
+    let children = tree.node_children(id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => {
+                if tree.node_kind(cid) == "expr" {
+                    let ech = tree.node_children(cid)
+                    if ech.len() == 1 {
+                        match ech[0] {
+                            LChild.Node(call_id) => {
+                                if tree.node_kind(call_id) == "standalone_call" {
+                                    let tok = find_name_token_direct(tree, call_id)
+                                    match tok {
+                                        .Some(t) => {
+                                            let name = tree.token_value(t)
+                                            if name == legal1 || (legal2.len() > 0 && name == legal2) {
+                                                return true
+                                            }
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                            }
+                            LChild.Token(_) => {}
+                        }
+                    }
+                }
+            }
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    false
+}
+
+fn name_check_cluster(
+    tree: LTree,
+    tokens: Vec<u64>,
+    rule: str,
+    pattern: str,
+    template: str,
+    config: LintConfig,
+    mut out: Vec<Issue>,
+) {
+    if config_is_disabled(config, rule) {
+        return
+    }
+    let i = 0
+    while i < tokens.len() {
+        let t = tokens[i]
+        let name = tree.token_value(t)
+        if !regex_fullmatch(pattern, name) {
+            let msg = replace_placeholder(template, name)
+            push_issue(mut out, rule, msg, tree.token_line(t), tree.token_column(t))
+        }
+        i += 1
+    }
+}
+
+fn replace_placeholder(template: str, name: str) -> str {
+    // Python-style "{}" placeholder replacement (single placeholder in all templates).
+    let b = std.text.Builder.new()
+    let i: u64 = 0
+    let done = false
+    while i < template.len() {
+        if !done && i + 1 < template.len() && std.text.byte(template, i) == '{' && std.text.byte(template, i + 1) == '}' {
+            b.push_str(name)
+            i += 2
+            done = true
+        } else {
+            b.push_str_range(template, i, 1)
+            i += 1
+        }
+    }
+    b.finish()
+}
+
+pub fn name_checks(tree: LTree, config: LintConfig) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    let function_tokens = gather_name_tokens(tree, ["func_def"], "")
+    let subclass_tokens = gather_name_tokens(tree, ["class_def"], "")
+    let class_tokens = gather_name_tokens(tree, ["classname_stmt"], "")
+    let signal_tokens = gather_name_tokens(tree, ["signal_stmt"], "")
+    let enum_tokens = gather_name_tokens(tree, ["enum_named"], "")
+    let enum_elem_tokens = gather_name_tokens(tree, ["enum_element"], "")
+    let for1 = gather_name_tokens(tree, ["for_stmt"], "")
+    let for2 = gather_name_tokens(tree, ["for_stmt_typed"], "")
+    let loop_tokens = for1
+    let li = 0
+    while li < for2.len() {
+        loop_tokens.push(for2[li])
+        li += 1
+    }
+    let arg1 = gather_name_tokens(tree, ["func_arg_regular"], "")
+    let arg2 = gather_name_tokens(tree, ["func_arg_inf"], "")
+    let arg3 = gather_name_tokens(tree, ["func_arg_typed"], "")
+    let arg_tokens = arg1
+    let ai2 = 0
+    while ai2 < arg2.len() {
+        arg_tokens.push(arg2[ai2])
+        ai2 += 1
+    }
+    let ai3 = 0
+    while ai3 < arg3.len() {
+        arg_tokens.push(arg3[ai3])
+        ai3 += 1
+    }
+    let func_var_plain = gather_name_tokens(tree, ["func_var_stmt"], "notload")
+    let func_var_load = gather_name_tokens(tree, ["func_var_stmt"], "preload")
+    let const_plain = gather_name_tokens(tree, ["const_stmt"], "notload")
+    let const_load = gather_name_tokens(tree, ["const_stmt"], "preload")
+    let class_var_plain = gather_name_tokens(tree, ["class_var_stmt"], "notload")
+    let class_var_load = gather_name_tokens(tree, ["class_var_stmt"], "preload")
+
+    name_check_cluster(tree, function_tokens, "function-name", config.function_name,
+        "Function name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, subclass_tokens, "sub-class-name", config.sub_class_name,
+        "Class name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, class_tokens, "class-name", config.class_name,
+        "Class name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, signal_tokens, "signal-name", config.signal_name,
+        "Signal name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, enum_tokens, "enum-name", config.enum_name,
+        "Enum name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, enum_elem_tokens, "enum-element-name", config.enum_element_name,
+        "Enum element name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, loop_tokens, "loop-variable-name", config.loop_variable_name,
+        "Loop variable name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, arg_tokens, "function-argument-name", config.function_argument_name,
+        "Function argument name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, func_var_plain, "function-variable-name", config.function_variable_name,
+        "Function-scope variable name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, func_var_load, "function-preload-variable-name", config.function_preload_variable_name,
+        "Function-scope preload variable name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, const_plain, "constant-name", config.constant_name,
+        "Constant name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, const_load, "load-constant-name", config.load_constant_name,
+        "Constant (load/preload) name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, class_var_plain, "class-variable-name", config.class_variable_name,
+        "Class-scope variable name \"{}\" is not valid", config.clone(), mut out)
+    name_check_cluster(tree, class_var_load, "class-load-variable-name", config.class_load_variable_name,
+        "Class-scope load/preload variable name \"{}\" is not valid", config.clone(), mut out)
+    out
+}
+
+fn section_rank(order: Vec<str>, section: str) -> Option<u64> {
+    let i = 0
+    while i < order.len() {
+        if order[i] == section {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn class_var_visibility(tree: LTree, stmt_id: u64) -> str {
+    let children = tree.node_children(stmt_id)
+    let variant: u64 = stmt_id
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(cid) => {
+                variant = cid
+                break
+            }
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    let tok = find_name_token_direct(tree, variant)
+    match tok {
+        .Some(t) => {
+            let name = tree.token_value(t)
+            let public = name.len() > 0 && std.text.byte(name, 0) != '_'
+            if public { "pub" } else { "prv" }
+        }
+        .None => "pub"
+    }
+}
+
+fn statement_section(tree: LTree, stmt_id: u64, annotations: Vec<u64>) -> str {
+    let kind = tree.node_kind(stmt_id)
+    if kind == "class_var_stmt" {
+        let i = 0
+        while i < annotations.len() {
+            let an = annotation_name(tree, annotations[i])
+            if starts_with(an, "export") {
+                return "exports"
+            }
+            i += 1
+        }
+        let i2 = 0
+        while i2 < annotations.len() {
+            if annotation_name(tree, annotations[i2]) == "onready" {
+                return "onready${class_var_visibility(tree, stmt_id)}vars"
+            }
+            i2 += 1
+        }
+        return "${class_var_visibility(tree, stmt_id)}vars"
+    }
+    if kind == "signal_stmt" { return "signals" }
+    if kind == "extends_stmt" { return "extends" }
+    if kind == "classname_extends_stmt" { return "extends" }
+    if kind == "enum_stmt" { return "enums" }
+    if kind == "classname_stmt" { return "classnames" }
+    if kind == "const_stmt" { return "consts" }
+    if kind == "annotation" && annotation_name(tree, stmt_id) == "tool" { return "tools" }
+    if kind == "func_def" || kind == "static_func_def" || kind == "abstract_func_def" { return "others" }
+    if kind == "docstr_stmt" { return "docstrings" }
+    if kind == "static_class_var_stmt" { return "staticvars" }
+    ""
+}
+
+fn statement_irrelevant(tree: LTree, stmt_id: u64) -> bool {
+    let kind = tree.node_kind(stmt_id)
+    if kind == "pass_stmt" {
+        return true
+    }
+    if kind == "annotation" {
+        return annotation_name(tree, stmt_id) != "tool"
+    }
+    if kind == "class_def" {
+        return true
+    }
+    false
+}
+
+pub fn class_checks(tree: LTree, config: LintConfig) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    if config_is_disabled(config.clone(), "class-definitions-order") {
+        return out
+    }
+    let classes = collect_classes(tree)
+    let order = config.class_definitions_order.clone()
+    if order.len() == 0 {
+        return out
+    }
+    let ci = 0
+    while ci < classes.len() {
+        let c = classes[ci].clone()
+        let current_section = order[0].clone()
+        let si = 0
+        while si < c.statements.len() {
+            let stmt = c.statements[si].node
+            let anns = c.annotations[si].clone()
+            if statement_irrelevant(tree, stmt) {
+                si += 1
+                continue
+            }
+            let ssection = statement_section(tree, stmt, anns)
+            let crank = section_rank(order, current_section)
+            let srank = section_rank(order, ssection)
+            match crank {
+                .Some(cr) => {
+                    match srank {
+                        .Some(sr) => {
+                            if sr >= cr {
+                                current_section = ssection
+                            } else {
+                                push_issue(mut out, "class-definitions-order",
+                                    "Definition out of order in ${c.name}",
+                                    tree.node_line(stmt), tree.node_column(stmt))
+                            }
+                        }
+                        .None => {
+                            push_issue(mut out, "class-definitions-order",
+                                "Definition order not specified for '${current_section}' or '${ssection}', please fix/re-generate your gdlintrc file",
+                                tree.node_line(stmt), tree.node_column(stmt))
+                        }
+                    }
+                }
+                .None => {
+                    push_issue(mut out, "class-definitions-order",
+                        "Definition order not specified for '${current_section}' or '${ssection}', please fix/re-generate your gdlintrc file",
+                        tree.node_line(stmt), tree.node_column(stmt))
+                }
+            }
+            si += 1
+        }
+        ci += 1
+    }
+    out
+}
+
+fn var_stmt_name_token(tree: LTree, stmt_id: u64) -> Option<u64> {
+    let children = tree.node_children(stmt_id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(variant) => return find_name_token_direct(tree, variant),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+fn is_variable_scope_kind(kind: str) -> bool {
+    kind == "func_def" || kind == "lambda" || kind == "property_custom_setter" || kind == "property_custom_getter"
+}
+
+fn collect_scope_vars(tree: LTree, scope_id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let stack: Vec<u64> = direct_node_children(tree, scope_id)
+    while stack.len() > 0 {
+        let id = stack.pop() ?? 0
+        let kind = tree.node_kind(id)
+        if is_variable_scope_kind(kind.clone()) {
+            // do not descend into nested variable scopes
+        } else {
+            if kind == "func_var_stmt" {
+                out.push(id)
+            }
+            let children = direct_node_children(tree, id)
+            let i = 0
+            while i < children.len() {
+                stack.push(children[i])
+                i += 1
+            }
+        }
+    }
+    out
+}
+
+fn count_name_get(counts: Vec<NameCount>, name: str) -> u64 {
+    name_count_get(counts.clone(), name.clone())
+}
+
+fn basic_unnecessary_pass(tree: LTree, mut out: Vec<Issue>) {
+    let order = lark_order_nodes(tree, tree.root)
+    let oi = 0
+    while oi < order.len() {
+        let id = order[oi]
+        let children = direct_node_children(tree, id)
+        let pass_nodes: Vec<u64> = []
+        let stmt_count: u64 = 0
+        let i = 0
+        while i < children.len() {
+            let cid = children[i]
+            let k = tree.node_kind(cid)
+            if ends_with(k.clone(), "pass_stmt") {
+                pass_nodes.push(cid)
+            }
+            if ends_with(k, "_stmt") {
+                stmt_count += 1
+            }
+            i += 1
+        }
+        if pass_nodes.len() < stmt_count {
+            let pi = 0
+            while pi < pass_nodes.len() {
+                let p = pass_nodes[pi]
+                push_issue(mut out, "unnecessary-pass", "\"pass\" statement not necessary",
+                    tree.node_line(p), tree.node_column(p))
+                pi += 1
+            }
+        }
+        oi += 1
+    }
+}
+
+fn basic_expression_not_assigned(tree: LTree, mut out: Vec<Issue>) {
+    let order = lark_order_nodes(tree, tree.root)
+    let oi = 0
+    while oi < order.len() {
+        let id = order[oi]
+        if tree.node_kind(id) == "expr_stmt" {
+            let children = tree.node_children(id)
+            if children.len() > 0 {
+                match children[0] {
+                    LChild.Node(expr_id) => {
+                        let ech = tree.node_children(expr_id)
+                        if ech.len() > 0 {
+                            let current = ech[0]
+                            while true {
+                                match current {
+                                    LChild.Node(n) => {
+                                        if tree.node_kind(n) == "par_expr" {
+                                            let pch = tree.node_children(n)
+                                            if pch.len() > 0 {
+                                                current = pch[0]
+                                            } else {
+                                                break
+                                            }
+                                        } else {
+                                            let k = tree.node_kind(n)
+                                            let allowed = k == "assnmnt_expr" || k == "await_expr"
+                                                || k == "standalone_call" || k == "getattr_call"
+                                                || k == "string" || k == "lambda"
+                                            if !allowed {
+                                                push_issue(mut out, "expression-not-assigned",
+                                                    "expression is not asigned, and hence it can be removed",
+                                                    tree.node_line(n), tree.node_column(n))
+                                            }
+                                            break
+                                        }
+                                    }
+                                    LChild.Token(_) => {
+                                        // Non-tree expression values are not allowed.
+                                        push_issue(mut out, "expression-not-assigned",
+                                            "expression is not asigned, and hence it can be removed",
+                                            tree.child_line(current), tree.child_column(current))
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LChild.Token(_) => {}
+                }
+            }
+        }
+        oi += 1
+    }
+}
+
+fn basic_duplicated_load(tree: LTree, mut out: Vec<Issue>) {
+    let order = lark_order_nodes(tree, tree.root)
+    let calls: Vec<u64> = []
+    let i = 0
+    while i < order.len() {
+        if tree.node_kind(order[i]) == "standalone_call" {
+            calls.push(order[i])
+        }
+        i += 1
+    }
+    // Stable sort by line only (selection over untaken entries).
+    let sorted: Vec<u64> = []
+    let taken: Vec<u8> = []
+    let t0 = 0
+    while t0 < calls.len() {
+        taken.push(0)
+        t0 += 1
+    }
+    let placed: u64 = 0
+    while placed < calls.len() {
+        let best_i: u64 = 0
+        let mut_have = false
+        let best_line: u64 = 0
+        let j = 0
+        while j < calls.len() {
+            if taken[j] == 0 {
+                let line = tree.node_line(calls[j])
+                if !mut_have || line < best_line {
+                    best_i = j
+                    best_line = line
+                    mut_have = true
+                }
+            }
+            j += 1
+        }
+        sorted.push(calls[best_i])
+        taken[best_i] = 1
+        placed += 1
+    }
+    let seen: Vec<str> = []
+    let k = 0
+    while k < sorted.len() {
+        let call_id = sorted[k]
+        let children = tree.node_children(call_id)
+        if children.len() > 1 {
+            let tok = find_name_token_direct(tree, call_id)
+            match tok {
+                .Some(t) => {
+                    let name = tree.token_value(t)
+                    let legal = name == "load" || name == "preload"
+                    if legal {
+                        match children[1] {
+                            LChild.Node(str_id) => {
+                                if tree.node_kind(str_id) == "string" {
+                                    let sch = tree.node_children(str_id)
+                                    if sch.len() > 0 {
+                                        match sch[0] {
+                                            LChild.Token(st) => {
+                                                let value = tree.token_value(st)
+                                                let already = false
+                                                let si = 0
+                                                while si < seen.len() {
+                                                    if seen[si] == value {
+                                                        already = true
+                                                    }
+                                                    si += 1
+                                                }
+                                                if already {
+                                                    push_issue(mut out, "duplicated-load",
+                                                        "duplicated loading of ${value}",
+                                                        tree.node_line(str_id), tree.node_column(str_id))
+                                                } else {
+                                                    seen.push(value)
+                                                }
+                                            }
+                                            LChild.Node(_) => {}
+                                        }
+                                    }
+                                }
+                            }
+                            LChild.Token(_) => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        k += 1
+    }
+}
+
+fn basic_unused_argument(tree: LTree, tree_order: Vec<u64>, mut out: Vec<Issue>) {
+    let oi = 0
+    while oi < tree_order.len() {
+        let id = tree_order[oi]
+        if tree.node_kind(id) == "func_def" {
+            let params = function_params(tree, id)
+            let defs: Vec<NameCount> = []
+            let arg_names: Vec<str> = []
+            let arg_tokens: Vec<u64> = []
+            let i = 0
+            while i < params.len() {
+                let tok = function_param_name_token(tree, params[i])
+                match tok {
+                    .Some(t) => {
+                        let name = tree.token_value(t)
+                        let known = count_name_get(defs.clone(), name.clone()) > 0
+                        count_increment(mut defs, name.clone())
+                        if !known {
+                            arg_names.push(name)
+                            arg_tokens.push(t)
+                        } else {
+                            let k = 0
+                            while k < arg_names.len() {
+                                if arg_names[k] == name {
+                                    arg_tokens[k] = t
+                                }
+                                k += 1
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+                i += 1
+            }
+            let occ = count_name_tokens(tree, id)
+            let ai = 0
+            while ai < arg_names.len() {
+                let name = arg_names[ai].clone()
+                let t = arg_tokens[ai]
+                let defs_count = count_name_get(defs, name)
+                let occ_count = count_name_get(occ, name)
+                let hidden = name.len() > 0 && std.text.byte(name, 0) == '_'
+                if !hidden && defs_count == occ_count {
+                    push_issue(mut out, "unused-argument",
+                        "unused function argument '${name}'",
+                        tree.token_line(t), tree.token_column(t))
+                }
+                ai += 1
+            }
+        }
+        oi += 1
+    }
+}
+
+fn basic_unused_variable(tree: LTree, tree_order: Vec<u64>, mut out: Vec<Issue>) {
+    let oi = 0
+    while oi < tree_order.len() {
+        let scope_id = tree_order[oi]
+        if is_variable_scope_kind(tree.node_kind(scope_id)) {
+            let vars = collect_scope_vars(tree, scope_id)
+            let defs: Vec<NameCount> = []
+            let var_tokens: Vec<u64> = []
+            let i = 0
+            while i < vars.len() {
+                match var_stmt_name_token(tree, vars[i]) {
+                    .Some(t) => {
+                        let name = tree.token_value(t)
+                        count_increment(mut defs, name)
+                        var_tokens.push(t)
+                    }
+                    .None => {}
+                }
+                i += 1
+            }
+            let occ = count_name_tokens(tree, scope_id)
+            let vi = 0
+            while vi < var_tokens.len() {
+                let t = var_tokens[vi]
+                let name = tree.token_value(t)
+                let hidden = name.len() > 0 && std.text.byte(name, 0) == '_'
+                if !hidden {
+                    let dc = count_name_get(defs, name)
+                    let oc = count_name_get(occ, name)
+                    if dc == oc {
+                        push_issue(mut out, "unused-variable",
+                            "unused variable '${name}'",
+                            tree.token_line(t), tree.token_column(t))
+                    }
+                }
+                vi += 1
+            }
+        }
+        oi += 1
+    }
+}
+
+fn basic_comparison_with_itself(tree: LTree, tree_order: Vec<u64>, mut out: Vec<Issue>) {
+    let oi = 0
+    while oi < tree_order.len() {
+        let id = tree_order[oi]
+        if tree.node_kind(id) == "comparison" {
+            let children = tree.node_children(id)
+            if children.len() == 3 {
+                if lchild_equal(tree, children[0], children[2]) {
+                    push_issue(mut out, "comparison-with-itself", "Redundant comparison",
+                        tree.node_line(id), tree.node_column(id))
+                }
+            }
+        }
+        oi += 1
+    }
+}
+
+pub fn basic_checks(tree: LTree, config: LintConfig) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    let order = lark_order_nodes(tree, tree.root)
+    if !config_is_disabled(config.clone(), "unnecessary-pass") {
+        basic_unnecessary_pass(tree, mut out)
+    }
+    if !config_is_disabled(config.clone(), "expression-not-assigned") {
+        basic_expression_not_assigned(tree, mut out)
+    }
+    if !config_is_disabled(config.clone(), "duplicated-load") {
+        basic_duplicated_load(tree, mut out)
+    }
+    if !config_is_disabled(config.clone(), "unused-argument") {
+        basic_unused_argument(tree, order.clone(), mut out)
+    }
+    if !config_is_disabled(config.clone(), "unused-variable") {
+        basic_unused_variable(tree, order.clone(), mut out)
+    }
+    if !config_is_disabled(config.clone(), "comparison-with-itself") {
+        basic_comparison_with_itself(tree, order.clone(), mut out)
+    }
+    out
+}
+
+fn check_direct_nodes_with_suffix(tree: LTree, id: u64, suffix: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = direct_node_children(tree, id)
+    let i = 0
+    while i < children.len() {
+        if ends_with(tree.node_kind(children[i]), suffix) {
+            out.push(children[i])
+        }
+        i += 1
+    }
+    out
+}
+
+fn is_else_branch(tree: LTree, id: u64) -> bool {
+    tree.node_kind(id) == "else_branch"
+}
+
+fn has_else_branch(tree: LTree, if_id: u64) -> bool {
+    let branches = direct_node_children(tree, if_id)
+    let i = 0
+    while i < branches.len() {
+        if is_else_branch(tree, branches[i]) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn if_stmt_branches(tree: LTree, if_id: u64) -> Vec<u64> {
+    direct_node_children(tree, if_id)
+}
+
+fn get_else_branch(tree: LTree, if_id: u64) -> Option<u64> {
+    let branches = if_stmt_branches(tree, if_id)
+    let i = 0
+    while i < branches.len() {
+        if is_else_branch(tree, branches[i]) {
+            return .Some(branches[i])
+        }
+        i += 1
+    }
+    .None
+}
+
+fn non_else_branches(tree: LTree, if_id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let branches = if_stmt_branches(tree, if_id)
+    let i = 0
+    while i < branches.len() {
+        if !is_else_branch(tree, branches[i]) {
+            out.push(branches[i])
+        }
+        i += 1
+    }
+    out
+}
+
+fn match_stmt_branches(tree: LTree, match_id: u64) -> Vec<u64> {
+    let nodes = direct_node_children(tree, match_id)
+    let out: Vec<u64> = []
+    let i = 1
+    while i < nodes.len() {
+        out.push(nodes[i])
+        i += 1
+    }
+    out
+}
+
+fn is_wildcard_pattern_branch(tree: LTree, branch_id: u64) -> bool {
+    let children = direct_node_children(tree, branch_id)
+    if children.len() == 0 {
+        return false
+    }
+    let pattern = children[0]
+    let pchildren = direct_node_children(tree, pattern)
+    if pchildren.len() == 0 {
+        return false
+    }
+    let first = pchildren[0]
+    if tree.node_kind(first) == "wildcard_pattern" {
+        return true
+    }
+    // A multi-pattern list wraps its first pattern in a pattern_part node.
+    if tree.node_kind(first) == "pattern_part" {
+        let q = direct_node_children(tree, first)
+        if q.len() > 0 && tree.node_kind(q[0]) == "wildcard_pattern" {
+            return true
+        }
+    }
+    false
+}
+
+fn if_stmt_always_returns(tree: LTree, if_id: u64) -> bool {
+    if !has_else_branch(tree, if_id) {
+        return false
+    }
+    let branches = if_stmt_branches(tree, if_id)
+    let i = 0
+    while i < branches.len() {
+        if !always_returns(tree, branches[i]) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn match_stmt_always_returns(tree: LTree, match_id: u64) -> bool {
+    let branches = match_stmt_branches(tree, match_id)
+    let has_wild = false
+    let i = 0
+    while i < branches.len() {
+        if is_wildcard_pattern_branch(tree, branches[i]) {
+            has_wild = true
+        }
+        i += 1
+    }
+    if !has_wild {
+        return false
+    }
+    let j = 0
+    while j < branches.len() {
+        if !always_returns(tree, branches[j]) {
+            return false
+        }
+        j += 1
+    }
+    true
+}
+
+fn always_returns(tree: LTree, id: u64) -> bool {
+    let rets = check_direct_nodes_with_suffix(tree, id, "return_stmt")
+    if rets.len() > 0 {
+        return true
+    }
+    let ifs = check_direct_nodes_with_suffix(tree, id, "if_stmt")
+    let i = 0
+    while i < ifs.len() {
+        if if_stmt_always_returns(tree, ifs[i]) {
+            return true
+        }
+        i += 1
+    }
+    let matches = check_direct_nodes_with_suffix(tree, id, "match_stmt")
+    let j = 0
+    while j < matches.len() {
+        if match_stmt_always_returns(tree, matches[j]) {
+            return true
+        }
+        j += 1
+    }
+    false
+}
+
+pub fn no_elif_return_check(tree: LTree, mut out: Vec<Issue>) {
+    let order = lark_order_nodes(tree, tree.root)
+    let i = 0
+    while i < order.len() {
+        let if_id = order[i]
+        if tree.node_kind(if_id) == "if_stmt" {
+            let non_else = non_else_branches(tree, if_id)
+            let branches = if_stmt_branches(tree, if_id)
+            let elifs: Vec<u64> = []
+            let bi = 0
+            while bi < branches.len() {
+                if tree.node_kind(branches[bi]) == "elif_branch" {
+                    elifs.push(branches[bi])
+                }
+                bi += 1
+            }
+            let limit = if non_else.len() > 0 { non_else.len() - 1 } else { 0 }
+            let ni = 0
+            while ni < limit {
+                if !always_returns(tree, non_else[ni]) {
+                    break
+                }
+                if ni < elifs.len() {
+                    let eb = elifs[ni]
+                    push_issue(mut out, "no-elif-return",
+                        "Unnecessary \"elif\" after \"return\"",
+                        tree.node_line(eb), tree.node_column(eb))
+                }
+                ni += 1
+            }
+        }
+        i += 1
+    }
+}
+
+fn direct_func_var_names(tree: LTree, id: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let stmts = check_direct_nodes_with_suffix(tree, id, "func_var_stmt")
+    let i = 0
+    while i < stmts.len() {
+        match var_stmt_name_token(tree, stmts[i]) {
+            .Some(t) => out.push(tree.token_value(t)),
+            .None => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn names_overlap(a: Vec<str>, b: Vec<str>) -> bool {
+    let i = 0
+    while i < a.len() {
+        let j = 0
+        while j < b.len() {
+            if a[i] == b[j] {
+                return true
+            }
+            j += 1
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn no_else_return_check(tree: LTree, mut out: Vec<Issue>) {
+    let order = lark_order_nodes(tree, tree.root)
+    let oi = 0
+    while oi < order.len() {
+        let parent_id = order[oi]
+        let ifs = check_direct_nodes_with_suffix(tree, parent_id, "if_stmt")
+        if ifs.len() > 0 {
+            let parent_vars = direct_func_var_names(tree, parent_id)
+            let ii = 0
+            while ii < ifs.len() {
+                let if_id = ifs[ii]
+                match get_else_branch(tree, if_id) {
+                    .Some(else_id) => {
+                        let non_else = non_else_branches(tree, if_id)
+                        let all_return = true
+                        let bi = 0
+                        while bi < non_else.len() {
+                            if !always_returns(tree, non_else[bi]) {
+                                all_return = false
+                            }
+                            bi += 1
+                        }
+                        if all_return {
+                            let else_vars = direct_func_var_names(tree, else_id)
+                            if !names_overlap(else_vars, parent_vars) {
+                                push_issue(mut out, "no-else-return",
+                                    "Unnecessary \"else\" after \"return\"",
+                                    tree.node_line(else_id), tree.node_column(else_id))
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+                ii += 1
+            }
+        }
+        oi += 1
+    }
+}
+
+pub fn misc_checks(tree: LTree, config: LintConfig) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    if !config_is_disabled(config.clone(), "no-elif-return") {
+        no_elif_return_check(tree, mut out)
+    }
+    if !config_is_disabled(config.clone(), "no-else-return") {
+        no_else_return_check(tree, mut out)
+    }
+    out
+}
+
+pub fn run_checks(
+    tree: LTree,
+    source: str,
+    config: LintConfig,
+    multiline_lines: Vec<u64>,
+) -> Vec<Issue> {
+    let out: Vec<Issue> = []
+    append_issue_list(mut out, design_checks(tree.clone(), config.clone()))
+    append_issue_list(mut out, format_checks(tree.clone(), source.clone(), config.clone(), multiline_lines))
+    append_issue_list(mut out, name_checks(tree.clone(), config.clone()))
+    append_issue_list(mut out, class_checks(tree.clone(), config.clone()))
+    append_issue_list(mut out, basic_checks(tree.clone(), config.clone()))
+    append_issue_list(mut out, misc_checks(tree, config))
+    out
+}
+
+fn append_issue_list(mut out: Vec<Issue>, items: Vec<Issue>) {
+    let i = 0
+    while i < items.len() {
+        out.push(items[i].clone())
+        i += 1
+    }
+}

@@ -1,0 +1,526 @@
+namespace gdtoolkit;
+
+// Minimal pure-Blood regular-expression engine used for configurable naming
+// rules. It supports the subset needed by gdlint defaults and user patterns:
+// literals, `.`, character classes/ranges, escapes, groups, alternation,
+// anchors, and greedy/counted repetition. Matching is full-string.
+
+@derive(Copy, Eq)
+priv struct CharRange {
+    lo: u8,
+    hi: u8
+}
+
+@derive(Copy, Eq)
+priv enum RNodeKind {
+    Empty,
+    Char(u8),
+    Any,
+    Class { negated: bool, index: u64 },
+    Start,
+    End,
+    Seq { index: u64 },
+    Alt { index: u64 },
+    Repeat { child: u64, min: u64, max: u64, unbounded: bool }
+}
+
+@derive(Copy)
+priv struct RNode {
+    kind: RNodeKind
+}
+
+pub struct Regex {
+    nodes: Vec<RNode>,
+    seqs: Vec<Vec<u64>>,
+    alts: Vec<Vec<u64>>,
+    classes: Vec<Vec<CharRange>>,
+    root: u64
+}
+
+priv struct RParser {
+    pattern: str,
+    pos: u64,
+    nodes: Vec<RNode>,
+    seqs: Vec<Vec<u64>>,
+    alts: Vec<Vec<u64>>,
+    classes: Vec<Vec<CharRange>>,
+    error: Option<str>
+}
+
+priv fn add_node(mut p: RParser, kind: RNodeKind) -> u64 {
+    let id = p.nodes.len()
+    p.nodes.push(RNode { kind: kind })
+    id
+}
+
+priv fn add_seq(mut p: RParser, items: Vec<u64>) -> u64 {
+    let index = p.seqs.len()
+    p.seqs.push(items.clone())
+    add_node(mut p, RNodeKind.Seq { index: index })
+}
+
+priv fn add_alt(mut p: RParser, options: Vec<u64>) -> u64 {
+    let index = p.alts.len()
+    p.alts.push(options.clone())
+    add_node(mut p, RNodeKind.Alt { index: index })
+}
+
+priv fn add_class(mut p: RParser, negated: bool, ranges: Vec<CharRange>) -> u64 {
+    let index = p.classes.len()
+    p.classes.push(ranges.clone())
+    add_node(mut p, RNodeKind.Class { negated: negated, index: index })
+}
+
+priv fn peek_byte(p: RParser) -> Option<u8> {
+    if p.pos >= p.pattern.len() {
+        .None
+    } else {
+        .Some(p.pattern.byte(p.pos))
+    }
+}
+
+priv fn class_special(letter: u8) -> Option<Vec<CharRange>> {
+    if letter == 100u8 || letter == 68u8 {
+        // \d or \D
+        let ranges: Vec<CharRange> = [CharRange { lo: 48u8, hi: 57u8 }]
+        if letter == 100u8 { .Some(ranges) } else { .None }
+    } else if letter == 119u8 || letter == 87u8 {
+        let ranges: Vec<CharRange> = [
+            CharRange { lo: 48u8, hi: 57u8 },
+            CharRange { lo: 65u8, hi: 90u8 },
+            CharRange { lo: 95u8, hi: 95u8 },
+            CharRange { lo: 97u8, hi: 122u8 }
+        ]
+        if letter == 119u8 { .Some(ranges) } else { .None }
+    } else if letter == 115u8 || letter == 83u8 {
+        let ranges: Vec<CharRange> = [
+            CharRange { lo: 9u8, hi: 13u8 },
+            CharRange { lo: 32u8, hi: 32u8 }
+        ]
+        if letter == 115u8 { .Some(ranges) } else { .None }
+    } else {
+        .None
+    }
+}
+
+priv fn escaped_ranges(letter: u8) -> Option<Vec<CharRange>> {
+    if letter == 100u8 { return .Some([CharRange { lo: 48u8, hi: 57u8 }]) }
+    if letter == 119u8 {
+        return .Some([
+            CharRange { lo: 48u8, hi: 57u8 },
+            CharRange { lo: 65u8, hi: 90u8 },
+            CharRange { lo: 95u8, hi: 95u8 },
+            CharRange { lo: 97u8, hi: 122u8 }
+        ])
+    }
+    if letter == 115u8 {
+        return .Some([CharRange { lo: 9u8, hi: 13u8 }, CharRange { lo: 32u8, hi: 32u8 }])
+    }
+    if letter == 110u8 { return .Some([CharRange { lo: 10u8, hi: 10u8 }]) }
+    if letter == 114u8 { return .Some([CharRange { lo: 13u8, hi: 13u8 }]) }
+    if letter == 116u8 { return .Some([CharRange { lo: 9u8, hi: 9u8 }]) }
+    .None
+}
+
+priv fn parse_class(mut p: RParser) -> Option<u64> {
+    // caller consumed '['
+    let negated = if peek_byte(p) == .Some(94u8) {
+        p.pos += 1u64
+        true
+    } else {
+        false
+    }
+    let ranges: Vec<CharRange> = []
+    let closed = false
+    while !closed {
+        let b = peek_byte(p)?
+        if b == 93u8 {
+            p.pos += 1u64
+            closed = true
+        } else if b == 92u8 {
+            p.pos += 1u64
+            let esc = peek_byte(p)?
+            p.pos += 1u64
+            if esc == 68u8 || esc == 87u8 || esc == 83u8 {
+                p.error = .Some("negated class escape is not supported inside a range")
+                return .None
+            }
+            match escaped_ranges(esc) {
+                .Some(extra) => {
+                    for i in 0..extra.len() { ranges.push(extra[i]) }
+                }
+                .None => ranges.push(CharRange { lo: esc, hi: esc })
+            }
+        } else {
+            p.pos += 1u64
+            if peek_byte(p) == .Some(45u8) {
+                // '-' range only when followed by a non-']' byte
+                if p.pos + 1u64 < p.pattern.len() && p.pattern.byte(p.pos + 1u64) != 93u8 {
+                    p.pos += 1u64
+                    let hi = peek_byte(p)?
+                    p.pos += 1u64
+                    if b > hi {
+                        p.error = .Some("invalid character range")
+                        return .None
+                    }
+                    ranges.push(CharRange { lo: b, hi: hi })
+                } else {
+                    ranges.push(CharRange { lo: b, hi: b })
+                }
+            } else if b == 45u8 && peek_byte(p) == .Some(93u8) {
+                ranges.push(CharRange { lo: 45u8, hi: 45u8 })
+            } else {
+                ranges.push(CharRange { lo: b, hi: b })
+            }
+        }
+    }
+    if ranges.len() == 0 {
+        p.error = .Some("empty character class")
+        return .None
+    }
+    .Some(add_class(mut p, negated, ranges))
+}
+
+priv fn parse_atom(mut p: RParser) -> Option<u64> {
+    let b = peek_byte(p)?
+    if b == 40u8 {
+        p.pos += 1u64
+        let inner = parse_alt(mut p)?
+        if peek_byte(p) != .Some(41u8) {
+            p.error = .Some("unclosed group")
+            return .None
+        }
+        p.pos += 1u64
+        return .Some(inner)
+    }
+    if b == 91u8 {
+        p.pos += 1u64
+        return parse_class(mut p)
+    }
+    if b == 46u8 {
+        p.pos += 1u64
+        return .Some(add_node(mut p, RNodeKind.Any))
+    }
+    if b == 94u8 {
+        p.pos += 1u64
+        return .Some(add_node(mut p, RNodeKind.Start))
+    }
+    if b == 36u8 {
+        p.pos += 1u64
+        return .Some(add_node(mut p, RNodeKind.End))
+    }
+    if b == 42u8 || b == 43u8 || b == 63u8 {
+        p.error = .Some("quantifier has nothing to repeat")
+        return .None
+    }
+    if b == 92u8 {
+        p.pos += 1u64
+        let esc = peek_byte(p)?
+        p.pos += 1u64
+        if esc == 68u8 || esc == 87u8 || esc == 83u8 {
+            p.error = .Some("negated class escape outside a class is unsupported")
+            return .None
+        }
+        match escaped_ranges(esc) {
+            .Some(extra) => return .Some(add_class(mut p, false, extra)),
+            .None => return .Some(add_node(mut p, RNodeKind.Char(esc)))
+        }
+    }
+    p.pos += 1u64
+    .Some(add_node(mut p, RNodeKind.Char(b)))
+}
+
+priv fn parse_number(mut p: RParser) -> Option<u64> {
+    let value: u64 = 0
+    let digits: u64 = 0
+    while true {
+        match peek_byte(p) {
+            .Some(b) => {
+                if b >= 48u8 && b <= 57u8 {
+                    value = value * 10u64 + (b - 48u8).to_u64()
+                    digits += 1u64
+                    p.pos += 1u64
+                    if digits > 6u64 {
+                        p.error = .Some("repetition count is too large")
+                        return .None
+                    }
+                } else {
+                    break
+                }
+            }
+            .None => break
+        }
+    }
+    if digits == 0u64 {
+        p.error = .Some("expected repetition count")
+        return .None
+    }
+    .Some(value)
+}
+
+priv fn parse_repetition(mut p: RParser, child: u64) -> Option<u64> {
+    let b = match peek_byte(p) {
+        .Some(x) => x,
+        .None => return .Some(child)
+    }
+    if b == 42u8 {
+        p.pos += 1u64
+        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+        return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 0u64, max: 0u64, unbounded: true }))
+    }
+    if b == 43u8 {
+        p.pos += 1u64
+        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+        return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 1u64, max: 0u64, unbounded: true }))
+    }
+    if b == 63u8 {
+        p.pos += 1u64
+        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+        return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 0u64, max: 1u64, unbounded: false }))
+    }
+    if b == 123u8 {
+        p.pos += 1u64
+        let min = parse_number(mut p)?
+        let max: u64 = 0
+        let unbounded = false
+        if peek_byte(p) == .Some(44u8) {
+            p.pos += 1u64
+            if peek_byte(p) == .Some(125u8) {
+                unbounded = true
+            } else {
+                max = parse_number(mut p)?
+            }
+        } else {
+            max = min
+        }
+        if peek_byte(p) != .Some(125u8) {
+            p.error = .Some("unclosed repetition count")
+            return .None
+        }
+        p.pos += 1u64
+        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+        if !unbounded && max < min {
+            p.error = .Some("invalid repetition bounds")
+            return .None
+        }
+        return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: min, max: max, unbounded: unbounded }))
+    }
+    .Some(child)
+}
+
+priv fn parse_sequence(mut p: RParser) -> Option<u64> {
+    let items: Vec<u64> = []
+    while true {
+        match peek_byte(p) {
+            .None => break,
+            .Some(b) => {
+                if b == 124u8 || b == 41u8 {
+                    break
+                }
+                let atom = parse_atom(mut p)?
+                let rep = parse_repetition(mut p, atom)?
+                items.push(rep)
+            }
+        }
+    }
+    if items.len() == 0u64 {
+        return .Some(add_node(mut p, RNodeKind.Empty))
+    }
+    if items.len() == 1u64 {
+        return .Some(items[0])
+    }
+    .Some(add_seq(mut p, items))
+}
+
+priv fn parse_alt(mut p: RParser) -> Option<u64> {
+    let options: Vec<u64> = []
+    let first = parse_sequence(mut p)?
+    options.push(first)
+    while peek_byte(p) == .Some(124u8) {
+        p.pos += 1u64
+        let next = parse_sequence(mut p)?
+        options.push(next)
+    }
+    if options.len() == 1u64 {
+        return .Some(options[0])
+    }
+    .Some(add_alt(mut p, options))
+}
+
+priv fn compile_root(mut p: RParser) -> Option<u64> {
+    let root = parse_alt(mut p)?
+    if p.pos != p.pattern.len() {
+        p.error = .Some("unexpected trailing pattern input")
+        return .None
+    }
+    .Some(root)
+}
+
+pub fn compile_regex(pattern: str) -> Option<Regex> {
+    let parser = RParser {
+        pattern: pattern.clone(),
+        pos: 0u64,
+        nodes: [],
+        seqs: [],
+        alts: [],
+        classes: [],
+        error: .None
+    }
+    let root_opt = compile_root(mut parser)
+    if parser.error.is_some() {
+        return .None
+    }
+    let root = root_opt?
+    .Some(Regex {
+        nodes: parser.nodes,
+        seqs: parser.seqs,
+        alts: parser.alts,
+        classes: parser.classes,
+        root: root
+    })
+}
+
+pub fn regex_is_valid(pattern: str) -> bool {
+    compile_regex(pattern).is_some()
+}
+
+priv fn vec_has(values: Vec<u64>, x: u64) -> bool {
+    for i in 0..values.len() {
+        if values[i] == x { return true }
+    }
+    false
+}
+
+priv fn class_matches(ranges: Vec<CharRange>, negated: bool, b: u8) -> bool {
+    let hit = false
+    for i in 0..ranges.len() {
+        if b >= ranges[i].lo && b <= ranges[i].hi {
+            hit = true
+            break
+        }
+    }
+    if negated { !hit } else { hit }
+}
+
+priv fn repeat_matches(re: Regex, child: u64, bytes: str, pos: u64, min: u64, max: u64, unbounded: bool) -> Vec<u64> {
+    let results: Vec<u64> = []
+    let current: Vec<u64> = [pos]
+    let count: u64 = 0
+    let limit: u64 = if unbounded { bytes.len() + min + 2u64 } else { max }
+    while true {
+        if count >= min {
+            for i in 0..current.len() {
+                if !vec_has(results, current[i]) { results.push(current[i]) }
+            }
+        }
+        if !unbounded && count >= max { break }
+        if count >= limit { break }
+        let next: Vec<u64> = []
+        for i in 0..current.len() {
+            let ends = match_node(re, child, bytes, current[i])
+            for j in 0..ends.len() {
+                if !vec_has(next, ends[j]) { next.push(ends[j]) }
+            }
+        }
+        if next.len() == 0u64 { break }
+        // Stop repeating when no new progress positions are produced.
+        let same = next.len() == current.len()
+        if same {
+            for i in 0..next.len() {
+                if !vec_has(current, next[i]) {
+                    same = false
+                    break
+                }
+            }
+        }
+        if same {
+            count += 1u64
+            if count >= min {
+                for i in 0..next.len() {
+                    if !vec_has(results, next[i]) { results.push(next[i]) }
+                }
+            }
+            break
+        }
+        current = next
+        count += 1u64
+    }
+    results
+}
+
+priv fn match_node(re: Regex, id: u64, bytes: str, pos: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let node = re.nodes[id]
+    match node.kind {
+        RNodeKind.Empty => {
+            out.push(pos)
+            return out
+        }
+        RNodeKind.Char(b) => {
+            if pos < bytes.len() && bytes.byte(pos) == b { out.push(pos + 1u64) }
+            return out
+        }
+        RNodeKind.Any => {
+            if pos < bytes.len() && bytes.byte(pos) != 10u8 { out.push(pos + 1u64) }
+            return out
+        }
+        RNodeKind.Class { negated, index } => {
+            if pos < bytes.len() && class_matches(re.classes[index], negated, bytes.byte(pos)) {
+                out.push(pos + 1u64)
+            }
+            return out
+        }
+        RNodeKind.Start => {
+            if pos == 0u64 { out.push(pos) }
+            return out
+        }
+        RNodeKind.End => {
+            if pos >= bytes.len() { out.push(pos) }
+            return out
+        }
+        RNodeKind.Seq { index } => {
+            let items = re.seqs[index]
+            let current: Vec<u64> = [pos]
+            for i in 0..items.len() {
+                let next: Vec<u64> = []
+                for j in 0..current.len() {
+                    let ends = match_node(re, items[i], bytes, current[j])
+                    for k in 0..ends.len() {
+                        if !vec_has(next, ends[k]) { next.push(ends[k]) }
+                    }
+                }
+                current = next
+                if current.len() == 0u64 { break }
+            }
+            return current
+        }
+        RNodeKind.Alt { index } => {
+            let options = re.alts[index]
+            for i in 0..options.len() {
+                let ends = match_node(re, options[i], bytes, pos)
+                for j in 0..ends.len() {
+                    if !vec_has(out, ends[j]) { out.push(ends[j]) }
+                }
+            }
+            return out
+        }
+        RNodeKind.Repeat { child, min, max, unbounded } => {
+            return repeat_matches(re, child, bytes, pos, min, max, unbounded)
+        }
+    }
+    out
+}
+
+pub fn regex_fullmatch(pattern: str, text: str) -> bool {
+    let re = match compile_regex(pattern) {
+        .Some(r) => r,
+        .None => return false
+    }
+    let ends = match_node(re, re.root, text, 0u64)
+    vec_has(ends, text.len())
+}
+
+pub fn regex_matches_full(re: Regex, text: str) -> bool {
+    let ends = match_node(re, re.root, text, 0u64)
+    vec_has(ends, text.len())
+}

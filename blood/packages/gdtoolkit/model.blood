@@ -1,0 +1,378 @@
+namespace gdtoolkit;
+
+/// One linter-facing token in a Lark-shaped tree.
+pub struct LToken {
+    pub kind: str,
+    pub value: str,
+    pub line: u64,
+    pub column: u64,
+    pub start: u64,
+    pub end: u64
+}
+
+/// Ordered child reference: a node index or a token index.
+@derive(Copy, Eq)
+pub enum LChild {
+    Node(u64),
+    Token(u64)
+}
+
+/// A linter-facing tree node with exact source line/column metadata.
+pub struct LNode {
+    pub kind: str,
+    pub children: Vec<LChild>,
+    pub line: u64,
+    pub column: u64,
+    pub start: u64
+}
+
+/// Lark-shaped tree used by the pinned rule checks.
+pub struct LTree {
+    pub nodes: Vec<LNode>,
+    pub tokens: Vec<LToken>,
+    pub root: u64
+}
+
+pub struct LBuilder {
+    pub tree: LTree
+}
+
+pub fn LBuilder.new() -> LBuilder {
+    LBuilder {
+        tree: LTree {
+            nodes: [],
+            tokens: [],
+            root: 0
+        }
+    }
+}
+
+pub fn LBuilder.add_node(mut b: LBuilder, kind: str, line: u64, column: u64, start: u64) -> u64 {
+    b.tree.nodes.push(LNode {
+        kind: kind.clone(),
+        children: [],
+        line,
+        column,
+        start
+    })
+    b.tree.nodes.len() - 1
+}
+
+pub fn LBuilder.add_token(mut b: LBuilder, token: LToken) -> u64 {
+    b.tree.tokens.push(token.clone())
+    b.tree.tokens.len() - 1
+}
+
+pub fn LBuilder.push_child(mut b: LBuilder, parent: u64, child: LChild) {
+    b.tree.nodes[parent].children.push(child)
+}
+
+pub fn LBuilder.push_node(mut b: LBuilder, parent: u64, child: u64) {
+    b.tree.nodes[parent].children.push(LChild.Node(child))
+}
+
+pub fn LBuilder.push_token(mut b: LBuilder, parent: u64, child: u64) {
+    b.tree.nodes[parent].children.push(LChild.Token(child))
+}
+
+pub fn LTree.node_count(tree: LTree) -> u64 {
+    tree.nodes.len()
+}
+
+pub fn LTree.token_count(tree: LTree) -> u64 {
+    tree.tokens.len()
+}
+
+pub fn LTree.node_kind(tree: LTree, id: u64) -> str {
+    tree.nodes[id].kind.clone()
+}
+
+pub fn LTree.node_line(tree: LTree, id: u64) -> u64 {
+    tree.nodes[id].line
+}
+
+pub fn LTree.node_column(tree: LTree, id: u64) -> u64 {
+    tree.nodes[id].column
+}
+
+pub fn LTree.node_children(tree: LTree, id: u64) -> Vec<LChild> {
+    tree.nodes[id].children.clone()
+}
+
+pub fn LTree.node_child_count(tree: LTree, id: u64) -> u64 {
+    tree.nodes[id].children.len()
+}
+
+pub fn LTree.node_child(tree: LTree, id: u64, index: u64) -> LChild {
+    tree.nodes[id].children[index]
+}
+
+pub fn LTree.token_value(tree: LTree, id: u64) -> str {
+    tree.tokens[id].value.clone()
+}
+
+pub fn LTree.token_kind(tree: LTree, id: u64) -> str {
+    tree.tokens[id].kind.clone()
+}
+
+pub fn LTree.token_line(tree: LTree, id: u64) -> u64 {
+    tree.tokens[id].line
+}
+
+pub fn LTree.token_column(tree: LTree, id: u64) -> u64 {
+    tree.tokens[id].column
+}
+
+pub fn LTree.token_end(tree: LTree, id: u64) -> u64 {
+    tree.tokens[id].end
+}
+
+pub fn LTree.child_line(tree: LTree, child: LChild) -> u64 {
+    match child {
+        LChild.Node(id) => tree.nodes[id].line,
+        LChild.Token(id) => tree.tokens[id].line
+    }
+}
+
+pub fn LTree.child_column(tree: LTree, child: LChild) -> u64 {
+    match child {
+        LChild.Node(id) => tree.nodes[id].column,
+        LChild.Token(id) => tree.tokens[id].column
+    }
+}
+
+pub fn LTree.child_start(tree: LTree, child: LChild) -> u64 {
+    match child {
+        LChild.Node(id) => tree.nodes[id].start,
+        LChild.Token(id) => tree.tokens[id].start
+    }
+}
+
+pub fn LTree.child_node(tree: LTree, child: LChild) -> Option<u64> {
+    match child {
+        LChild.Node(id) => .Some(id),
+        LChild.Token(_) => .None
+    }
+}
+
+pub fn LTree.child_token(tree: LTree, child: LChild) -> Option<u64> {
+    match child {
+        LChild.Node(_) => .None,
+        LChild.Token(id) => .Some(id)
+    }
+}
+
+pub fn append_children(mut out: Vec<u64>, tree: LTree, id: u64) {
+    append_children_impl(mut out, tree, id)
+}
+
+priv fn append_children_impl(mut out: Vec<u64>, tree: LTree, id: u64) {
+    out.push(id)
+    let count = tree.nodes[id].children.len()
+    let i = 0
+    while i < count {
+        let child = tree.nodes[id].children[i]
+        match child {
+            LChild.Node(child_id) => append_children_impl(mut out, tree, child_id),
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+}
+
+pub fn walk_preorder(tree: LTree, start: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    append_children_impl(mut out, tree, start)
+    out
+}
+
+pub fn find_nodes(tree: LTree, kind: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let nodes = walk_preorder(tree, tree.root)
+    let i = 0
+    while i < nodes.len() {
+        if tree.nodes[nodes[i]].kind == kind {
+            out.push(nodes[i])
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn find_nodes_in(tree: LTree, start: u64, kind: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let nodes = walk_preorder(tree, start)
+    let i = 0
+    while i < nodes.len() {
+        if tree.nodes[nodes[i]].kind == kind {
+            out.push(nodes[i])
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn ends_with(value: str, suffix: str) -> bool {
+    if suffix.len() > value.len() {
+        return false
+    }
+    let offset = value.len() - suffix.len()
+    let i = 0
+    while i < suffix.len() {
+        if std.text.byte(value, offset + i) != std.text.byte(suffix, i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn starts_with(value: str, prefix: str) -> bool {
+    if prefix.len() > value.len() {
+        return false
+    }
+    let i = 0
+    while i < prefix.len() {
+        if std.text.byte(value, i) != std.text.byte(prefix, i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn direct_nodes_with_suffix(tree: LTree, id: u64, suffix: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = tree.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Node(child_id) => {
+                if ends_with(tree.nodes[child_id].kind, suffix) {
+                    out.push(child_id)
+                }
+            }
+            LChild.Token(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn is_name_token_kind(kind: str) -> bool {
+    kind == "NAME" || kind == "GET" || kind == "SET"
+}
+
+/// First direct NAME/GET/SET token among a node's children.
+pub fn find_name_token_direct(tree: LTree, id: u64) -> Option<u64> {
+    let children = tree.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            LChild.Token(token_id) => {
+                if is_name_token_kind(tree.tokens[token_id].kind) {
+                    return .Some(token_id)
+                }
+            }
+            LChild.Node(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Count NAME tokens that are direct children of any node in this subtree.
+pub fn count_name_tokens(tree: LTree, start: u64) -> Vec<NameCount> {
+    let out: Vec<NameCount> = []
+    let nodes = walk_preorder(tree, start)
+    let ni = 0
+    while ni < nodes.len() {
+        let children = tree.nodes[nodes[ni]].children
+        let ci = 0
+        while ci < children.len() {
+            match children[ci] {
+                LChild.Token(token_id) => {
+                    if tree.tokens[token_id].kind == "NAME" {
+                        let value = tree.tokens[token_id].value.clone()
+                        let found = false
+                        let j = 0
+                        while j < out.len() {
+                            if out[j].name == value {
+                                out[j].count += 1
+                                found = true
+                            }
+                            j += 1
+                        }
+                        if !found {
+                            out.push(NameCount { name: value, count: 1 })
+                        }
+                    }
+                }
+                LChild.Node(_) => {}
+            }
+            ci += 1
+        }
+        ni += 1
+    }
+    out
+}
+
+pub struct NameCount {
+    pub name: str,
+    pub count: u64
+}
+
+pub fn name_count_get(counts: Vec<NameCount>, name: str) -> u64 {
+    let i = 0
+    while i < counts.len() {
+        if counts[i].name == name {
+            return counts[i].count
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn count_increment(mut counts: Vec<NameCount>, name: str) -> u64 {
+    let i = 0
+    while i < counts.len() {
+        if counts[i].name == name {
+            counts[i].count += 1
+            return counts[i].count
+        }
+        i += 1
+    }
+    counts.push(NameCount { name: name.clone(), count: 1 })
+    1
+}
+
+pub fn lchild_equal(tree: LTree, a: LChild, b: LChild) -> bool {
+    match a {
+        LChild.Node(a_id) => match b {
+            LChild.Node(b_id) => {
+                if tree.nodes[a_id].kind != tree.nodes[b_id].kind {
+                    return false
+                }
+                let ac = tree.nodes[a_id].children
+                let bc = tree.nodes[b_id].children
+                if ac.len() != bc.len() {
+                    return false
+                }
+                let i = 0
+                while i < ac.len() {
+                    if !lchild_equal(tree, ac[i], bc[i]) {
+                        return false
+                    }
+                    i += 1
+                }
+                true
+            }
+            LChild.Token(_) => false
+        },
+        LChild.Token(a_id) => match b {
+            LChild.Token(b_id) => tree.tokens[a_id].kind == tree.tokens[b_id].kind
+                && tree.tokens[a_id].value == tree.tokens[b_id].value,
+            LChild.Node(_) => false
+        }
+    }
+}

@@ -1,0 +1,267 @@
+namespace gdtoolkit;
+
+struct InactiveLine {
+    rule: str,
+    line: u64,
+}
+
+struct InactiveRange {
+    rule: str,
+    begin: u64,
+    end: u64,
+}
+
+fn whitespace_len_at(text: str, pos: u64) -> u64 {
+    let n = text.len()
+    if pos >= n {
+        return 0
+    }
+    let b = std.text.byte(text, pos)
+    if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == '\x0b' || b == '\x0c'
+        || b == '\x1c' || b == '\x1d' || b == '\x1e' || b == '\x1f' {
+        return 1
+    }
+    if b == 0xc2 && pos + 1 < n {
+        let b1 = std.text.byte(text, pos + 1)
+        if b1 == 0x85 || b1 == 0xa0 {
+            return 2
+        }
+    }
+    if b == 0xe1 && pos + 2 < n {
+        if std.text.byte(text, pos + 1) == 0x9a && std.text.byte(text, pos + 2) == 0x80 {
+            return 3
+        }
+    }
+    if b == 0xe2 && pos + 2 < n {
+        let b1 = std.text.byte(text, pos + 1)
+        let b2 = std.text.byte(text, pos + 2)
+        if b1 == 0x80 {
+            if (b2 >= 0x80 && b2 <= 0x8a) || b2 == 0xa8 || b2 == 0xa9 || b2 == 0xaf {
+                return 3
+            }
+        }
+        if b1 == 0x81 && b2 == 0x9f {
+            return 3
+        }
+    }
+    if b == 0xe3 && pos + 2 < n {
+        if std.text.byte(text, pos + 1) == 0x80 && std.text.byte(text, pos + 2) == 0x80 {
+            return 3
+        }
+    }
+    0
+}
+
+fn skip_spaces(line: str, start: u64) -> u64 {
+    let i = start
+    while i < line.len() {
+        let width = whitespace_len_at(line, i)
+        if width == 0 {
+            break
+        }
+        i += width
+    }
+    i
+}
+
+fn starts_at(line: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > line.len() {
+        return false
+    }
+    let i = 0
+    while i < needle.len() {
+        if std.text.byte(line, at + i) != std.text.byte(needle, i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn trim_text(text: str) -> str {
+    let start = skip_spaces(text, 0)
+    let mut_end = text.len()
+    while mut_end > start {
+        let cp = mut_end - 1
+        while cp > start && std.text.byte(text, cp) >= 0x80 && std.text.byte(text, cp) < 0xc0 {
+            cp -= 1
+        }
+        let width = whitespace_len_at(text, cp)
+        if width > 0 && cp + width == mut_end {
+            mut_end = cp
+        } else {
+            break
+        }
+    }
+    if mut_end <= start {
+        return ""
+    }
+    let b = std.text.Builder.new()
+    b.push_str_range(text, start, mut_end - start)
+    b.finish()
+}
+
+fn line_starts_with_comment(line: str) -> bool {
+    let i = skip_spaces(line, 0)
+    if i >= line.len() {
+        return false
+    }
+    std.text.byte(line, i) == '#'
+}
+
+// Returns the rule names captured by the first matching directive on `line`.
+fn directive_rules(line: str, keyword: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = line.len()
+    let pos: u64 = 0
+    while pos < n {
+        // Find the next '#'.
+        let hash = pos
+        let mut_found = false
+        while hash < n {
+            if std.text.byte(line, hash) == '#' {
+                mut_found = true
+                break
+            }
+            hash += 1
+        }
+        if !mut_found {
+            return out
+        }
+        let mut_at = hash + 1
+        mut_at = skip_spaces(line, mut_at)
+        if starts_at(line, mut_at, "gdlint") {
+            mut_at += 6
+            mut_at = skip_spaces(line, mut_at)
+            if mut_at < n && std.text.byte(line, mut_at) == ':' {
+                mut_at += 1
+                mut_at = skip_spaces(line, mut_at)
+                if starts_at(line, mut_at, keyword) {
+                    mut_at += keyword.len()
+                    mut_at = skip_spaces(line, mut_at)
+                    if mut_at < n && std.text.byte(line, mut_at) == '=' {
+                        mut_at += 1
+                        mut_at = skip_spaces(line, mut_at)
+                        if mut_at < n && std.text.byte(line, mut_at) != ',' {
+                            // Match ([^,]+(,[^,]+)*) greedily from mut_at.
+                            let mut_end = mut_at
+                            let mut_segment_start = mut_at
+                            while mut_segment_start < n {
+                                let mut_i = mut_segment_start
+                                while mut_i < n && std.text.byte(line, mut_i) != ',' {
+                                    mut_i += 1
+                                }
+                                mut_end = mut_i
+                                if mut_i >= n || std.text.byte(line, mut_i) != ',' {
+                                    break
+                                }
+                                if mut_i + 1 >= n || std.text.byte(line, mut_i + 1) == ',' {
+                                    break
+                                }
+                                mut_segment_start = mut_i + 1
+                            }
+                            // Split [mut_at, mut_end) on commas and trim each entry.
+                            let seg_start: u64 = mut_at
+                            let i: u64 = mut_at
+                            while i <= mut_end {
+                                if i == mut_end || std.text.byte(line, i) == ',' {
+                                    if i > seg_start {
+                                        let b = std.text.Builder.new()
+                                        b.push_str_range(line, seg_start, i - seg_start)
+                                        out.push(trim_text(b.finish()))
+                                    }
+                                    seg_start = i + 1
+                                }
+                                i += 1
+                            }
+                            return out
+                        }
+                    }
+                }
+            }
+        }
+        pos = hash + 1
+    }
+    out
+}
+
+pub fn apply_directives(source: str, issues: Vec<Issue>) -> Vec<Issue> {
+    let lines = split_lines(source)
+    let ignores: Vec<InactiveLine> = []
+    let disables: Vec<InactiveLine> = []
+    let enables: Vec<InactiveLine> = []
+    let li = 0
+    while li < lines.len() {
+        let line = lines[li].clone()
+        let line_no = li + 1
+        let ignored = directive_rules(line, "ignore")
+        let ii = 0
+        while ii < ignored.len() {
+            ignores.push(InactiveLine { rule: ignored[ii].clone(), line: line_no })
+            ignores.push(InactiveLine { rule: ignored[ii].clone(), line: line_no + 1 })
+            ii += 1
+        }
+        let disabled = directive_rules(line, "disable")
+        let di = 0
+        while di < disabled.len() {
+            let begin = if line_starts_with_comment(line) { line_no } else { line_no + 1 }
+            disables.push(InactiveLine { rule: disabled[di].clone(), line: begin })
+            di += 1
+        }
+        let enabled = directive_rules(line, "enable")
+        let ei = 0
+        while ei < enabled.len() {
+            enables.push(InactiveLine { rule: enabled[ei].clone(), line: line_no })
+            ei += 1
+        }
+        li += 1
+    }
+    let last_line_no = lines.len()
+    let ranges: Vec<InactiveRange> = []
+    let di = 0
+    while di < disables.len() {
+        let d = disables[di]
+        let mut_end = last_line_no
+        let mut_have = false
+        let ei = 0
+        while ei < enables.len() {
+            let e = enables[ei]
+            if e.rule == d.rule && e.line >= d.line {
+                if !mut_have || e.line < mut_end {
+                    mut_end = e.line
+                    mut_have = true
+                }
+            }
+            ei += 1
+        }
+        ranges.push(InactiveRange { rule: d.rule.clone(), begin: d.line, end: mut_end })
+        di += 1
+    }
+    let out: Vec<Issue> = []
+    let pi = 0
+    while pi < issues.len() {
+        let issue = issues[pi].clone()
+        let inactive = false
+        let ii = 0
+        while ii < ignores.len() {
+            if ignores[ii].rule == issue.rule && ignores[ii].line == issue.line {
+                inactive = true
+            }
+            ii += 1
+        }
+        let ri = 0
+        while ri < ranges.len() {
+            if ranges[ri].rule == issue.rule
+                && issue.line >= ranges[ri].begin
+                && issue.line <= ranges[ri].end {
+                inactive = true
+            }
+            ri += 1
+        }
+        if !inactive {
+            out.push(issue)
+        }
+        pi += 1
+    }
+    out
+}

@@ -1,0 +1,1808 @@
+namespace gdtoolkit;
+
+@derive(Copy)
+pub struct Pos {
+    pub line: u64,
+    pub column: u64,
+    pub start: u64
+}
+
+fn source_slice(source: str, start: u64, end: u64) -> str {
+    let out = std.text.Builder.new()
+    if end > start {
+        out.push_str_range(source, start, end - start)
+    }
+    out.finish()
+}
+
+fn is_contextual_kind(kind: gdscript.TokenKind) -> bool {
+    match kind {
+        .Name => true,
+        .KeywordAnd => true,
+        .KeywordAs => true,
+        .KeywordAwait => true,
+        .KeywordBreak => true,
+        .KeywordBreakpoint => true,
+        .KeywordClass => true,
+        .KeywordClassName => true,
+        .KeywordConst => true,
+        .KeywordContinue => true,
+        .KeywordElif => true,
+        .KeywordElse => true,
+        .KeywordEnum => true,
+        .KeywordExtends => true,
+        .KeywordFor => true,
+        .KeywordFunc => true,
+        .KeywordGet => true,
+        .KeywordIf => true,
+        .KeywordIn => true,
+        .KeywordIs => true,
+        .KeywordMatch => true,
+        .KeywordNot => true,
+        .KeywordOr => true,
+        .KeywordPass => true,
+        .KeywordReturn => true,
+        .KeywordSet => true,
+        .KeywordSignal => true,
+        .KeywordStatic => true,
+        .KeywordVar => true,
+        .KeywordWhen => true,
+        .KeywordWhile => true,
+        _ => false
+    }
+}
+
+fn token_kind_name_default(kind: gdscript.TokenKind) -> str {
+    match kind {
+        .Name => "NAME",
+        .KeywordGet => "GET",
+        .KeywordSet => "SET",
+        .Number => "NUMBER",
+        .Hex => "HEX",
+        .Bin => "BIN",
+        .RegularString => "REGULAR_STRING",
+        .LongString => "LONG_STRING",
+        .RegularRString => "REGULAR_RSTRING",
+        .LongRString => "LONG_RSTRING",
+        _ => "OP"
+    }
+}
+
+fn read_leaf_token(cst: gdscript.Cst, leaf_index: u64) -> Option<gdscript.Token> {
+    if leaf_index >= cst.leaves.len() {
+        return .None
+    }
+    match cst.leaves[leaf_index] {
+        gdscript.LexItem.Token(token) => .Some(token),
+        gdscript.LexItem.Trivia(_) => .None
+    }
+}
+
+fn token_lifetime(cst: gdscript.Cst, source: str, token: gdscript.Token, force_kind: Option<str>) -> LToken {
+    let loc = gdscript.location_at(source, token.span.start)
+    let kind = match force_kind {
+        .Some(k) => k,
+        .None => token_kind_name_default(token.kind)
+    }
+    LToken {
+        kind: kind.clone(),
+        value: source_slice(source, token.span.start, token.span.end),
+        line: loc.line,
+        column: loc.column,
+        start: token.span.start,
+        end: token.span.end
+    }
+}
+
+fn first_non_synthetic_token(cst: gdscript.Cst, id: u64) -> Option<gdscript.Token> {
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(tok) => {
+                        if !tok.synthetic {
+                            return .Some(tok)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(child_id) => {
+                match first_non_synthetic_token(cst, child_id) {
+                    .Some(tok) => return .Some(tok),
+                    .None => {}
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn cst_node_pos(cst: gdscript.Cst, source: str, id: u64) -> Pos {
+    match first_non_synthetic_token(cst, id) {
+        .Some(tok) => {
+            let loc = gdscript.location_at(source, tok.span.start)
+            Pos { line: loc.line, column: loc.column, start: tok.span.start }
+        }
+        .None => {
+            let span = cst.node_span(id)
+            match span {
+                .Some(s) => {
+                    let loc = gdscript.location_at(source, s.start)
+                    Pos { line: loc.line, column: loc.column, start: s.start }
+                }
+                .None => Pos { line: 1, column: 1, start: 0 }
+            }
+        }
+    }
+}
+
+fn child_pos(b: LBuilder, child: LChild) -> Pos {
+    match child {
+        LChild.Node(id) => Pos {
+            line: b.tree.nodes[id].line,
+            column: b.tree.nodes[id].column,
+            start: b.tree.nodes[id].start
+        },
+        LChild.Token(id) => Pos {
+            line: b.tree.tokens[id].line,
+            column: b.tree.tokens[id].column,
+            start: b.tree.tokens[id].start
+        }
+    }
+}
+
+fn wrap_child(mut b: LBuilder, kind: str, child: LChild) -> LChild {
+    let pos = child_pos(b, child)
+    let id = LBuilder.add_node(mut b, kind, pos.line, pos.column, pos.start)
+    LBuilder.push_child(mut b, id, child)
+    LChild.Node(id)
+}
+
+fn add_node_child(mut b: LBuilder, kind: str, cst: gdscript.Cst, source: str, cst_id: u64, child: LChild) -> LChild {
+    let pos = cst_node_pos(cst, source, cst_id)
+    let id = LBuilder.add_node(mut b, kind, pos.line, pos.column, pos.start)
+    LBuilder.push_child(mut b, id, child)
+    LChild.Node(id)
+}
+
+fn add_empty_node(mut b: LBuilder, kind: str, cst: gdscript.Cst, source: str, cst_id: u64) -> u64 {
+    let pos = cst_node_pos(cst, source, cst_id)
+    LBuilder.add_node(mut b, kind, pos.line, pos.column, pos.start)
+}
+
+pub fn build_lint_tree(cst: gdscript.Cst, source: str) -> LTree {
+    let b = LBuilder.new()
+    let pos = cst_node_pos(cst, source, cst.root)
+    let root = LBuilder.add_node(mut b, "start", pos.line, pos.column, pos.start)
+    translate_container(mut b, cst, source, cst.root, root, false)
+    b.tree.root = root
+    b.tree
+}
+
+fn translate_container(mut b: LBuilder, cst: gdscript.Cst, source: str, cst_id: u64, parent: u64, in_func: bool) {
+    let children = cst.nodes[cst_id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(child_id) => translate_stmt_node(mut b, cst, source, child_id, parent, in_func),
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+}
+
+fn direct_cst_nodes(cst: gdscript.Cst, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(child_id) => out.push(child_id),
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn first_direct_node(cst: gdscript.Cst, id: u64, kind: gdscript.CstNodeKind) -> Option<u64> {
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        if cst.nodes[nodes[i]].kind == kind {
+            return .Some(nodes[i])
+        }
+        i += 1
+    }
+    .None
+}
+
+fn find_leaf_after_token(cst: gdscript.Cst, id: u64, marker: gdscript.TokenKind) -> Option<u64> {
+    let children = cst.nodes[id].children
+    let i = 0
+    let seen = false
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if token.synthetic {
+                            i += 1
+                            continue
+                        }
+                        if seen && is_contextual_kind(token.kind) {
+                            return .Some(leaf_index)
+                        }
+                        if token.kind == marker {
+                            seen = true
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {
+                if seen {
+                    return .None
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn add_name_leaf(mut b: LBuilder, cst: gdscript.Cst, source: str, leaf_index: u64) -> u64 {
+    match read_leaf_token(cst, leaf_index) {
+        .Some(token) => {
+            let forced = if token.kind == .KeywordGet {
+                "GET"
+            } else if token.kind == .KeywordSet {
+                "SET"
+            } else {
+                "NAME"
+            }
+            LBuilder.add_token(mut b, token_lifetime(cst, source, token, .Some(forced)))
+        }
+        .None => LBuilder.add_token(mut b, LToken {
+            kind: "NAME",
+            value: "",
+            line: 1,
+            column: 1,
+            start: 0,
+            end: 0
+        })
+    }
+}
+
+fn add_generic_leaf(mut b: LBuilder, cst: gdscript.Cst, source: str, leaf_index: u64) -> Option<u64> {
+    match read_leaf_token(cst, leaf_index) {
+        .Some(token) => {
+            if token.synthetic {
+                return .None
+            }
+            .Some(LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None)))
+        }
+        .None => .None
+    }
+}
+
+fn add_type_hint_node(mut b: LBuilder, cst: gdscript.Cst, source: str, node_id: u64) -> u64 {
+    let pos = cst_node_pos(cst, source, node_id)
+    let text = cst.node_text(source, node_id)
+    let token = LToken {
+        kind: "TYPE_HINT",
+        value: text.clone(),
+        line: pos.line,
+        column: pos.column,
+        start: pos.start,
+        end: pos.start + text.len()
+    }
+    let token_id = LBuilder.add_token(mut b, token)
+    let node_id_out = LBuilder.add_node(mut b, "type_hint_node", pos.line, pos.column, pos.start)
+    LBuilder.push_token(mut b, node_id_out, token_id)
+    node_id_out
+}
+
+fn add_type_hint_token_direct(mut b: LBuilder, kind: str, line: u64, column: u64, start: u64, value: str) {
+    let _ = b
+    let _ = kind
+    let _ = line
+    let _ = column
+    let _ = start
+    let _ = value
+}
+
+fn child_is_node(tree: LTree, child: LChild, kind: str) -> bool {
+    match child {
+        LChild.Node(id) => tree.nodes[id].kind == kind,
+        LChild.Token(_) => false
+    }
+}
+
+fn translate_stmt_node(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64, in_func: bool) {
+    let kind = cst.nodes[id].kind
+    match kind {
+        .SimpleStmt => translate_container(mut b, cst, source, id, parent, in_func),
+        .Suite => translate_container(mut b, cst, source, id, parent, in_func),
+        .Annotation => {
+            let node = add_empty_node(mut b, "annotation", cst, source, id)
+            let name_leaf = find_name_leaf_direct(cst, id)
+            match name_leaf {
+                .Some(leaf) => LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, leaf)),
+                .None => {}
+            }
+            let args = first_direct_node(cst, id, .AnnotationArgs)
+            match args {
+                .Some(args_id) => {
+                    let args_node = add_empty_node(mut b, "annotation_args", cst, source, args_id)
+                    let nodes = direct_cst_nodes(cst, args_id)
+                    let i = 0
+                    while i < nodes.len() {
+                        let child = translate_expr_value(mut b, cst, source, nodes[i])
+                        LBuilder.push_child(mut b, args_node, child)
+                        i += 1
+                    }
+                    LBuilder.push_node(mut b, node, args_node)
+                }
+                .None => {}
+            }
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .PassStmt => {
+            let node = add_empty_node(mut b, "pass_stmt", cst, source, id)
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .ReturnStmt => {
+            let node = add_empty_node(mut b, "return_stmt", cst, source, id)
+            let nodes = direct_cst_nodes(cst, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, wrap_child(mut b, "expr", child))
+                i += 1
+            }
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .BreakStmt => {
+            let node = add_empty_node(mut b, "break_stmt", cst, source, id)
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .BreakpointStmt => {
+            let node = add_empty_node(mut b, "breakpoint_stmt", cst, source, id)
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .ContinueStmt => {
+            let node = add_empty_node(mut b, "continue_stmt", cst, source, id)
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .DocstringStmt => {
+            let node = add_empty_node(mut b, "docstr_stmt", cst, source, id)
+            let leaves = direct_token_leaves(cst, id)
+            if leaves.len() > 0 {
+                let str_node = LBuilder.add_node(mut b, "string",
+                    cst_node_pos(cst, source, id).line,
+                    cst_node_pos(cst, source, id).column,
+                    cst_node_pos(cst, source, id).start)
+                LBuilder.push_token(mut b, str_node, add_generic_leaf(mut b, cst, source, leaves[0]).unwrap_or(0))
+                LBuilder.push_node(mut b, node, str_node)
+            }
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .ExprStmt => {
+            let node = add_empty_node(mut b, "expr_stmt", cst, source, id)
+            let nodes = direct_cst_nodes(cst, id)
+            if nodes.len() > 0 {
+                let child = translate_expr_value(mut b, cst, source, nodes[0])
+                LBuilder.push_child(mut b, node, wrap_child(mut b, "expr", child))
+            }
+            LBuilder.push_node(mut b, parent, node)
+        }
+        .VarDecl => translate_var_decl(mut b, cst, source, id, parent, in_func),
+        .ConstDecl => translate_const_decl(mut b, cst, source, id, parent),
+        .ClassDef => translate_class_def(mut b, cst, source, id, parent),
+        .ClassNameDecl => translate_class_name_decl(mut b, cst, source, id, parent),
+        .ExtendsDecl => translate_extends_decl(mut b, cst, source, id, parent),
+        .SignalDecl => translate_signal_decl(mut b, cst, source, id, parent),
+        .EnumDecl => translate_enum_decl(mut b, cst, source, id, parent),
+        .FuncDef => translate_func_def(mut b, cst, source, id, parent),
+        .IfStmt => translate_if_stmt(mut b, cst, source, id, parent),
+        .WhileStmt => translate_while_stmt(mut b, cst, source, id, parent),
+        .ForStmt => translate_for_stmt(mut b, cst, source, id, parent),
+        .MatchStmt => translate_match_stmt(mut b, cst, source, id, parent),
+        .PropertyBody => translate_property_body(mut b, cst, source, id, parent),
+        _ => {}
+    }
+}
+
+fn direct_token_leaves(cst: gdscript.Cst, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if !token.synthetic {
+                            out.push(leaf_index)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn find_name_leaf_direct(cst: gdscript.Cst, id: u64) -> Option<u64> {
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if !token.synthetic && is_contextual_kind(token.kind) {
+                            return .Some(leaf_index)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+fn direct_leaf_before_node(cst: gdscript.Cst, id: u64, stop: Option<u64>, after: Option<gdscript.TokenKind>) -> Option<u64> {
+    let children = cst.nodes[id].children
+    let i = 0
+    let seen_after = match after { .Some(_) => false, .None => true }
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(child_id) => {
+                match stop {
+                    .Some(stop_id) => { if child_id == stop_id { return .None } }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if token.synthetic { i += 1; continue }
+                        match after {
+                            .Some(marker) => {
+                                if seen_after && is_contextual_kind(token.kind) {
+                                    return .Some(leaf_index)
+                                }
+                                if token.kind == marker { seen_after = true }
+                            }
+                            .None => {
+                                if is_contextual_kind(token.kind) && token.kind != .KeywordStatic && token.kind != .KeywordVar {
+                                    return .Some(leaf_index)
+                                }
+                            }
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        i += 1
+    }
+    let _ = stop
+    .None
+}
+
+fn translate_var_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64, in_func: bool) {
+    let is_static = has_direct_token_kind(cst, id, .KeywordStatic)
+    let name_leaf = match find_leaf_after_token(cst, id, .KeywordVar) {
+        .Some(l) => l,
+        .None => 0
+    }
+    let has_equal = has_direct_token_kind(cst, id, .Equal)
+    let has_colon_equal = has_direct_token_kind(cst, id, .ColonEqual)
+    let has_colon = has_direct_token_kind(cst, id, .Colon)
+    let type_node = first_direct_node(cst, id, .TypeHint)
+    let has_type = type_node.is_some()
+    let value_nodes = direct_expr_nodes_for_var(cst, id)
+    let variant_kind = if has_colon_equal || (has_colon && !has_type && has_equal) {
+        "inf"
+    } else if has_type && has_equal {
+        "typed_assgnd"
+    } else if has_type {
+        "typed"
+    } else if has_equal {
+        "assigned"
+    } else {
+        "empty"
+    }
+    let prefix = if in_func { "func_var_" } else { "class_var_" }
+    let variant_name = "${prefix}${variant_kind}"
+    let pos = cst_node_pos(cst, source, id)
+    let variant = LBuilder.add_node(mut b, variant_name, pos.line, pos.column, pos.start)
+    if name_leaf != 0 {
+        LBuilder.push_token(mut b, variant, add_name_leaf(mut b, cst, source, name_leaf))
+    }
+    match type_node {
+        .Some(t_id) => {
+            let pos_t = cst_node_pos(cst, source, t_id)
+            let text = cst.node_text(source, t_id)
+            let token_id = LBuilder.add_token(mut b, LToken {
+                kind: "TYPE_HINT",
+                value: text.clone(),
+                line: pos_t.line,
+                column: pos_t.column,
+                start: pos_t.start,
+                end: pos_t.start + text.len()
+            })
+            LBuilder.push_token(mut b, variant, token_id)
+        }
+        .None => {}
+    }
+    // Expression child wrapped as expr tree.
+    let i = 0
+    while i < value_nodes.len() {
+        let child = translate_expr_value(mut b, cst, source, value_nodes[i])
+        let wrapped = wrap_child(mut b, "expr", child)
+        LBuilder.push_child(mut b, variant, wrapped)
+        i += 1
+    }
+    // Inline property body child.
+    let prop = first_direct_node(cst, id, .PropertyBody)
+    match prop {
+        .Some(prop_id) => {
+            let prop_node = translate_inline_property(prop_id, mut b, cst, source)
+            LBuilder.push_node(mut b, variant, prop_node)
+        }
+        .None => {}
+    }
+    let wrapper_kind = if in_func { "func_var_stmt" } else { "class_var_stmt" }
+    let wrapper = LBuilder.add_node(mut b, wrapper_kind, pos.line, pos.column, pos.start)
+    LBuilder.push_node(mut b, wrapper, variant)
+    if is_static && !in_func {
+        let outer = add_empty_node(mut b, "static_class_var_stmt", cst, source, id)
+        LBuilder.push_node(mut b, outer, wrapper)
+        LBuilder.push_node(mut b, parent, outer)
+    } else {
+        LBuilder.push_node(mut b, parent, wrapper)
+    }
+}
+
+fn direct_expr_nodes_for_var(cst: gdscript.Cst, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(child_id) => {
+                let kind = cst.nodes[child_id].kind
+                if kind != .TypeHint && kind != .PropertyBody {
+                    out.push(child_id)
+                }
+            }
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn has_direct_token_kind(cst: gdscript.Cst, id: u64, kind: gdscript.TokenKind) -> bool {
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if !token.synthetic && token.kind == kind {
+                            return true
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    false
+}
+
+fn translate_const_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let name_leaf = match find_leaf_after_token(cst, id, .KeywordConst) {
+        .Some(l) => l,
+        .None => 0
+    }
+    let has_equal = has_direct_token_kind(cst, id, .Equal)
+    let has_colon_equal = has_direct_token_kind(cst, id, .ColonEqual)
+    let type_node = first_direct_node(cst, id, .TypeHint)
+    let has_type = type_node.is_some()
+    let variant_kind = if has_colon_equal || (!has_type && !has_equal && has_direct_token_kind(cst, id, .Colon)) {
+        "const_inf"
+    } else if has_type {
+        "const_typed_assigned"
+    } else {
+        "const_assigned"
+    }
+    let pos = cst_node_pos(cst, source, id)
+    let variant = LBuilder.add_node(mut b, variant_kind, pos.line, pos.column, pos.start)
+    if name_leaf != 0 {
+        LBuilder.push_token(mut b, variant, add_name_leaf(mut b, cst, source, name_leaf))
+    }
+    match type_node {
+        .Some(t_id) => {
+            let pos_t = cst_node_pos(cst, source, t_id)
+            let text = cst.node_text(source, t_id)
+            let token_id = LBuilder.add_token(mut b, LToken {
+                kind: "TYPE_HINT",
+                value: text.clone(),
+                line: pos_t.line,
+                column: pos_t.column,
+                start: pos_t.start,
+                end: pos_t.start + text.len()
+            })
+            LBuilder.push_token(mut b, variant, token_id)
+        }
+        .None => {}
+    }
+    let nodes = direct_expr_nodes_for_var(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let child = translate_expr_value(mut b, cst, source, nodes[i])
+        let wrapped = wrap_child(mut b, "expr", child)
+        LBuilder.push_child(mut b, variant, wrapped)
+        i += 1
+    }
+    let wrapper = LBuilder.add_node(mut b, "const_stmt", pos.line, pos.column, pos.start)
+    LBuilder.push_node(mut b, wrapper, variant)
+    LBuilder.push_node(mut b, parent, wrapper)
+}
+
+fn translate_extends_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let node = add_empty_node(mut b, "extends_stmt", cst, source, id)
+    translate_extends_into(mut b, cst, source, id, node)
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_extends_into(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, target: u64) {
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let child_id = nodes[i]
+        if cst.nodes[child_id].kind == .ExtendsTarget {
+            let children = cst.nodes[child_id].children
+            let j = 0
+            let first_string = false
+            while j < children.len() {
+                match children[j] {
+                    gdscript.CstChild.Leaf(leaf_index) => {
+                        match read_leaf_token(cst, leaf_index) {
+                            .Some(token) => {
+                                if token.synthetic { j += 1; continue }
+                                match token.kind {
+                                    .RegularString | .LongString | .RegularRString | .LongRString => {
+                                        let str_node = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None))
+                                        let wrapped = LBuilder.add_node(mut b, "string",
+                                            b.tree.tokens[str_node].line,
+                                            b.tree.tokens[str_node].column,
+                                            b.tree.tokens[str_node].start)
+                                        LBuilder.push_token(mut b, wrapped, str_node)
+                                        LBuilder.push_node(mut b, target, wrapped)
+                                    }
+                                    _ => {
+                                        if is_contextual_kind(token.kind) {
+                                            LBuilder.push_token(mut b, target, add_name_leaf(mut b, cst, source, leaf_index))
+                                        }
+                                    }
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                    gdscript.CstChild.Node(_) => {}
+                }
+                j += 1
+            }
+            let _ = first_string
+        }
+        i += 1
+    }
+}
+
+fn translate_class_name_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let name_leaf = match find_leaf_after_token(cst, id, .KeywordClassName) {
+        .Some(l) => l,
+        .None => 0
+    }
+    let target = first_direct_node(cst, id, .ExtendsTarget)
+    let kind = if target.is_some() { "classname_extends_stmt" } else { "classname_stmt" }
+    let node = add_empty_node(mut b, kind, cst, source, id)
+    if name_leaf != 0 {
+        LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, name_leaf))
+    }
+    match target {
+        .Some(t_id) => translate_extends_into(mut b, cst, source, id, node),
+        .None => {}
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_signal_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let node = add_empty_node(mut b, "signal_stmt", cst, source, id)
+    let name_leaf = match find_leaf_after_token(cst, id, .KeywordSignal) {
+        .Some(l) => l,
+        .None => 0
+    }
+    if name_leaf != 0 {
+        LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, name_leaf))
+    }
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        if cst.nodes[nodes[i]].kind == .SignalArg {
+            let arg = add_empty_node(mut b, "signal_arg", cst, source, nodes[i])
+            let leaf = find_name_leaf_direct(cst, nodes[i])
+            match leaf {
+                .Some(l) => LBuilder.push_token(mut b, arg, add_name_leaf(mut b, cst, source, l)),
+                .None => {}
+            }
+            let th = first_direct_node(cst, nodes[i], .TypeHint)
+            match th {
+                .Some(t) => {
+                    let p = cst_node_pos(cst, source, t)
+                    let text = cst.node_text(source, t)
+                    let tok = LBuilder.add_token(mut b, LToken {
+                        kind: "TYPE_HINT", value: text.clone(), line: p.line, column: p.column,
+                        start: p.start, end: p.start + text.len()
+                    })
+                    LBuilder.push_token(mut b, arg, tok)
+                }
+                .None => {}
+            }
+            LBuilder.push_node(mut b, node, arg)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_enum_decl(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let name_leaf = find_leaf_after_token(cst, id, .KeywordEnum)
+    let pos = cst_node_pos(cst, source, id)
+    let wrapper = LBuilder.add_node(mut b, "enum_stmt", pos.line, pos.column, pos.start)
+    let has_name = name_leaf.is_some()
+    let body_node_id = first_direct_node(cst, id, .EnumBody)
+    if has_name {
+        let nm = LBuilder.add_node(mut b, "enum_named", pos.line, pos.column, pos.start)
+        match name_leaf {
+            .Some(leaf) => LBuilder.push_token(mut b, nm, add_name_leaf(mut b, cst, source, leaf)),
+            .None => {}
+        }
+        match body_node_id {
+            .Some(bid) => {
+                let body = translate_enum_body(mut b, cst, source, bid)
+                LBuilder.push_node(mut b, nm, body)
+            }
+            .None => {}
+        }
+        LBuilder.push_node(mut b, wrapper, nm)
+    } else {
+        let rg = LBuilder.add_node(mut b, "enum_regular", pos.line, pos.column, pos.start)
+        match body_node_id {
+            .Some(bid) => {
+                let body = translate_enum_body(mut b, cst, source, bid)
+                LBuilder.push_node(mut b, rg, body)
+            }
+            .None => {}
+        }
+        LBuilder.push_node(mut b, wrapper, rg)
+    }
+    LBuilder.push_node(mut b, parent, wrapper)
+}
+
+fn translate_enum_body(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let body = add_empty_node(mut b, "enum_body", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        if cst.nodes[cid].kind == .EnumElement {
+            let elem = add_empty_node(mut b, "enum_element", cst, source, cid)
+            let leaf = find_name_leaf_direct(cst, cid)
+            match leaf {
+                .Some(l) => LBuilder.push_token(mut b, elem, add_name_leaf(mut b, cst, source, l)),
+                .None => {}
+            }
+            let expr_nodes = direct_expr_nodes_for_var(cst, cid)
+            let j = 0
+            while j < expr_nodes.len() {
+                let val = translate_expr_value(mut b, cst, source, expr_nodes[j])
+                LBuilder.push_child(mut b, elem, val)
+                j += 1
+            }
+            LBuilder.push_node(mut b, body, elem)
+        }
+        i += 1
+    }
+    body
+}
+
+fn translate_class_def(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let pos = cst_node_pos(cst, source, id)
+    let class_node = LBuilder.add_node(mut b, "class_def", pos.line, pos.column, pos.start)
+    let name_leaf = find_leaf_after_token(cst, id, .KeywordClass)
+    match name_leaf {
+        .Some(leaf) => LBuilder.push_token(mut b, class_node, add_name_leaf(mut b, cst, source, leaf)),
+        .None => {}
+    }
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let kind = cst.nodes[cid].kind
+        if kind == .ExtendsDecl {
+            let ext = add_empty_node(mut b, "extends_stmt", cst, source, cid)
+            translate_extends_into(mut b, cst, source, cid, ext)
+            LBuilder.push_node(mut b, class_node, ext)
+        } else if kind == .Suite {
+            translate_container(mut b, cst, source, cid, class_node, false)
+        } else if kind != .TypeHint {
+            translate_stmt_node(mut b, cst, source, cid, class_node, false)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, class_node)
+}
+
+fn translate_func_def(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let is_static = has_direct_token_kind(cst, id, .KeywordStatic)
+    let pos = cst_node_pos(cst, source, id)
+    let inner_pos = if is_static {
+        match find_func_keyword_pos(cst, source, id) {
+            .Some(p) => p,
+            .None => pos
+        }
+    } else {
+        pos
+    }
+    let inner = LBuilder.add_node(mut b, "func_def", inner_pos.line, inner_pos.column, inner_pos.start)
+    let header = LBuilder.add_node(mut b, "func_header", inner_pos.line, inner_pos.column, inner_pos.start)
+    let name_leaf = find_leaf_after_token(cst, id, .KeywordFunc)
+    match name_leaf {
+        .Some(leaf) => LBuilder.push_token(mut b, header, add_name_leaf(mut b, cst, source, leaf)),
+        .None => {}
+    }
+    let args_id = first_direct_node(cst, id, .FuncArgs)
+    match args_id {
+        .Some(aid) => {
+            let args = translate_func_args(mut b, cst, source, aid)
+            LBuilder.push_node(mut b, header, args)
+        }
+        .None => {}
+    }
+    let th = first_direct_node(cst, id, .TypeHint)
+    match th {
+        .Some(tid) => {
+            let tp = cst_node_pos(cst, source, tid)
+            let text = cst.node_text(source, tid)
+            let tok = LBuilder.add_token(mut b, LToken {
+                kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                start: tp.start, end: tp.start + text.len()
+            })
+            LBuilder.push_token(mut b, header, tok)
+        }
+        .None => {}
+    }
+    LBuilder.push_node(mut b, inner, header)
+    let suite = first_direct_node(cst, id, .Suite)
+    match suite {
+        .Some(sid) => translate_container(mut b, cst, source, sid, inner, true),
+        .None => {
+            // Inline body statements may be direct children (recovery/simple cases).
+            let nodes = direct_cst_nodes(cst, id)
+            let i = 0
+            while i < nodes.len() {
+                let cid = nodes[i]
+                let kind = cst.nodes[cid].kind
+                if kind != .FuncArgs && kind != .TypeHint && kind != .Suite {
+                    if kind == .PassStmt || kind == .ReturnStmt || kind == .VarDecl || kind == .ConstDecl
+                        || kind == .ExprStmt || kind == .IfStmt || kind == .WhileStmt || kind == .ForStmt
+                        || kind == .MatchStmt || kind == .SimpleStmt || kind == .BreakStmt
+                        || kind == .BreakpointStmt || kind == .ContinueStmt {
+                        translate_stmt_node(mut b, cst, source, cid, inner, true)
+                    }
+                }
+                i += 1
+            }
+        }
+    }
+    if is_static {
+        let outer = LBuilder.add_node(mut b, "static_func_def", pos.line, pos.column, pos.start)
+        LBuilder.push_node(mut b, outer, inner)
+        LBuilder.push_node(mut b, parent, outer)
+    } else {
+        LBuilder.push_node(mut b, parent, inner)
+    }
+}
+
+fn find_func_keyword_pos(cst: gdscript.Cst, source: str, id: u64) -> Option<Pos> {
+    let children = cst.nodes[id].children
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf_index) => {
+                match read_leaf_token(cst, leaf_index) {
+                    .Some(token) => {
+                        if !token.synthetic && token.kind == .KeywordFunc {
+                            let loc = gdscript.location_at(source, token.span.start)
+                            return .Some(Pos { line: loc.line, column: loc.column, start: token.span.start })
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+fn translate_func_args(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let node = add_empty_node(mut b, "func_args", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        if cst.nodes[cid].kind == .FuncArg {
+            let arg = translate_func_arg(mut b, cst, source, cid)
+            LBuilder.push_node(mut b, node, arg)
+        }
+        i += 1
+    }
+    // trailing comma if the token immediately before ')' in the child sequence is a comma
+    let raw_children = cst.nodes[id].children
+    if raw_children.len() >= 2 {
+        let prev_child = raw_children[raw_children.len() - 2]
+        let prev_leaf: Option<u64> = match prev_child {
+            gdscript.CstChild.Leaf(idx) => .Some(idx),
+            gdscript.CstChild.Node(_) => .None
+        }
+        match prev_leaf {
+            .Some(leaf_idx) => {
+                match read_leaf_token(cst, leaf_idx) {
+                    .Some(tok) => {
+                        if tok.kind == .Comma {
+                            let tc = LBuilder.add_token(mut b, token_lifetime(cst, source, tok, .Some("COMMA")))
+                            let tcn = LBuilder.add_node(mut b, "trailing_comma",
+                                b.tree.tokens[tc].line, b.tree.tokens[tc].column, b.tree.tokens[tc].start)
+                            LBuilder.push_token(mut b, tcn, tc)
+                            LBuilder.push_node(mut b, node, tcn)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+    }
+    node
+}
+
+fn translate_func_arg(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let is_variadic = has_direct_token_kind(cst, id, .DotDotDot)
+    let has_colon_equal = has_direct_token_kind(cst, id, .ColonEqual)
+    let has_colon = has_direct_token_kind(cst, id, .Colon)
+    let has_equal = has_direct_token_kind(cst, id, .Equal)
+    let type_node = first_direct_node(cst, id, .TypeHint)
+    let has_type = type_node.is_some()
+    let kind = if has_type {
+        "func_arg_typed"
+    } else if has_colon_equal || (has_colon && !has_type) {
+        "func_arg_inf"
+    } else {
+        "func_arg_regular"
+    }
+    let pos = cst_node_pos(cst, source, id)
+    let arg_node = LBuilder.add_node(mut b, kind, pos.line, pos.column, pos.start)
+    let name_leaf = find_name_leaf_direct(cst, id)
+    match name_leaf {
+        .Some(leaf) => LBuilder.push_token(mut b, arg_node, add_name_leaf(mut b, cst, source, leaf)),
+        .None => {}
+    }
+    if has_type {
+        match type_node {
+            .Some(tid) => {
+                let tp = cst_node_pos(cst, source, tid)
+                let text = cst.node_text(source, tid)
+                let tok = LBuilder.add_token(mut b, LToken {
+                    kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                    start: tp.start, end: tp.start + text.len()
+                })
+                LBuilder.push_token(mut b, arg_node, tok)
+            }
+            .None => {}
+        }
+    }
+    let exprs = direct_expr_nodes_for_var(cst, id)
+    let i = 0
+    while i < exprs.len() {
+        let child = translate_expr_value(mut b, cst, source, exprs[i])
+        let wrapped = wrap_child(mut b, "expr", child)
+        LBuilder.push_child(mut b, arg_node, wrapped)
+        i += 1
+    }
+    let _ = has_equal
+    if is_variadic {
+        let outer = add_empty_node(mut b, "func_arg_variadic", cst, source, id)
+        LBuilder.push_node(mut b, outer, arg_node)
+        outer
+    } else {
+        arg_node
+    }
+}
+
+fn translate_if_stmt(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let node = add_empty_node(mut b, "if_stmt", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let kind = cst.nodes[cid].kind
+        if kind == .IfBranch || kind == .ElifBranch {
+            let branch_kind = if kind == .IfBranch { "if_branch" } else { "elif_branch" }
+            let branch = add_empty_node(mut b, branch_kind, cst, source, cid)
+            translate_branch_body(mut b, cst, source, cid, branch, true)
+            LBuilder.push_node(mut b, node, branch)
+        } else if kind == .ElseBranch {
+            let branch = add_empty_node(mut b, "else_branch", cst, source, cid)
+            translate_branch_body(mut b, cst, source, cid, branch, false)
+            LBuilder.push_node(mut b, node, branch)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_branch_body(mut b: LBuilder, cst: gdscript.Cst, source: str, branch_id: u64, branch_out: u64, has_expr: bool) {
+    let nodes = direct_cst_nodes(cst, branch_id)
+    let saw_expr = false
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let kind = cst.nodes[cid].kind
+        if has_expr && !saw_expr && kind != .Suite {
+            let child = translate_expr_value(mut b, cst, source, cid)
+            LBuilder.push_child(mut b, branch_out, wrap_child(mut b, "expr", child))
+            saw_expr = true
+        } else if kind == .Suite {
+            translate_container(mut b, cst, source, cid, branch_out, true)
+        } else {
+            translate_stmt_node(mut b, cst, source, cid, branch_out, true)
+        }
+        i += 1
+    }
+}
+
+fn translate_while_stmt(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let node = add_empty_node(mut b, "while_stmt", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let saw_expr = false
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let kind = cst.nodes[cid].kind
+        if !saw_expr && kind != .Suite {
+            let child = translate_expr_value(mut b, cst, source, cid)
+            LBuilder.push_child(mut b, node, wrap_child(mut b, "expr", child))
+            saw_expr = true
+        } else if kind == .Suite {
+            translate_container(mut b, cst, source, cid, node, true)
+        } else {
+            translate_stmt_node(mut b, cst, source, cid, node, true)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_for_stmt(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let type_node = first_direct_node(cst, id, .TypeHint)
+    let kind = if type_node.is_some() { "for_stmt_typed" } else { "for_stmt" }
+    let node = add_empty_node(mut b, kind, cst, source, id)
+    let name_leaf = match find_leaf_after_token(cst, id, .KeywordFor) {
+        .Some(l) => l,
+        .None => 0
+    }
+    if name_leaf != 0 {
+        LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, name_leaf))
+    }
+    match type_node {
+        .Some(tid) => {
+            let tp = cst_node_pos(cst, source, tid)
+            let text = cst.node_text(source, tid)
+            let tok = LBuilder.add_token(mut b, LToken {
+                kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                start: tp.start, end: tp.start + text.len()
+            })
+            LBuilder.push_token(mut b, node, tok)
+        }
+        .None => {}
+    }
+    let nodes = direct_cst_nodes(cst, id)
+    let expr_done = false
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let ckind = cst.nodes[cid].kind
+        if !expr_done && ckind != .TypeHint && ckind != .Suite {
+            let child = translate_expr_value(mut b, cst, source, cid)
+            LBuilder.push_child(mut b, node, wrap_child(mut b, "expr", child))
+            expr_done = true
+        } else if ckind == .Suite {
+            translate_container(mut b, cst, source, cid, node, true)
+        } else if ckind != .TypeHint {
+            translate_stmt_node(mut b, cst, source, cid, node, true)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_match_stmt(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let node = add_empty_node(mut b, "match_stmt", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let expr_done = false
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let ckind = cst.nodes[cid].kind
+        if !expr_done && ckind != .Suite {
+            let child = translate_expr_value(mut b, cst, source, cid)
+            LBuilder.push_child(mut b, node, wrap_child(mut b, "expr", child))
+            expr_done = true
+        } else if ckind == .Suite {
+            let branch_nodes = direct_cst_nodes(cst, cid)
+            let j = 0
+            while j < branch_nodes.len() {
+                if cst.nodes[branch_nodes[j]].kind == .MatchBranch {
+                    let branch = translate_match_branch(mut b, cst, source, branch_nodes[j])
+                    LBuilder.push_node(mut b, node, branch)
+                }
+                j += 1
+            }
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, node)
+}
+
+fn translate_match_branch(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let has_when = has_direct_token_kind(cst, id, .KeywordWhen)
+    let kind = if has_when { "guarded_match_branch" } else { "match_branch" }
+    let branch = add_empty_node(mut b, kind, cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let pattern = first_direct_node(cst, id, .Pattern)
+    match pattern {
+        .Some(pid) => {
+            let pnode = translate_pattern(mut b, cst, source, pid)
+            LBuilder.push_node(mut b, branch, pnode)
+        }
+        .None => {}
+    }
+    let when_done = false
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let ckind = cst.nodes[cid].kind
+        if ckind == .Pattern {
+            i += 1
+            continue
+        }
+        if has_when && !when_done {
+            let child = translate_expr_value(mut b, cst, source, cid)
+            LBuilder.push_child(mut b, branch, wrap_child(mut b, "expr", child))
+            when_done = true
+        } else if ckind == .Suite {
+            translate_container(mut b, cst, source, cid, branch, true)
+        } else {
+            translate_stmt_node(mut b, cst, source, cid, branch, true)
+        }
+        i += 1
+    }
+    branch
+}
+
+fn translate_pattern(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let pattern = add_empty_node(mut b, "pattern", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        translate_pattern_into(mut b, cst, source, nodes[i], pattern)
+        i += 1
+    }
+    pattern
+}
+
+fn translate_pattern_into(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let kind = cst.nodes[id].kind
+    let direct_leaves = direct_token_leaves(cst, id)
+    if kind == .PatternElement {
+        let is_underscore = direct_leaves.len() == 1 && leaf_text(cst, source, direct_leaves[0]) == "_"
+        if is_underscore && direct_cst_nodes(cst, id).len() == 0 {
+            let wc = add_empty_node(mut b, "wildcard_pattern", cst, source, id)
+            LBuilder.push_node(mut b, parent, wc)
+            return
+        }
+        let elem = add_empty_node(mut b, "pattern_element", cst, source, id)
+        let leaf = find_name_leaf_direct(cst, id)
+        match leaf {
+            .Some(l) => LBuilder.push_token(mut b, elem, add_name_leaf(mut b, cst, source, l)),
+            .None => {}
+        }
+        let nodes = direct_cst_nodes(cst, id)
+        let i = 0
+        while i < nodes.len() {
+            let child = translate_expr_value(mut b, cst, source, nodes[i])
+            LBuilder.push_child(mut b, elem, child)
+            i += 1
+        }
+        LBuilder.push_node(mut b, parent, elem)
+        return
+    }
+    if kind == .Pattern || kind == .PatternList || kind == .ArrayPattern || kind == .DictPattern {
+        let container = add_empty_node(mut b, "pattern_part", cst, source, id)
+        let nodes = direct_cst_nodes(cst, id)
+        let i = 0
+        while i < nodes.len() {
+            translate_pattern_into(mut b, cst, source, nodes[i], container)
+            i += 1
+        }
+        LBuilder.push_node(mut b, parent, container)
+        return
+    }
+    // fallback: preserve direct name tokens
+    let leaf = find_name_leaf_direct(cst, id)
+    match leaf {
+        .Some(l) => LBuilder.push_token(mut b, parent, add_name_leaf(mut b, cst, source, l)),
+        .None => {}
+    }
+}
+
+fn leaf_text(cst: gdscript.Cst, source: str, leaf_index: u64) -> str {
+    match read_leaf_token(cst, leaf_index) {
+        .Some(token) => source_slice(source, token.span.start, token.span.end),
+        .None => ""
+    }
+}
+
+fn translate_property_body(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64, parent: u64) {
+    let kind_empty = add_empty_node(mut b, "property_body_def", cst, source, id)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let ckind = cst.nodes[cid].kind
+        if ckind == .PropertyAccessor {
+            let accessor = translate_property_accessor(mut b, cst, source, cid)
+            LBuilder.push_node(mut b, kind_empty, accessor)
+        } else if ckind == .PropertyDelegate {
+            let delegate = translate_property_delegate(mut b, cst, source, cid)
+            LBuilder.push_node(mut b, kind_empty, delegate)
+        }
+        i += 1
+    }
+    LBuilder.push_node(mut b, parent, kind_empty)
+}
+
+fn translate_inline_property(cst_id: u64, mut b: LBuilder, cst: gdscript.Cst, source: str) -> u64 {
+    let node = add_empty_node(mut b, "inline_property_body", cst, source, cst_id)
+    let nodes = direct_cst_nodes(cst, cst_id)
+    let i = 0
+    while i < nodes.len() {
+        if cst.nodes[nodes[i]].kind == .PropertyDelegate {
+            let delegate = translate_property_delegate(mut b, cst, source, nodes[i])
+            LBuilder.push_node(mut b, node, delegate)
+        }
+        i += 1
+    }
+    node
+}
+
+fn translate_property_delegate(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let is_set = has_direct_token_kind(cst, id, .KeywordSet)
+    let kind = if is_set { "property_delegate_set" } else { "property_delegate_get" }
+    let node = add_empty_node(mut b, kind, cst, source, id)
+    let leaves = direct_token_leaves(cst, id)
+    let i = 0
+    while i < leaves.len() {
+        match read_leaf_token(cst, leaves[i]) {
+            .Some(token) => {
+                if token.kind == .KeywordSet || token.kind == .KeywordGet {
+                    let k = if token.kind == .KeywordSet { "SET" } else { "GET" }
+                    let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .Some(k)))
+                    LBuilder.push_token(mut b, node, tok)
+                } else if is_contextual_kind(token.kind) {
+                    LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, leaves[i]))
+                }
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    node
+}
+
+fn translate_property_accessor(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    let is_set = has_direct_token_kind(cst, id, .KeywordSet)
+    let kind = if is_set { "property_custom_setter" } else { "property_custom_getter" }
+    let node = add_empty_node(mut b, kind, cst, source, id)
+    let leaves = direct_token_leaves(cst, id)
+    if leaves.len() > 0 {
+        match read_leaf_token(cst, leaves[0]) {
+            .Some(token) => {
+                let k = if is_set { "SET" } else { "GET" }
+                let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .Some(k)))
+                LBuilder.push_token(mut b, node, tok)
+            }
+            .None => {}
+        }
+    }
+    let name_leaf = find_name_leaf_direct(cst, id)
+    match name_leaf {
+        .Some(l) => LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, l)),
+        .None => {}
+    }
+    let suite = first_direct_node(cst, id, .Suite)
+    match suite {
+        .Some(sid) => translate_container(mut b, cst, source, sid, node, true),
+        .None => {}
+    }
+    node
+}
+
+fn translate_expr_value(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> LChild {
+    let kind = cst.nodes[id].kind
+    match kind {
+        .NameExpr => {
+            let leaf = find_name_leaf_direct(cst, id)
+            match leaf {
+                .Some(l) => LChild.Token(add_name_leaf(mut b, cst, source, l)),
+                .None => LChild.Token(LBuilder.add_token(mut b, LToken {
+                    kind: "NAME", value: "", line: 1, column: 1, start: 0, end: 0
+                }))
+            }
+        }
+        .LiteralExpr => {
+            let leaves = direct_token_leaves(cst, id)
+            if leaves.len() == 0 {
+                return LChild.Token(LBuilder.add_token(mut b, LToken {
+                    kind: "OP", value: "", line: 1, column: 1, start: 0, end: 0
+                }))
+            }
+            match read_leaf_token(cst, leaves[0]) {
+                .Some(token) => {
+                    if token.kind == .RegularString || token.kind == .LongString {
+                        let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None))
+                        let pos = cst_node_pos(cst, source, id)
+                        let str_node = LBuilder.add_node(mut b, "string", pos.line, pos.column, pos.start)
+                        LBuilder.push_token(mut b, str_node, tok)
+                        LChild.Node(str_node)
+                    } else if token.kind == .RegularRString || token.kind == .LongRString {
+                        let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None))
+                        let pos = cst_node_pos(cst, source, id)
+                        let str_node = LBuilder.add_node(mut b, "rstring", pos.line, pos.column, pos.start)
+                        LBuilder.push_token(mut b, str_node, tok)
+                        LChild.Node(str_node)
+                    } else {
+                        LChild.Token(LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None)))
+                    }
+                }
+                .None => LChild.Token(LBuilder.add_token(mut b, LToken {
+                    kind: "OP", value: "", line: 1, column: 1, start: 0, end: 0
+                }))
+            }
+        }
+        .ParenExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "par_expr", cst, source, id)
+            if nodes.len() > 0 {
+                let child = translate_expr_value(mut b, cst, source, nodes[0])
+                LBuilder.push_child(mut b, node, child)
+            }
+            LChild.Node(node)
+        }
+        .ArrayExpr => {
+            let node = add_empty_node(mut b, "array", cst, source, id)
+            let nodes = direct_cst_nodes(cst, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .DictExpr => {
+            let node = add_empty_node(mut b, "dict", cst, source, id)
+            let nodes = direct_cst_nodes(cst, id)
+            let i = 0
+            while i < nodes.len() {
+                let cid = nodes[i]
+                if cst.nodes[cid].kind == .DictEntry {
+                    let entry = add_empty_node(mut b, "c_dict_element", cst, source, cid)
+                    let sub = direct_cst_nodes(cst, cid)
+                    let j = 0
+                    while j < sub.len() {
+                        let child = translate_expr_value(mut b, cst, source, sub[j])
+                        LBuilder.push_child(mut b, entry, child)
+                        j += 1
+                    }
+                    LBuilder.push_node(mut b, node, entry)
+                } else {
+                    let child = translate_expr_value(mut b, cst, source, cid)
+                    LBuilder.push_child(mut b, node, child)
+                }
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .CallExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            if nodes.len() == 0 {
+                let node = add_empty_node(mut b, "call_expr", cst, source, id)
+                return LChild.Node(node)
+            }
+            let callee_id = nodes[0]
+            let callee_kind = cst.nodes[callee_id].kind
+            if callee_kind == .NameExpr {
+                let leaf = find_name_leaf_direct(cst, callee_id)
+                let pos = cst_node_pos(cst, source, id)
+                let call = LBuilder.add_node(mut b, "standalone_call", pos.line, pos.column, pos.start)
+                match leaf {
+                    .Some(l) => LBuilder.push_token(mut b, call, add_name_leaf(mut b, cst, source, l)),
+                    .None => {}
+                }
+                let i = 1
+                while i < nodes.len() {
+                    let child = translate_expr_value(mut b, cst, source, nodes[i])
+                    LBuilder.push_child(mut b, call, child)
+                    i += 1
+                }
+                LChild.Node(call)
+            } else if callee_kind == .AttrExpr {
+                let base = translate_expr_value(mut b, cst, source, callee_id)
+                let pos = cst_node_pos(cst, source, id)
+                let call = LBuilder.add_node(mut b, "getattr_call", pos.line, pos.column, pos.start)
+                LBuilder.push_child(mut b, call, base)
+                let i = 1
+                while i < nodes.len() {
+                    let child = translate_expr_value(mut b, cst, source, nodes[i])
+                    LBuilder.push_child(mut b, call, child)
+                    i += 1
+                }
+                LChild.Node(call)
+            } else {
+                let base = translate_expr_value(mut b, cst, source, callee_id)
+                let pos = cst_node_pos(cst, source, id)
+                let call = LBuilder.add_node(mut b, "call_expr", pos.line, pos.column, pos.start)
+                LBuilder.push_child(mut b, call, base)
+                let i = 1
+                while i < nodes.len() {
+                    let child = translate_expr_value(mut b, cst, source, nodes[i])
+                    LBuilder.push_child(mut b, call, child)
+                    i += 1
+                }
+                LChild.Node(call)
+            }
+        }
+        .AttrExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "getattr", cst, source, id)
+            if nodes.len() > 0 {
+                let base = translate_expr_value(mut b, cst, source, nodes[0])
+                LBuilder.push_child(mut b, node, base)
+            }
+            let children = cst.nodes[id].children
+            let i = children.len()
+            while i > 0 {
+                i -= 1
+                match children[i] {
+                    gdscript.CstChild.Leaf(leaf_index) => {
+                        match read_leaf_token(cst, leaf_index) {
+                            .Some(token) => {
+                                if !token.synthetic && is_contextual_kind(token.kind) {
+                                    LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, leaf_index))
+                                    break
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                    gdscript.CstChild.Node(_) => {}
+                }
+            }
+            LChild.Node(node)
+        }
+        .SubscriptExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "subscr_expr", cst, source, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .AwaitExpr => {
+            let node = add_empty_node(mut b, "await_expr", cst, source, id)
+            let nodes = direct_cst_nodes(cst, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .UnaryExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "unary_expr", cst, source, id)
+            let leaves = direct_token_leaves(cst, id)
+            if leaves.len() > 0 {
+                match read_leaf_token(cst, leaves[0]) {
+                    .Some(tok) => {
+                        let idx = LBuilder.add_token(mut b, token_lifetime(cst, source, tok, .Some("OP")))
+                        LBuilder.push_token(mut b, node, idx)
+                    }
+                    .None => {}
+                }
+            }
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .AssignmentExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "assnmnt_expr", cst, source, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .BinaryExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let leaves = direct_token_leaves(cst, id)
+            let is_cmp = false
+            let op_text = ""
+            let i = 0
+            while i < leaves.len() {
+                match read_leaf_token(cst, leaves[i]) {
+                    .Some(tok) => {
+                        if !tok.synthetic {
+                            match tok.kind {
+                                .GreaterThan | .LessThan | .EqualEqual | .BangEqual | .LessEqual | .GreaterEqual => {
+                                    is_cmp = true
+                                }
+                                _ => {}
+                            }
+                            op_text = source_slice(source, tok.span.start, tok.span.end)
+                            break
+                        }
+                    }
+                    .None => {}
+                }
+                i += 1
+            }
+            let pos = cst_node_pos(cst, source, id)
+            let node = LBuilder.add_node(mut b, if is_cmp { "comparison" } else { "binary_expr" }, pos.line, pos.column, pos.start)
+            if nodes.len() > 0 {
+                let left = translate_expr_value(mut b, cst, source, nodes[0])
+                LBuilder.push_child(mut b, node, left)
+            }
+            if is_cmp {
+                let op_tok = LBuilder.add_token(mut b, LToken {
+                    kind: "COMP_OP", value: op_text, line: pos.line, column: pos.column,
+                    start: pos.start, end: pos.start
+                })
+                LBuilder.push_token(mut b, node, op_tok)
+            } else if op_text.len() > 0 {
+                let op_tok = LBuilder.add_token(mut b, LToken {
+                    kind: "OP", value: op_text, line: pos.line, column: pos.column,
+                    start: pos.start, end: pos.start
+                })
+                LBuilder.push_token(mut b, node, op_tok)
+            }
+            if nodes.len() > 1 {
+                let right = translate_expr_value(mut b, cst, source, nodes[1])
+                LBuilder.push_child(mut b, node, right)
+            }
+            LChild.Node(node)
+        }
+        .TypeCastExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "type_cast", cst, source, id)
+            let i = 0
+            while i < nodes.len() {
+                let cid = nodes[i]
+                if cst.nodes[cid].kind == .TypeHint {
+                    let tp = cst_node_pos(cst, source, cid)
+                    let text = cst.node_text(source, cid)
+                    let tok = LBuilder.add_token(mut b, LToken {
+                        kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                        start: tp.start, end: tp.start + text.len()
+                    })
+                    LBuilder.push_token(mut b, node, tok)
+                } else {
+                    let child = translate_expr_value(mut b, cst, source, cid)
+                    LBuilder.push_child(mut b, node, child)
+                }
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .TypeTestExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "type_test", cst, source, id)
+            let i = 0
+            while i < nodes.len() {
+                let cid = nodes[i]
+                if cst.nodes[cid].kind == .TypeHint {
+                    let tp = cst_node_pos(cst, source, cid)
+                    let text = cst.node_text(source, cid)
+                    let tok = LBuilder.add_token(mut b, LToken {
+                        kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                        start: tp.start, end: tp.start + text.len()
+                    })
+                    LBuilder.push_token(mut b, node, tok)
+                } else {
+                    let child = translate_expr_value(mut b, cst, source, cid)
+                    LBuilder.push_child(mut b, node, child)
+                }
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .TernaryExpr => {
+            let nodes = direct_cst_nodes(cst, id)
+            let node = add_empty_node(mut b, "ternary", cst, source, id)
+            let i = 0
+            while i < nodes.len() {
+                let child = translate_expr_value(mut b, cst, source, nodes[i])
+                LBuilder.push_child(mut b, node, child)
+                i += 1
+            }
+            LChild.Node(node)
+        }
+        .Lambda => translate_lambda(mut b, cst, source, id),
+        .NodePathExpr => translate_node_path(mut b, cst, source, id),
+        .StringNameExpr => translate_string_name(mut b, cst, source, id),
+        _ => {
+            // Fallback: wrap unknown expression node as a generic tree.
+            let node = add_empty_node(mut b, "expr_value", cst, source, id)
+            LChild.Node(node)
+        }
+    }
+}
+
+fn translate_lambda(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> LChild {
+    let pos = cst_node_pos(cst, source, id)
+    let node = LBuilder.add_node(mut b, "lambda", pos.line, pos.column, pos.start)
+    let header = LBuilder.add_node(mut b, "lambda_header", pos.line, pos.column, pos.start)
+    // Optional lambda name: contextual token after KeywordFunc before FuncArgs.
+    let args_id = first_direct_node(cst, id, .FuncArgs)
+    let name_leaf = find_leaf_after_token(cst, id, .KeywordFunc)
+    match name_leaf {
+        .Some(l) => LBuilder.push_token(mut b, header, add_name_leaf(mut b, cst, source, l)),
+        .None => {}
+    }
+    match args_id {
+        .Some(aid) => {
+            let args = translate_func_args(mut b, cst, source, aid)
+            LBuilder.push_node(mut b, header, args)
+        }
+        .None => {}
+    }
+    let th = first_direct_node(cst, id, .TypeHint)
+    match th {
+        .Some(tid) => {
+            let tp = cst_node_pos(cst, source, tid)
+            let text = cst.node_text(source, tid)
+            let tok = LBuilder.add_token(mut b, LToken {
+                kind: "TYPE_HINT", value: text.clone(), line: tp.line, column: tp.column,
+                start: tp.start, end: tp.start + text.len()
+            })
+            LBuilder.push_token(mut b, header, tok)
+        }
+        .None => {}
+    }
+    LBuilder.push_node(mut b, node, header)
+    let nodes = direct_cst_nodes(cst, id)
+    let i = 0
+    while i < nodes.len() {
+        let cid = nodes[i]
+        let ckind = cst.nodes[cid].kind
+        if ckind != .FuncArgs && ckind != .TypeHint && ckind != .Suite {
+            // body statements; some may be SimpleStmt/Suite containers
+            translate_stmt_node(mut b, cst, source, cid, node, true)
+        }
+        i += 1
+    }
+    LChild.Node(node)
+}
+
+fn translate_node_path(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> LChild {
+    let pos = cst_node_pos(cst, source, id)
+    let raw = cst.node_text(source, id)
+    let kind = if raw.starts_with("$") {
+        "get_node"
+    } else if raw.starts_with("%") {
+        "unique_node_path"
+    } else if raw.starts_with("^") {
+        "node_path"
+    } else {
+        "string_name"
+    }
+    let node = LBuilder.add_node(mut b, kind, pos.line, pos.column, pos.start)
+    let leaves = direct_token_leaves(cst, id)
+    let i = 0
+    while i < leaves.len() {
+        match read_leaf_token(cst, leaves[i]) {
+            .Some(token) => {
+                if token.kind == .RegularString || token.kind == .LongString || token.kind == .RegularRString || token.kind == .LongRString {
+                    let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None))
+                    let p = cst_node_pos(cst, source, id)
+                    let s_node = LBuilder.add_node(mut b, "string", p.line, p.column, p.start)
+                    LBuilder.push_token(mut b, s_node, tok)
+                    LBuilder.push_node(mut b, node, s_node)
+                } else if is_contextual_kind(token.kind) {
+                    LBuilder.push_token(mut b, node, add_name_leaf(mut b, cst, source, leaves[i]))
+                }
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    LChild.Node(node)
+}
+
+fn translate_string_name(mut b: LBuilder, cst: gdscript.Cst, source: str, id: u64) -> LChild {
+    let pos = cst_node_pos(cst, source, id)
+    let node = LBuilder.add_node(mut b, "string_name", pos.line, pos.column, pos.start)
+    let leaves = direct_token_leaves(cst, id)
+    let i = 0
+    while i < leaves.len() {
+        match read_leaf_token(cst, leaves[i]) {
+            .Some(token) => {
+                if token.kind == .RegularString || token.kind == .LongString || token.kind == .RegularRString || token.kind == .LongRString {
+                    let tok = LBuilder.add_token(mut b, token_lifetime(cst, source, token, .None))
+                    let s_node = LBuilder.add_node(mut b, "string", pos.line, pos.column, pos.start)
+                    LBuilder.push_token(mut b, s_node, tok)
+                    LBuilder.push_node(mut b, node, s_node)
+                }
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    LChild.Node(node)
+}

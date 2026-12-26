@@ -4,6 +4,139 @@ pub fn marker() -> str {
     gdscript.marker()
 }
 
+pub struct SyntaxTokenInfo {
+    pub token_type: str,
+    pub value: str,
+}
+
+pub struct SyntaxErrorInfo {
+    pub error_kind: str,
+    pub message: str,
+    pub line: Option<u64>,
+    pub column: Option<u64>,
+    pub offset: Option<u64>,
+    pub token: Option<SyntaxTokenInfo>,
+    pub expected: Vec<str>,
+    pub allowed: Vec<str>,
+    pub char: Option<str>,
+    pub previous_tokens: Vec<SyntaxTokenInfo>,
+}
+
+pub enum LintResult {
+    Ok { issues: Vec<Issue> },
+    SyntaxError { error: SyntaxErrorInfo },
+    ConfigError { error: ConfigError },
+}
+
+fn token_info(token: gdscript.DiagnosticToken) -> SyntaxTokenInfo {
+    SyntaxTokenInfo { token_type: token.token_type.clone(), value: token.value.clone() }
+}
+
+fn syntax_error_from_diagnostic(diag: gdscript.ParseDiagnostic) -> SyntaxErrorInfo {
+    let line: Option<u64> = if diag.has_location { .Some(diag.location.line) } else { .None }
+    let column: Option<u64> = if diag.has_location { .Some(diag.location.column) } else { .None }
+    let offset: Option<u64> = if diag.has_location { .Some(diag.location.offset) } else { .None }
+    let token: Option<SyntaxTokenInfo> = match diag.token {
+        .Some(t) => .Some(token_info(t)),
+        .None => .None
+    }
+    let previous: Vec<SyntaxTokenInfo> = []
+    let i = 0
+    while i < diag.previous_tokens.len() {
+        previous.push(token_info(diag.previous_tokens[i]))
+        i += 1
+    }
+    SyntaxErrorInfo {
+        error_kind: diag.kind.name(),
+        message: diag.message.clone(),
+        line: line,
+        column: column,
+        offset: offset,
+        token: token,
+        expected: diag.expected.clone(),
+        allowed: diag.allowed.clone(),
+        char: match diag.char {
+            .Some(ch) => .Some(ch.clone()),
+            .None => .None
+        },
+        previous_tokens: previous,
+    }
+}
+
+fn gather_multiline_string_lines(result: gdscript.ParseResult, source: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let leaves = result.cst.leaves
+    let i = 0
+    while i < leaves.len() {
+        match leaves[i] {
+            gdscript.LexItem.Token(token) => {
+                let is_string = token.kind == .RegularString || token.kind == .LongString
+                    || token.kind == .RegularRString || token.kind == .LongRString
+                if is_string && token.span.end > token.span.start {
+                    let start_line = gdscript.location_at(source, token.span.start).line
+                    let end_line = gdscript.location_at(source, token.span.end - 1).line
+                    let line = start_line + 1
+                    while line <= end_line {
+                        out.push(line)
+                        line += 1
+                    }
+                }
+            }
+            gdscript.LexItem.Trivia(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn lint_code(source: str, config: LintConfig) -> LintResult {
+    let parsed = gdscript.parse_strict(source)
+    if parsed.diagnostics.len() > 0 {
+        let error = syntax_error_from_diagnostic(parsed.diagnostics[0].clone())
+        return LintResult.SyntaxError { error: error }
+    }
+    if !parsed.ok {
+        let error = SyntaxErrorInfo {
+            error_kind: "ParseError",
+            message: "Unable to parse source",
+            line: .None,
+            column: .None,
+            offset: .None,
+            token: .None,
+            expected: [],
+            allowed: [],
+            char: .None,
+            previous_tokens: [],
+        }
+        return LintResult.SyntaxError { error: error }
+    }
+    let tree = build_lint_tree(parsed.cst, source)
+    let multiline = gather_multiline_string_lines(parsed, source)
+    let issues = run_checks(tree, source, config, multiline)
+    let filtered = apply_directives(source, issues)
+    LintResult.Ok { issues: filtered }
+}
+
+pub fn lint_code_default(source: str) -> LintResult {
+    lint_code(source, default_config())
+}
+
+pub fn lint_code_with_config_text(source: str, config_text: Option<str>) -> LintResult {
+    match config_text {
+        .Some(text) => {
+            match load_config_text(text) {
+                ConfigResult.Ok { config } => lint_code(source, config),
+                ConfigResult.Err { error } => LintResult.ConfigError { error: error },
+            }
+        }
+        .None => lint_code(source, default_config())
+    }
+}
+
+pub fn lint_source(source: str, config: LintConfig) -> LintResult {
+    lint_code(source, config)
+}
+
 test "reports marker" {
     assert marker() == "gdscript"
 }
