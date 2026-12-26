@@ -1,0 +1,147 @@
+namespace gdtoolkit
+
+/// Extract formatted code from a successful result, failing the test on a
+/// structured syntax error so the diagnostic is visible.
+priv fn fmt_expect_ok(move result: FormatResult) -> str {
+    match result {
+        FormatResult.Ok { code } => code,
+        FormatResult.SyntaxError { error: e } => {
+            let _s = dbg("unexpected syntax error: ${e.error_kind}: ${e.message}")
+            assert false
+            ""
+        }
+    }
+}
+
+priv fn fmt_expect_error(move result: FormatResult) -> SyntaxErrorInfo {
+    match result {
+        FormatResult.Ok { code } => {
+            let _s = dbg("unexpected successful format: ${code}")
+            assert false
+            SyntaxErrorInfo {
+                error_kind: "",
+                message: "",
+                line: .None,
+                column: .None,
+                offset: .None,
+                token: .None,
+                expected: [],
+                allowed: [],
+                char: .None,
+                previous_tokens: [],
+            }
+        }
+        FormatResult.SyntaxError { error: e } => e,
+    }
+}
+
+test "formatter empty and whitespace only inputs" {
+    assert fmt_expect_ok(format_code_default("")) == ""
+    assert fmt_expect_ok(format_code_default("\n")) == ""
+    assert fmt_expect_ok(format_code_default("\n\n\n")) == ""
+}
+
+test "formatter class_name and extends declarations" {
+    assert fmt_expect_ok(format_code_default("class_name Some\n")) == "class_name Some\n"
+    assert fmt_expect_ok(format_code_default("extends Node2D\n")) == "extends Node2D\n"
+    assert fmt_expect_ok(format_code_default("class_name Some extends \"res://a.gd\"\n")) == "class_name Some extends \"res://a.gd\"\n"
+}
+
+test "formatter semicolon separated simple statements" {
+    assert fmt_expect_ok(format_code_default("var x;var y\n")) == "var x\nvar y\n"
+    assert fmt_expect_ok(format_code_default("var x;pass\n")) == "var x\npass\n"
+}
+
+test "formatter var and const declaration variants" {
+    assert fmt_expect_ok(format_code_default("var a\n")) == "var a\n"
+    assert fmt_expect_ok(format_code_default("var a:int=1\n")) == "var a: int = 1\n"
+    assert fmt_expect_ok(format_code_default("var a:=1\n")) == "var a := 1\n"
+    assert fmt_expect_ok(format_code_default("var a = 1\n")) == "var a = 1\n"
+    assert fmt_expect_ok(format_code_default("static var a:int\n")) == "static var a: int\n"
+    assert fmt_expect_ok(format_code_default("const B = 2\n")) == "const B = 2\n"
+    assert fmt_expect_ok(format_code_default("const B:int=2\n")) == "const B: int = 2\n"
+    assert fmt_expect_ok(format_code_default("const B:=2\n")) == "const B := 2\n"
+    assert fmt_expect_ok(format_code_default("const B: Dictionary[String,int] = {\"a\":1,\"b\":2}\n")) == "const B: Dictionary[String,int] = {\"a\": 1, \"b\": 2}\n"
+}
+
+test "formatter enum and signal declarations" {
+    assert fmt_expect_ok(format_code_default("enum State { IDLE, RUN=2 }\n")) == "enum State { IDLE, RUN = 2 }\n"
+    assert fmt_expect_ok(format_code_default("enum { A, B }\n")) == "enum { A, B }\n"
+    assert fmt_expect_ok(format_code_default("signal clicked\n")) == "signal clicked\n"
+    assert fmt_expect_ok(format_code_default("signal clicked(a: int, b)\n")) == "signal clicked(a: int, b)\n"
+}
+
+test "formatter class definitions and blank line tables" {
+    assert fmt_expect_ok(format_code_default("class X:\n\tpass\n")) == "class X:\n\tpass\n"
+    assert fmt_expect_ok(format_code_default("extends Node\n\n\nfunc f():\n\tpass\n")) == "extends Node\n\n\nfunc f():\n\tpass\n"
+    assert fmt_expect_ok(format_code_default("class X:\n\tclass Y:\n\t\tpass\n")) == "class X:\n\tclass Y:\n\t\tpass\n"
+    assert fmt_expect_ok(format_code_default("class X:\n\tvar a\n\tfunc f():\n\t\tpass\n\tfunc g():\n\t\tpass\n")) == "class X:\n\tvar a\n\n\tfunc f():\n\t\tpass\n\n\tfunc g():\n\t\tpass\n"
+}
+
+test "formatter function headers and arguments" {
+    assert fmt_expect_ok(format_code_default("func foo(a:int,b:=2):\n\treturn\n")) == "func foo(a: int, b := 2):\n\treturn\n"
+    assert fmt_expect_ok(format_code_default("static func f() -> int:\n\treturn 1\n")) == "static func f() -> int:\n\treturn 1\n"
+    assert fmt_expect_ok(format_code_default("func f(a: int, b := 2, ...args):\n\tpass\n")) == "func f(a: int, b := 2, ...args):\n\tpass\n"
+}
+
+test "formatter control flow statements" {
+    assert fmt_expect_ok(format_code_default("func f():\n\tif a==1:\n\t\tprint(a)\n\telif b!=2:\n\t\tpass\n\telse:\n\t\tpass\n")) == "func f():\n\tif a == 1:\n\t\tprint(a)\n\telif b != 2:\n\t\tpass\n\telse:\n\t\tpass\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\tfor i in range(10):\n\t\tprint(i)\n")) == "func f():\n\tfor i in range(10):\n\t\tprint(i)\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\tfor i: int in range(3):\n\t\tbreak\n\t\tcontinue\n\t\tbreakpoint\n")) == "func f():\n\tfor i: int in range(3):\n\t\tbreak\n\t\tcontinue\n\t\tbreakpoint\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\twhile x<3:\n\t\tx+=1\n")) == "func f():\n\twhile x < 3:\n\t\tx += 1\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\tmatch x:\n\t\t1:\n\t\t\tpass\n\t\t[var a, ..]:\n\t\t\tprint(a)\n\t\t_:\n\t\t\tpass\n")) == "func f():\n\tmatch x:\n\t\t1:\n\t\t\tpass\n\t\t[var a, ..]:\n\t\t\tprint(a)\n\t\t_:\n\t\t\tpass\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\tmatch x:\n\t\t1 or 2:\n\t\t\tpass\n\t\t{\"a\": var v} when v > 0:\n\t\t\tpass\n")) == "func f():\n\tmatch x:\n\t\t1 or 2:\n\t\t\tpass\n\t\t{\"a\": var v} when v > 0:\n\t\t\tpass\n"
+}
+
+test "formatter expression spacing and literals" {
+    assert fmt_expect_ok(format_code_default("var x = a if b else c\n")) == "var x = a if b else c\n"
+    assert fmt_expect_ok(format_code_default("var x = a as int\n")) == "var x = a as int\n"
+    assert fmt_expect_ok(format_code_default("var x = a is Node and b is not int\n")) == "var x = a is Node and b is not int\n"
+    assert fmt_expect_ok(format_code_default("var x = not a and -b\n")) == "var x = not a and -b\n"
+    assert fmt_expect_ok(format_code_default("var x = await foo()\n")) == "var x = await foo()\n"
+    assert fmt_expect_ok(format_code_default("var x = $$Node/Path\n")) == "var x = $$Node/Path\n"
+    assert fmt_expect_ok(format_code_default("var x = ^\"Node/Path\"\n")) == "var x = ^\"Node/Path\"\n"
+    assert fmt_expect_ok(format_code_default("var x = &\"name\"\n")) == "var x = &\"name\"\n"
+    assert fmt_expect_ok(format_code_default("var s = \"it's\"\n")) == "var s = \"it's\"\n"
+    assert fmt_expect_ok(format_code_default("var s = 'say \"hi\"'\n")) == "var s = 'say \"hi\"'\n"
+    assert fmt_expect_ok(format_code_default("var s = \"\"\"long string\"\"\"\n")) == "var s = \"\"\"long string\"\"\"\n"
+    assert fmt_expect_ok(format_code_default("var q = [1,2,3]\n")) == "var q = [1, 2, 3]\n"
+    assert fmt_expect_ok(format_code_default("var d = {a=1,b=2}\n")) == "var d = {a = 1, b = 2}\n"
+    assert fmt_expect_ok(format_code_default("var p := func(x): x + 1\n")) == "var p := func(x): x + 1\n"
+    assert fmt_expect_ok(format_code_default("func f():\n\tassert_eq(hits[0][5], 1)\n")) == "func f():\n\tassert_eq(hits[0][5], 1)\n"
+}
+
+test "formatter annotations" {
+    assert fmt_expect_ok(format_code_default("@tool\n@export_range(0, 10, 1) var speed: float = 2.0\n")) == "@tool\n@export_range(0, 10, 1) var speed: float = 2.0\n"
+}
+
+test "formatter spaces_for_indent and explicit parse_tree" {
+    let src = "class X:\n\tfunc f():\n\t\tpass\n"
+    let parsed = gdscript.parse_strict(src)
+    let expected = "class X:\n  func f():\n    pass\n"
+    assert fmt_expect_ok(format_code(src, 100, .Some(2), .Some(parsed.cst.clone()), .None)) == expected
+    assert fmt_expect_ok(format_code(src, 100, .None, .Some(parsed.cst), .None)) == src
+}
+
+test "formatter syntax failures carry structured diagnostics" {
+    let bad_var = fmt_expect_error(format_code_default("var = 1\n"))
+    assert bad_var.error_kind == "UnexpectedToken"
+    assert bad_var.line is .Some(1)
+    assert bad_var.column is .Some(5)
+    assert bad_var.offset is .Some(4)
+    assert bad_var.message.contains("Expected one of: NAME")
+
+    let bad_expr = fmt_expect_error(format_code_default("var x = 1 +\n"))
+    assert bad_expr.error_kind == "UnexpectedToken"
+    assert bad_expr.line is .Some(2)
+    assert bad_expr.column is .Some(1)
+    assert bad_expr.offset is .Some(12)
+}
+
+test "formatter corpus stable comment free fixtures" {
+    let branches = "extends Node\n\n\nfunc check_value(x: int) -> void:\n\tif x > 10:\n\t\tprint(\"big\")\n\telif x > 5:\n\t\tprint(\"medium\")\n\telse:\n\t\tprint(\"small\")\n\treturn\n\n\nfunc nested_check(x: int, y: int) -> int:\n\tif x > 0:\n\t\tif y > 0:\n\t\t\treturn 1\n\t\telse:\n\t\t\treturn 2\n\telse:\n\t\tif y > 0:\n\t\t\treturn 3\n\t\telse:\n\t\t\treturn 4\n"
+    assert fmt_expect_ok(format_code_default(branches)) == branches
+
+    let edge_cases = "extends Node\n\nsignal value_changed(new_value: int)\nenum Status { RED, GREEN, BLUE }\n\n\nfunc empty_function() -> void:\n\tpass\n\n\nfunc loop_with_break(arr: Array) -> void:\n\tfor item in arr:\n\t\tif item == null:\n\t\t\tbreak\n\t\tprint(item)\n"
+    assert fmt_expect_ok(format_code_default(edge_cases)) == edge_cases
+}

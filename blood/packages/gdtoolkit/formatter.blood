@@ -1,0 +1,998 @@
+namespace gdtoolkit;
+
+// Phase 1 native formatter engine: block orchestration, blank-line tables,
+// indentation, and statement/declaration rendering over the lossless CST.
+// Phase 2 extends this engine with line wrapping, comment persistence, and
+// `# gdformat: off/on` region restoration; the hooks for those passes are the
+// `FmtContext` comment maps and `FmtLine.source_line` annotations.
+
+/// Format GDScript source, returning formatted UTF-8 text or a structured
+/// syntax failure. `spaces_for_indent = .None` selects tabs (4-column width);
+/// `.Some(n)` selects `n` spaces. `parse_tree` and `comment_parse_tree` are
+/// extension hooks for callers that have already parsed the source.
+pub fn format_code(
+    gdscript_code: str,
+    max_line_length: u64,
+    spaces_for_indent: Option<u64>,
+    parse_tree: Option<gdscript.Cst>,
+    comment_parse_tree: Option<gdscript.Cst>,
+) -> FormatResult {
+    let cst = match parse_tree {
+        .Some(tree) => tree.clone(),
+        .None => {
+            let parsed = gdscript.parse_strict(gdscript_code)
+            if !parsed.ok {
+                if parsed.diagnostics.len() > 0 {
+                    return FormatResult.SyntaxError {
+                        error: fmt_error_from_diagnostic(parsed.diagnostics[0])
+                    }
+                }
+                return FormatResult.SyntaxError {
+                    error: fmt_tree_invariant_error("parse failed without diagnostics")
+                }
+            }
+            parsed.cst
+        }
+    }
+    let indent_string = match spaces_for_indent {
+        .None => "\t",
+        .Some(count) => fmt_repeat(" ", count)
+    }
+    let view = FmtView.new(gdscript_code.clone(), cst)
+    let ctx = FmtContext.new(max_line_length, indent_string)
+    let top = fmt_direct_node_ids(view, view.cst.root)
+    let block = fmt_format_block(view, mut ctx, top, .Class, true)
+    let result_lines: Vec<FmtLine> = []
+    let i = 0
+    while i < block.lines.len() {
+        result_lines.push(block.lines[i].clone())
+        i += 1
+    }
+    result_lines.push(fmt_blank_line())
+    FormatResult.Ok { code: fmt_lines_to_str(result_lines) }
+}
+
+/// Convenience entry point with the pinned default line length of 100.
+pub fn format_code_default(gdscript_code: str) -> FormatResult {
+    format_code(gdscript_code, 100, .None, .None, .None)
+}
+
+/// Repeat `text` `count` times.
+priv fn fmt_repeat(text: str, count: u64) -> str {
+    let out = std.text.Builder.new()
+    let i = 0
+    while i < count {
+        out.push_str(text)
+        i += 1
+    }
+    out.finish()
+}
+
+/// Direct child CST node ids of `id`, skipping synthetic token leaves.
+priv fn fmt_node_children(view: FmtView, id: u64) -> Vec<u64> {
+    fmt_direct_node_ids(view, id)
+}
+
+/// First direct expression/pattern node of `id` excluding type hints, property
+/// bodies, suites, and declaration nodes.
+priv fn fmt_value_node(view: FmtView, id: u64) -> Option<u64> {
+    let nodes = fmt_node_children(view, id)
+    let i = 0
+    while i < nodes.len() {
+        match fmt_node_kind(view, nodes[i]) {
+            .Some(.TypeHint) => {}
+            .Some(.PropertyBody) => {}
+            .Some(.Suite) => {}
+            .Some(.FuncArgs) => {}
+            .Some(.AnnotationArgs) => {}
+            .Some(.ExtendsTarget) => {}
+            .Some(.EnumBody) => {}
+            _ => return .Some(nodes[i])
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Ordered direct tokens of `id` excluding synthetic newline/indent/dedent.
+priv fn fmt_real_tokens(view: FmtView, id: u64) -> Vec<gdscript.Token> {
+    fmt_direct_tokens(view, id)
+}
+
+/// First direct token of the given kind.
+priv fn fmt_token_of(view: FmtView, id: u64, kind: gdscript.TokenKind) -> Option<gdscript.Token> {
+    fmt_find_direct_token(view, id, kind)
+}
+
+/// First direct `.Name`-like token (names and contextual keywords are lexed as
+/// `.Name` or one of the contextual keyword kinds).
+priv fn fmt_first_name(view: FmtView, id: u64) -> str {
+    let tokens = fmt_real_tokens(view, id)
+    let i = 0
+    while i < tokens.len() {
+        let text = fmt_token_text(view, tokens[i])
+        if tokens[i].kind == .Name || is_contextual_name_token(tokens[i].kind) {
+            return text
+        }
+        i += 1
+    }
+    ""
+}
+
+/// Soft keywords that the parser accepts in identifier positions. Hard
+/// statement/declaration keywords are excluded so `fmt_first_name` cannot
+/// mistake a declaration keyword for the declared name.
+priv fn is_contextual_name_token(kind: gdscript.TokenKind) -> bool {
+    kind == .KeywordGet
+        || kind == .KeywordSet
+        || kind == .KeywordAs
+        || kind == .KeywordIn
+        || kind == .KeywordNot
+        || kind == .KeywordAnd
+        || kind == .KeywordOr
+        || kind == .KeywordIs
+        || kind == .KeywordIf
+        || kind == .KeywordElse
+        || kind == .KeywordMatch
+        || kind == .KeywordAwait
+        || kind == .KeywordWhen
+}
+
+/// Render an `.ExtendsTarget` node (`NAME[.NAME]*` or `STRING[.NAME]*`).
+pub fn fmt_extends_target_str(view: FmtView, id: u64) -> str {
+    let out = std.text.Builder.new()
+    let tokens = fmt_real_tokens(view, id)
+    let i = 0
+    while i < tokens.len() {
+        out.push_str(fmt_normalize_literal(tokens[i], fmt_token_text(view, tokens[i])))
+        i += 1
+    }
+    out.finish()
+}
+
+/// Reconstruct blank lines between source lines `begin` and `end` (exclusive),
+/// matching pinned `reconstruct_blank_lines_in_range` plus `_squeeze_lines`.
+/// Standalone comments are extension hooks populated in Phase 2.
+pub fn fmt_reconstruct_blank_lines(
+    view: FmtView,
+    ctx: FmtContext,
+    begin: u64,
+    end: u64,
+) -> Vec<FmtLine> {
+    let raw: Vec<str> = []
+    let line = begin + 1
+    while line < end && line < view.code_lines.len() {
+        let source = view.code_lines[line]
+        let trimmed = source.trim()
+        if trimmed.is_empty() {
+            raw.push("")
+        } else if trimmed.starts_with("#") {
+            if source.starts_with("#") {
+                raw.push(trimmed.clone())
+            } else {
+                let b = std.text.Builder.new()
+                b.push_str(ctx.indent_string)
+                b.push_str(trimmed)
+                raw.push(b.finish())
+            }
+        }
+        line += 1
+    }
+    let squeezed = fmt_squeeze_lines(raw)
+    let out: Vec<FmtLine> = []
+    let i = 0
+    while i < squeezed.len() {
+        if squeezed[i].is_empty() {
+            out.push(fmt_blank_line())
+        } else {
+            out.push(fmt_line(0, squeezed[i].clone()))
+        }
+        i += 1
+    }
+    out
+}
+
+/// Locate the first source line dedenting below the block's opening indent,
+/// walking back over trailing blank lines. Mirrors `_find_dedent_line_number`.
+pub fn fmt_find_dedent_line(view: FmtView, ctx: FmtContext, first_stmt_line: u64) -> u64 {
+    let count = view.code_lines.len()
+    if ctx.previously_processed_line_number >= count - 1 || ctx.indent == 0 {
+        return count
+    }
+    let block_indent = fmt_source_indent(fmt_source_line(view, first_stmt_line))
+    let line = ctx.previously_processed_line_number + 1
+    while line < count {
+        let source = fmt_source_line(view, line)
+        if !source.trim().is_empty() && fmt_source_indent(source) < block_indent {
+            let dedent = line
+            while dedent > 1 && fmt_source_line(view, dedent - 1).trim().is_empty() {
+                dedent -= 1
+            }
+            return dedent
+        }
+        line += 1
+    }
+    count
+}
+
+/// Annotations attached to the next statement are prepended when the resulting
+/// first line fits within `max_line_length`; otherwise they remain standalone.
+priv fn fmt_annotation_prefix(view: FmtView, ctx: FmtContext, first_line: str) -> str {
+    if ctx.annotations.len() == 0 {
+        return ""
+    }
+    let ann = fmt_join_strings(ctx.annotations, " ")
+    let text_without_indent = first_line[ctx.indent_string.len()..first_line.len()].clone()
+    let indent_width = fmt_visual_length(ctx.indent_string)
+    if indent_width + ann.len() + 1 + fmt_visual_length(text_without_indent) <= ctx.max_line_length {
+        let out = std.text.Builder.new()
+        out.push_str(ann)
+        out.push_str(" ")
+        out.finish()
+    } else {
+        ""
+    }
+}
+
+priv fn fmt_join_strings(items: Vec<str>, separator: str) -> str {
+    let out = std.text.Builder.new()
+    let i = 0
+    while i < items.len() {
+        if i > 0 {
+            out.push_str(separator)
+        }
+        out.push_str(items[i])
+        i += 1
+    }
+    out.finish()
+}
+
+/// Visual width of leading indentation (each tab counts as 4 columns).
+priv fn fmt_visual_length(text: str) -> u64 {
+    let width: u64 = 0
+    let i = 0
+    while i < text.len() {
+        if text.byte(i) == 9 {
+            width += 4
+        } else {
+            width += 1
+        }
+        i += 1
+    }
+    width
+}
+
+/// Name of the last non-annotation statement before index `i`.
+priv fn fmt_prev_statement_name(view: FmtView, stmts: Vec<u64>, i: u64) -> str {
+    let j = i
+    while j > 0 {
+        j -= 1
+        if fmt_node_kind(view, stmts[j]) is .Some(.Annotation) {
+            continue
+        }
+        return fmt_statement_name(view, stmts[j])
+    }
+    "other"
+}
+
+/// Format a block of statements using the pinned blank-line and indentation
+/// algorithm. Mirrors `formatter/block.py::format_block`.
+pub fn fmt_format_block(
+    view: FmtView,
+    mut ctx: FmtContext,
+    stmts: Vec<u64>,
+    level: FmtStmtLevel,
+    global_scope: bool,
+) -> FmtResultLines {
+    let out: Vec<FmtLine> = []
+    if stmts.len() == 0 || ctx.previously_processed_line_number >= view.code_lines.len() - 1 {
+        return FmtResultLines { lines: out, end_line: view.code_lines.len() - 1 }
+    }
+    let first_line = fmt_node_line(view, stmts[0])
+    let i = 0
+    while i < stmts.len() {
+        let stmt = stmts[i]
+        let stmt_line = fmt_node_line(view, stmt)
+        let stmt_name = fmt_statement_name(view, stmt)
+        let gap = fmt_reconstruct_blank_lines(view, ctx, ctx.previously_processed_line_number, stmt_line)
+        if i == 0 {
+            let start = 0
+            while start < gap.len() && gap[start].text.is_empty() {
+                start += 1
+            }
+            let j = start
+            while j < gap.len() {
+                out.push(gap[j].clone())
+                j += 1
+            }
+        } else {
+            let prev_name = fmt_prev_statement_name(view, stmts, i)
+            let prev_blanks = fmt_surrounding_blanks(prev_name, global_scope)
+            let next_blanks = fmt_surrounding_blanks(stmt_name, global_scope)
+            let needed = if prev_blanks > next_blanks { prev_blanks } else { next_blanks }
+            let existing: u64 = 0
+            let j = 0
+            while j < gap.len() && gap[j].text.is_empty() {
+                existing += 1
+                j += 1
+            }
+            if needed > existing {
+                let k = 0
+                while k < needed - existing {
+                    out.push(fmt_blank_line())
+                    k += 1
+                }
+            }
+            let j = 0
+            while j < gap.len() {
+                out.push(gap[j].clone())
+                j += 1
+            }
+        }
+        let deferred_annotation = false
+        if fmt_node_kind(view, stmt) is .Some(.Annotation) {
+            let ann_text = fmt_annotation_str(view, stmt)
+            let ann_name = fmt_annotation_name(ann_text)
+            if !fmt_is_standalone_annotation(ann_name) {
+                ctx.annotations.push(ann_text)
+                ctx.previously_processed_line_number = fmt_node_end_line(view, stmt)
+                deferred_annotation = true
+            }
+        }
+        if !deferred_annotation {
+            let annotated = fmt_statement(view, ctx, stmt, level)
+            let final_result = if ctx.annotations.len() > 0 {
+                let prefix = fmt_annotation_prefix(view, ctx, annotated.lines[0].text)
+                if !prefix.is_empty() {
+                    ctx.annotations = []
+                    fmt_prepend_to_first_line(annotated, prefix, ctx.indent_string.len())
+                } else {
+                    annotated
+                }
+            } else {
+                annotated
+            }
+            let j = 0
+            while j < final_result.lines.len() {
+                out.push(final_result.lines[j].clone())
+                j += 1
+            }
+            ctx.previously_processed_line_number = final_result.end_line
+        }
+        i += 1
+    }
+    let dedent_line = fmt_find_dedent_line(view, ctx, first_line)
+    let tail = fmt_reconstruct_blank_lines(view, ctx, ctx.previously_processed_line_number, dedent_line)
+    let k = 0
+    while k < tail.len() {
+        out.push(tail[k].clone())
+        k += 1
+    }
+    let trim_at = out.len()
+    while trim_at > 0 && out[trim_at - 1].text.is_empty() {
+        trim_at -= 1
+    }
+    let trimmed: Vec<FmtLine> = []
+    let k = 0
+    while k < trim_at {
+        trimmed.push(out[k].clone())
+        k += 1
+    }
+    FmtResultLines { lines: trimmed, end_line: dedent_line - 1 }
+}
+
+/// Name of an annotation without the leading `@` and argument list.
+priv fn fmt_annotation_name(ann: str) -> str {
+    let start = 1
+    let end = ann.len()
+    let i = start
+    while i < end {
+        let byte = ann.byte(i)
+        if byte == 40 || byte == 46 {
+            return ann[start..i].clone()
+        }
+        i += 1
+    }
+    ann[start..end].clone()
+}
+
+/// Single formatted line with context indentation.
+priv fn fmt_simple_line(view: FmtView, ctx: FmtContext, line: u64, text: str) -> FmtResultLines {
+    let out = std.text.Builder.new()
+    out.push_str(ctx.indent_string)
+    out.push_str(text)
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, out.finish()))
+    FmtResultLines { lines: lines, end_line: line }
+}
+
+/// Prepend `prefix` (annotation text plus a space) to the first formatted line
+/// after the context's indentation.
+priv fn fmt_prepend_to_first_line(
+    result: FmtResultLines,
+    prefix: str,
+    indent_len: u64,
+) -> FmtResultLines {
+    let lines: Vec<FmtLine> = []
+    if result.lines.len() > 0 {
+        let first = result.lines[0]
+        let b = std.text.Builder.new()
+        b.push_str(prefix)
+        b.push_str(first.text[indent_len..first.text.len()])
+        lines.push(FmtLine { source_line: first.source_line, text: b.finish() })
+        let i = 1
+        while i < result.lines.len() {
+            lines.push(result.lines[i].clone())
+            i += 1
+        }
+    }
+    FmtResultLines { lines: lines, end_line: result.end_line }
+}
+
+/// Format one statement or declaration.
+pub fn fmt_statement(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    level: FmtStmtLevel,
+) -> FmtResultLines {
+    let line = fmt_node_line(view, id)
+    match fmt_node_kind(view, id) {
+        .Some(.SimpleStmt) => fmt_simple_stmt(view, ctx, id, level),
+        .Some(.Annotation) => fmt_simple_line(view, ctx, line, fmt_annotation_str(view, id)),
+        .Some(.PassStmt) => fmt_simple_line(view, ctx, line, "pass"),
+        .Some(.BreakStmt) => fmt_simple_line(view, ctx, line, "break"),
+        .Some(.BreakpointStmt) => fmt_simple_line(view, ctx, line, "breakpoint"),
+        .Some(.ContinueStmt) => fmt_simple_line(view, ctx, line, "continue"),
+        .Some(.ReturnStmt) => {
+            match fmt_value_node(view, id) {
+                .Some(expr) => {
+                    let b = std.text.Builder.new()
+                    b.push_str("return ")
+                    b.push_str(fmt_expr_str(view, expr))
+                    fmt_simple_line(view, ctx, line, b.finish())
+                }
+                .None => fmt_simple_line(view, ctx, line, "return")
+            }
+        }
+        .Some(.ExprStmt) => {
+            match fmt_value_node(view, id) {
+                .Some(expr) => fmt_simple_line(view, ctx, line, fmt_expr_str(view, expr)),
+                .None => fmt_simple_line(view, ctx, line, "")
+            }
+        }
+        .Some(.DocstringStmt) => {
+            let tokens = fmt_real_tokens(view, id)
+            if tokens.len() > 0 {
+                fmt_simple_line(view, ctx, line, fmt_normalize_literal(tokens[0], fmt_token_text(view, tokens[0])))
+            } else {
+                fmt_simple_line(view, ctx, line, "")
+            }
+        }
+        .Some(.ExtendsDecl) => fmt_simple_line(view, ctx, line, fmt_extends_decl_str(view, id)),
+        .Some(.ClassNameDecl) => fmt_simple_line(view, ctx, line, fmt_classname_decl_str(view, id)),
+        .Some(.EnumDecl) => fmt_simple_line(view, ctx, line, fmt_enum_decl_str(view, id)),
+        .Some(.SignalDecl) => fmt_simple_line(view, ctx, line, fmt_signal_decl_str(view, id)),
+        .Some(.VarDecl) => fmt_var_decl(view, ctx, id, line),
+        .Some(.ConstDecl) => fmt_const_decl(view, ctx, id, line),
+        .Some(.PropertyBody) => fmt_property_body_def(view, ctx, id, line),
+        .Some(.ClassDef) => fmt_class_def(view, ctx, id, line),
+        .Some(.FuncDef) => fmt_func_def(view, ctx, id, line),
+        .Some(.IfStmt) => {
+            let branches = fmt_node_children(view, id)
+            fmt_if_branches(view, ctx, id, branches, 0, line, level)
+        }
+        .Some(.IfBranch) => fmt_branch_stmt(view, ctx, id, level, "if"),
+        .Some(.ElifBranch) => fmt_branch_stmt(view, ctx, id, level, "elif"),
+        .Some(.ElseBranch) => fmt_branch_stmt(view, ctx, id, level, "else"),
+        .Some(.WhileStmt) => fmt_branch_stmt(view, ctx, id, level, "while"),
+        .Some(.ForStmt) => fmt_for_stmt(view, ctx, id, level),
+        .Some(.MatchStmt) => fmt_branch_stmt(view, ctx, id, level, "match"),
+        .Some(.MatchBranch) => fmt_match_branch(view, ctx, id, level),
+        _ => fmt_simple_line(view, ctx, line, fmt_node_text(view, id).trim())
+    }
+}
+
+/// Semicolon-separated statements on one source line are rendered on separate
+/// output lines, matching pinned `format_block`'s `SimpleStmt` handling.
+priv fn fmt_simple_stmt(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    level: FmtStmtLevel,
+) -> FmtResultLines {
+    let lines: Vec<FmtLine> = []
+    let nodes = fmt_node_children(view, id)
+    let end_line = fmt_node_end_line(view, id)
+    let i = 0
+    while i < nodes.len() {
+        let part = fmt_statement(view, ctx, nodes[i], level)
+        let j = 0
+        while j < part.lines.len() {
+            lines.push(part.lines[j].clone())
+            j += 1
+        }
+        i += 1
+    }
+    FmtResultLines { lines: lines, end_line: end_line }
+}
+
+priv fn fmt_extends_decl_str(view: FmtView, id: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("extends ")
+    match fmt_first_child_node(view, id, .ExtendsTarget) {
+        .Some(target) => out.push_str(fmt_extends_target_str(view, target)),
+        .None => {}
+    }
+    out.finish()
+}
+
+priv fn fmt_classname_decl_str(view: FmtView, id: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("class_name ")
+    out.push_str(fmt_first_name(view, id))
+    match fmt_first_child_node(view, id, .ExtendsTarget) {
+        .Some(target) => {
+            out.push_str(" extends ")
+            out.push_str(fmt_extends_target_str(view, target))
+        }
+        .None => {}
+    }
+    out.finish()
+}
+
+priv fn fmt_enum_decl_str(view: FmtView, id: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("enum ")
+    let tokens = fmt_real_tokens(view, id)
+    if tokens.len() > 1 {
+        out.push_str(fmt_token_text(view, tokens[1]))
+        out.push_str(" ")
+    }
+    match fmt_first_child_node(view, id, .EnumBody) {
+        .Some(body) => out.push_str(fmt_enum_body_str(view, body)),
+        .None => {}
+    }
+    out.finish()
+}
+
+priv fn fmt_signal_decl_str(view: FmtView, id: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("signal ")
+    out.push_str(fmt_first_name(view, id))
+    let args = fmt_node_children(view, id)
+    if args.len() > 0 {
+        out.push_str("(")
+        out.push_str(fmt_args_items_str(view, id))
+        out.push_str(")")
+    }
+    out.finish()
+}
+
+/// Format `var` and `static var` declarations, including inline property
+/// bodies, matching pinned `var_statement.py` and `property.py`.
+priv fn fmt_var_decl(view: FmtView, ctx: FmtContext, id: u64, line: u64) -> FmtResultLines {
+    let prefix = if fmt_token_of(view, id, .KeywordStatic) is .Some(_) {
+        "static var "
+    } else {
+        "var "
+    }
+    let name = fmt_first_name(view, id)
+    let type_hint = fmt_first_child_node(view, id, .TypeHint)
+    let property_body = fmt_first_child_node(view, id, .PropertyBody)
+    let value = fmt_value_node(view, id)
+    let text = std.text.Builder.new()
+    text.push_str(prefix)
+    text.push_str(name)
+    match type_hint {
+        .Some(hint) => {
+            text.push_str(": ")
+            text.push_str(fmt_type_hint_str(view, hint))
+        }
+        .None => {}
+    }
+    if fmt_token_of(view, id, .ColonEqual) is .Some(_) {
+        text.push_str(" := ")
+        match value {
+            .Some(expr) => text.push_str(fmt_expr_str(view, expr)),
+            .None => {}
+        }
+    } else if fmt_token_of(view, id, .Equal) is .Some(_) || (type_hint is .Some(_) && value is .Some(_)) {
+        text.push_str(" = ")
+        match value {
+            .Some(expr) => text.push_str(fmt_expr_str(view, expr)),
+            .None => {}
+        }
+    }
+    let lines: Vec<FmtLine> = []
+    let var_text = if property_body is .Some(_) {
+        "${ctx.indent_string}${text.finish()}:"
+    } else {
+        "${ctx.indent_string}${text.finish()}"
+    }
+    lines.push(fmt_line(line, var_text))
+    match property_body {
+        .Some(body) => {
+            let extra = fmt_inline_property_lines(view, ctx, body, line)
+            let j = 0
+            while j < extra.len() {
+                lines.push(extra[j].clone())
+                j += 1
+            }
+        }
+        .None => {}
+    }
+    FmtResultLines { lines: lines, end_line: fmt_node_end_line(view, id) }
+}
+
+/// Format `const` declarations, matching pinned `const_statement.py`.
+priv fn fmt_const_decl(view: FmtView, ctx: FmtContext, id: u64, line: u64) -> FmtResultLines {
+    let text = std.text.Builder.new()
+    text.push_str("const ")
+    text.push_str(fmt_first_name(view, id))
+    let type_hint = fmt_first_child_node(view, id, .TypeHint)
+    match type_hint {
+        .Some(hint) => {
+            text.push_str(": ")
+            text.push_str(fmt_type_hint_str(view, hint))
+        }
+        .None => {}
+    }
+    if fmt_token_of(view, id, .ColonEqual) is .Some(_) {
+        text.push_str(" := ")
+    } else {
+        text.push_str(" = ")
+    }
+    match fmt_value_node(view, id) {
+        .Some(expr) => text.push_str(fmt_expr_str(view, expr)),
+        .None => {}
+    }
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, "${ctx.indent_string}${text.finish()}"))
+    FmtResultLines { lines: lines, end_line: fmt_node_end_line(view, id) }
+}
+
+/// Format delegates of an inline property body after appending `:` to the var
+/// line, matching pinned `append_property_body_to_formatted_line`.
+priv fn fmt_inline_property_lines(
+    view: FmtView,
+    ctx: FmtContext,
+    body: u64,
+    line: u64,
+) -> Vec<FmtLine> {
+    let child_ctx = fmt_child_context(ctx, line)
+    let delegates = fmt_node_children(view, body)
+    let out: Vec<FmtLine> = []
+    let i = 0
+    while i < delegates.len() {
+        let node = delegates[i]
+        let text = fmt_property_delegate_str(view, node)
+        let extra = if delegates.len() > 1 && i == 0 { "," } else { "" }
+        let b = std.text.Builder.new()
+        b.push_str(child_ctx.indent_string)
+        b.push_str(text)
+        b.push_str(extra)
+        out.push(fmt_line(fmt_node_line(view, node), b.finish()))
+        i += 1
+    }
+    out
+}
+
+/// Standalone property body (`PropertyBody` class statement).
+priv fn fmt_property_body_def(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    line: u64,
+) -> FmtResultLines {
+    let child_ctx = fmt_child_context(ctx, line)
+    let parts = fmt_node_children(view, id)
+    let lines: Vec<FmtLine> = []
+    let i = 0
+    while i < parts.len() {
+        match fmt_node_kind(view, parts[i]) {
+            .Some(.PropertyDelegate) => {
+                let b = std.text.Builder.new()
+                b.push_str(child_ctx.indent_string)
+                b.push_str(fmt_property_delegate_str(view, parts[i]))
+                if parts.len() > 1 && i == 0 {
+                    b.push_str(",")
+                }
+                lines.push(fmt_line(fmt_node_line(view, parts[i]), b.finish()))
+            }
+            .Some(.PropertyAccessor) => {
+                let accessor = fmt_property_accessor(view, child_ctx, parts[i])
+                let j = 0
+                while j < accessor.lines.len() {
+                    lines.push(accessor.lines[j].clone())
+                    j += 1
+                }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    FmtResultLines { lines: lines, end_line: fmt_node_end_line(view, id) }
+}
+
+priv fn fmt_property_accessor(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+) -> FmtResultLines {
+    let line = fmt_node_line(view, id)
+    let text = std.text.Builder.new()
+    text.push_str(ctx.indent_string)
+    let tokens = fmt_real_tokens(view, id)
+    let i = 0
+    while i < tokens.len() {
+        let token = tokens[i]
+        let kind = token.kind
+        let is_header_token = kind == .KeywordGet
+            || kind == .KeywordSet
+            || kind == .LParen
+            || kind == .RParen
+            || kind == .Colon
+        if is_header_token {
+            if kind == .KeywordGet {
+                text.push_str("get")
+            } else if kind == .KeywordSet {
+                text.push_str("set(")
+            } else if kind == .RParen {
+                text.push_str("):")
+            } else if kind == .Colon {
+                text.push_str(":")
+            } else {
+                text.push_str(fmt_token_text(view, token))
+            }
+        }
+        i += 1
+    }
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, text.finish()))
+    match fmt_first_child_node(view, id, .Suite) {
+        .Some(suite) => {
+            let body_ctx = fmt_child_context(ctx, line)
+            let body = fmt_format_block(view, mut body_ctx, fmt_node_children(view, suite), .Func, false)
+            let j = 0
+            while j < body.lines.len() {
+                lines.push(body.lines[j].clone())
+                j += 1
+            }
+            FmtResultLines { lines: lines, end_line: body.end_line }
+        }
+        .None => FmtResultLines { lines: lines, end_line: line }
+    }
+}
+
+/// Format `class NAME:` followed by its body statements in a child context.
+priv fn fmt_class_def(view: FmtView, ctx: FmtContext, id: u64, line: u64) -> FmtResultLines {
+    let header = std.text.Builder.new()
+    header.push_str(ctx.indent_string)
+    header.push_str("class ")
+    header.push_str(fmt_first_name(view, id))
+    header.push_str(":")
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, header.finish()))
+    let child_ctx = fmt_child_context(ctx, line)
+    let body_stmts: Vec<u64> = []
+    let children = fmt_node_children(view, id)
+    let i = 0
+    while i < children.len() {
+        if fmt_node_kind(view, children[i]) is .Some(.Suite) {
+            let suite_children = fmt_node_children(view, children[i])
+            let j = 0
+            while j < suite_children.len() {
+                body_stmts.push(suite_children[j])
+                j += 1
+            }
+        } else if fmt_node_kind(view, children[i]) is .Some(.ExtendsDecl) {
+            body_stmts.push(children[i])
+        }
+        i += 1
+    }
+    let body = fmt_format_block(view, mut child_ctx, body_stmts, .Class, false)
+    let j = 0
+    while j < body.lines.len() {
+        lines.push(body.lines[j].clone())
+        j += 1
+    }
+    FmtResultLines { lines: lines, end_line: body.end_line }
+}
+
+/// Format a `func` / `static func` header and its suite, or an abstract
+/// declaration without a colon or suite.
+priv fn fmt_func_def(view: FmtView, ctx: FmtContext, id: u64, line: u64) -> FmtResultLines {
+    let prefix = if fmt_token_of(view, id, .KeywordStatic) is .Some(_) {
+        "static func "
+    } else {
+        "func "
+    }
+    let text = std.text.Builder.new()
+    text.push_str(ctx.indent_string)
+    text.push_str(prefix)
+    text.push_str(fmt_first_name(view, id))
+    match fmt_first_child_node(view, id, .FuncArgs) {
+        .Some(args) => {
+            text.push_str("(")
+            text.push_str(fmt_args_items_str(view, args))
+            text.push_str(")")
+        }
+        .None => {}
+    }
+    match fmt_first_child_node(view, id, .TypeHint) {
+        .Some(ret) => {
+            text.push_str(" -> ")
+            text.push_str(fmt_type_hint_str(view, ret))
+        }
+        .None => {}
+    }
+    let suite = fmt_first_child_node(view, id, .Suite)
+    match suite {
+        .Some(_) => text.push_str(":"),
+        .None => {}
+    }
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, text.finish()))
+    match suite {
+        .Some(body_suite) => {
+            let child_ctx = fmt_child_context(ctx, line)
+            let body = fmt_format_block(view, mut child_ctx, fmt_node_children(view, body_suite), .Func, false)
+            let j = 0
+            while j < body.lines.len() {
+                lines.push(body.lines[j].clone())
+                j += 1
+            }
+            FmtResultLines { lines: lines, end_line: body.end_line }
+        }
+        .None => FmtResultLines { lines: lines, end_line: line }
+    }
+}
+
+/// Format a branch (`if`, `elif`, `else`, `while`, `match`) with a header
+/// expression and an indented suite.
+priv fn fmt_branch_stmt(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    level: FmtStmtLevel,
+    keyword: str,
+) -> FmtResultLines {
+    let line = fmt_node_line(view, id)
+    let text = std.text.Builder.new()
+    text.push_str(ctx.indent_string)
+    text.push_str(keyword)
+    match fmt_value_node(view, id) {
+        .Some(expr) => {
+            if keyword != "else" {
+                text.push_str(" ")
+                text.push_str(fmt_expr_str(view, expr))
+            }
+        }
+        .None => {}
+    }
+    text.push_str(":")
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, text.finish()))
+    match fmt_first_child_node(view, id, .Suite) {
+        .Some(suite) => {
+            let child_ctx = fmt_child_context(ctx, line)
+            let body = fmt_format_block(view, mut child_ctx, fmt_node_children(view, suite), level, false)
+            let j = 0
+            while j < body.lines.len() {
+                lines.push(body.lines[j].clone())
+                j += 1
+            }
+            FmtResultLines { lines: lines, end_line: body.end_line }
+        }
+        .None => FmtResultLines { lines: lines, end_line: line }
+    }
+}
+
+/// Format `for NAME[: TYPE] in EXPR:`.
+priv fn fmt_for_stmt(view: FmtView, ctx: FmtContext, id: u64, level: FmtStmtLevel) -> FmtResultLines {
+    let line = fmt_node_line(view, id)
+    let text = std.text.Builder.new()
+    text.push_str(ctx.indent_string)
+    text.push_str("for ")
+    text.push_str(fmt_first_name(view, id))
+    match fmt_first_child_node(view, id, .TypeHint) {
+        .Some(hint) => {
+            text.push_str(": ")
+            text.push_str(fmt_type_hint_str(view, hint))
+        }
+        .None => {}
+    }
+    text.push_str(" in ")
+    match fmt_value_node(view, id) {
+        .Some(expr) => text.push_str(fmt_expr_str(view, expr)),
+        .None => {}
+    }
+    text.push_str(":")
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, text.finish()))
+    match fmt_first_child_node(view, id, .Suite) {
+        .Some(suite) => {
+            let child_ctx = fmt_child_context(ctx, line)
+            let body = fmt_format_block(view, mut child_ctx, fmt_node_children(view, suite), level, false)
+            let j = 0
+            while j < body.lines.len() {
+                lines.push(body.lines[j].clone())
+                j += 1
+            }
+            FmtResultLines { lines: lines, end_line: body.end_line }
+        }
+        .None => FmtResultLines { lines: lines, end_line: line }
+    }
+}
+
+/// Format `PATTERN [when EXPR]:` match branch.
+priv fn fmt_match_branch(view: FmtView, ctx: FmtContext, id: u64, level: FmtStmtLevel) -> FmtResultLines {
+    let line = fmt_node_line(view, id)
+    let text = std.text.Builder.new()
+    text.push_str(ctx.indent_string)
+    let children = fmt_node_children(view, id)
+    if children.len() > 0 {
+        text.push_str(fmt_pattern_str(view, children[0]))
+    }
+    if fmt_token_of(view, id, .KeywordWhen) is .Some(_) {
+        text.push_str(" when ")
+        let i = 1
+        while i < children.len() {
+            if fmt_node_kind(view, children[i]) is .Some(.Suite) {
+                break
+            }
+            text.push_str(fmt_expr_str(view, children[i]))
+            i += 1
+        }
+    }
+    text.push_str(":")
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(line, text.finish()))
+    match fmt_first_child_node(view, id, .Suite) {
+        .Some(suite) => {
+            let child_ctx = fmt_child_context(ctx, line)
+            let body = fmt_format_block(view, mut child_ctx, fmt_node_children(view, suite), level, false)
+            let j = 0
+            while j < body.lines.len() {
+                lines.push(body.lines[j].clone())
+                j += 1
+            }
+            FmtResultLines { lines: lines, end_line: body.end_line }
+        }
+        .None => FmtResultLines { lines: lines, end_line: line }
+    }
+}
+
+/// Format an `if_stmt` branch list, preserving blank lines between branches.
+priv fn fmt_if_branches(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    branches: Vec<u64>,
+    start: u64,
+    header_line: u64,
+    level: FmtStmtLevel,
+) -> FmtResultLines {
+    let lines: Vec<FmtLine> = []
+    let processed = header_line
+    let i = start
+    while i < branches.len() {
+        let branch_line = fmt_node_line(view, branches[i])
+        let gap = fmt_reconstruct_blank_lines(view, ctx, processed, branch_line)
+        let j = 0
+        while j < gap.len() {
+            lines.push(gap[j].clone())
+            j += 1
+        }
+        let branch = fmt_statement(view, ctx, branches[i], level)
+        let j = 0
+        while j < branch.lines.len() {
+            lines.push(branch.lines[j].clone())
+            j += 1
+        }
+        processed = branch.end_line
+        i += 1
+    }
+    FmtResultLines { lines: lines, end_line: processed }
+}
