@@ -289,7 +289,100 @@ test "serial lint runner skips invalid UTF-8 with a warning and excludes it" {
         assert outcome.result.clone().files_checked == 1
         assert outcome.result.clone().errors.len() == 0
         assert outcome.warnings.len() == 1
-        assert std.text.starts_with(outcome.warnings[0].clone(), "Warning: Skipping project/bad.gd:")
+        assert outcome.warnings[0] == "Warning: Skipping project/bad.gd: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+    }
+}
+
+test "skipped source warnings match Python UTF-8 and OSError bytes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lintwarn")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        lint_write(work.clone(), "project/ok.gd", "func _ready():\n\tpass\n")?
+
+        lint_write(work.clone(), "project/trunc.gd", "placeholder\n")?
+        let trunc_path = std.path.join(work.clone(), "project/trunc.gd")
+        let trunc_bytes: Vec<u8> = [97u8, 226u8, 130u8]
+        std.sys.Fs.write(trunc_path.clone(), trunc_bytes)?
+        match read_lint_source("project/trunc.gd", trunc_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/trunc.gd: 'utf-8' codec can't decode bytes in position 1-2: unexpected end of data",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        lint_write(work.clone(), "project/mid.gd", "placeholder\n")?
+        let mid_path = std.path.join(work.clone(), "project/mid.gd")
+        let mid_bytes: Vec<u8> = [97u8, 226u8, 130u8, 120u8]
+        std.sys.Fs.write(mid_path.clone(), mid_bytes)?
+        match read_lint_source("project/mid.gd", mid_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/mid.gd: 'utf-8' codec can't decode bytes in position 1-2: invalid continuation byte",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        lint_write(work.clone(), "project/nonzero.gd", "placeholder\n")?
+        let nonzero_path = std.path.join(work.clone(), "project/nonzero.gd")
+        let nonzero_bytes: Vec<u8> = [97u8, 128u8]
+        std.sys.Fs.write(nonzero_path.clone(), nonzero_bytes)?
+        match read_lint_source("project/nonzero.gd", nonzero_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/nonzero.gd: 'utf-8' codec can't decode byte 0x80 in position 1: invalid start byte",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        let ok_path = std.path.join(work.clone(), "project/ok.gd")
+        match read_lint_source("project/ok.gd", ok_path) {
+            LintSourceRead.Read(source) => assert source == "func _ready():\n\tpass\n",
+            LintSourceRead.Skip(_) => assert false
+        }
+
+        let missing_path = std.path.join(work.clone(), "project/missing.gd")
+        match read_lint_source("project/missing.gd", missing_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/missing.gd: [Errno 2] No such file or directory: 'project/missing.gd'",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        let dir_path = std.path.join(work.clone(), "project/dir.gd")
+        std.sys.Fs.make_dir_all(dir_path.clone())?
+        match read_lint_source("project/dir.gd", dir_path) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/dir.gd: [Errno 21] Is a directory: 'project/dir.gd'",
+            LintSourceRead.Read(_) => assert false
+        }
+
+        let through_file = std.path.join(ok_path, "child.gd")
+        match read_lint_source("project/ok.gd/child.gd", through_file) {
+            LintSourceRead.Skip(warning) => assert warning
+                == "Warning: Skipping project/ok.gd/child.gd: [Errno 20] Not a directory: 'project/ok.gd/child.gd'",
+            LintSourceRead.Read(_) => assert false
+        }
+    }
+}
+
+test "root json lint routes skip warnings to stderr and keeps stdout envelope only" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lintjson")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        lint_write(work.clone(), "project.godot", "config_version=5\n")?
+        lint_write(work.clone(), "project/bad.gd", "placeholder\n")?
+        let bad_path = std.path.join(work.clone(), "project/bad.gd")
+        let invalid: Vec<u8> = [255u8, 254u8, 0u8]
+        std.sys.Fs.write(bad_path.clone(), invalid)?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+
+        let options = empty_lint_options(Option.Some(work.clone()), false, false, true)
+        options.paths = [bad_path.clone()]
+        let code = run_lint_pipeline(options)
+        let stdout = std.sys.Stdio.Capture.stdout_text()?
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert stderr == "Warning: Skipping $bad_path: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\nNo GDScript files found.\n"
+        assert std.text.starts_with(stdout.clone(), "{\"schema_version\": 1, \"command\": \"lint\", \"ok\": true, \"exit_code\": 0")
+        assert std.text.contains(stdout.clone(), "\"files_checked\": 0")
+        assert !std.text.contains(stdout, "Warning: Skipping")
+        assert code == 0
     }
 }
 

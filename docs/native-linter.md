@@ -83,10 +83,32 @@ Boolean-style config toggles (`duplicated-load`, `unnecessary-pass`, etc.) are
 accepted and validated as `bool` or `null` for configuration parity; upstream
 and native rule disabling is controlled by the `disable` list.
 
-Naming rules use a small pure-Blood regular-expression engine that supports the
-subset needed by the defaults and user patterns: literals, `.`, character
-classes/ranges, escapes, groups, alternation, anchors, and greedy or counted
-repetition; matching is full-string.
+Naming rules use a pure-Blood regular-expression engine that matches over
+Unicode code points (UTF-8 input is decoded by code point, not by byte) and
+evaluates full-string matches, mirroring Python `re.fullmatch` for the supported
+surface. Supported syntax:
+
+- Literals, escaped punctuation, `.` (excludes `\n` unless dotall), and
+  character classes including ranges, negation, and non-ASCII code points.
+- `\w`/`\W`, `\d`/`\D`, `\s`/`\S`: Unicode word characters (alphanumeric or
+  `_`), Unicode decimal digits (the Unicode 14 `str.isdecimal()` ranges), and
+  Unicode whitespace, respectively; `(?a)` narrows these classes to ASCII.
+- Boundaries and anchors: `\b`/`\B`, `\A`, `\Z`, `^`, `$` (multiline-aware where
+  applicable), and escapes `\n`, `\r`, `\t`, `\f`, `\v`, `\a`, `\xHH`,
+  `\uHHHH`, `\UHHHHHHHH`.
+- Capturing `(...)` and non-capturing `(?:...)` groups, alternation, greedy or
+  lazy repetition (`*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}` with optional `?`), and
+  inline flags: global `(?imsau)` at the start of the pattern and scoped
+  `(?imsau-ims:...)`. Ignore-case uses simple case folding via
+  `lower_char`/`upper_char`.
+
+Unsupported Python constructs are rejected as invalid regex configuration rather
+than treated as literals: lookarounds, named groups/backreferences, digit/octal
+escapes, comments/verbose (`x`), locale (`L`), conditionals, atomic/possessive
+forms, and malformed classes, ranges, groups, repetitions, or escapes. Invalid
+patterns (including unsupported constructs) fail config loading with
+`ConfigErrorKind.InvalidRegex`. Python's full Unicode simple/full case-folding
+special cases and locale-specific behavior are not reproduced.
 
 ## Configuration (`gdlintrc`)
 
@@ -212,7 +234,26 @@ the development comparator and tests to pin deterministic non-TTY capture.
   current working directory for reading.
 - Each discovered file is read and linted sequentially in discovery order.
   Unreadable files and invalid UTF-8 files are skipped with a warning on stderr
-  and are not counted in `files_checked`.
+  and are not counted in `files_checked`; exit semantics are unchanged. The
+  warning line is `Warning: Skipping <display_path>: <detail>\n`, where
+  `<display_path>` is the path as discovered and `<detail>` reproduces Python's
+  error text:
+  - filesystem errors use Python `OSError` form
+    `[Errno N] strerror: '<display_path>'` (for example
+    `[Errno 2] No such file or directory: '...'`,
+    `[Errno 21] Is a directory: '...'`,
+    `[Errno 20] Not a directory: '...'`, or
+    `[Errno 13] Permission denied: '...'`); mapped Blood I/O kinds use their
+    standard OS errno/strerror, with a deterministic fallback for unmapped
+    codes;
+  - invalid UTF-8 uses strict Python decode-error form:
+    `'utf-8' codec can't decode byte 0xNN in position N: invalid start byte`,
+    `... bytes in position A-B: invalid continuation byte`, or
+    `... bytes in position A-B: unexpected end of data` for truncated
+    sequences, matching Python's byte position spans.
+- Skip warnings are always written to stderr (one per line), including when root
+  `--json` is active; the envelope's `warnings` array remains the lint result's
+  warning list (`[]`, since gdlint findings are always errors).
 - A strict parser failure becomes a lint issue with rule `SYNTAX_ERROR`,
   severity `error`, the parser message, and the parser line/column (or `0` when
   the diagnostic has no location).
@@ -273,7 +314,8 @@ text writes the full renderer output):
 - Usage/config failure: exit `2` with the relevant envelope error (`ConfigError`,
   `BadParameter`, `BadOptionUsage`, `NoSuchOption`, etc.) on stdout when root
   `--json` was recognized; the human `Error: ...` stays on stderr.
-- `warnings` is `[]`. `data` is `{}` for failure envelopes; on a lint run its
+- `warnings` is `[]` (skipped-file warnings are stderr lines, not envelope
+  entries). `data` is `{}` for failure envelopes; on a lint run its
   key order is `files_checked, error_count, warning_count, errors, warnings`,
   with each issue keyed `file, line, column, rule, message, severity`.
   `error_count = errors.len()`, `warning_count = warnings.len()`.

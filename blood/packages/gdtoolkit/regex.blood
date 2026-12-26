@@ -1,24 +1,34 @@
 namespace gdtoolkit;
 
-// Minimal pure-Blood regular-expression engine used for configurable naming
-// rules. It supports the subset needed by gdlint defaults and user patterns:
-// literals, `.`, character classes/ranges, escapes, groups, alternation,
-// anchors, and greedy/counted repetition. Matching is full-string.
+// Pure-Blood Unicode-aware regular-expression engine used for configurable
+// naming rules. Matching is full-string and follows Python `re` semantics for
+// the supported surface documented in docs/native-linter.md. Unsupported
+// Python constructs are rejected cleanly instead of being parsed as literals.
 
 @derive(Copy, Eq)
 priv struct CharRange {
-    lo: u8,
-    hi: u8
+    lo: u32,
+    hi: u32
+}
+
+@derive(Copy, Eq)
+priv struct RFlags {
+    ignore_case: bool,
+    multiline: bool,
+    dotall: bool,
+    ascii: bool
 }
 
 @derive(Copy, Eq)
 priv enum RNodeKind {
     Empty,
-    Char(u8),
-    Any,
-    Class { negated: bool, index: u64 },
-    Start,
-    End,
+    Char { cp: u32, ignore_case: bool },
+    Any { dotall: bool },
+    Class { index: u64 },
+    Start { multiline: bool },
+    End { multiline: bool, final_newline: bool },
+    EndZ,
+    WordBoundary { negated: bool, ascii: bool },
     Seq { index: u64 },
     Alt { index: u64 },
     Repeat { child: u64, min: u64, max: u64, unbounded: bool }
@@ -29,11 +39,38 @@ priv struct RNode {
     kind: RNodeKind
 }
 
+priv struct ClassDef {
+    negated: bool,
+    ignore_case: bool,
+    ascii: bool,
+    ranges: Vec<CharRange>,
+    digit: bool,
+    not_digit: bool,
+    word: bool,
+    not_word: bool,
+    space: bool,
+    not_space: bool
+}
+
+@derive(Copy, Eq)
+priv enum EscapeValue {
+    Char { cp: u32 },
+    Digit,
+    NotDigit,
+    Word,
+    NotWord,
+    Space,
+    NotSpace,
+    Boundary { negated: bool },
+    Start,
+    EndZ
+}
+
 pub struct Regex {
     nodes: Vec<RNode>,
     seqs: Vec<Vec<u64>>,
     alts: Vec<Vec<u64>>,
-    classes: Vec<Vec<CharRange>>,
+    classes: Vec<ClassDef>,
     root: u64
 }
 
@@ -43,7 +80,9 @@ priv struct RParser {
     nodes: Vec<RNode>,
     seqs: Vec<Vec<u64>>,
     alts: Vec<Vec<u64>>,
-    classes: Vec<Vec<CharRange>>,
+    classes: Vec<ClassDef>,
+    flags: RFlags,
+    at_start: bool,
     error: Option<str>
 }
 
@@ -65,181 +104,637 @@ priv fn add_alt(mut p: RParser, options: Vec<u64>) -> u64 {
     add_node(mut p, RNodeKind.Alt { index: index })
 }
 
-priv fn add_class(mut p: RParser, negated: bool, ranges: Vec<CharRange>) -> u64 {
+priv fn add_class_def(mut p: RParser, def: ClassDef) -> u64 {
     let index = p.classes.len()
-    p.classes.push(ranges.clone())
-    add_node(mut p, RNodeKind.Class { negated: negated, index: index })
+    p.classes.push(def.clone())
+    add_node(mut p, RNodeKind.Class { index: index })
 }
 
-priv fn peek_byte(p: RParser) -> Option<u8> {
+priv fn peek_cp(p: RParser) -> Option<u32> {
     if p.pos >= p.pattern.len() {
         .None
     } else {
-        .Some(p.pattern.byte(p.pos))
+        let decoded = std.text.decode_char(p.pattern, p.pos)
+        .Some(decoded.c)
     }
 }
 
-priv fn class_special(letter: u8) -> Option<Vec<CharRange>> {
-    if letter == 100u8 || letter == 68u8 {
-        // \d or \D
-        let ranges: Vec<CharRange> = [CharRange { lo: 48u8, hi: 57u8 }]
-        if letter == 100u8 { .Some(ranges) } else { .None }
-    } else if letter == 119u8 || letter == 87u8 {
-        let ranges: Vec<CharRange> = [
-            CharRange { lo: 48u8, hi: 57u8 },
-            CharRange { lo: 65u8, hi: 90u8 },
-            CharRange { lo: 95u8, hi: 95u8 },
-            CharRange { lo: 97u8, hi: 122u8 }
-        ]
-        if letter == 119u8 { .Some(ranges) } else { .None }
-    } else if letter == 115u8 || letter == 83u8 {
-        let ranges: Vec<CharRange> = [
-            CharRange { lo: 9u8, hi: 13u8 },
-            CharRange { lo: 32u8, hi: 32u8 }
-        ]
-        if letter == 115u8 { .Some(ranges) } else { .None }
-    } else {
-        .None
-    }
+priv fn advance_cp(mut p: RParser) {
+    let decoded = std.text.decode_char(p.pattern, p.pos)
+    p.pos += decoded.len
 }
 
-priv fn escaped_ranges(letter: u8) -> Option<Vec<CharRange>> {
-    if letter == 100u8 { return .Some([CharRange { lo: 48u8, hi: 57u8 }]) }
-    if letter == 119u8 {
-        return .Some([
-            CharRange { lo: 48u8, hi: 57u8 },
-            CharRange { lo: 65u8, hi: 90u8 },
-            CharRange { lo: 95u8, hi: 95u8 },
-            CharRange { lo: 97u8, hi: 122u8 }
-        ])
-    }
-    if letter == 115u8 {
-        return .Some([CharRange { lo: 9u8, hi: 13u8 }, CharRange { lo: 32u8, hi: 32u8 }])
-    }
-    if letter == 110u8 { return .Some([CharRange { lo: 10u8, hi: 10u8 }]) }
-    if letter == 114u8 { return .Some([CharRange { lo: 13u8, hi: 13u8 }]) }
-    if letter == 116u8 { return .Some([CharRange { lo: 9u8, hi: 9u8 }]) }
+priv fn reject_pattern(mut p: RParser, message: str) -> Option<u64> {
+    p.error = .Some(message.clone())
     .None
+}
+
+priv fn flag_apply(flags: RFlags, letter: u32, enable: bool) -> Option<RFlags> {
+    let out = flags
+    if letter == 105u32 {
+        out.ignore_case = enable
+        return .Some(out)
+    }
+    if letter == 109u32 {
+        out.multiline = enable
+        return .Some(out)
+    }
+    if letter == 115u32 {
+        out.dotall = enable
+        return .Some(out)
+    }
+    if letter == 97u32 {
+        out.ascii = enable
+        return .Some(out)
+    }
+    if letter == 117u32 {
+        if !enable {
+            return .None
+        }
+        out.ascii = false
+        return .Some(out)
+    }
+    // L (locale), x (verbose), and unknown flags are unsupported.
+    .None
+}
+
+priv fn try_parse_global_flags(mut p: RParser) -> Option<bool> {
+    // Returns Some(true) when a global `(?flags)` group was consumed,
+    // Some(false) when the text is not a global flag group, or None on error.
+    if p.pos + 2 > p.pattern.len() {
+        return .Some(false)
+    }
+    if p.pattern.byte(p.pos) != 40u8 || p.pattern.byte(p.pos + 1) != 63u8 {
+        return .Some(false)
+    }
+    let i = p.pos + 2
+    let seen = false
+    let flags = p.flags
+    while i < p.pattern.len() {
+        let b = p.pattern.byte(i)
+        if b == 105u8 || b == 109u8 || b == 115u8 || b == 97u8 || b == 117u8 {
+            seen = true
+            flags = match flag_apply(flags, b.to_u32(), true) {
+                .Some(v) => v,
+                .None => {
+                    p.error = .Some("unsupported regular-expression flag")
+                    return .None
+                }
+            }
+            i += 1u64
+            continue
+        }
+        if b == 76u8 || b == 120u8 {
+            p.error = .Some("unsupported regular-expression flag")
+            return .None
+        }
+        if b == 41u8 {
+            if !seen {
+                return .Some(false)
+            }
+            p.flags = flags
+            p.pos = i + 1u64
+            return .Some(true)
+        }
+        // A ':' means this is a scoped flag group, handled by parse_atom.
+        return .Some(false)
+    }
+    .Some(false)
+}
+
+priv fn is_ascii_digit_cp(cp: u32) -> bool {
+    cp >= 48u32 && cp <= 57u32
+}
+
+priv fn is_ascii_word_cp(cp: u32) -> bool {
+    (cp >= 48u32 && cp <= 57u32)
+        || (cp >= 65u32 && cp <= 90u32)
+        || cp == 95u32
+        || (cp >= 97u32 && cp <= 122u32)
+}
+
+priv fn is_ascii_space_cp(cp: u32) -> bool {
+    (cp >= 9u32 && cp <= 13u32) || cp == 32u32
+}
+
+priv fn unicode_digit(cp: u32) -> bool {
+    let ranges: Vec<CharRange> = [
+        CharRange { lo: 48u32, hi: 57u32 },
+        CharRange { lo: 1632u32, hi: 1641u32 },
+        CharRange { lo: 1776u32, hi: 1785u32 },
+        CharRange { lo: 1984u32, hi: 1993u32 },
+        CharRange { lo: 2406u32, hi: 2415u32 },
+        CharRange { lo: 2534u32, hi: 2543u32 },
+        CharRange { lo: 2662u32, hi: 2671u32 },
+        CharRange { lo: 2790u32, hi: 2799u32 },
+        CharRange { lo: 2918u32, hi: 2927u32 },
+        CharRange { lo: 3046u32, hi: 3055u32 },
+        CharRange { lo: 3174u32, hi: 3183u32 },
+        CharRange { lo: 3302u32, hi: 3311u32 },
+        CharRange { lo: 3430u32, hi: 3439u32 },
+        CharRange { lo: 3558u32, hi: 3567u32 },
+        CharRange { lo: 3664u32, hi: 3673u32 },
+        CharRange { lo: 3792u32, hi: 3801u32 },
+        CharRange { lo: 3872u32, hi: 3881u32 },
+        CharRange { lo: 4160u32, hi: 4169u32 },
+        CharRange { lo: 4240u32, hi: 4249u32 },
+        CharRange { lo: 6112u32, hi: 6121u32 },
+        CharRange { lo: 6160u32, hi: 6169u32 },
+        CharRange { lo: 6470u32, hi: 6479u32 },
+        CharRange { lo: 6608u32, hi: 6617u32 },
+        CharRange { lo: 6784u32, hi: 6793u32 },
+        CharRange { lo: 6800u32, hi: 6809u32 },
+        CharRange { lo: 6992u32, hi: 7001u32 },
+        CharRange { lo: 7088u32, hi: 7097u32 },
+        CharRange { lo: 7232u32, hi: 7241u32 },
+        CharRange { lo: 7248u32, hi: 7257u32 },
+        CharRange { lo: 42528u32, hi: 42537u32 },
+        CharRange { lo: 43216u32, hi: 43225u32 },
+        CharRange { lo: 43264u32, hi: 43273u32 },
+        CharRange { lo: 43472u32, hi: 43481u32 },
+        CharRange { lo: 43504u32, hi: 43513u32 },
+        CharRange { lo: 43600u32, hi: 43609u32 },
+        CharRange { lo: 44016u32, hi: 44025u32 },
+        CharRange { lo: 65296u32, hi: 65305u32 },
+        CharRange { lo: 66720u32, hi: 66729u32 },
+        CharRange { lo: 68912u32, hi: 68921u32 },
+        CharRange { lo: 69734u32, hi: 69743u32 },
+        CharRange { lo: 69872u32, hi: 69881u32 },
+        CharRange { lo: 69942u32, hi: 69951u32 },
+        CharRange { lo: 70096u32, hi: 70105u32 },
+        CharRange { lo: 70384u32, hi: 70393u32 },
+        CharRange { lo: 70736u32, hi: 70745u32 },
+        CharRange { lo: 70864u32, hi: 70873u32 },
+        CharRange { lo: 71248u32, hi: 71257u32 },
+        CharRange { lo: 71360u32, hi: 71369u32 },
+        CharRange { lo: 71472u32, hi: 71481u32 },
+        CharRange { lo: 71904u32, hi: 71913u32 },
+        CharRange { lo: 72016u32, hi: 72025u32 },
+        CharRange { lo: 72784u32, hi: 72793u32 },
+        CharRange { lo: 73040u32, hi: 73049u32 },
+        CharRange { lo: 73120u32, hi: 73129u32 },
+        CharRange { lo: 92768u32, hi: 92777u32 },
+        CharRange { lo: 92864u32, hi: 92873u32 },
+        CharRange { lo: 93008u32, hi: 93017u32 },
+        CharRange { lo: 120782u32, hi: 120831u32 },
+        CharRange { lo: 123200u32, hi: 123209u32 },
+        CharRange { lo: 123632u32, hi: 123641u32 },
+        CharRange { lo: 125264u32, hi: 125273u32 },
+        CharRange { lo: 130032u32, hi: 130041u32 }
+    ]
+    for i in 0..ranges.len() {
+        if cp >= ranges[i].lo && cp <= ranges[i].hi {
+            return true
+        }
+    }
+    false
+}
+
+priv fn unicode_space(cp: u32) -> bool {
+    return (cp >= 9u32 && cp <= 13u32)
+        || (cp >= 28u32 && cp <= 32u32)
+        || cp == 133u32
+        || cp == 160u32
+        || cp == 5760u32
+        || (cp >= 8192u32 && cp <= 8202u32)
+        || (cp >= 8232u32 && cp <= 8233u32)
+        || cp == 8239u32
+        || cp == 8287u32
+        || cp == 12288u32
+}
+
+priv fn unicode_word(cp: u32) -> bool {
+    std.text.is_alphanumeric(std.text.Char(cp)) || cp == 95u32
+}
+
+priv fn is_digit_cp(cp: u32, ascii: bool) -> bool {
+    if ascii { is_ascii_digit_cp(cp) } else { unicode_digit(cp) }
+}
+
+priv fn is_word_cp(cp: u32, ascii: bool) -> bool {
+    if ascii { is_ascii_word_cp(cp) } else { unicode_word(cp) }
+}
+
+priv fn is_space_cp(cp: u32, ascii: bool) -> bool {
+    if ascii { is_ascii_space_cp(cp) } else { unicode_space(cp) }
+}
+
+priv fn hex_value(cp: u32) -> u32 {
+    if cp >= 48u32 && cp <= 57u32 {
+        return cp - 48u32
+    }
+    if cp >= 65u32 && cp <= 70u32 {
+        return cp - 55u32
+    }
+    if cp >= 97u32 && cp <= 102u32 {
+        return cp - 87u32
+    }
+    999u32
+}
+
+priv fn parse_hex_escape(mut p: RParser, count: u64) -> Option<u32> {
+    let value: u32 = 0u32
+    for _ in 0..count {
+        let cp = match peek_cp(p) {
+            .Some(v) => v,
+            .None => {
+                p.error = .Some("incomplete hex escape")
+                return .None
+            }
+        }
+        let digit = hex_value(cp)
+        if digit >= 16u32 {
+            p.error = .Some("invalid hex escape")
+            return .None
+        }
+        advance_cp(mut p)
+        value = value * 16u32 + digit
+    }
+    .Some(value)
+}
+
+priv fn parse_escape(mut p: RParser, in_class: bool) -> Option<EscapeValue> {
+    let cp = match peek_cp(p) {
+        .Some(v) => v,
+        .None => {
+            p.error = .Some("trailing backslash in pattern")
+            return .None
+        }
+    }
+    advance_cp(mut p)
+    if cp == 100u32 { return .Some(EscapeValue.Digit) }
+    if cp == 68u32 { return .Some(EscapeValue.NotDigit) }
+    if cp == 119u32 { return .Some(EscapeValue.Word) }
+    if cp == 87u32 { return .Some(EscapeValue.NotWord) }
+    if cp == 115u32 { return .Some(EscapeValue.Space) }
+    if cp == 83u32 { return .Some(EscapeValue.NotSpace) }
+    if cp == 98u32 {
+        if in_class {
+            return .Some(EscapeValue.Char { cp: 8u32 })
+        }
+        return .Some(EscapeValue.Boundary { negated: false })
+    }
+    if cp == 66u32 {
+        if in_class {
+            p.error = .Some("word-boundary escape is not valid inside a character class")
+            return .None
+        }
+        return .Some(EscapeValue.Boundary { negated: true })
+    }
+    if cp == 65u32 {
+        if in_class {
+            p.error = .Some("anchor escape is not valid inside a character class")
+            return .None
+        }
+        return .Some(EscapeValue.Start)
+    }
+    if cp == 90u32 {
+        if in_class {
+            p.error = .Some("anchor escape is not valid inside a character class")
+            return .None
+        }
+        return .Some(EscapeValue.EndZ)
+    }
+    if cp == 110u32 { return .Some(EscapeValue.Char { cp: 10u32 }) }
+    if cp == 114u32 { return .Some(EscapeValue.Char { cp: 13u32 }) }
+    if cp == 116u32 { return .Some(EscapeValue.Char { cp: 9u32 }) }
+    if cp == 102u32 { return .Some(EscapeValue.Char { cp: 12u32 }) }
+    if cp == 118u32 { return .Some(EscapeValue.Char { cp: 11u32 }) }
+    if cp == 97u32 { return .Some(EscapeValue.Char { cp: 7u32 }) }
+    if cp == 120u32 {
+        let value = parse_hex_escape(mut p, 2u64)?
+        return .Some(EscapeValue.Char { cp: value })
+    }
+    if cp == 117u32 {
+        let value = parse_hex_escape(mut p, 4u64)?
+        if value >= 55296u32 && value <= 57343u32 {
+            p.error = .Some("surrogate code point in escape")
+            return .None
+        }
+        return .Some(EscapeValue.Char { cp: value })
+    }
+    if cp == 85u32 {
+        let value = parse_hex_escape(mut p, 8u64)?
+        if value > 1114111u32 || (value >= 55296u32 && value <= 57343u32) {
+            p.error = .Some("invalid Unicode code point in escape")
+            return .None
+        }
+        return .Some(EscapeValue.Char { cp: value })
+    }
+    if cp >= 48u32 && cp <= 57u32 {
+        p.error = .Some("backreferences and octal escapes are unsupported")
+        return .None
+    }
+    if (cp >= 65u32 && cp <= 90u32) || (cp >= 97u32 && cp <= 122u32)
+        || std.text.is_alphabetic(std.text.Char(cp)) {
+        p.error = .Some("unsupported escape sequence")
+        return .None
+    }
+    .Some(EscapeValue.Char { cp: cp })
+}
+
+priv fn parse_class_range_end(mut p: RParser) -> Option<u32> {
+    let cp = match peek_cp(p) {
+        .Some(v) => v,
+        .None => {
+            p.error = .Some("unterminated character class range")
+            return .None
+        }
+    }
+    if cp == 92u32 {
+        advance_cp(mut p)
+        let ev = parse_escape(mut p, true)?
+        if ev is EscapeValue.Char { cp: c } {
+            return .Some(c)
+        }
+        p.error = .Some("bad character range")
+        return .None
+    }
+    advance_cp(mut p)
+    .Some(cp)
 }
 
 priv fn parse_class(mut p: RParser) -> Option<u64> {
     // caller consumed '['
-    let negated = if peek_byte(p) == .Some(94u8) {
-        p.pos += 1u64
-        true
-    } else {
-        false
+    let def = ClassDef {
+        negated: false,
+        ignore_case: p.flags.ignore_case,
+        ascii: p.flags.ascii,
+        ranges: [],
+        digit: false,
+        not_digit: false,
+        word: false,
+        not_word: false,
+        space: false,
+        not_space: false
     }
-    let ranges: Vec<CharRange> = []
+    if peek_cp(p) == .Some(94u32) {
+        p.pos += 1u64
+        def.negated = true
+    }
+    let first = true
     let closed = false
     while !closed {
-        let b = peek_byte(p)?
-        if b == 93u8 {
-            p.pos += 1u64
-            closed = true
-        } else if b == 92u8 {
-            p.pos += 1u64
-            let esc = peek_byte(p)?
-            p.pos += 1u64
-            if esc == 68u8 || esc == 87u8 || esc == 83u8 {
-                p.error = .Some("negated class escape is not supported inside a range")
+        let cp = match peek_cp(p) {
+            .Some(v) => v,
+            .None => {
+                p.error = .Some("unterminated character class")
                 return .None
             }
-            match escaped_ranges(esc) {
-                .Some(extra) => {
-                    for i in 0..extra.len() { ranges.push(extra[i]) }
-                }
-                .None => ranges.push(CharRange { lo: esc, hi: esc })
+        }
+        if cp == 93u32 && !first {
+            advance_cp(mut p)
+            closed = true
+            continue
+        }
+        if cp == 93u32 && first {
+            advance_cp(mut p)
+            def.ranges.push(CharRange { lo: 93u32, hi: 93u32 })
+            first = false
+            continue
+        }
+        let single = true
+        let ch: u32 = 0u32
+        if cp == 92u32 {
+            advance_cp(mut p)
+            let ev = parse_escape(mut p, true)?
+            if ev is EscapeValue.Char { cp: c } {
+                ch = c
+            } else if ev is EscapeValue.Digit {
+                def.digit = true
+                single = false
+            } else if ev is EscapeValue.NotDigit {
+                def.not_digit = true
+                single = false
+            } else if ev is EscapeValue.Word {
+                def.word = true
+                single = false
+            } else if ev is EscapeValue.NotWord {
+                def.not_word = true
+                single = false
+            } else if ev is EscapeValue.Space {
+                def.space = true
+                single = false
+            } else if ev is EscapeValue.NotSpace {
+                def.not_space = true
+                single = false
+            } else {
+                p.error = .Some("escape is not valid inside a character class")
+                return .None
             }
         } else {
-            p.pos += 1u64
-            if peek_byte(p) == .Some(45u8) {
-                // '-' range only when followed by a non-']' byte
-                if p.pos + 1u64 < p.pattern.len() && p.pattern.byte(p.pos + 1u64) != 93u8 {
-                    p.pos += 1u64
-                    let hi = peek_byte(p)?
-                    p.pos += 1u64
-                    if b > hi {
-                        p.error = .Some("invalid character range")
-                        return .None
-                    }
-                    ranges.push(CharRange { lo: b, hi: hi })
-                } else {
-                    ranges.push(CharRange { lo: b, hi: b })
+            advance_cp(mut p)
+            ch = cp
+        }
+        first = false
+        if single {
+            let next_is_dash = peek_cp(p) == .Some(45u32)
+            if next_is_dash
+                && p.pos + 1u64 < p.pattern.len()
+                && p.pattern.byte(p.pos + 1u64) != 93u8 {
+                advance_cp(mut p)
+                let hi = parse_class_range_end(mut p)?
+                if ch > hi {
+                    p.error = .Some("invalid character range")
+                    return .None
                 }
-            } else if b == 45u8 && peek_byte(p) == .Some(93u8) {
-                ranges.push(CharRange { lo: 45u8, hi: 45u8 })
+                def.ranges.push(CharRange { lo: ch, hi: hi })
             } else {
-                ranges.push(CharRange { lo: b, hi: b })
+                def.ranges.push(CharRange { lo: ch, hi: ch })
+            }
+        } else {
+            if peek_cp(p) == .Some(45u32)
+                && p.pos + 1u64 < p.pattern.len()
+                && p.pattern.byte(p.pos + 1u64) != 93u8 {
+                p.error = .Some("bad character range")
+                return .None
             }
         }
     }
-    if ranges.len() == 0 {
+    if def.ranges.len() == 0u64
+        && !def.digit && !def.not_digit
+        && !def.word && !def.not_word
+        && !def.space && !def.not_space {
         p.error = .Some("empty character class")
         return .None
     }
-    .Some(add_class(mut p, negated, ranges))
+    .Some(add_class_def(mut p, def))
+}
+
+priv fn parse_flag_group(mut p: RParser) -> Option<u64> {
+    // called after consuming `(?`; p.pos is at the extension character
+    let saved = p.flags
+    let flags = p.flags
+    let enable = true
+    let seen = false
+    let done = false
+    while !done {
+        if p.pos >= p.pattern.len() {
+            return reject_pattern(mut p, "unterminated flag group")
+        }
+        let cp = match peek_cp(p) {
+            .Some(v) => v,
+            .None => return reject_pattern(mut p, "unterminated flag group")
+        }
+        if cp == 45u32 {
+            if !enable {
+                return reject_pattern(mut p, "invalid flag group")
+            }
+            enable = false
+            advance_cp(mut p)
+            continue
+        }
+        if cp == 58u32 {
+            if !seen {
+                return reject_pattern(mut p, "missing flag letters in group")
+            }
+            advance_cp(mut p)
+            done = true
+            break
+        }
+        if cp == 41u32 {
+            return reject_pattern(mut p, "global flags are only supported at the start of the pattern")
+        }
+        if !((cp >= 65u32 && cp <= 90u32) || (cp >= 97u32 && cp <= 122u32)) {
+            return reject_pattern(mut p, "unsupported group construct")
+        }
+        flags = match flag_apply(flags, cp, enable) {
+            .Some(v) => v,
+            .None => return reject_pattern(mut p, "unsupported regular-expression flag")
+        }
+        seen = true
+        advance_cp(mut p)
+    }
+    p.flags = flags
+    let inner = parse_alt(mut p)?
+    if peek_cp(p) != .Some(41u32) {
+        return reject_pattern(mut p, "unclosed group")
+    }
+    p.pos += 1u64
+    p.flags = saved
+    .Some(inner)
 }
 
 priv fn parse_atom(mut p: RParser) -> Option<u64> {
-    let b = peek_byte(p)?
-    if b == 40u8 {
-        p.pos += 1u64
+    let cp = match peek_cp(p) {
+        .Some(v) => v,
+        .None => {
+            p.error = .Some("unexpected end of pattern")
+            return .None
+        }
+    }
+    if cp == 40u32 {
+        advance_cp(mut p)
+        if peek_cp(p) == .Some(63u32) {
+            advance_cp(mut p)
+            let ext = match peek_cp(p) {
+                .Some(v) => v,
+                .None => {
+                    p.error = .Some("unterminated group")
+                    return .None
+                }
+            }
+            if ext == 58u32 {
+                // (?:...)
+                advance_cp(mut p)
+                let inner = parse_alt(mut p)?
+                if peek_cp(p) != .Some(41u32) {
+                    p.error = .Some("unclosed group")
+                    return .None
+                }
+                p.pos += 1u64
+                return .Some(inner)
+            }
+            if ext == 80u32 || ext == 61u32 || ext == 33u32 || ext == 60u32
+                || ext == 35u32 || ext == 40u32 || ext == 62u32 {
+                p.error = .Some("unsupported group construct")
+                return .None
+            }
+            return parse_flag_group(mut p)
+        }
         let inner = parse_alt(mut p)?
-        if peek_byte(p) != .Some(41u8) {
+        if peek_cp(p) != .Some(41u32) {
             p.error = .Some("unclosed group")
             return .None
         }
         p.pos += 1u64
         return .Some(inner)
     }
-    if b == 91u8 {
-        p.pos += 1u64
+    if cp == 91u32 {
+        advance_cp(mut p)
         return parse_class(mut p)
     }
-    if b == 46u8 {
-        p.pos += 1u64
-        return .Some(add_node(mut p, RNodeKind.Any))
+    if cp == 46u32 {
+        advance_cp(mut p)
+        return .Some(add_node(mut p, RNodeKind.Any { dotall: p.flags.dotall }))
     }
-    if b == 94u8 {
-        p.pos += 1u64
-        return .Some(add_node(mut p, RNodeKind.Start))
+    if cp == 94u32 {
+        advance_cp(mut p)
+        return .Some(add_node(mut p, RNodeKind.Start { multiline: p.flags.multiline }))
     }
-    if b == 36u8 {
-        p.pos += 1u64
-        return .Some(add_node(mut p, RNodeKind.End))
+    if cp == 36u32 {
+        advance_cp(mut p)
+        return .Some(add_node(mut p, RNodeKind.End {
+            multiline: p.flags.multiline,
+            final_newline: !p.flags.multiline
+        }))
     }
-    if b == 42u8 || b == 43u8 || b == 63u8 {
+    if cp == 42u32 || cp == 43u32 || cp == 63u32 {
         p.error = .Some("quantifier has nothing to repeat")
         return .None
     }
-    if b == 92u8 {
-        p.pos += 1u64
-        let esc = peek_byte(p)?
-        p.pos += 1u64
-        if esc == 68u8 || esc == 87u8 || esc == 83u8 {
-            p.error = .Some("negated class escape outside a class is unsupported")
-            return .None
+    if cp == 92u32 {
+        advance_cp(mut p)
+        let ev = parse_escape(mut p, false)?
+        if ev is EscapeValue.Char { cp: c } {
+            return .Some(add_node(mut p, RNodeKind.Char {
+                cp: c,
+                ignore_case: p.flags.ignore_case
+            }))
         }
-        match escaped_ranges(esc) {
-            .Some(extra) => return .Some(add_class(mut p, false, extra)),
-            .None => return .Some(add_node(mut p, RNodeKind.Char(esc)))
+        if ev is EscapeValue.Boundary { negated: neg } {
+            return .Some(add_node(mut p, RNodeKind.WordBoundary {
+                negated: neg,
+                ascii: p.flags.ascii
+            }))
         }
+        if ev is EscapeValue.Start {
+            return .Some(add_node(mut p, RNodeKind.Start { multiline: false }))
+        }
+        if ev is EscapeValue.EndZ {
+            return .Some(add_node(mut p, RNodeKind.EndZ))
+        }
+        let def = ClassDef {
+            negated: false,
+            ignore_case: p.flags.ignore_case,
+            ascii: p.flags.ascii,
+            ranges: [],
+            digit: ev is EscapeValue.Digit,
+            not_digit: ev is EscapeValue.NotDigit,
+            word: ev is EscapeValue.Word,
+            not_word: ev is EscapeValue.NotWord,
+            space: ev is EscapeValue.Space,
+            not_space: ev is EscapeValue.NotSpace
+        }
+        return .Some(add_class_def(mut p, def))
     }
-    p.pos += 1u64
-    .Some(add_node(mut p, RNodeKind.Char(b)))
+    advance_cp(mut p)
+    .Some(add_node(mut p, RNodeKind.Char {
+        cp: cp,
+        ignore_case: p.flags.ignore_case
+    }))
 }
 
 priv fn parse_number(mut p: RParser) -> Option<u64> {
     let value: u64 = 0
     let digits: u64 = 0
     while true {
-        match peek_byte(p) {
-            .Some(b) => {
-                if b >= 48u8 && b <= 57u8 {
-                    value = value * 10u64 + (b - 48u8).to_u64()
+        match peek_cp(p) {
+            .Some(cp) => {
+                if cp >= 48u32 && cp <= 57u32 {
+                    value = value * 10u64 + (cp - 48u32).to_u64()
                     digits += 1u64
-                    p.pos += 1u64
+                    advance_cp(mut p)
                     if digits > 6u64 {
                         p.error = .Some("repetition count is too large")
                         return .None
@@ -258,34 +753,46 @@ priv fn parse_number(mut p: RParser) -> Option<u64> {
     .Some(value)
 }
 
+priv fn consume_lazy_or_reject_possessive(mut p: RParser) -> Option<bool> {
+    if peek_cp(p) == .Some(63u32) {
+        advance_cp(mut p)
+        return .Some(true)
+    }
+    if peek_cp(p) == .Some(43u32) {
+        p.error = .Some("possessive quantifiers are unsupported")
+        return .None
+    }
+    .Some(false)
+}
+
 priv fn parse_repetition(mut p: RParser, child: u64) -> Option<u64> {
-    let b = match peek_byte(p) {
+    let cp = match peek_cp(p) {
         .Some(x) => x,
         .None => return .Some(child)
     }
-    if b == 42u8 {
-        p.pos += 1u64
-        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+    if cp == 42u32 {
+        advance_cp(mut p)
+        let _ = consume_lazy_or_reject_possessive(mut p)?
         return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 0u64, max: 0u64, unbounded: true }))
     }
-    if b == 43u8 {
-        p.pos += 1u64
-        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+    if cp == 43u32 {
+        advance_cp(mut p)
+        let _ = consume_lazy_or_reject_possessive(mut p)?
         return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 1u64, max: 0u64, unbounded: true }))
     }
-    if b == 63u8 {
-        p.pos += 1u64
-        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+    if cp == 63u32 {
+        advance_cp(mut p)
+        let _ = consume_lazy_or_reject_possessive(mut p)?
         return .Some(add_node(mut p, RNodeKind.Repeat { child: child, min: 0u64, max: 1u64, unbounded: false }))
     }
-    if b == 123u8 {
-        p.pos += 1u64
+    if cp == 123u32 {
+        advance_cp(mut p)
         let min = parse_number(mut p)?
         let max: u64 = 0
         let unbounded = false
-        if peek_byte(p) == .Some(44u8) {
-            p.pos += 1u64
-            if peek_byte(p) == .Some(125u8) {
+        if peek_cp(p) == .Some(44u32) {
+            advance_cp(mut p)
+            if peek_cp(p) == .Some(125u32) {
                 unbounded = true
             } else {
                 max = parse_number(mut p)?
@@ -293,12 +800,12 @@ priv fn parse_repetition(mut p: RParser, child: u64) -> Option<u64> {
         } else {
             max = min
         }
-        if peek_byte(p) != .Some(125u8) {
+        if peek_cp(p) != .Some(125u32) {
             p.error = .Some("unclosed repetition count")
             return .None
         }
-        p.pos += 1u64
-        if peek_byte(p) == .Some(63u8) { p.pos += 1u64 }
+        advance_cp(mut p)
+        let _ = consume_lazy_or_reject_possessive(mut p)?
         if !unbounded && max < min {
             p.error = .Some("invalid repetition bounds")
             return .None
@@ -311,12 +818,19 @@ priv fn parse_repetition(mut p: RParser, child: u64) -> Option<u64> {
 priv fn parse_sequence(mut p: RParser) -> Option<u64> {
     let items: Vec<u64> = []
     while true {
-        match peek_byte(p) {
+        if p.at_start {
+            let consumed = try_parse_global_flags(mut p)?
+            if consumed {
+                continue
+            }
+        }
+        match peek_cp(p) {
             .None => break,
-            .Some(b) => {
-                if b == 124u8 || b == 41u8 {
+            .Some(cp) => {
+                if cp == 124u32 || cp == 41u32 {
                     break
                 }
+                p.at_start = false
                 let atom = parse_atom(mut p)?
                 let rep = parse_repetition(mut p, atom)?
                 items.push(rep)
@@ -336,8 +850,8 @@ priv fn parse_alt(mut p: RParser) -> Option<u64> {
     let options: Vec<u64> = []
     let first = parse_sequence(mut p)?
     options.push(first)
-    while peek_byte(p) == .Some(124u8) {
-        p.pos += 1u64
+    while peek_cp(p) == .Some(124u32) {
+        advance_cp(mut p)
         let next = parse_sequence(mut p)?
         options.push(next)
     }
@@ -364,6 +878,13 @@ pub fn compile_regex(pattern: str) -> Option<Regex> {
         seqs: [],
         alts: [],
         classes: [],
+        flags: RFlags {
+            ignore_case: false,
+            multiline: false,
+            dotall: false,
+            ascii: false
+        },
+        at_start: true,
         error: .None
     }
     let root_opt = compile_root(mut parser)
@@ -391,35 +912,84 @@ priv fn vec_has(values: Vec<u64>, x: u64) -> bool {
     false
 }
 
-priv fn class_matches(ranges: Vec<CharRange>, negated: bool, b: u8) -> bool {
-    let hit = false
+priv fn cp_in_ranges(ranges: Vec<CharRange>, cp: u32) -> bool {
     for i in 0..ranges.len() {
-        if b >= ranges[i].lo && b <= ranges[i].hi {
-            hit = true
-            break
+        if cp >= ranges[i].lo && cp <= ranges[i].hi {
+            return true
         }
     }
-    if negated { !hit } else { hit }
+    false
 }
 
-priv fn repeat_matches(re: Regex, child: u64, bytes: str, pos: u64, min: u64, max: u64, unbounded: bool) -> Vec<u64> {
+priv fn range_hit(ranges: Vec<CharRange>, cp: u32, ignore_case: bool) -> bool {
+    if cp_in_ranges(ranges.clone(), cp) {
+        return true
+    }
+    if !ignore_case {
+        return false
+    }
+    if cp_in_ranges(ranges.clone(), std.text.lower_char(std.text.Char(cp))) {
+        return true
+    }
+    cp_in_ranges(ranges, std.text.upper_char(std.text.Char(cp)))
+}
+
+priv fn class_matches(def: ClassDef, cp: u32) -> bool {
+    let hit = false
+    if range_hit(def.ranges.clone(), cp, def.ignore_case) {
+        hit = true
+    }
+    if !hit && def.digit && is_digit_cp(cp, def.ascii) { hit = true }
+    if !hit && def.not_digit && !is_digit_cp(cp, def.ascii) { hit = true }
+    if !hit && def.word && is_word_cp(cp, def.ascii) { hit = true }
+    if !hit && def.not_word && !is_word_cp(cp, def.ascii) { hit = true }
+    if !hit && def.space && is_space_cp(cp, def.ascii) { hit = true }
+    if !hit && def.not_space && !is_space_cp(cp, def.ascii) { hit = true }
+    if def.negated { !hit } else { hit }
+}
+
+priv fn char_match(target: u32, cp: u32, ignore_case: bool) -> bool {
+    if cp == target {
+        return true
+    }
+    if !ignore_case {
+        return false
+    }
+    if std.text.lower_char(std.text.Char(cp)) == std.text.lower_char(std.text.Char(target)) {
+        return true
+    }
+    std.text.upper_char(std.text.Char(cp)) == std.text.upper_char(std.text.Char(target))
+}
+
+priv fn prev_char_start(text: str, pos: u64) -> u64 {
+    let i = pos
+    while i > 0u64 && text.byte(i - 1u64) >= 0x80u8 && text.byte(i - 1u64) < 0xc0u8 {
+        i -= 1u64
+    }
+    if i > 0u64 {
+        i -= 1u64
+    }
+    i
+}
+
+priv fn repeat_matches(re: Regex, child: u64, text: str, pos: u64, min: u64, max: u64, unbounded: bool) -> Vec<u64> {
     let results: Vec<u64> = []
     let current: Vec<u64> = [pos]
     let count: u64 = 0
-    let limit: u64 = if unbounded { bytes.len() + min + 2u64 } else { max }
+    let limit: u64 = if unbounded { text.len() + min + 2u64 } else { max }
     while true {
         if count >= min {
             for i in 0..current.len() {
-                if !vec_has(results, current[i]) { results.push(current[i]) }
+                if !vec_has(results.clone(), current[i]) { results.push(current[i]) }
             }
         }
         if !unbounded && count >= max { break }
         if count >= limit { break }
         let next: Vec<u64> = []
         for i in 0..current.len() {
-            let ends = match_node(re, child, bytes, current[i])
+            let ends = match_node(re, child, text, current[i])
             for j in 0..ends.len() {
-                if !vec_has(next, ends[j]) { next.push(ends[j]) }
+                if !vec_has(next.clone(), ends[j]) { next.push(ends[j]) }
             }
         }
         if next.len() == 0u64 { break }
@@ -427,18 +997,15 @@ priv fn repeat_matches(re: Regex, child: u64, bytes: str, pos: u64, min: u64, ma
         let same = next.len() == current.len()
         if same {
             for i in 0..next.len() {
-                if !vec_has(current, next[i]) {
+                if !vec_has(current.clone(), next[i]) {
                     same = false
                     break
                 }
             }
         }
         if same {
-            count += 1u64
-            if count >= min {
-                for i in 0..next.len() {
-                    if !vec_has(results, next[i]) { results.push(next[i]) }
-                }
+            for i in 0..next.len() {
+                if !vec_has(results.clone(), next[i]) { results.push(next[i]) }
             }
             break
         }
@@ -448,7 +1015,7 @@ priv fn repeat_matches(re: Regex, child: u64, bytes: str, pos: u64, min: u64, ma
     results
 }
 
-priv fn match_node(re: Regex, id: u64, bytes: str, pos: u64) -> Vec<u64> {
+priv fn match_node(re: Regex, id: u64, text: str, pos: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let node = re.nodes[id]
     match node.kind {
@@ -456,26 +1023,70 @@ priv fn match_node(re: Regex, id: u64, bytes: str, pos: u64) -> Vec<u64> {
             out.push(pos)
             return out
         }
-        RNodeKind.Char(b) => {
-            if pos < bytes.len() && bytes.byte(pos) == b { out.push(pos + 1u64) }
-            return out
-        }
-        RNodeKind.Any => {
-            if pos < bytes.len() && bytes.byte(pos) != 10u8 { out.push(pos + 1u64) }
-            return out
-        }
-        RNodeKind.Class { negated, index } => {
-            if pos < bytes.len() && class_matches(re.classes[index], negated, bytes.byte(pos)) {
-                out.push(pos + 1u64)
+        RNodeKind.Char { cp: target, ignore_case } => {
+            if pos < text.len() {
+                let decoded = std.text.decode_char(text, pos)
+                if char_match(target, decoded.c, ignore_case) {
+                    out.push(pos + decoded.len)
+                }
             }
             return out
         }
-        RNodeKind.Start => {
-            if pos == 0u64 { out.push(pos) }
+        RNodeKind.Any { dotall } => {
+            if pos < text.len() {
+                let decoded = std.text.decode_char(text, pos)
+                if dotall || decoded.c != 10u32 {
+                    out.push(pos + decoded.len)
+                }
+            }
             return out
         }
-        RNodeKind.End => {
-            if pos >= bytes.len() { out.push(pos) }
+        RNodeKind.Class { index } => {
+            if pos < text.len() {
+                let decoded = std.text.decode_char(text, pos)
+                if class_matches(re.classes[index], decoded.c) {
+                    out.push(pos + decoded.len)
+                }
+            }
+            return out
+        }
+        RNodeKind.Start { multiline } => {
+            if pos == 0u64 || (multiline && pos > 0u64 && text.byte(pos - 1u64) == 10u8) {
+                out.push(pos)
+            }
+            return out
+        }
+        RNodeKind.End { multiline, final_newline } => {
+            let ok = pos == text.len()
+            if !ok && multiline && text.byte(pos) == 10u8 {
+                ok = true
+            }
+            if !ok && final_newline && text.byte(pos) == 10u8 && pos + 1u64 == text.len() {
+                ok = true
+            }
+            if ok { out.push(pos) }
+            return out
+        }
+        RNodeKind.EndZ => {
+            if pos == text.len() { out.push(pos) }
+            return out
+        }
+        RNodeKind.WordBoundary { negated, ascii } => {
+            let before = false
+            if pos > 0u64 {
+                let start = prev_char_start(text, pos)
+                let decoded = std.text.decode_char(text, start)
+                before = is_word_cp(decoded.c, ascii)
+            }
+            let after = false
+            if pos < text.len() {
+                let decoded = std.text.decode_char(text, pos)
+                after = is_word_cp(decoded.c, ascii)
+            }
+            let is_boundary = before != after
+            if (is_boundary && !negated) || (!is_boundary && negated) {
+                out.push(pos)
+            }
             return out
         }
         RNodeKind.Seq { index } => {
@@ -484,9 +1095,9 @@ priv fn match_node(re: Regex, id: u64, bytes: str, pos: u64) -> Vec<u64> {
             for i in 0..items.len() {
                 let next: Vec<u64> = []
                 for j in 0..current.len() {
-                    let ends = match_node(re, items[i], bytes, current[j])
+                    let ends = match_node(re, items[i], text, current[j])
                     for k in 0..ends.len() {
-                        if !vec_has(next, ends[k]) { next.push(ends[k]) }
+                        if !vec_has(next.clone(), ends[k]) { next.push(ends[k]) }
                     }
                 }
                 current = next
@@ -497,15 +1108,15 @@ priv fn match_node(re: Regex, id: u64, bytes: str, pos: u64) -> Vec<u64> {
         RNodeKind.Alt { index } => {
             let options = re.alts[index]
             for i in 0..options.len() {
-                let ends = match_node(re, options[i], bytes, pos)
+                let ends = match_node(re, options[i], text, pos)
                 for j in 0..ends.len() {
-                    if !vec_has(out, ends[j]) { out.push(ends[j]) }
+                    if !vec_has(out.clone(), ends[j]) { out.push(ends[j]) }
                 }
             }
             return out
         }
         RNodeKind.Repeat { child, min, max, unbounded } => {
-            return repeat_matches(re, child, bytes, pos, min, max, unbounded)
+            return repeat_matches(re, child, text, pos, min, max, unbounded)
         }
     }
     out
