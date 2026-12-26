@@ -67,17 +67,21 @@
 - **Covers:** FR-10, NFR-2, NFR-5, NFR-6, AC-1, AC-5, AC-6
 - **Touches:** `blood/packages/lintprobe/**`, `blood/workspace.blood`, `compat/src/gdtools_oracle/**`, `compat/tests/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build lintprobe.main -o .blood/bin/lintprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Add the dev-only native lint probe and workspace registration** — covers: FR-10
-  - [ ] **P3.T1.1: Build a batch JSON probe emitting direct linter observations for provided configs/inputs, including structured syntax errors**
-- [ ] **P3.T2: Implement `compare-native-linter`** — covers: FR-10
-  - [ ] **P3.T2.1: Materialize configs/edge inputs and compare all 487×2 + 6×2 direct observations with path/error normalization**
-  - [ ] **P3.T2.2: Run the CLI against runner fixtures and compare results, four report formats, normalized paths, exit codes, and JSON envelopes**
-- [ ] **P3.T3: Register comparator CLI and unit tests** — covers: FR-10
-  - [ ] **P3.T3.1: Add command/help/error handling and structured mismatch output for missing/invalid binaries and malformed child output**
-  - [ ] **P3.T3.2: Add compat tests for passing dummies, direct/fixture mismatches, deterministic reports, missing binaries, and normalization**
-- [ ] **P3.T4: Reconcile any parity gaps without changing pinned goldens** — covers: FR-10
+- [x] **P3.T1: Add the dev-only native lint probe and workspace registration** — covers: FR-10
+  - [x] **P3.T1.1: Build a batch JSON probe emitting direct linter observations for provided configs/inputs, including structured syntax errors**
+- [x] **P3.T2: Implement `compare-native-linter`** — covers: FR-10
+  - [x] **P3.T2.1: Materialize configs/edge inputs and compare all 487×2 + 6×2 direct observations with path/error normalization**
+  - [x] **P3.T2.2: Run the CLI against runner fixtures and compare results, four report formats, normalized paths, exit codes, and JSON envelopes**
+- [x] **P3.T3: Register comparator CLI and unit tests** — covers: FR-10
+  - [x] **P3.T3.1: Add command/help/error handling and structured mismatch output for missing/invalid binaries and malformed child output**
+  - [x] **P3.T3.2: Add compat tests for passing dummies, direct/fixture mismatches, deterministic reports, missing binaries, and normalization**
+- [x] **P3.T4: Reconcile any parity gaps without changing pinned goldens** — covers: FR-10
+
+**Result:** verified
+**Checkpoint:** 5582909
+**Evidence:** conductor/tracks/20261224-native-linter/verification/phase-3.md
 
 ## Phase 4: CI enforcement, documentation, and final verification
 
