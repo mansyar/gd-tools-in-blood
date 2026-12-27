@@ -18,13 +18,16 @@
   `compat/fixtures/lifecycle/*`, `compat/tests/test_lifecycle_*.py`,
   `compat/README.md`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests -k lifecycle`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** c00ce89
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-1.md
 
-- [ ] **P1.T1: Define lifecycle vector manifest and fixtures** — covers: FR-9
-  - [ ] **P1.T1.1:** Cover `version`, `doctor`, `init`, `addons`, `clean`, `install-hooks`, `completion` success and error vectors
-  - [ ] **P1.T1.2:** Add deterministic temp-project fixtures with no network or Godot requirement
-- [ ] **P1.T2: Generate lifecycle baseline and normalization rules** — covers: FR-9, NFR-2
-- [ ] **P1.T3: Implement `compare-native-lifecycle` with suite filtering and tests** — covers: FR-9, AC-10
+- [x] **P1.T1: Define lifecycle vector manifest and fixtures** — covers: FR-9
+  - [x] **P1.T1.1:** Cover `version`, `doctor`, `init`, `addons`, `clean`, `install-hooks`, `completion` success and error vectors
+  - [x] **P1.T1.2:** Add deterministic temp-project fixtures with no network or Godot requirement
+- [x] **P1.T2: Generate lifecycle baseline and normalization rules** — covers: FR-9, NFR-2
+- [x] **P1.T3: Implement `compare-native-lifecycle` with suite filtering and tests** — covers: FR-9, AC-10
 
 ## Phase 2: Version and native doctor
 

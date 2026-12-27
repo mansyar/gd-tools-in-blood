@@ -48,3 +48,10 @@
 - Task commits: `bb2a940` (P1.T1), `867088d` (P1.T2), `dbc1426` (P1.T3), plus the
   follow-up unit-test fix commit for the normalization placeholder and
   `normalize_lifecycle_output` `temp_base` argument.
+
+## Primary verification
+
+- Command: `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests -k lifecycle`
+- Exit code: `0`
+- Result: pass — manifest check `487` entries ok; `482` goldens verified with `0` mismatches; `12` lifecycle tests `OK (skipped=1)` (pre-existing `GODOT_BIN`-gated integration skip).
+- Working tree clean; no state, secret, or out-of-scope file changes in `87bc70a..HEAD`; all files are within Phase 1 `Touches`.
