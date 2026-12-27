@@ -89,18 +89,21 @@
 - **Covers:** FR-10, NFR-1, NFR-2, NFR-4, NFR-5, NFR-6, AC-1, AC-5
 - **Touches:** `blood/packages/formatprobe/**`, `blood/workspace.blood`, `compat/src/gdtools_oracle/**`, `compat/tests/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a0c4ff1
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-4.md
 
-- [ ] **P4.T1: Add the dev-only native format probe and workspace registration** — covers: FR-10
-  - [ ] **P4.T1.1: Create `formatprobe` batch JSON probe that reads UTF-8 inputs and emits deterministic direct formatter observations (status, exact output bytes/text, structured errors) for the comparator**
-- [ ] **P4.T2: Implement `compare-native-formatter`** — covers: FR-10
-  - [ ] **P4.T2.1: Compare all 487 corpus observations against the committed baseline: 460 exact UTF-8 output files and 27 structured failures using existing normalization/mismatch conventions**
-  - [ ] **P4.T2.2: Materialize runner fixtures, run `gdtools format` in format/check/diff modes, and compare normalized result fields, stderr, diffs, resulting files, and no-write behavior**
-- [ ] **P4.T3: Register comparator CLI and compat tests** — covers: FR-10
-  - [ ] **P4.T3.1: Add `compare-native-formatter --probe PATH --binary PATH` command/help/argument validation and deterministic structured JSON output for missing/invalid binaries, malformed child output, missing baseline, and mismatches**
-  - [ ] **P4.T3.2: Add compat tests for passing dummies, corpus/fixture mismatches, normalization, missing/malformed inputs, determinism, and missing baseline handling**
-- [ ] **P4.T4: Reconcile parity gaps without changing pinned goldens** — covers: FR-10
-  - [ ] **P4.T4.1: Fix engine/CLI/probe discrepancies found by full corpus and runner comparisons, re-run all tests, and verify `gd-tools/` and `compat/goldens/` remain unchanged**
+- [x] **P4.T1: Add the dev-only native format probe and workspace registration** — covers: FR-10
+  - [x] **P4.T1.1: Create `formatprobe` batch JSON probe that reads UTF-8 inputs and emits deterministic direct formatter observations (status, exact output bytes/text, structured errors) for the comparator**
+- [x] **P4.T2: Implement `compare-native-formatter`** — covers: FR-10
+  - [x] **P4.T2.1: Compare all 487 corpus observations against the committed baseline: 460 exact UTF-8 output files and 27 structured failures using existing normalization/mismatch conventions**
+  - [x] **P4.T2.2: Materialize runner fixtures, run `gdtools format` in format/check/diff modes, and compare normalized result fields, stderr, diffs, resulting files, and no-write behavior**
+- [x] **P4.T3: Register comparator CLI and compat tests** — covers: FR-10
+  - [x] **P4.T3.1: Add `compare-native-formatter --probe PATH --binary PATH` command/help/argument validation and deterministic structured JSON output for missing/invalid binaries, malformed child output, missing baseline, and mismatches**
+  - [x] **P4.T3.2: Add compat tests for passing dummies, corpus/fixture mismatches, normalization, missing/malformed inputs, determinism, and missing baseline handling**
+- [x] **P4.T4: Reconcile parity gaps without changing pinned goldens** — covers: FR-10
+  - [x] **P4.T4.1: Fix engine/CLI/probe discrepancies found by full corpus and runner comparisons, re-run all tests, and verify `gd-tools/` and `compat/goldens/` remain unchanged**
 
 ## Phase 5: CI enforcement, documentation, and final verification
 
