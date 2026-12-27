@@ -104,8 +104,11 @@
   `docs/native-lifecycle.md`,
   `conductor/tracks/20261227-native-lifecycle-version-doctor/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 4c9ebc8
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-5.md
 
-- [ ] **P5.T1: Wire all native comparators and `addon-assets --check` into CI** — covers: FR-10, AC-10
-- [ ] **P5.T2: Run integrated verification and record evidence** — covers: AC-11
-- [ ] **P5.T3: Reconcile stale docs, tech-stack, and RM-27 status** — covers: FR-10, NFR-5, AC-10
+- [x] **P5.T1: Wire all native comparators and `addon-assets --check` into CI** — covers: FR-10, AC-10
+- [x] **P5.T2: Run integrated verification and record evidence** — covers: AC-11
+- [x] **P5.T3: Reconcile stale docs, tech-stack, and RM-27 status** — covers: FR-10, NFR-5, AC-10
