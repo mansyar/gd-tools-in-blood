@@ -4,7 +4,7 @@
 - Date: 2026-12-27
 - Branch: `fix/20261227-parser-expected-set-parity`
 - Base: `69c9ea7`
-- Head: `772a1ca`
+- Head: `9a9c444`
 
 ## Primary verification command
 
@@ -44,6 +44,9 @@ Exit code: `0`
 - Reused the Phase 1 red-proof harness
   `.conductor/evidence/phase1_red_proof.py` with a freshly built
   `.conductor/evidence/gdscriptprobe` to prove 0/7 vector drift.
+- After the Phase R1 review-fix (Windows-portability fix in the compat test
+  helper), every layer above was re-run in the foreground at head `9a9c444`
+  with identical exit codes and results; see `verification/phase-R1.md`.
 - All four review issues (#1–#4) are closed with linked verification evidence
   and commit SHAs.
 - Scratch comparator `.conductor/evidence/phase4_pattern_probe.py` probed 30

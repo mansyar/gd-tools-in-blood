@@ -85,4 +85,6 @@ None. F1 was resolved in Phase R1 (`verification/phase-R1.md`).
 
 ## Doc sync
 
-pending
+none — `docs/parser-contract.md` was synced in Phase 4 (`772a1ca`); the Phase R1
+fix changed only a compat test helper and required no further product doc updates.
+Post-review integrated verification refreshed at `9a9c444`.
