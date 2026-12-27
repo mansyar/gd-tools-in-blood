@@ -58,6 +58,16 @@ priv fn doctor_file_exists(path: str) -> bool needs { std.sys.Fs } {
     present
 }
 
+/// True when `path` exists and is a directory, mirroring Python `Path.is_dir()`.
+priv fn doctor_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let _entries = try {
+        std.sys.Fs.list(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
 /// Read a text file, returning `None` when it is missing or unreadable.
 priv fn doctor_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
     let text = try {
@@ -246,17 +256,81 @@ priv fn doctor_addon_needs_update(dir_name: str, files: Vec<str>, root: str) -> 
     doctor_version_is_older(deployed.clone(), release_version())
 }
 
-/// True when a GDScript source declares a `GutTest` suite at line start.
+/// Byte length of the whitespace character at `at`, or 0 when not whitespace.
+/// Mirrors Python's `re` `\s` (ASCII whitespace plus Unicode whitespace).
+priv fn doctor_gut_space_len(text: str, at: u64) -> u64 {
+    if at >= text.len() {
+        return 0
+    }
+    let b = text.byte(at)
+    if b < 128u8 {
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8 {
+            return 1
+        }
+        return 0
+    }
+    let decoded = std.text.decode_char(text, at)
+    if std.text.is_whitespace(decoded.c) {
+        decoded.len
+    } else {
+        0
+    }
+}
+
+/// True when `text` has `needle` starting exactly at byte offset `at`.
+priv fn doctor_has_prefix_at(text: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > text.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < needle.len() {
+        if text.byte(at + i) != needle.byte(i) {
+            return false
+        }
+        i = i + 1
+    }
+    true
+}
+
+/// Match Python `^\s*extends\s+GutTest(?:\s|$)` at one line-anchor position.
+priv fn doctor_match_gut_extends_at(text: str, anchor: u64) -> bool {
+    let i = anchor
+    let step = doctor_gut_space_len(text, i)
+    while step > 0u64 {
+        i = i + step
+        step = doctor_gut_space_len(text, i)
+    }
+    if !doctor_has_prefix_at(text, i, "extends") {
+        return false
+    }
+    i = i + 7u64
+    step = doctor_gut_space_len(text, i)
+    if step == 0u64 {
+        return false
+    }
+    while step > 0u64 {
+        i = i + step
+        step = doctor_gut_space_len(text, i)
+    }
+    if !doctor_has_prefix_at(text, i, "GutTest") {
+        return false
+    }
+    i = i + 7u64
+    i >= text.len() || doctor_gut_space_len(text, i) > 0u64
+}
+
+/// True when a GDScript source declares a `GutTest` suite at a line start,
+/// matching the pinned oracle's multiline regex `^\s*extends\s+GutTest(?:\s|$)`.
 priv fn doctor_has_gut_extends(text: str) -> bool {
-    let lines = text.lines()
-    for i in 0..lines.len() {
-        let trimmed = std.text.trim(lines[i].clone())
-        if trimmed == "extends GutTest"
-            || trimmed.starts_with("extends GutTest ")
-            || trimmed.starts_with("extends GutTest\t")
-        {
+    if doctor_match_gut_extends_at(text, 0u64) {
+        return true
+    }
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 10u8 && doctor_match_gut_extends_at(text, i + 1u64) {
             return true
         }
+        i = i + 1
     }
     false
 }
@@ -312,7 +386,7 @@ priv fn doctor_gut_suites_in_dir(root: str, rel_dir: str) -> Vec<str> needs { st
 /// follow `gd-tools/src/gd_tools/doctor.py`.
 priv fn doctor_legacy_gut_check(root: str, test_dirs: Vec<str>) -> DoctorCheck needs { std.sys.Fs } {
     let artifacts: Vec<str> = []
-    if doctor_file_exists(std.path.join(root.clone(), "addons/gut")) {
+    if doctor_is_dir(std.path.join(root.clone(), "addons/gut")) {
         artifacts.push("addons/gut (GUT addon)")
     }
     if doctor_file_exists(std.path.join(root.clone(), ".gutconfig.json")) {

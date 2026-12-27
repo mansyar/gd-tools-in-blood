@@ -4,7 +4,7 @@
   "baseline_path": "compat/goldens/lifecycle/baseline.json",
   "baseline_digest": "d7d23e2975d3763bb282d9496dbdad7f49c3f6047a5111437a5ecaef9df47e45",
   "baseline_vector_count": 37,
-  "expect_native_mismatches": true,
+  "expect_native_mismatches": false,
   "vectors": [
     {
       "id": "doctor_legacy_gut_whitespace",
