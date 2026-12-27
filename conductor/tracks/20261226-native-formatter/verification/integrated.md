@@ -3,28 +3,27 @@
 - Track: `20261226-native-formatter` — Implement native formatter with byte parity and safety gates
 - Branch: `feat/20261226-native-formatter`
 - Base: `2b36678`
-- Head: `c2d4a27`
+- Head: `626796e`
 - Result: **pass**
 
 ## Freshness check
 
-`git diff --name-only 8915e0a..HEAD -- . ':!conductor'` is empty. Only Conductor
-state files (`plan.md`, `metadata.json`, `verification/phase-5.md`), the
-follow-up roadmap row `RM-29`, and the integrated evidence itself changed after
-the final phase checkpoint `8915e0a`. All verification layers already passed on
-the exact same code tree at `8915e0a` (and were re-run synchronously by the
-orchestrator at `7d500c8`, whose squashed content equals `8915e0a`; see
-`conductor/tracks/20261226-native-formatter/verification/phase-5.md` §
-"Primary verification (orchestrator)"). No remaining configured verification
-layers were uncovered.
+`git diff --name-only a8062be..HEAD -- . ':!conductor'` is empty. Only Conductor
+state files and this evidence changed after the final review-fix checkpoint
+`a8062be`. The full configured verification chain was re-run synchronously by
+the orchestrator on the exact code tree at `a8062be` (see
+`conductor/tracks/20261226-native-formatter/verification/phase-R1.md` §
+"Primary verification (orchestrator)") and independently re-run by the round-2
+delta reviewer at `626796e`. No remaining configured verification layers were
+uncovered.
 
-## Reused layers (source: final phase checkpoint `8915e0a`, phase-5.md)
+## Reused layers (source: final checkpoint `a8062be`, phase-R1.md)
 
 | Layer | Command | Exit | Summary |
 | --- | --- | --- | --- |
-| Static check | `cd blood && blood check` | 0 | `ok: check` across all seven workspace members |
+| Static check | `cd blood && blood check` | 0 | `ok: check` across all workspace members |
 | Lint | `blood lint` | 0 | Advisory lints only; no errors |
-| Unit tests | `blood test` | 0 | `311 passed, 0 failed, 0 skipped, 0 refused` |
+| Unit tests | `blood test` | 0 | `313 passed, 0 failed, 0 skipped, 0 refused` |
 | Probe build | `blood build formatprobe.main -o .blood/bin/formatprobe` | 0 | Built dev-only batch probe |
 | Product build | `blood build gdtools.main -o .blood/bin/gdtools` | 0 | Built standalone native CLI |
 | Compat suite | `compat/.venv/bin/python -m unittest discover -s compat/tests` | 0 | `Ran 129 tests ... OK (skipped=16)` |
@@ -36,10 +35,11 @@ layers were uncovered.
 
 ## Summary
 
-All five phases are `verified`, all 55 tasks are complete, and every configured
-static, unit, contract, comparator, CI-YAML, and scope gate passes with zero
-mismatches. Product binaries have no Python runtime, sidecar, or fallback.
-Intentional divergences (serial no-cache/no-worker execution, structured config
-errors, no standalone `gdformat`, no new indent CLI/config surface, human-mode
+All five phases, all 55 planned tasks, and Phase R1 review fixes are complete;
+round-2 review verdict is `PASS` with no findings. Every configured static,
+unit, contract, comparator, CI-YAML, and scope gate passes with zero mismatches.
+Product binaries have no Python runtime, sidecar, or fallback. Intentional
+divergences (serial no-cache/no-worker execution, structured config errors, no
+standalone `gdformat`, no new indent CLI/config surface, human-mode
 usage/styling differences) and deferred cache/parallel debt (captured as
 `RM-29`) are documented.
