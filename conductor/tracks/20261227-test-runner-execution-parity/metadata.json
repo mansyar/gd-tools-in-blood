@@ -1,0 +1,35 @@
+{
+  "id": "20261227-test-runner-execution-parity",
+  "title": "Test-runner execution and flag parity (RM-9a)",
+  "type": "feature",
+  "status": "new",
+  "priority": "high",
+  "depends_on": [
+    "20261224-native-test-runner-vertical-slice",
+    "20261223-shared-cli-contract",
+    "20261223-gdtoolkit-compatibility-oracle-harness"
+  ],
+  "created_at": "2026-12-27T14:08:43Z",
+  "updated_at": "2026-12-27T14:08:43Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261227-test-runner-execution-parity",
+  "base_branch": "main",
+  "base_sha": "897afd1e91892fea4fccac2ce6c3e40d5147a309",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 0,
+    "tasks_total": 15,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
