@@ -57,6 +57,25 @@ pub fn fmt_tree_invariant_error(move message: str) -> SyntaxErrorInfo {
     }
 }
 
+/// Empty statement block IndexError pinned by upstream gdtoolkit 4.8.0
+/// (`_get_block_source_indent` indexes `statements[0]`).
+pub fn fmt_empty_block_error() -> SyntaxErrorInfo {
+    let empty_tokens: Vec<SyntaxTokenInfo> = []
+    let empty_names: Vec<str> = []
+    SyntaxErrorInfo {
+        error_kind: "IndexError",
+        message: "list index out of range",
+        line: .None,
+        column: .None,
+        offset: .None,
+        token: .None,
+        expected: empty_names,
+        allowed: [],
+        char: .None,
+        previous_tokens: empty_tokens,
+    }
+}
+
 /// 1-based source line; out-of-range lines yield an empty string.
 pub fn fmt_source_line(view: FmtView, line: u64) -> str {
     if line == 0 || line >= view.code_lines.len() {
@@ -96,7 +115,15 @@ fn fmt_first_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
     if tokens.len() == 0 {
         return .None
     }
-    .Some(tokens[0].span)
+    let best = tokens[0].span
+    let i = 1
+    while i < tokens.len() {
+        if tokens[i].span.start < best.start {
+            best = tokens[i].span
+        }
+        i += 1
+    }
+    .Some(best)
 }
 
 fn fmt_last_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
@@ -104,7 +131,15 @@ fn fmt_last_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
     if tokens.len() == 0 {
         return .None
     }
-    .Some(tokens[tokens.len() - 1].span)
+    let best = tokens[0].span
+    let i = 1
+    while i < tokens.len() {
+        if tokens[i].span.end > best.end {
+            best = tokens[i].span
+        }
+        i += 1
+    }
+    .Some(best)
 }
 
 pub fn fmt_node_line(view: FmtView, id: u64) -> u64 {
@@ -152,6 +187,28 @@ pub fn fmt_direct_token_kind(view: FmtView, child: gdscript.CstChild) -> Option<
             }
         }
     }
+}
+
+/// Kind of the next real direct token after `from`, skipping trivia leaves.
+pub fn fmt_next_token_kind(
+    view: FmtView,
+    children: Vec<gdscript.CstChild>,
+    from: u64,
+) -> Option<gdscript.TokenKind> {
+    let j = from + 1
+    while j < children.len() {
+        match children[j] {
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(t) => { return .Some(t.kind) }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => { return .None }
+        }
+        j += 1
+    }
+    .None
 }
 
 /// Index of the first direct leaf with `kind`, if any.

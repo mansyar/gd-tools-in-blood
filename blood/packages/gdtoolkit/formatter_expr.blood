@@ -72,14 +72,14 @@ pub fn fmt_normalize_literal(token: gdscript.Token, move value: str) -> str {
         .LongString => fmt_normalize_long_string(value),
         .RegularRString => {
             if value.starts_with("r") {
-                fmt_normalize_regular_string(value[1..value.len()].clone())
+                "r${fmt_normalize_regular_string(value[1..value.len()].clone())}"
             } else {
                 fmt_normalize_regular_string(value)
             }
         }
         .LongRString => {
             if value.starts_with("r") {
-                fmt_normalize_long_string(value[1..value.len()].clone())
+                "r${fmt_normalize_long_string(value[1..value.len()].clone())}"
             } else {
                 fmt_normalize_long_string(value)
             }
@@ -195,22 +195,31 @@ priv fn fmt_has_trailing_comma_children(view: FmtView, children: Vec<gdscript.Cs
     if count < 2 {
         return false
     }
-    let last = children[count - 1]
-    let before_last = children[count - 2]
-    match last {
-        gdscript.CstChild.Leaf(leaf) => {
-            let token = fmt_leaf_token(view, leaf)
-            if token is .Some(t) && t.kind == .Comma {
-                match before_last {
-                    gdscript.CstChild.Leaf(_) => true,
-                    gdscript.CstChild.Node(_) => false
+    let i = count
+    while i > 0 {
+        i -= 1
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(token) => {
+                        if token.kind == .Comma {
+                            return i > 1
+                        }
+                        if token.kind == .RBracket
+                            || token.kind == .RParen
+                            || token.kind == .RBrace
+                        {
+                            continue
+                        }
+                        return false
+                    }
+                    .None => continue
                 }
-            } else {
-                false
             }
+            gdscript.CstChild.Node(_) => return false
         }
-        gdscript.CstChild.Node(_) => false
     }
+    false
 }
 
 /// Render a `func_args` / `signal_args` / argument-list node without parens.
@@ -386,6 +395,16 @@ priv fn fmt_atom_token_str(view: FmtView, leaf: u64) -> str {
     }
 }
 
+/// Raw (un-normalized) first real token of an atomic expression node.
+pub fn fmt_raw_first_atom_str(view: FmtView, id: u64) -> str {
+    let tokens = fmt_direct_tokens(view, id)
+    if tokens.len() > 0 {
+        fmt_token_text(view, tokens[0])
+    } else {
+        ""
+    }
+}
+
 /// First real token of an atomic expression node (synthetic structure leaves
 /// such as `_NL` are ignored).
 priv fn fmt_first_atom_str(view: FmtView, id: u64) -> str {
@@ -422,10 +441,12 @@ priv fn fmt_node_literal_str(view: FmtView, id: u64) -> str {
 pub fn fmt_lambda_str(view: FmtView, id: u64) -> str {
     let out = std.text.Builder.new()
     let children = fmt_direct_children(view, id)
+    let prev_func = false
     let i = 0
     while i < children.len() {
         match children[i] {
             gdscript.CstChild.Node(nested) => {
+                prev_func = false
                 if fmt_node_kind(view, nested) is .Some(.FuncArgs) {
                     out.push_str("(")
                     out.push_str(fmt_args_items_str(view, nested))
@@ -443,16 +464,21 @@ pub fn fmt_lambda_str(view: FmtView, id: u64) -> str {
                 if token is .Some(t) && !t.synthetic {
                     if t.kind == .KeywordFunc {
                         out.push_str("func")
+                        prev_func = true
                     } else if t.kind == .Arrow {
-                        out.push_str(" -> ")
+                        prev_func = false
                     } else if t.kind == .Colon {
+                        prev_func = false
                         if i + 1 < children.len() {
-                            match children[i + 1] {
-                                gdscript.CstChild.Node(_) => out.push_str(":"),
-                                gdscript.CstChild.Leaf(_) => out.push_str(": ")
-                            }
+                            out.push_str(":")
+                        } else {
+                            out.push_str(": ")
                         }
                     } else if t.kind != .Newline && t.kind != .Indent && t.kind != .Dedent {
+                        if prev_func {
+                            out.push_str(" ")
+                        }
+                        prev_func = false
                         out.push_str(fmt_token_text(view, t))
                     }
                 }
@@ -493,27 +519,76 @@ priv fn fmt_binary_expr_str(view: FmtView, id: u64) -> str {
     let out = std.text.Builder.new()
     let children = fmt_direct_children(view, id)
     let i = 0
+    let skip_next = false
+    while i < children.len() {
+        if skip_next {
+            match children[i] {
+                gdscript.CstChild.Leaf(leaf) => {
+                    match fmt_leaf_token(view, leaf) {
+                        .Some(_) => { skip_next = false }
+                        .None => {}
+                    }
+                }
+                gdscript.CstChild.Node(_) => { skip_next = false }
+            }
+        } else {
+            match children[i] {
+                gdscript.CstChild.Node(nested) => out.push_str(fmt_expr_raw(view, nested)),
+                gdscript.CstChild.Leaf(leaf) => {
+                    let token = fmt_leaf_token(view, leaf)
+                    if token is .Some(t) && !t.synthetic {
+                        if t.kind == .KeywordNot
+                            && fmt_next_token_kind(view, children, i) is .Some(.KeywordIn)
+                        {
+                            out.push_str(" not in ")
+                            skip_next = true
+                        } else {
+                            let text = fmt_token_text(view, t)
+                            let padding = if text.starts_with(".") { "" } else { " " }
+                            out.push_str(padding)
+                            out.push_str(text)
+                            out.push_str(padding)
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    out.finish()
+}
+
+/// Render a subscript expression, stripping outer parentheses on its index
+/// (pinned `expression_to_str.py::_subscription_to_str`).
+fn fmt_subscript_str(view: FmtView, id: u64) -> str {
+    let children = fmt_direct_children(view, id)
+    let out = std.text.Builder.new()
+    let last_node: u64 = 0
+    let i = 0
     while i < children.len() {
         match children[i] {
-            gdscript.CstChild.Node(nested) => out.push_str(fmt_expr_raw(view, nested)),
+            gdscript.CstChild.Node(nested) => {
+                if i > 0 {
+                    last_node = nested
+                }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if nested == last_node {
+                    out.push_str(fmt_expr_raw(view, fmt_strip_parens(view, nested)))
+                } else {
+                    out.push_str(fmt_expr_raw(view, nested))
+                }
+            }
             gdscript.CstChild.Leaf(leaf) => {
-                let token = fmt_leaf_token(view, leaf)
-                if token is .Some(t) && !t.synthetic {
-                    if t.kind == .KeywordNot {
-                        out.push_str(" not in ")
-                        if i + 1 < children.len() {
-                            let next_kind = fmt_direct_token_kind(view, children[i + 1])
-                            if next_kind is .Some(.KeywordIn) {
-                                i += 1
-                            }
-                        }
-                    } else {
-                        let text = fmt_token_text(view, t)
-                        let padding = if text.starts_with(".") { "" } else { " " }
-                        out.push_str(padding)
-                        out.push_str(text)
-                        out.push_str(padding)
-                    }
+                if fmt_leaf_token(view, leaf) is .Some(t) && !t.synthetic {
+                    out.push_str(fmt_token_text(view, t))
                 }
             }
         }
@@ -626,7 +701,7 @@ pub fn fmt_expr_raw(view: FmtView, id: u64) -> str {
             out.finish()
         }
         .Some(.AttrExpr) => fmt_compact_children(view, children_of(view, id), 0, fmt_child_count(view, id)),
-        .Some(.SubscriptExpr) => fmt_compact_children(view, children_of(view, id), 0, fmt_child_count(view, id)),
+        .Some(.SubscriptExpr) => fmt_subscript_str(view, id),
         .Some(.ParenExpr) => {
             let out = std.text.Builder.new()
             out.push_str("(")
@@ -1003,7 +1078,14 @@ priv fn fmt_inline_decl_str(view: FmtView, id: u64, is_const: bool) -> str {
                     } else if t.kind == .ColonEqual {
                         out.push_str(" := ")
                     } else if t.kind == .Colon {
-                        out.push_str(": ")
+                        let next_is_hint = i + 1 < children.len()
+                            && match children[i + 1] {
+                                gdscript.CstChild.Node(next) => fmt_node_kind(view, next) is .Some(.TypeHint),
+                                gdscript.CstChild.Leaf(_) => false,
+                            }
+                        if !next_is_hint {
+                            out.push_str(": ")
+                        }
                     } else if t.kind == .KeywordStatic {
                         out.push_str("static ")
                     } else if t.kind != .KeywordVar && t.kind != .KeywordConst {
