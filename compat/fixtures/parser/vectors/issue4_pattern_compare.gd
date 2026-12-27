@@ -1,0 +1,3 @@
+func f():
+	match x:
+		1 < :
