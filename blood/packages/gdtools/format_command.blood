@@ -1,0 +1,426 @@
+namespace gdtools;
+
+/// Parsed options for the `format` command front half.
+priv struct FormatCommandOptions {
+    priv paths: Vec<str>,
+    priv check: bool,
+    priv diff: bool,
+    priv jobs: Option<i64>,
+    priv no_cache: bool,
+    priv project: Option<str>,
+    priv verbose: bool,
+    priv quiet: bool,
+    priv root_json: bool
+}
+
+/// Result of parsing `format` command arguments.
+pub enum FormatParseOutcome {
+    Help,
+    Parsed { options: FormatCommandOptions },
+    Failure { failure: EnvelopeError, root_json: bool }
+}
+
+pub fn format_help_text() -> str {
+    r##"Usage: cli format [OPTIONS] [PATHS]...
+
+  Format GDScript files.
+
+Options:
+  --check                   Check only, don't modify files.
+  --diff                    Show diff of changes.
+  -j, --jobs INTEGER RANGE  Number of parallel formatting workers (default: up
+                            to 8).  [x>=1]
+  --no-cache                Ignore cached clean results and re-check every
+                            file.
+  --help                    Show this message and exit.
+"##
+}
+
+pub fn empty_format_options(
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    root_json: bool
+) -> FormatCommandOptions {
+    let paths: Vec<str> = []
+    FormatCommandOptions {
+        paths: paths,
+        check: false,
+        diff: false,
+        jobs: .None,
+        no_cache: false,
+        project: project.clone(),
+        verbose: verbose,
+        quiet: quiet,
+        root_json: root_json
+    }
+}
+
+/// Render the parse or usage failure exactly as the pinned CLI does.
+/// Click's `--json` mode strips the `Invalid value for ...` prefix from
+/// BadParameter messages; human mode keeps it.
+pub fn format_parse_failure(root_json: bool, failure: EnvelopeError) -> u8 needs { std.sys.Stdio } {
+    let code = source_exit_code(failure.code.clone())
+    let prefix = if root_json { "" } else { "Invalid value for '--jobs' / '-j': " }
+    let rendered = if failure.code == "BadParameter" {
+        "${prefix}${failure.message}"
+    } else {
+        "${failure.message}"
+    }
+    write_stderr("Error: ${rendered}\n")
+    if root_json {
+        let entry = EnvelopeError {
+            code: failure.code.clone(),
+            message: rendered.clone(),
+            hint: failure.hint.clone()
+        }
+        write_stdout(single_failure_envelope("format", code, "{}", entry))
+    }
+    code
+}
+
+pub fn format_config_failure(root_json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    write_stderr("Error: ${message.clone()}\n")
+    if root_json {
+        let failure = config_error_entry(message.clone())
+        write_stdout(single_failure_envelope("format", 2, "{}", failure))
+    }
+    2
+}
+
+/// Parse the `--jobs` / `-j` integer range (x>=1) with Click's error wording.
+priv fn parse_format_jobs(raw: str) -> (Option<i64>, Option<EnvelopeError>) {
+    let parsed = try {
+        std.num.parse_i64(raw.clone())?
+    } catch {
+        std.Malformed { .. } => return (.None, .Some(bad_parameter_entry(
+            "'$raw' is not a valid integer range."
+        ))),
+        std.Overflow { .. } => return (.None, .Some(bad_parameter_entry(
+            "'$raw' is not a valid integer range."
+        ))),
+    }
+    if parsed >= 1 {
+        return (.Some(parsed), .None)
+    }
+    (.None, .Some(bad_parameter_entry(
+        "$raw is not in the range x>=1."
+    )))
+}
+
+/// Parse `format` arguments after any root flags and the `format` subcommand.
+pub fn parse_format_leaf_args(
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    rest: Vec<str>,
+    root_json: bool
+) -> FormatParseOutcome {
+    let options = empty_format_options(project.clone(), verbose, quiet, root_json)
+    let end_of_options = false
+    let i: u64 = 0
+    while i < rest.len() {
+        let arg = rest[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    return FormatParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--help' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                return FormatParseOutcome.Help
+            }
+            if name == "--check" || name == "--diff" || name == "--no-cache" {
+                if explicit is .Some(_) {
+                    return FormatParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '$name' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                if name == "--check" {
+                    options.check = true
+                } else if name == "--diff" {
+                    options.diff = true
+                } else {
+                    options.no_cache = true
+                }
+                i = i + 1
+                continue
+            }
+            if name == "--jobs" {
+                let taken = take_option_value(rest, i, explicit, name.clone())
+                if taken.2 is .Some(err) {
+                    return FormatParseOutcome.Failure { failure: err, root_json: root_json }
+                }
+                if taken.1 is .Some(raw) {
+                    let parsed = parse_format_jobs(raw.clone())
+                    if parsed.1 is .Some(err) {
+                        return FormatParseOutcome.Failure { failure: err, root_json: root_json }
+                    }
+                    options.jobs = parsed.0
+                }
+                if taken.0 {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+                continue
+            }
+            return FormatParseOutcome.Failure {
+                failure: no_such_option_entry(name.clone()),
+                root_json: root_json
+            }
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            if arg.starts_with("-j") {
+                let attached: Option<str> = if arg.len() > 2 {
+                    .Some(arg[2..arg.len()].clone())
+                } else {
+                    .None
+                }
+                let taken = take_option_value(rest, i, attached, "-j")
+                if taken.2 is .Some(err) {
+                    return FormatParseOutcome.Failure { failure: err, root_json: root_json }
+                }
+                if taken.1 is .Some(raw) {
+                    let parsed = parse_format_jobs(raw.clone())
+                    if parsed.1 is .Some(err) {
+                        return FormatParseOutcome.Failure { failure: err, root_json: root_json }
+                    }
+                    options.jobs = parsed.0
+                }
+                if taken.0 {
+                    i = i + 2
+                } else {
+                    i = i + 1
+                }
+                continue
+            }
+            let short: str = arg[1..2].clone()
+            return FormatParseOutcome.Failure {
+                failure: no_such_option_entry("-$short"),
+                root_json: root_json
+            }
+        }
+        options.paths.push(arg.clone())
+        i = i + 1
+    }
+    FormatParseOutcome.Parsed { options: options }
+}
+
+/// Compact data payload embedded in the root `--json` envelope.
+pub fn format_data_json(result: FormatRunResult, check: bool, diff: bool) -> str {
+    let check_json = if check { "true" } else { "false" }
+    let diff_json = if diff { "true" } else { "false" }
+    "{\"files_checked\": ${result.files_checked}, \"files_formatted\": ${result.files_formatted}, \"files_needing_format\": ${result.files_needing_format}, \"files_needing_format_paths\": ${json_string_array(result.files_needing_format_paths.clone())}, \"files_skipped\": ${result.files_skipped}, \"diffs\": ${json_string_array(result.diffs.clone())}, \"check\": ${check_json}, \"diff\": ${diff_json}}"
+}
+
+priv fn format_human_line(root_json: bool, text: str) needs { std.sys.Stdio } {
+    let rendered = "${text}\n"
+    if root_json {
+        let _ = write_stderr(rendered)
+    } else {
+        let _ = write_stdout(rendered)
+    }
+}
+
+/// Render the pinned human report and return its exit code.
+/// `-q` suppresses the informational "No .gd files found." line.
+pub fn format_human_output(
+    result: FormatRunResult,
+    check: bool,
+    diff: bool,
+    root_json: bool,
+    quiet: bool
+) -> u8 needs { std.sys.Stdio } {
+    let has_skipped = result.files_skipped > 0u64
+    if result.files_checked == 0u64 && !has_skipped {
+        if !quiet {
+            format_human_line(root_json, "No .gd files found.")
+        }
+        return 0
+    }
+    if result.files_checked == 0u64 {
+        return 1
+    }
+    if check {
+        if result.files_needing_format > 0u64 {
+            let i: u64 = 0
+            while i < result.files_needing_format_paths.len() {
+                format_human_line(root_json, result.files_needing_format_paths[i].clone())
+                i += 1
+            }
+            format_human_line(
+                root_json,
+                "${result.files_needing_format} file(s) need formatting, ${result.files_checked} files checked"
+            )
+            return 1
+        }
+        format_human_line(root_json, "[OK] All ${result.files_checked} file(s) are formatted.")
+        if has_skipped {
+            return 1
+        }
+        return 0
+    }
+    if diff {
+        if result.diffs.len() > 0u64 {
+            let i: u64 = 0
+            while i < result.diffs.len() {
+                let text = result.diffs[i].clone()
+                if text.len() > 0u64 {
+                    // Rich Syntax expands tabs to three spaces and prints a trailing newline.
+                    format_human_line(root_json, text.replace("\t", "   "))
+                }
+                i += 1
+            }
+        } else {
+            format_human_line(root_json, "[OK] All ${result.files_checked} file(s) already formatted.")
+        }
+        if has_skipped {
+            return 1
+        }
+        return 0
+    }
+    if result.files_formatted > 0u64 {
+        format_human_line(
+            root_json,
+            "Formatted ${result.files_formatted} of ${result.files_checked} file(s), ${result.files_checked} files checked"
+        )
+    } else {
+        format_human_line(root_json, "[OK] All ${result.files_checked} file(s) already formatted.")
+    }
+    if has_skipped {
+        return 1
+    }
+    0
+}
+
+/// Resolve the project root and load its gd-tools config like the pinned CLI.
+priv fn format_load_config(
+    explicit: Option<str>
+) -> (Option<GdToolsConfig>, Option<str>) needs { std.sys.Fs } {
+    let project_root = try {
+        find_project_root(explicit, Option.None)?
+    } catch {
+        ConfigError.Message(message) => return (.None, .Some(message.clone()))
+    }
+    match load_config(project_root.clone()) {
+        ConfigLoadResult.Missing { config_file: _, config: loaded } => {
+            (.Some(loaded), .None)
+        }
+        ConfigLoadResult.Loaded { config_file: _, config: loaded } => {
+            (.Some(loaded), .None)
+        }
+        ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+            (.None, .Some("Invalid TOML in $file: $message"))
+        }
+        ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+            let detail = format_pydantic_issues(list)
+            (.None, .Some("Invalid configuration in $file: $detail"))
+        }
+    }
+}
+
+pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if options.check && options.diff {
+        write_stderr("Error: --check and --diff are mutually exclusive\n")
+        if options.root_json {
+            let failure = command_error_entry("format", 2)
+            write_stdout(single_failure_envelope("format", 2, "{}", failure))
+        }
+        return 2
+    }
+    let loaded = format_load_config(options.project.clone())
+    if loaded.1 is .Some(message) {
+        return format_config_failure(options.root_json, message.clone())
+    }
+    let gd_config = default_config()
+    let cfg = loaded.0
+    if cfg is .Some(config) {
+        gd_config = config.clone()
+    }
+    let paths = options.paths
+    let run_paths: Vec<str> = if paths.len() == 0u64 {
+        let root = try {
+            find_project_root(Option.None, Option.None)?
+        } catch {
+            ConfigError.Message(_) => "."
+        }
+        [root]
+    } else {
+        paths.clone()
+    }
+    let outcome = run_format_files(
+        run_paths,
+        gd_config.format.exclude.clone(),
+        gd_config.format.max_line_length.to_u64(),
+        options.check,
+        options.diff
+    )
+    let i: u64 = 0
+    while i < outcome.warnings.len() {
+        write_stderr("${outcome.warnings[i].clone()}\n")
+        i += 1
+    }
+    if options.verbose {
+        let j: u64 = 0
+        while j < outcome.verbose_lines.len() {
+            format_human_line(options.root_json, outcome.verbose_lines[j].clone())
+            j += 1
+        }
+    }
+    let exit_code = format_human_output(
+        outcome.result.clone(),
+        options.check,
+        options.diff,
+        options.root_json,
+        options.quiet
+    )
+    if options.root_json {
+        let data = format_data_json(outcome.result.clone(), options.check, options.diff)
+        let warnings: Vec<str> = []
+        if !options.quiet && outcome.result.files_checked == 0u64 && outcome.result.files_skipped == 0u64 {
+            warnings.push("No .gd files found.")
+        }
+        let errors: Vec<EnvelopeError> = []
+        if exit_code != 0u8 {
+            errors.push(command_error_entry("format", exit_code))
+        }
+        write_stdout(serialize_envelope(build_envelope(
+            "format",
+            exit_code,
+            data,
+            warnings,
+            errors
+        )))
+    }
+    exit_code
+}
+
+pub fn run_format_command(
+    root_json: bool,
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    rest: Vec<str>
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    match parse_format_leaf_args(project.clone(), verbose, quiet, rest, root_json) {
+        FormatParseOutcome.Help => {
+            write_stdout(format_help_text())
+            0
+        }
+        FormatParseOutcome.Parsed { options } => run_format_pipeline(options),
+        FormatParseOutcome.Failure { failure, root_json: failure_json } => {
+            format_parse_failure(failure_json, failure)
+        }
+    }
+}

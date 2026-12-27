@@ -1,0 +1,541 @@
+namespace gdtools;
+
+// Phase 3 `gdtools format` coverage: registration/help/usage errors, config
+// jobs/cache validation, deterministic discovery and unified diffs, skip
+// warnings, human/JSON reporting, and mode side effects (AC-4).
+
+priv fn format_argv(args: Vec<str>) -> Vec<str> {
+    args.clone()
+}
+
+priv fn format_write(work: str, rel: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    let parent = std.path.parent(path.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(path, content)?
+}
+
+priv fn format_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+priv fn format_result(
+    checked: u64,
+    formatted: u64,
+    needing: u64,
+    needing_paths: Vec<str>,
+    skipped: u64,
+    diffs: Vec<str>
+) -> FormatRunResult {
+    FormatRunResult {
+        files_checked: checked,
+        files_formatted: formatted,
+        files_needing_format: needing,
+        files_needing_format_paths: needing_paths.clone(),
+        files_skipped: skipped,
+        diffs: diffs.clone()
+    }
+}
+
+test "format is registered in root help error routing and its own help" {
+    assert std.text.contains(root_help_text(), "format         Format GDScript files.")
+    assert parse_error_command(format_argv(["--json", "format"])) == "format"
+    assert parse_error_command(format_argv(["-p", "proj", "format", "--check"])) == "format"
+    assert format_help_text() == "Usage: cli format [OPTIONS] [PATHS]...\n\n  Format GDScript files.\n\nOptions:\n  --check                   Check only, don't modify files.\n  --diff                    Show diff of changes.\n  -j, --jobs INTEGER RANGE  Number of parallel formatting workers (default: up\n                            to 8).  [x>=1]\n  --no-cache                Ignore cached clean results and re-check every\n                            file.\n  --help                    Show this message and exit.\n"
+    match parse_format_leaf_args(Option.None, false, false, format_argv(["--help"]), false) {
+        FormatParseOutcome.Help => {}
+        _ => assert false
+    }
+}
+
+test "format leaf parser accepts modes jobs no-cache and ordered paths" {
+    match parse_format_leaf_args(Option.None, false, false, format_argv([]), false) {
+        FormatParseOutcome.Parsed { options } => {
+            assert options.paths.len() == 0u64
+            assert !options.check
+            assert !options.diff
+            assert options.jobs is .None
+            assert !options.no_cache
+        }
+        _ => assert false
+    }
+
+    let args = format_argv([
+        "--check",
+        "-j", "4",
+        "--no-cache",
+        "--",
+        "--weird.gd", "b.gd", "a.gd", "a.gd"
+    ])
+    match parse_format_leaf_args(Option.Some("proj"), true, false, args, true) {
+        FormatParseOutcome.Parsed { options } => {
+            assert options.project is .Some("proj")
+            assert options.verbose
+            assert options.root_json
+            assert options.check
+            assert !options.diff
+            assert options.jobs is .Some(4i64)
+            assert options.no_cache
+            assert options.paths.len() == 4u64
+            assert options.paths[0] == "--weird.gd"
+            assert options.paths[1] == "b.gd"
+            assert options.paths[2] == "a.gd"
+            assert options.paths[3] == "a.gd"
+        }
+        _ => assert false
+    }
+
+    let attached = format_argv(["--diff", "--jobs=2"])
+    match parse_format_leaf_args(Option.None, false, false, attached, false) {
+        FormatParseOutcome.Parsed { options } => {
+            assert options.diff
+            assert options.jobs is .Some(2i64)
+        }
+        _ => assert false
+    }
+}
+
+test "format leaf parser reports click usage errors with exact codes and wording" {
+    let cases: Vec<(Vec<str>, str, str)> = [
+        (format_argv(["--unknown"]), "NoSuchOption", "No such option '--unknown'."),
+        (format_argv(["-x"]), "NoSuchOption", "No such option '-x'."),
+        (format_argv(["--check=1"]), "BadOptionUsage", "Option '--check' does not take a value."),
+        (format_argv(["--diff=1"]), "BadOptionUsage", "Option '--diff' does not take a value."),
+        (format_argv(["--no-cache=1"]), "BadOptionUsage", "Option '--no-cache' does not take a value."),
+        (format_argv(["--help=1"]), "BadOptionUsage", "Option '--help' does not take a value."),
+        (format_argv(["--jobs"]), "BadOptionUsage", "Option '--jobs' requires an argument."),
+        (format_argv(["-j"]), "BadOptionUsage", "Option '-j' requires an argument."),
+        (format_argv(["--jobs", "abc"]), "BadParameter", "'abc' is not a valid integer range."),
+        (format_argv(["--jobs=1.5"]), "BadParameter", "'1.5' is not a valid integer range."),
+        (format_argv(["--jobs", "0"]), "BadParameter", "0 is not in the range x>=1."),
+        (format_argv(["-j", "-3"]), "BadParameter", "-3 is not in the range x>=1.")
+    ]
+    let i: u64 = 0
+    while i < cases.len() {
+        match parse_format_leaf_args(Option.None, false, false, cases[i].0, true) {
+            FormatParseOutcome.Failure { failure, root_json } => {
+                assert root_json
+                assert failure.code == cases[i].1
+                assert failure.message == cases[i].2
+            }
+            _ => assert false
+        }
+        i += 1
+    }
+
+    match parse_format_leaf_args(Option.None, false, false, format_argv(["--jobs", "+1"]), false) {
+        FormatParseOutcome.Parsed { options } => assert options.jobs is .Some(1i64),
+        _ => assert false
+    }
+}
+
+test "format check diff conflict and config errors exit two with envelopes" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmterror")?
+        defer std.test.TempDir.close_quiet(move tmp)
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let conflict = run_format_command(true, Option.None, false, false, format_argv(["--check", "--diff"]))
+        assert conflict == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: --check and --diff are mutually exclusive\n"
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(out.clone(), "\"command\": \"format\", \"ok\": false, \"exit_code\": 2")
+        assert std.text.contains(out.clone(), "\"code\": \"CommandError\", \"message\": \"Command 'format' exited with status 2.\"")
+        assert std.text.ends_with(out.clone(), "\n")
+        assert !std.text.contains(out, "\n{")
+
+        // Inside a project directory with invalid TOML config, exit 2 uses ConfigError.
+        let project = tmp.join("project")?
+        std.sys.Fs.make_dir_all(project.clone())?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        format_write(project.clone(), "gd-tools.toml", "[format\n")?
+        let cfg_file = std.path.join(project.clone(), "gd-tools.toml")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let bad_cfg = run_format_command(
+            true,
+            Option.Some(project.clone()),
+            false,
+            false,
+            format_argv(["--check"])
+        )
+        assert bad_cfg == 2
+        assert std.text.starts_with(std.sys.Stdio.Capture.stderr_text()?, "Error: Invalid TOML in $cfg_file: ")
+        let cfg_out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(cfg_out.clone(), "\"code\": \"ConfigError\"")
+        assert std.text.contains(cfg_out, "\"exit_code\": 2")
+    }
+}
+
+test "format config validates jobs cache exclude and max_line_length" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtcfg")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        format_write(
+            project.clone(),
+            "gd-tools.toml",
+            "[format]\nexclude = [\"generated\"]\nmax_line_length = 120\njobs = 3\ncache = false\n"
+        )?
+        match load_config(project.clone()) {
+            ConfigLoadResult.Loaded { config, .. } => {
+                assert config.format.exclude == ["generated"]
+                assert config.format.max_line_length == 120i64
+                assert config.format.jobs is .Some(3i64)
+                assert !config.format.cache
+            }
+            _ => assert false
+        }
+
+        format_write(
+            project.clone(),
+            "gd-tools.toml",
+            "[format]\njobs = 0\ncache = []\nunknown = 1\n"
+        )?
+        match load_config(project.clone()) {
+            ConfigLoadResult.InvalidConfig { issues, .. } => {
+                let detail = format_pydantic_issues(issues)
+                assert std.text.contains(detail.clone(), "format.jobs")
+                assert std.text.contains(detail.clone(), "format.cache")
+                assert std.text.contains(detail, "format.unknown")
+            }
+            _ => assert false
+        }
+    }
+}
+
+test "format runner matches the pinned three-fixture check diff and default golden" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtrun")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        format_write(work.clone(), "already_formatted.gd", "extends Node\n\n\nfunc _ready():\n\tpass\n")?
+        format_write(work.clone(), "needs_format.gd", "extends Node\nfunc _ready():\n    pass\n")?
+        format_write(work.clone(), "invalid_syntax.gd", "extends Node\n\nfunc ():\n\tpass\n")?
+        let expected_warning = "Warning: Skipping ${std.path.join(work.clone(), "invalid_syntax.gd")}: Unexpected token Token('LPAR', '(') at line 3, column 6.\nExpected one of: \n\t* NAME\nPrevious tokens: [Token('FUNC', 'func')]\n"
+        let paths: Vec<str> = [work.clone()]
+        let excludes = default_excludes()
+
+        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false)
+        assert checked.result.files_checked == 2u64
+        assert checked.result.files_formatted == 0u64
+        assert checked.result.files_needing_format == 1u64
+        assert checked.result.files_needing_format_paths == [std.path.join(work.clone(), "needs_format.gd")]
+        assert checked.result.files_skipped == 1u64
+        assert checked.result.diffs.len() == 0u64
+        assert checked.warnings == [expected_warning.clone()]
+        assert std.text.contains(std.text.join(checked.verbose_lines.clone(), "\n"), "Formatting: ")
+        assert std.text.contains(std.text.join(checked.verbose_lines, "\n"), "Elapsed: 0.00s")
+        assert format_read(std.path.join(work.clone(), "needs_format.gd"))? == "extends Node\nfunc _ready():\n    pass\n"
+
+        let show_diff = run_format_files(paths.clone(), excludes.clone(), 100u64, false, true)
+        assert show_diff.result.files_checked == 2u64
+        assert show_diff.result.files_formatted == 0u64
+        assert show_diff.result.files_needing_format == 0u64
+        assert show_diff.result.files_needing_format_paths.len() == 0u64
+        assert show_diff.result.files_skipped == 1u64
+        assert show_diff.result.diffs == [
+            "--- ${std.path.join(work.clone(), "needs_format.gd")}\n+++ ${std.path.join(work.clone(), "needs_format.gd")}\n@@ -1,3 +1,5 @@\n extends Node\n+\n+\n func _ready():\n-    pass\n+\tpass\n"
+        ]
+        assert show_diff.warnings == [expected_warning.clone()]
+        assert format_read(std.path.join(work.clone(), "needs_format.gd"))? == "extends Node\nfunc _ready():\n    pass\n"
+
+        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false)
+        assert formatted.result.files_checked == 2u64
+        assert formatted.result.files_formatted == 1u64
+        assert formatted.result.files_needing_format == 0u64
+        assert formatted.result.files_needing_format_paths.len() == 0u64
+        assert formatted.result.files_skipped == 1u64
+        assert formatted.result.diffs.len() == 0u64
+        assert formatted.warnings == [expected_warning]
+        assert format_read(std.path.join(work.clone(), "already_formatted.gd"))? == "extends Node\n\n\nfunc _ready():\n\tpass\n"
+        assert format_read(std.path.join(work.clone(), "needs_format.gd"))? == "extends Node\n\n\nfunc _ready():\n\tpass\n"
+        assert format_read(std.path.join(work.clone(), "invalid_syntax.gd"))? == "extends Node\n\nfunc ():\n\tpass\n"
+    }
+}
+
+test "format runner normalizes crlf cr dedups paths and applies excludes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtnorm")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        format_write(work.clone(), "a.gd", "extends Node\r\nfunc _ready():\r    pass\r\n")?
+        format_write(work.clone(), "addons/skip.gd", "extends Node\nfunc _ready():\n    pass\n")?
+        let a_path = std.path.join(work.clone(), "a.gd")
+        let paths: Vec<str> = [work.clone(), a_path.clone(), work.clone()]
+        let excludes = default_excludes()
+
+        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false)
+        assert checked.result.files_checked == 1u64
+        assert checked.result.files_needing_format == 1u64
+        assert checked.result.files_needing_format_paths == [a_path.clone()]
+        assert checked.warnings.len() == 0u64
+
+        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false)
+        assert formatted.result.files_checked == 1u64
+        assert formatted.result.files_formatted == 1u64
+        assert format_read(a_path)? == "extends Node\n\n\nfunc _ready():\n\tpass\n"
+        assert format_read(std.path.join(work.clone(), "addons/skip.gd"))? == "extends Node\nfunc _ready():\n    pass\n"
+    }
+}
+
+test "format runner skips invalid utf8 and directories with exact warnings" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtskip")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        format_write(work.clone(), "good.gd", "extends Node\n\n\nfunc _ready():\n\tpass\n")?
+        format_write(work.clone(), "bad_utf8.gd", "placeholder\n")?
+        let bad = std.path.join(work.clone(), "bad_utf8.gd")
+        let invalid: Vec<u8> = [255u8, 254u8, 0u8]
+        std.sys.Fs.write(bad.clone(), invalid)?
+        let sub = std.path.join(work.clone(), "dir.gd")
+        std.sys.Fs.make_dir_all(sub.clone())?
+        let paths: Vec<str> = [bad.clone(), sub.clone(), std.path.join(work.clone(), "good.gd")]
+        let excludes = default_excludes()
+
+        let outcome = run_format_files(paths, excludes, 100u64, true, false)
+        assert outcome.result.files_checked == 1u64
+        assert outcome.result.files_skipped == 1u64
+        assert outcome.result.files_needing_format == 0u64
+        assert outcome.warnings == [
+            "Warning: Skipping $bad: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+        ]
+    }
+}
+
+test "format source reads report exact OSError and directory warnings" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmterr")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let sub = tmp.join("dir.gd")?
+        std.sys.Fs.make_dir_all(sub.clone())?
+        let missing = tmp.join("missing.gd")?
+
+        match read_format_source(sub.clone(), sub.clone()) {
+            FormatSourceRead.Skip(warning) => {
+                assert warning == "Warning: Skipping $sub: [Errno 21] Is a directory: ${python_path_repr(sub.clone())}"
+            }
+            _ => assert false
+        }
+        match read_format_source(missing.clone(), missing.clone()) {
+            FormatSourceRead.Skip(warning) => {
+                assert warning == "Warning: Skipping $missing: [Errno 2] No such file or directory: ${python_path_repr(missing.clone())}"
+            }
+            _ => assert false
+        }
+    }
+}
+
+test "format default write failure reports exact OSError warning" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtwrite")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let target = tmp.join("locked.gd")?
+        std.sys.Fs.make_dir_all(target.clone())?
+        let source = "extends Node\nfunc _ready():\n    pass\n"
+
+        let outcome = format_one_file(target.clone(), source, 100u64, false, false)
+        assert outcome.0 == .Some("Warning: Skipping $target: [Errno 21] Is a directory: ${python_path_repr(target.clone())}")
+        assert !outcome.1
+        assert outcome.2 == .None
+        assert outcome.3
+    }
+}
+
+test "format human output covers all pinned messages and exit codes" {
+    provide { std.sys.Stdio.Capture } {
+        let empty = format_result(0u64, 0u64, 0u64, [], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(empty, false, false, false, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "No .gd files found.\n"
+
+        let all_skipped = format_result(0u64, 0u64, 0u64, [], 1u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(all_skipped, false, false, false, false) == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+
+        let mismatch = format_result(2u64, 0u64, 1u64, ["b.gd"], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(mismatch, true, false, false, false) == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "b.gd\n1 file(s) need formatting, 2 files checked\n"
+
+        let check_clean = format_result(1u64, 0u64, 0u64, [], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(check_clean, true, false, false, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 1 file(s) are formatted.\n"
+
+        let with_diff = format_result(1u64, 0u64, 0u64, [], 0u64, ["-   pass\n+\tpass\n"])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(with_diff, false, true, false, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "-   pass\n+   pass\n\n"
+
+        let diff_clean = format_result(3u64, 0u64, 0u64, [], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(diff_clean, false, true, false, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 3 file(s) already formatted.\n"
+
+        let wrote = format_result(2u64, 1u64, 0u64, [], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(wrote, false, false, false, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "Formatted 1 of 2 file(s), 2 files checked\n"
+
+        let clean = format_result(2u64, 0u64, 0u64, [], 0u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(clean, false, false, true, false) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "[OK] All 2 file(s) already formatted.\n"
+
+        let skipped = format_result(2u64, 0u64, 0u64, [], 1u64, [])
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(skipped, false, false, false, false) == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 2 file(s) already formatted.\n"
+
+        // -q suppresses the no-files informational line in human mode.
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(empty, false, false, false, true) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        std.sys.Stdio.Capture.clear_stderr()
+        assert format_human_output(empty, false, false, true, true) == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "format json payload and root json pipeline route diagnostics to stderr" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtjson")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        format_write(project.clone(), "clean.gd", "extends Node\n\n\nfunc _ready():\n\tpass\n")?
+        format_write(project.clone(), "needs.gd", "extends Node\nfunc _ready():\n    pass\n")?
+        format_write(project.clone(), "bad.gd", "placeholder\n")?
+        let bad = std.path.join(project.clone(), "bad.gd")
+        let invalid: Vec<u8> = [255u8]
+        std.sys.Fs.write(bad.clone(), invalid)?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_format_command(
+            true,
+            Option.Some(project.clone()),
+            false,
+            false,
+            format_argv(["--check", std.path.join(project.clone(), "clean.gd"), std.path.join(project.clone(), "needs.gd"), bad.clone()])
+        )
+        assert code == 1u8
+        let stdout = std.sys.Stdio.Capture.stdout_text()?
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert std.text.starts_with(stdout.clone(), "{\"schema_version\": 1, \"command\": \"format\", \"ok\": false, \"exit_code\": 1, \"data\": {")
+        assert std.text.contains(stdout.clone(), "\"files_checked\": 2, \"files_formatted\": 0, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"${std.path.join(project.clone(), "needs.gd")}\"], \"files_skipped\": 1, \"diffs\": [], \"check\": true, \"diff\": false}")
+        assert std.text.contains(stdout.clone(), "\"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'format' exited with status 1.\", \"hint\": null}]}")
+        assert !std.text.contains(stdout.clone(), "Warning: Skipping")
+        assert !std.text.contains(stdout, "\n{")
+        assert std.text.contains(stderr.clone(), "Warning: Skipping $bad: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n")
+        assert std.text.contains(stderr, "1 file(s) need formatting, 2 files checked\n")
+
+        let payload = format_data_json(
+            format_result(4u64, 2u64, 1u64, ["a.gd"], 1u64, ["--- a.gd\n"]),
+            false,
+            true
+        )
+        assert payload == "{\"files_checked\": 4, \"files_formatted\": 2, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"a.gd\"], \"files_skipped\": 1, \"diffs\": [\"--- a.gd\\n\"], \"check\": false, \"diff\": true}"
+    }
+}
+
+test "format accepts validates and ignores jobs and no-cache while remaining serial" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtjobs")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        format_write(
+            project.clone(),
+            "gd-tools.toml",
+            "[format]\njobs = 4\ncache = true\n"
+        )?
+        format_write(project.clone(), "a.gd", "extends Node\nfunc _ready():\n    pass\n")?
+        let a_path = std.path.join(project.clone(), "a.gd")
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_format_command(
+            true,
+            Option.Some(project.clone()),
+            false,
+            false,
+            format_argv(["--jobs", "2", "--no-cache", a_path.clone()])
+        )
+        assert code == 0u8
+        let stdout = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(stdout.clone(), "\"files_checked\": 1, \"files_formatted\": 1")
+        assert std.text.contains(stdout, "\"check\": false, \"diff\": false")
+        assert format_read(a_path)? == "extends Node\n\n\nfunc _ready():\n\tpass\n"
+    }
+}
+
+test "format json no-files warning appears in envelope and diagnostics stay on stderr" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtempty")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        let empty = tmp.join("empty")?
+        std.sys.Fs.make_dir_all(empty.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_format_command(
+            true,
+            Option.Some(project.clone()),
+            false,
+            false,
+            format_argv([empty.clone()])
+        )
+        assert code == 0u8
+        let stdout = std.sys.Stdio.Capture.stdout_text()?
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert stdout == "{\"schema_version\": 1, \"command\": \"format\", \"ok\": true, \"exit_code\": 0, \"data\": {\"files_checked\": 0, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": false, \"diff\": false}, \"warnings\": [\"No .gd files found.\"], \"errors\": []}\n"
+        assert stderr == "No .gd files found.\n"
+    }
+}
+
+test "format -q suppresses no-files message and envelope warning but keeps skip warnings" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtquiet")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        let empty = tmp.join("empty")?
+        std.sys.Fs.make_dir_all(empty.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let human = run_cli(format_argv(["-p", project.clone(), "-q", "format", empty.clone()]))
+        assert human == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let json = run_cli(format_argv(["-p", project.clone(), "-q", "--json", "format", empty.clone()]))
+        assert json == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"format\", \"ok\": true, \"exit_code\": 0, \"data\": {\"files_checked\": 0, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": false, \"diff\": false}, \"warnings\": [], \"errors\": []}\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        // Skip warnings use click.echo(err=True) upstream, so -q does not suppress them.
+        format_write(empty.clone(), "bad.gd", "extends Node\n\nfunc ():\n\tpass\n")?
+        let bad = std.path.join(empty.clone(), "bad.gd")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let skipped = run_cli(format_argv(["-p", project.clone(), "-q", "format", bad.clone()]))
+        assert skipped == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.text.starts_with(
+            std.sys.Stdio.Capture.stderr_text()?,
+            "Warning: Skipping $bad: Unexpected token Token('LPAR', '(') at line 3, column 6.\n"
+        )
+    }
+}

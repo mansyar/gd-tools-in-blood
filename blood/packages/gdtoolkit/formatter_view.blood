@@ -1,0 +1,473 @@
+namespace gdtoolkit;
+
+/// Result of the native formatter. Phase 1 returns formatted UTF-8 text or a
+/// structured syntax failure matching the pinned `SyntaxErrorInfo` shape;
+/// Phase 2 adds safety-check failures and comment/region restoration.
+pub enum FormatResult {
+    Ok { code: str },
+    SyntaxError { error: SyntaxErrorInfo },
+}
+
+/// Lossless source + CST view shared by the formatter's rendering passes.
+/// Lines are 1-based, mirroring the pinned `["", *gdscript_code.splitlines()]`.
+pub struct FmtView {
+    pub source: str,
+    pub cst: gdscript.Cst,
+    pub code_lines: Vec<str>,
+    pub cst_lossless: bool,
+}
+
+pub fn FmtView.new(move source: str, move cst: gdscript.Cst) -> FmtView {
+    let split = source.lines()
+    let lines: Vec<str> = [""]
+    let i = 0
+    while i < split.len() {
+        lines.push(split[i].clone())
+        i += 1
+    }
+    let lossless = cst.is_lossless(source)
+    FmtView {
+        source: source,
+        cst: cst,
+        code_lines: lines,
+        cst_lossless: lossless,
+    }
+}
+
+/// Translate a parser diagnostic into the pinned structured error shape.
+pub fn fmt_error_from_diagnostic(diag: gdscript.ParseDiagnostic) -> SyntaxErrorInfo {
+    syntax_error_from_diagnostic(diag)
+}
+
+/// Build a structured error for a well-parsed but structurally unusable CST.
+pub fn fmt_tree_invariant_error(move message: str) -> SyntaxErrorInfo {
+    let empty_tokens: Vec<SyntaxTokenInfo> = []
+    let empty_names: Vec<str> = []
+    SyntaxErrorInfo {
+        error_kind: "TreeInvariantViolation",
+        message: message,
+        line: .None,
+        column: .None,
+        offset: .None,
+        token: .None,
+        expected: empty_names,
+        allowed: [],
+        char: .None,
+        previous_tokens: empty_tokens,
+    }
+}
+
+/// Empty statement block IndexError pinned by upstream gdtoolkit 4.8.0
+/// (`_get_block_source_indent` indexes `statements[0]`).
+pub fn fmt_empty_block_error() -> SyntaxErrorInfo {
+    let empty_tokens: Vec<SyntaxTokenInfo> = []
+    let empty_names: Vec<str> = []
+    SyntaxErrorInfo {
+        error_kind: "IndexError",
+        message: "list index out of range",
+        line: .None,
+        column: .None,
+        offset: .None,
+        token: .None,
+        expected: empty_names,
+        allowed: [],
+        char: .None,
+        previous_tokens: empty_tokens,
+    }
+}
+
+/// 1-based source line; out-of-range lines yield an empty string.
+pub fn fmt_source_line(view: FmtView, line: u64) -> str {
+    if line == 0 || line >= view.code_lines.len() {
+        return ""
+    }
+    view.code_lines[line].clone()
+}
+
+pub fn fmt_source_line_count(view: FmtView) -> u64 {
+    view.code_lines.len()
+}
+
+pub fn fmt_span_line(view: FmtView, span: gdscript.Span) -> u64 {
+    gdscript.location_at(view.source, span.start).line
+}
+
+pub fn fmt_span_end_line(view: FmtView, span: gdscript.Span) -> u64 {
+    if span.end > span.start {
+        gdscript.location_at(view.source, span.end - 1).line
+    } else {
+        gdscript.location_at(view.source, span.start).line
+    }
+}
+
+pub fn fmt_node_span(view: FmtView, id: u64) -> gdscript.Span {
+    match view.cst.node_span(id) {
+        .Some(span) => span,
+        .None => gdscript.Span { start: 0, end: 0 }
+    }
+}
+
+/// First/last real token spans of a node. CST node spans include leading
+/// trivia (such as comments), while pinned `get_line`/`get_end_line` derive
+/// from tokens; using the token spans keeps source-line attribution exact.
+fn fmt_first_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
+    let tokens = fmt_subtree_tokens(view, id)
+    if tokens.len() == 0 {
+        return .None
+    }
+    let best = tokens[0].span
+    let i = 1
+    while i < tokens.len() {
+        if tokens[i].span.start < best.start {
+            best = tokens[i].span
+        }
+        i += 1
+    }
+    .Some(best)
+}
+
+fn fmt_last_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
+    let tokens = fmt_subtree_tokens(view, id)
+    if tokens.len() == 0 {
+        return .None
+    }
+    let best = tokens[0].span
+    let i = 1
+    while i < tokens.len() {
+        if tokens[i].span.end > best.end {
+            best = tokens[i].span
+        }
+        i += 1
+    }
+    .Some(best)
+}
+
+pub fn fmt_node_line(view: FmtView, id: u64) -> u64 {
+    match fmt_first_token_span(view, id) {
+        .Some(span) => fmt_span_line(view, span),
+        .None => fmt_span_line(view, fmt_node_span(view, id)),
+    }
+}
+
+pub fn fmt_node_end_line(view: FmtView, id: u64) -> u64 {
+    match fmt_last_token_span(view, id) {
+        .Some(span) => fmt_span_end_line(view, span),
+        .None => fmt_span_end_line(view, fmt_node_span(view, id)),
+    }
+}
+
+pub fn fmt_node_column(view: FmtView, id: u64) -> u64 {
+    match fmt_first_token_span(view, id) {
+        .Some(span) => gdscript.location_at(view.source, span.start).column,
+        .None => gdscript.location_at(view.source, fmt_node_span(view, id).start).column,
+    }
+}
+
+pub fn fmt_node_kind(view: FmtView, id: u64) -> Option<gdscript.CstNodeKind> {
+    view.cst.node_kind(id)
+}
+
+pub fn children_of(view: FmtView, id: u64) -> Vec<gdscript.CstChild> {
+    fmt_direct_children(view, id)
+}
+
+pub fn fmt_child_count(view: FmtView, id: u64) -> u64 {
+    view.cst.node_child_count(id)
+}
+
+/// First non-synthetic token kind in the direct leaves of `id`, if any.
+pub fn fmt_direct_token_kind(view: FmtView, child: gdscript.CstChild) -> Option<gdscript.TokenKind> {
+    match child {
+        gdscript.CstChild.Node(_) => .None,
+        gdscript.CstChild.Leaf(leaf) => {
+            let token = fmt_leaf_token(view, leaf)
+            match token {
+                .Some(t) => .Some(t.kind),
+                .None => .None
+            }
+        }
+    }
+}
+
+/// Kind of the next real direct token after `from`, skipping trivia leaves.
+pub fn fmt_next_token_kind(
+    view: FmtView,
+    children: Vec<gdscript.CstChild>,
+    from: u64,
+) -> Option<gdscript.TokenKind> {
+    let j = from + 1
+    while j < children.len() {
+        match children[j] {
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(t) => { return .Some(t.kind) }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => { return .None }
+        }
+        j += 1
+    }
+    .None
+}
+
+/// Index of the first direct leaf with `kind`, if any.
+pub fn fmt_find_direct_token_kind(
+    view: FmtView,
+    children: Vec<gdscript.CstChild>,
+    kind: gdscript.TokenKind,
+) -> Option<u64> {
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(_) => {}
+            gdscript.CstChild.Leaf(leaf) => {
+                let token = fmt_leaf_token(view, leaf)
+                if token is .Some(t) && t.kind == kind {
+                    return .Some(i)
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn fmt_direct_children(view: FmtView, id: u64) -> Vec<gdscript.CstChild> {
+    let out: Vec<gdscript.CstChild> = []
+    let count = view.cst.node_child_count(id)
+    let i = 0
+    while i < count {
+        match view.cst.child_at(id, i) {
+            .Some(child) => out.push(child),
+            .None => {}
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_direct_node_ids(view: FmtView, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = fmt_direct_children(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(child_id) => out.push(child_id),
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_direct_leaf_ids(view: FmtView, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let children = fmt_direct_children(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(_) => {}
+            gdscript.CstChild.Leaf(leaf_id) => out.push(leaf_id),
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_leaf_token(view: FmtView, leaf_id: u64) -> Option<gdscript.Token> {
+    match view.cst.leaf_at(leaf_id) {
+        .Some(gdscript.LexItem.Token(token)) => .Some(token),
+        _ => .None
+    }
+}
+
+/// Ordered real (non-synthetic) tokens belonging directly to `id`.
+pub fn fmt_direct_tokens(view: FmtView, id: u64) -> Vec<gdscript.Token> {
+    let out: Vec<gdscript.Token> = []
+    let leaves = fmt_direct_leaf_ids(view, id)
+    let i = 0
+    while i < leaves.len() {
+        match fmt_leaf_token(view, leaves[i]) {
+            .Some(token) => {
+                if !token.synthetic {
+                    out.push(token)
+                }
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    out
+}
+
+/// Ordered real tokens in the entire subtree rooted at `id`, in source order.
+/// Used for expressions whose operator tokens can live at any CST depth.
+pub fn fmt_subtree_tokens(view: FmtView, id: u64) -> Vec<gdscript.Token> {
+    let out: Vec<gdscript.Token> = []
+    let ids = view.cst.walk_preorder(id)
+    let i = 0
+    while i < ids.len() {
+        let leaves = fmt_direct_leaf_ids(view, ids[i])
+        let j = 0
+        while j < leaves.len() {
+            match fmt_leaf_token(view, leaves[j]) {
+                .Some(token) => {
+                    if !token.synthetic {
+                        out.push(token)
+                    }
+                }
+                .None => {}
+            }
+            j += 1
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_token_text(view: FmtView, token: gdscript.Token) -> str {
+    if token.span.end <= token.span.start || token.span.end > view.source.len() {
+        return ""
+    }
+    view.source[token.span.start..token.span.end].clone()
+}
+
+pub fn fmt_leaf_text(view: FmtView, leaf_id: u64) -> str {
+    match fmt_leaf_token(view, leaf_id) {
+        .Some(token) => fmt_token_text(view, token),
+        .None => ""
+    }
+}
+
+pub fn fmt_node_text(view: FmtView, id: u64) -> str {
+    view.cst.node_text(view.source, id)
+}
+
+/// First direct real token with the requested kind.
+pub fn fmt_find_direct_token(view: FmtView, id: u64, kind: gdscript.TokenKind) -> Option<gdscript.Token> {
+    let tokens = fmt_direct_tokens(view, id)
+    let i = 0
+    while i < tokens.len() {
+        if tokens[i].kind == kind {
+            return .Some(tokens[i])
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn fmt_has_direct_token(view: FmtView, id: u64, kind: gdscript.TokenKind) -> bool {
+    fmt_find_direct_token(view, id, kind).is_some()
+}
+
+/// First child node of the requested kind among direct children.
+pub fn fmt_first_child_node(view: FmtView, id: u64, kind: gdscript.CstNodeKind) -> Option<u64> {
+    let nodes = fmt_direct_node_ids(view, id)
+    let i = 0
+    while i < nodes.len() {
+        if fmt_node_kind(view, nodes[i]) is .Some(k) {
+            if k == kind {
+                return .Some(nodes[i])
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn fmt_last_child_node(view: FmtView, id: u64, kind: gdscript.CstNodeKind) -> Option<u64> {
+    let nodes = fmt_direct_node_ids(view, id)
+    let found: Option<u64> = .None
+    let i = 0
+    while i < nodes.len() {
+        if fmt_node_kind(view, nodes[i]) is .Some(k) && k == kind {
+            found = .Some(nodes[i])
+        }
+        i += 1
+    }
+    found
+}
+
+/// Pinned Lark-style statement name used as the blank-line table key.
+pub fn fmt_statement_name(view: FmtView, id: u64) -> str {
+    match fmt_node_kind(view, id) {
+        .Some(.ClassDef) => "class_def",
+        .Some(.FuncDef) => {
+            if fmt_first_child_node(view, id, .Suite) is .None {
+                "abstract_func_def"
+            } else if fmt_has_direct_token(view, id, .KeywordStatic) {
+                "static_func_def"
+            } else {
+                "func_def"
+            }
+        }
+        .Some(.Annotation) => {
+            let tokens = fmt_direct_tokens(view, id)
+            if tokens.len() > 1 {
+                fmt_token_text(view, tokens[1])
+            } else {
+                "annotation"
+            }
+        }
+        .Some(.SimpleStmt) => {
+            let children = fmt_direct_node_ids(view, id)
+            if children.len() > 0 {
+                fmt_statement_name(view, children[0])
+            } else {
+                "simple_stmt"
+            }
+        }
+        _ => "other",
+    }
+}
+
+/// Expand leading tabs to 4-column stops, matching Python's `expandtabs(4)`.
+pub fn fmt_source_indent(line: str) -> u64 {
+    let col: u64 = 0
+    let i = 0
+    while i < line.len() {
+        let byte = line.byte(i)
+        if byte == 32 {
+            col += 1
+        } else if byte == 9 {
+            col += 4 - (col % 4)
+        } else if byte == 13 || byte == 10 {
+            break
+        } else {
+            break
+        }
+        i += 1
+    }
+    col
+}
+
+/// Leading whitespace prefix of a source line.
+pub fn fmt_indent_prefix(line: str) -> str {
+    let i = 0
+    while i < line.len() {
+        let byte = line.byte(i)
+        if byte == 32 || byte == 9 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    line[0..i].clone()
+}
+
+/// Collapse runs of blank strings into at most one, matching `_squeeze_lines`.
+pub fn fmt_squeeze_lines(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let previous_empty: bool = false
+    let i = 0
+    while i < lines.len() {
+        let is_empty = lines[i].is_empty()
+        if !is_empty || !previous_empty {
+            out.push(lines[i].clone())
+        }
+        previous_empty = is_empty
+        i += 1
+    }
+    out
+}

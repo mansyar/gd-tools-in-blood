@@ -1,17 +1,20 @@
 # Blood workspace
 
 This directory is the Blood workspace for the native `gd-tools` replacement.
-It contains three product packages (including `gdscript`, the implemented
-lossless GDScript parser; `gdtoolkit`, which implements the linter engine; and
-`gdtools`, which implements the shared config/CLI contract, `gdtools lint`, and
-the native test runner), three dev-only members (`gdscriptprobe`, `lintprobe`,
-and `runtimeprobes`), and pinned Linux CI. Remaining feature work (formatter,
-coverage) is tracked by later tracks; persistent lint cache and parallel worker
-execution are deferred optimization debt. Authoritative contracts:
+It contains three product packages (`gdscript`, the implemented lossless
+GDScript parser; `gdtoolkit`, which implements the linter and formatter engines;
+and `gdtools`, which implements the shared config/CLI contract, `gdtools lint`,
+`gdtools format`, and the native test runner), four dev-only members
+(`gdscriptprobe`, `lintprobe`, `formatprobe`, and `runtimeprobes`), and pinned
+Linux CI. Remaining feature work (coverage) is tracked by later tracks;
+persistent lint/format caches and parallel worker execution are deferred
+optimization debt. Authoritative contracts:
 [`../docs/parser-contract.md`](../docs/parser-contract.md) for the parser
 API/CST/diagnostics/probe/comparator,
 [`../docs/native-linter.md`](../docs/native-linter.md) for the linter engine,
 config, rules/directives, CLI formats, probe/comparator, and divergences,
+[`../docs/native-formatter.md`](../docs/native-formatter.md) for the formatter
+engine API, safety gates, CLI/config contract, probe/comparator, and divergences,
 [`../docs/cli-contract.md`](../docs/cli-contract.md) for the shared CLI, and
 [`../docs/native-test-runner.md`](../docs/native-test-runner.md) for the
 native `gdtools test` runner.
@@ -19,26 +22,28 @@ native `gdtools test` runner.
 ## Layout and package boundaries
 
 `workspace.blood` declares three product members plus the dev-only
-`gdscriptprobe`, `lintprobe`, and `runtimeprobes` members:
+`gdscriptprobe`, `lintprobe`, `formatprobe`, and `runtimeprobes` members:
 
 | Package | Path | Responsibility | Depends on |
 | --- | --- | --- | --- |
 | `gdscript` | `packages/gdscript` | Lossless GDScript lexer/parser, CST/trivia, diagnostics, recovery | none |
-| `gdtoolkit` | `packages/gdtoolkit` | Native linter engine/config/directives; formatter and coverage planning | `gdscript`, `yaml` |
-| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON, `lint` command/reports, native test runner | `gdscript`, `gdtoolkit`, `toml` |
+| `gdtoolkit` | `packages/gdtoolkit` | Native linter engine/config/directives, formatter engine and safety checks; coverage planning | `gdscript`, `yaml` |
+| `gdtools` | `packages/gdtools` | Shared config/CLI contract, config/discovery, filesystem, JSON, `lint` and `format` commands/reports, native test runner | `gdscript`, `gdtoolkit`, `toml` |
 | `gdscriptprobe` | `packages/gdscriptprobe` | Dev-only parser observation probe for `compare-native-parser` | `gdscript` |
 | `lintprobe` | `packages/lintprobe` | Dev-only linter observation probe for `compare-native-linter` | `gdscript`, `gdtoolkit` |
+| `formatprobe` | `packages/formatprobe` | Dev-only formatter observation probe for `compare-native-formatter` | `gdscript`, `gdtoolkit` |
 | `runtimeprobes` | `packages/runtimeprobes` | Dev-only Linux capability probes and self-child fixtures | `toml`, `yaml`, `watch` (`pkg/*`, with transitive `walk`) |
 
 Dependency direction is one-way and acyclic: `gdscript` ← `gdtoolkit` ←
 `gdtools`. `gdtools` is the only product package with an entry point
 (`entry: "gdtools.main"`); `gdscriptprobe` (`entry: "gdscriptprobe.main"`),
-`lintprobe` (`entry: "lintprobe.main"`), and `runtimeprobes`
+`lintprobe` (`entry: "lintprobe.main"`), `formatprobe`
+(`entry: "formatprobe.main"`), and `runtimeprobes`
 (`entry: "runtimeprobes.main"`) have dev-only entry points. No product package
-depends on `gdscriptprobe`, `lintprobe`, or `runtimeprobes`. Each package
-exposes tested public surface (including the shared config/CLI contract in
-`gdtools`) so workspace test discovery covers all six members, including the
-cross-package edges.
+depends on `gdscriptprobe`, `lintprobe`, `formatprobe`, or `runtimeprobes`. Each
+package exposes tested public surface (including the shared config/CLI contract
+in `gdtools`) so workspace test discovery covers all seven members, including
+the cross-package edges.
 
 Capabilities are declared explicitly and kept minimal for the code present.
 The `gdscript` grammar/lexer library declares no capabilities (std-only), and
@@ -51,6 +56,11 @@ The dev-only `lintprobe.main` entry point uses `std.sys.Env`, `std.sys.Stdio`,
 and `std.sys.Fs` to read a materialized gdlint YAML config and UTF-8 inputs and
 emit deterministic JSON lint observations; its manifest declares
 `ffi: Ffi {}` and it depends only on `gdscript` and `gdtoolkit` (no
+Python/`compat`).
+The dev-only `formatprobe.main` entry point uses `std.sys.Env`,
+`std.sys.Stdio`, and `std.sys.Fs` to read UTF-8 inputs and emit deterministic
+JSON formatter observations (`formatprobe --batch <path>...`); its manifest
+declares `ffi: Ffi {}` and it depends only on `gdscript` and `gdtoolkit` (no
 Python/`compat`).
 The `gdtools.main` entry point uses `std.sys.Env` (for `std.os.args()`),
 `std.sys.Stdio`, and `std.sys.Fs` (for project/config discovery and schema
@@ -80,13 +90,14 @@ blood lint                                             # lint findings
 blood test                                             # package tests
 blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe  # dev-only parser probe
 blood build lintprobe.main -o .blood/bin/lintprobe     # dev-only linter probe
+blood build formatprobe.main -o .blood/bin/formatprobe # dev-only formatter probe
 blood build gdtools.main -o .blood/bin/gdtools         # standalone native binary
 .blood/bin/gdtools --smoke                             # prints gdtools-dev-smoke-ok, exits 0
 ```
 
 The build output paths are `blood/.blood/bin/gdtools`,
-`blood/.blood/bin/gdscriptprobe`, and `blood/.blood/bin/lintprobe` for the
-dev-only probes. Build caches and binaries under `blood/.blood/` are disposable
+`blood/.blood/bin/gdscriptprobe`, `blood/.blood/bin/lintprobe`, and
+`blood/.blood/bin/formatprobe` for the dev-only probes. Build caches and binaries under `blood/.blood/` are disposable
 and gitignored.
 
 ## Native parser (`gdscript`) and probe (`gdscriptprobe`)
@@ -155,6 +166,42 @@ styling, deterministic serial execution without persistent cache or parallel
 workers), and format examples are in
 [`../docs/native-linter.md`](../docs/native-linter.md).
 
+## Native formatter (`gdtoolkit` and `formatprobe`)
+
+`packages/gdtoolkit` also implements the pure-Blood GDScript formatter:
+`format_code` / `format_code_default` (100-column wrap, tab indent by default,
+`spaces_for_indent` API-only option) and `check_formatting_safety` /
+`check_formatting_safety_default` with three safety gates in pinned order
+(comment persistence, tree invariant, formatting stability), plus
+`# gdformat: off/on` region restoration. `FormatResult` is `.Ok { code }` or
+`.SyntaxError { error }`; `FormatSafetyResult` adds
+`.CommentPersistenceViolation`, `.TreeInvariantViolation`, and
+`.FormattingStabilityViolation`.
+
+`formatprobe` is dev-only (not a product artifact; no product package depends on
+it). It reads UTF-8 files and emits compact JSON observations
+(`{"schema_version":1,"inputs":[{"path","status","code","error"}]}`) for
+`compare-native-formatter`:
+
+```bash
+cd blood
+blood build formatprobe.main -o .blood/bin/formatprobe
+blood build gdtools.main -o .blood/bin/gdtools
+cd ..
+compat/.venv/bin/python -m gdtools_oracle compare-native-formatter \
+  --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools
+```
+
+The comparator checks 460/460 exact UTF-8 formatted outputs and 27/27 canonical
+structured errors (487 corpus observations), plus 3/3 runner goldens (`format`,
+`check`, `diff`), reporting `checked: 490, mismatches: []`. The engine API,
+safety gates, config/CLI options, mode/warning/diff/JSON-envelope/exit-code
+behavior, comparator details, intentional divergences (serial no-cache/no-worker
+execution while validating options, structured config errors, no standalone
+`gdformat`, non-byte-matched ANSI styling and human-mode differences), and
+deferred cache/parallel debt are in
+[`../docs/native-formatter.md`](../docs/native-formatter.md).
+
 ## Native CLI (`gdtools`)
 
 The `gdtools` executable implements the shared config/CLI contract documented
@@ -174,6 +221,10 @@ in [docs/cli-contract.md](../docs/cli-contract.md):
 .blood/bin/gdtools lint --report-format sarif .   # machine-readable lint report
 .blood/bin/gdtools lint --lint-config gdlintrc .  # explicit gdlint config
 .blood/bin/gdtools --json lint .                  # one JSON envelope with lint counts/issues
+.blood/bin/gdtools format path/to/file.gd         # format GDScript files in place
+.blood/bin/gdtools format --check .               # check without writing
+.blood/bin/gdtools format --diff .                # print unified diffs without writing
+.blood/bin/gdtools --json format .                # one JSON envelope with format counts/diffs
 ```
 
 Run it from any directory inside a Godot project (a directory tree containing
@@ -184,7 +235,25 @@ accepts `toml`), `test` accepts `PATHS...`, `--runtime`, `--suite`, `--test`,
 `--tag`, `--test-timeout`, `--timeout`, `--junit-xml`, and `--no-exit-code`,
 and `lint` accepts `PATHS...`, `--report-format [text|json|github-actions|sarif]`,
 `--fix` (accepted read-only warning), `--lint-config PATH`, `-j/--jobs INTEGER`,
-and `--no-cache`.
+and `--no-cache`, and `format` accepts `PATHS...`, `--check`, `--diff`,
+`-j/--jobs INTEGER RANGE [x>=1]`, and `--no-cache`.
+
+`gdtools format` discovers `.gd` files with `format.exclude` (default
+`["addons", ".godot", ".gd-tools", ".git"]`), formats with
+`format.max_line_length` (default 100) using `gdtoolkit.format_code`, runs the
+three `check_formatting_safety` gates before writing, and skips files with
+pinned `Warning: Skipping <path>: <message>` warnings on syntax errors or safety
+violations. `--check` checks without writing and reports files needing
+formatting; `--diff` emits unified diffs without writing (human diff rendering
+shows tabs as three spaces, while `data.diffs` keeps raw tabs). `--check` and
+`--diff` conflict (exit 2). It exits 1 on skipped files or `--check` files
+needing formatting, otherwise 0; root `--json` emits a `CommandOk` envelope
+with `data` key order `files_checked, files_formatted, files_needing_format,
+files_needing_format_paths, files_skipped, diffs, check, diff`. `--jobs`,
+`--no-cache`, `format.jobs`, and `format.cache` are accepted and validated, but
+execution is deterministic serial with no persistent cache or worker side
+effects. See [`../docs/native-formatter.md`](../docs/native-formatter.md) and
+[`../docs/cli-contract.md`](../docs/cli-contract.md).
 
 `gdtools lint` resolves gdlint config from `--lint-config`, then project-root
 `gdlintrc`/`.gdlintrc` (or walks upward from cwd outside a project), then
@@ -210,12 +279,14 @@ discovery/filtering, the pipeline, both addons' sync semantics, JSON/JUnit
 outputs, and the intentional divergences — is in
 [docs/native-test-runner.md](../docs/native-test-runner.md).
 
-Exit codes are 0 for success/warnings-only (including an all-skipped test run
-and lint runs with no issues or no `.gd` files), 1 for schema/validation
-failures, failing tests, and lint runs with errors, 2 for config/usage/root,
-lint usage/config/discovery, and runner-infrastructure exits, and 130 for an
-interrupted test run (see the contract docs for the full tables, envelope
-shape, config defaults, and discovery rules).
+Exit codes are 0 for success/warnings-only (including an all-skipped test run,
+lint runs with no issues or no `.gd` files, and format runs with no skipped
+files), 1 for schema/validation failures, failing tests, lint runs with errors,
+and format runs with skipped files or `--check` files needing formatting, 2 for
+config/usage/root, lint usage/config/discovery, format usage/config conflicts,
+and runner-infrastructure exits, and 130 for an interrupted test run (see the
+contract docs for the full tables, envelope shape, config defaults, and
+discovery rules).
 
 The binary still accepts the hidden internal `--smoke` flag, which prints
 `gdtools-dev-smoke-ok` with exit 0 for startup/linkage/CI smoke checks. It is
@@ -286,12 +357,14 @@ releases.
 - `contract`: provisions Python 3.11, runs `bash compat/bootstrap.sh`, and then
   checks the oracle manifest, verifies committed goldens, and runs the oracle
   unit tests. It also uses pinned Blood 0.0.19 (with Clang/LLD 18 and
-  `blood pkg fetch`) to build `gdscriptprobe.main`, `lintprobe.main`, and
-  `gdtools.main`, runs
-  `compare-native-parser --binary blood/.blood/bin/gdscriptprobe`, and runs
+  `blood pkg fetch`) to build `gdscriptprobe.main`, `lintprobe.main`,
+  `formatprobe.main`, and `gdtools.main`, runs
+  `compare-native-parser --binary blood/.blood/bin/gdscriptprobe`,
   `compare-native-linter --probe blood/.blood/bin/lintprobe --binary
-  blood/.blood/bin/gdtools`, so parser and linter parity are enforced with
-  pinned tooling while the `linux` job remains Python-free. It never feeds
+  blood/.blood/bin/gdtools`, and
+  `compare-native-formatter --probe blood/.blood/bin/formatprobe --binary
+  blood/.blood/bin/gdtools`, so parser, linter, and formatter parity are
+  enforced with pinned tooling while the `linux` job remains Python-free. It never feeds
   Python or `compat/` into the `linux` job or the shipped binary; `compat/` is
   not present in either Blood package manifest.
 
@@ -314,14 +387,21 @@ releases.
 
 ## Limitations and repository hygiene
 
-Out of scope for the current native implementation (the parser, linter, shared
-config/CLI, and native test-runner vertical slice are implemented):
+Out of scope for the current native implementation (the parser, linter,
+formatter, shared config/CLI, and native test-runner vertical slice are
+implemented):
 
-- Formatter, coverage, and watch behaviour, and their gd-tools commands.
-  Linter cache hits, parallel worker scheduling, and interactive ANSI styling
-  are deferred (the linter currently runs deterministically and serially, and
-  `--jobs`/`--no-cache`/`lint.jobs`/`lint.cache` are accepted and validated
-  without a persistent cache or parallel workers). The native test runner's
+- Coverage and watch behaviour, and their gd-tools commands; there is no
+  standalone `gdformat` binary or indent CLI/config surface
+  (`spaces_for_indent` is API-only). Linter and formatter cache hits, parallel
+  worker scheduling, and interactive ANSI styling are deferred (both commands
+  currently run deterministically and serially, and
+  `--jobs`/`--no-cache`/`lint.jobs`/`lint.cache`/`format.jobs`/`format.cache` are
+  accepted and validated without a persistent cache or parallel workers).
+  Formatter config errors are structured `ConfigError` output without Python
+  TOML parser detail, and human-mode usage/help and ANSI styling may differ
+  while JSON envelopes, error codes/messages, data payloads, and runner
+  observations match. The native test runner's
   deferred flags and surface (parallel,
   durations, coverage runs/thresholds/reports, watch/changed, snapshots,
   sharding, random order, isolation, compact mode, artifact-index publication,

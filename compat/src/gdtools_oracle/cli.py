@@ -126,6 +126,28 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accepted for symmetry; report output is always JSON",
     )
+    formatter_compare = subparsers.add_parser(
+        "compare-native-formatter",
+        help=(
+            "compare native formatter observations and CLI runner parity "
+            "against formatter goldens"
+        ),
+    )
+    formatter_compare.add_argument(
+        "--probe",
+        required=True,
+        help="path to the native format probe executable to compare",
+    )
+    formatter_compare.add_argument(
+        "--binary",
+        required=True,
+        help="path to the native gdtools CLI executable to compare",
+    )
+    formatter_compare.add_argument(
+        "--json",
+        action="store_true",
+        help="accepted for symmetry; report output is always JSON",
+    )
     addon_parser = subparsers.add_parser(
         "addon-assets",
         help=(
@@ -237,6 +259,17 @@ def _dispatch(args: argparse.Namespace) -> int:
         from gdtools_oracle.linter_compare import compare_native_linter
 
         result = compare_native_linter(
+            Path(args.probe),
+            Path(args.binary),
+            root,
+        )
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "compare-native-formatter":
+        from gdtools_oracle.formatter_compare import compare_native_formatter
+
+        result = compare_native_formatter(
             Path(args.probe),
             Path(args.binary),
             root,

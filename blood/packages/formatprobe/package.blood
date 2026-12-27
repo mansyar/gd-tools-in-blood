@@ -1,0 +1,10 @@
+Package {
+    name: "formatprobe"
+    version: "0.1.0"
+    entry: "formatprobe.main"
+    deps: [
+        Dep { name: "gdscript" },
+        Dep { name: "gdtoolkit" }
+    ]
+    ffi: Ffi {}
+}

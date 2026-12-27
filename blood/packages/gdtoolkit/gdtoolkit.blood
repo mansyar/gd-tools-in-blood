@@ -28,11 +28,11 @@ pub enum LintResult {
     ConfigError { error: ConfigError },
 }
 
-fn token_info(token: gdscript.DiagnosticToken) -> SyntaxTokenInfo {
+pub fn token_info(token: gdscript.DiagnosticToken) -> SyntaxTokenInfo {
     SyntaxTokenInfo { token_type: token.token_type.clone(), value: token.value.clone() }
 }
 
-fn syntax_error_from_diagnostic(diag: gdscript.ParseDiagnostic) -> SyntaxErrorInfo {
+pub fn syntax_error_from_diagnostic(diag: gdscript.ParseDiagnostic) -> SyntaxErrorInfo {
     let line: Option<u64> = if diag.has_location { .Some(diag.location.line) } else { .None }
     let column: Option<u64> = if diag.has_location { .Some(diag.location.column) } else { .None }
     let offset: Option<u64> = if diag.has_location { .Some(diag.location.offset) } else { .None }

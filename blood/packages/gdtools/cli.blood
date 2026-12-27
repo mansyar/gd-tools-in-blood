@@ -18,6 +18,7 @@ Options:
 
 Commands:
   config         Configuration management commands.
+  format         Format GDScript files.
   lint           Lint GDScript files.
   test           Run the native test suites.
 "##
@@ -148,6 +149,9 @@ priv fn parse_error_command(args: Vec<str>) -> str {
         }
         if arg == "test" {
             return "test"
+        }
+        if arg == "format" {
+            return "format"
         }
         if arg == "lint" {
             return "lint"
@@ -801,7 +805,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
                 return exit_code
             }
             if v && q {
-                let invoked = if cmd == "config" { "config" } else if cmd == "test" { "test" } else if cmd == "lint" { "lint" } else { "cli" }
+                let invoked = if cmd == "config" { "config" } else if cmd == "test" { "test" } else if cmd == "format" { "format" } else if cmd == "lint" { "lint" } else { "cli" }
                 write_stderr("Error: --verbose and --quiet are mutually exclusive.\n")
                 if root_json {
                     let failure = command_error_entry(invoked, 2)
@@ -814,6 +818,9 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             }
             if cmd == "test" {
                 return run_test_command(root_json, proj, v, q, tail)
+            }
+            if cmd == "format" {
+                return run_format_command(root_json, proj, v, q, tail)
             }
             if cmd == "lint" {
                 return run_lint_command(root_json, proj, v, q, tail)

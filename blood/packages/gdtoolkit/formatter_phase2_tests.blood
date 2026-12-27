@@ -1,0 +1,164 @@
+namespace gdtoolkit
+
+// Phase 2 coverage: wrapping, comments, untouched regions, indent options,
+// safety gates, and idempotence over representative constructs.
+priv fn phase2_expect_ok(move result: FormatResult) -> str {
+    match result {
+        FormatResult.Ok { code } => code,
+        FormatResult.SyntaxError { error: e } => {
+            let _s = dbg("unexpected syntax error: ${e.error_kind}: ${e.message}")
+            assert false
+            ""
+        }
+    }
+}
+
+test "phase2 line-length wrapping and exact boundaries" {
+    let call = "func f():\n\tprint(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\")\n"
+    assert phase2_expect_ok(format_code(call, 40, .None, .None, .None))
+        == "func f():\n\tprint(\n\t\t\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n\t\t\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n\t)\n"
+    assert phase2_expect_ok(format_code(call, 100, .None, .None, .None)) == call
+
+    let array = "var xs = [1111111111, 2222222222, 3333333333, 4444444444, 5555555555]\n"
+    assert phase2_expect_ok(format_code(array, 30, .None, .None, .None))
+        == "var xs = [\n\t1111111111,\n\t2222222222,\n\t3333333333,\n\t4444444444,\n\t5555555555\n]\n"
+    assert phase2_expect_ok(format_code("var x = [1, 2, 3]\n", 16, .None, .None, .None))
+        == "var x = [\n\t1, 2, 3\n]\n"
+    assert phase2_expect_ok(format_code("var x = [1, 2, 3]\n", 17, .None, .None, .None))
+        == "var x = [1, 2, 3]\n"
+
+    let header = "func very_long_function_name(argument_one: int, argument_two: String, argument_three: float) -> bool:\n\treturn true\n"
+    assert phase2_expect_ok(format_code(header, 40, .None, .None, .None))
+        == "func very_long_function_name(\n\targument_one: int,\n\targument_two: String,\n\targument_three: float\n) -> bool:\n\treturn true\n"
+}
+
+test "phase2 unbreakable tokens and multiline strings" {
+    let long_token = "var x = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+    assert phase2_expect_ok(format_code(long_token, 20, .None, .None, .None)) == long_token
+    let multiline = "var s = \"\"\"hello\nworld\"\"\"\n"
+    assert phase2_expect_ok(format_code(multiline, 20, .None, .None, .None)) == multiline
+    let chain = "var x = foo().bar().baz().qux().quux().corge().grault().garply().waldo()\n"
+    assert phase2_expect_ok(format_code(chain, 30, .None, .None, .None))
+        == "var x = (\n\tfoo()\n\t. bar()\n\t. baz()\n\t. qux()\n\t. quux()\n\t. corge()\n\t. grault()\n\t. garply()\n\t. waldo()\n)\n"
+}
+
+test "phase2 inline and standalone comments" {
+    let src = "var x = 1 # inline\n# standalone\nfunc f():\n\tpass\n"
+    assert phase2_expect_ok(format_code_default(src))
+        == "var x = 1  # inline\n\n\n# standalone\nfunc f():\n\tpass\n"
+    let wrapped = "var xs = [1111111111, # first\n2222222222, 3333333333]\n"
+    assert phase2_expect_ok(format_code(wrapped, 30, .None, .None, .None))
+        == "var xs = [\n\t1111111111,  # first\n\t2222222222,\n\t3333333333\n]\n"
+    assert phase2_expect_ok(format_code_default("# only a comment\n"))
+        == "# only a comment\n"
+}
+
+test "phase2 untouched regions and marker variants" {
+    let region_src = "var a=1\n# gdformat: off\nvar   b  =  2\n# gdformat: on\nvar c=3\n"
+    assert phase2_expect_ok(format_code_default(region_src))
+        == "var a = 1\n# gdformat: off\nvar   b  =  2\n# gdformat: on\nvar c = 3\n"
+
+    let unclosed = "var a=1\n#gdformat  :  off\nvar   b  =  2\n"
+    assert phase2_expect_ok(format_code_default(unclosed))
+        == "var a = 1\n#gdformat  :  off\nvar   b  =  2\n"
+
+    let multiple = "var a=1\n# gdformat: off\nvar   b  =  2\n# gdformat: on\nvar c=3\n#gdformat:off\nvar   d  =  4\n"
+    assert phase2_expect_ok(format_code_default(multiple))
+        == "var a = 1\n# gdformat: off\nvar   b  =  2\n# gdformat: on\nvar c = 3\n#gdformat:off\nvar   d  =  4\n"
+}
+
+test "phase2 configured spaces_for_indent" {
+    let src = "func f():\n\tif true:\n\t\tprint(1)\n"
+    assert phase2_expect_ok(format_code(src, 100, .Some(2), .None, .None))
+        == "func f():\n  if true:\n    print(1)\n"
+    assert phase2_expect_ok(format_code(src, 100, .None, .None, .None)) == src
+}
+
+test "phase2 safety clean pass and comment persistence violation" {
+    let given = "var x=1\n"
+    let formatted = "var x = 1\n"
+    let clean = check_formatting_safety_default(given, formatted)
+    assert clean is .Ok
+
+    let lost = check_formatting_safety_default("var x = 1 # keep me\n", "var x = 1\n")
+    match lost {
+        FormatSafetyResult.CommentPersistenceViolation(v) => {
+            assert v.missing_comment == "# keep me"
+        }
+        _ => assert false,
+    }
+}
+
+test "phase2 safety tree invariant violation" {
+    let result = check_formatting_safety_default("var x = 1\n", "var x = 2\n")
+    match result {
+        FormatSafetyResult.TreeInvariantViolation(v) => {
+            assert v.diff.contains("--- given")
+            assert v.diff.contains("+")
+            assert v.diff.contains("-")
+        }
+        _ => assert false,
+    }
+}
+
+test "phase2 safety formatting stability violation" {
+    let result = check_formatting_safety("var xs = [1, 2, 3]\n", "var xs = [1, 2, 3] \n", 16, .None, .None, .None, .None, .None)
+    match result {
+        FormatSafetyResult.FormattingStabilityViolation(v) => {
+            assert v.diff.contains("--- given")
+            assert v.diff.contains("var xs = [")
+        }
+        _ => assert false,
+    }
+}
+
+test "phase2 safety formatted parse failure" {
+    let result = check_formatting_safety_default("var x = 1\n", "var = 2\n")
+    match result {
+        FormatSafetyResult.SyntaxError { error } => {
+            assert error.error_kind == "UnexpectedToken"
+            assert error.line is .Some(1)
+        }
+        _ => assert false,
+    }
+}
+
+test "phase2 idempotence matrix" {
+    let inputs: Vec<str> = [
+        "func f():\n\tprint(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\")\n",
+        "var xs = [1111111111, 2222222222, 3333333333, 4444444444, 5555555555]\n",
+        "var x = 1 # inline\n# standalone\nfunc f():\n\tpass\n",
+        "var a=1\n# gdformat: off\nvar   b  =  2\n# gdformat: on\nvar c=3\n",
+        "var s = \"\"\"hello\nworld\"\"\"\n",
+        "var x = foo().bar().baz().qux().quux().corge().grault().garply().waldo()\n",
+        "func very_long_function_name(argument_one: int, argument_two: String, argument_three: float) -> bool:\n\treturn true\n",
+        "extends Node\n\n\nfunc check_value(x: int) -> void:\n\tif x > 10:\n\t\tprint(\"big\")\n\telse:\n\t\tprint(\"small\")\n",
+    ]
+    assert inputs.len() > 0
+    let i = 0
+    while i < inputs.len() {
+        let once = phase2_expect_ok(format_code(inputs[i], 40, .None, .None, .None))
+        let twice = phase2_expect_ok(format_code(once, 40, .None, .None, .None))
+        assert once == twice
+        assert check_formatting_safety(inputs[i], once, 40, .None, .None, .None, .None, .None) is .Ok
+        let once_100 = phase2_expect_ok(format_code(inputs[i], 100, .None, .None, .None))
+        assert phase2_expect_ok(format_code(once_100, 100, .None, .None, .None)) == once_100
+        i += 1
+    }
+}
+
+// Pinned gdtoolkit 4.8.0 measures lines with
+// `len(line.replace("\t", "    "))` in Unicode code points, not UTF-8 bytes.
+test "phase2 wrapping boundary counts unicode code points not utf8 bytes" {
+    // "\tprint(\"ééééé\", \"ééééé\")" is 27 code points / 37 UTF-8 bytes.
+    let two_byte = "func f():\n\tprint(\"ééééé\", \"ééééé\")\n"
+    assert phase2_expect_ok(format_code(two_byte, 27, .None, .None, .None)) == two_byte
+    assert phase2_expect_ok(format_code(two_byte, 26, .None, .None, .None))
+        == "func f():\n\tprint(\n\t\t\"ééééé\", \"ééééé\"\n\t)\n"
+
+    // "\tprint(\"😀😀😀\", \"😀😀😀\")" is 23 code points / 41 UTF-8 bytes / 29 UTF-16 units.
+    let four_byte = "func f():\n\tprint(\"😀😀😀\", \"😀😀😀\")\n"
+    assert phase2_expect_ok(format_code(four_byte, 23, .None, .None, .None)) == four_byte
+    assert phase2_expect_ok(format_code(four_byte, 22, .None, .None, .None))
+        == "func f():\n\tprint(\n\t\t\"😀😀😀\", \"😀😀😀\"\n\t)\n"
+}

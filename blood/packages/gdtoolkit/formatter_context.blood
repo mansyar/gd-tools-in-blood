@@ -1,0 +1,164 @@
+namespace gdtoolkit;
+
+/// Formatting context mirroring the pinned `formatter/context.py::Context`.
+/// The comment maps are empty extension hooks in Phase 1; Phase 2 populates
+/// them and restores comments/regions.
+pub struct FmtContext {
+    pub indent: u64,
+    pub single_indent: u64,
+    pub max_line_length: u64,
+    pub single_indent_string: str,
+    pub indent_string: str,
+    pub previously_processed_line_number: u64,
+    pub annotations: Vec<str>,
+    pub annotation_lines: Vec<u64>,
+    pub standalone_comments: Vec<Option<str>>,
+    pub inline_comments: Vec<Option<str>>,
+}
+
+/// Dispatch level for statement formatting: class statements and function
+/// statements share several handlers and differ for `var`/`annotation`.
+@derive(Copy)
+pub enum FmtStmtLevel {
+    Class,
+    Func,
+}
+
+pub fn FmtContext.new(
+    max_line_length: u64,
+    move single_indent_string: str,
+) -> FmtContext {
+    let annotations: Vec<str> = []
+    FmtContext {
+        indent: 0,
+        single_indent: 1,
+        max_line_length: max_line_length,
+        single_indent_string: single_indent_string,
+        indent_string: "",
+        previously_processed_line_number: 0,
+        annotations: annotations,
+        annotation_lines: [],
+        standalone_comments: [],
+        inline_comments: [],
+    }
+}
+
+/// Child context for a nested suite starting after source line `begin_line`.
+/// Comment maps are shared with the parent because the pinned `Context` passes
+/// the same lists into every child context.
+pub fn fmt_child_context(ctx: FmtContext, begin_line: u64) -> FmtContext {
+    let b = std.text.Builder.new()
+    b.push_str(ctx.indent_string)
+    b.push_str(ctx.single_indent_string)
+    let annotations: Vec<str> = []
+    FmtContext {
+        indent: ctx.indent + 1,
+        single_indent: ctx.single_indent,
+        max_line_length: ctx.max_line_length,
+        single_indent_string: ctx.single_indent_string.clone(),
+        indent_string: b.finish(),
+        previously_processed_line_number: begin_line,
+        annotations: annotations,
+        annotation_lines: [],
+        standalone_comments: ctx.standalone_comments.clone(),
+        inline_comments: ctx.inline_comments.clone(),
+    }
+}
+
+/// Prefix/suffix placement for formatted expressions, mirroring
+/// `formatter/context.py::ExpressionContext`.
+pub struct FmtExpressionContext {
+    pub prefix_string: str,
+    pub prefix_line: u64,
+    pub suffix_string: str,
+    pub suffix_line: u64,
+}
+
+/// Formatted lines carry their source line number when they came from a
+/// statement, and `.None` for reconstructed blank lines. Phase 2 uses the
+/// source line to attach inline comments.
+pub struct FmtLine {
+    pub source_line: Option<u64>,
+    pub text: str,
+}
+
+pub struct FmtResultLines {
+    pub lines: Vec<FmtLine>,
+    pub end_line: u64,
+}
+
+pub fn fmt_line(source_line: u64, move text: str) -> FmtLine {
+    FmtLine { source_line: .Some(source_line), text: text }
+}
+
+pub fn fmt_blank_line() -> FmtLine {
+    FmtLine { source_line: .None, text: "" }
+}
+
+pub fn fmt_blank_line_with_text(move text: str) -> FmtLine {
+    FmtLine { source_line: .None, text: text }
+}
+
+pub fn fmt_lines_to_str(lines: Vec<FmtLine>) -> str {
+    let b = std.text.Builder.new()
+    let i = 0
+    while i < lines.len() {
+        if i > 0 {
+            b.push_str("\n")
+        }
+        b.push_str(lines[i].text)
+        i += 1
+    }
+    b.finish()
+}
+
+pub fn fmt_lines_to_vec_str(lines: Vec<FmtLine>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = 0
+    while i < lines.len() {
+        out.push(lines[i].text.clone())
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_join_lines(lines: Vec<str>) -> str {
+    let b = std.text.Builder.new()
+    let i = 0
+    while i < lines.len() {
+        if i > 0 {
+            b.push_str("\n")
+        }
+        b.push_str(lines[i])
+        i += 1
+    }
+    b.finish()
+}
+
+/// Pinned surrounding blank-line count for a statement name.
+/// Legacy remote/sync keys in the pinned table are absent from the 4.8.0
+/// grammar; `class_def`, `func_def`, and `static_func_def` are the effective
+/// entries, giving 2 blank lines at global scope and 1 when nested.
+pub fn fmt_surrounding_blanks(name: str, global_scope: bool) -> u64 {
+    if name == "class_def" || name == "func_def" || name == "static_func_def" {
+        if global_scope {
+            2
+        } else {
+            1
+        }
+    } else {
+        0
+    }
+}
+
+/// Standalone annotations forced onto their own line in pinned `annotation.py`.
+pub fn fmt_is_standalone_annotation(name: str) -> bool {
+    name == "abstract"
+        || name == "export_category"
+        || name == "export_group"
+        || name == "export_subgroup"
+        || name == "icon"
+        || name == "tool"
+        || name == "warning_ignore_start"
+        || name == "warning_ignore_restore"
+}
