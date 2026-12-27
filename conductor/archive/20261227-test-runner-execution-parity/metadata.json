@@ -1,0 +1,35 @@
+{
+  "id": "20261227-test-runner-execution-parity",
+  "title": "Test-runner execution and flag parity (RM-9a)",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261224-native-test-runner-vertical-slice",
+    "20261223-shared-cli-contract",
+    "20261223-gdtoolkit-compatibility-oracle-harness"
+  ],
+  "created_at": "2026-12-27T14:08:43Z",
+  "updated_at": "2026-12-27T19:50:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261227-test-runner-execution-parity",
+  "base_branch": "main",
+  "base_sha": "897afd1e91892fea4fccac2ce6c3e40d5147a309",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 5,
+    "tasks_total": 21,
+    "tasks_done": 21
+  },
+  "last_checkpoint": "f620bc6",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/13",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-27T19:50:00Z",
+  "archive_path": "conductor/archive/20261227-test-runner-execution-parity"
+}

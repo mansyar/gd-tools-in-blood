@@ -60,6 +60,34 @@ priv fn orchestrator_test_result_text(status: str, test_status: str) -> str {
     return out.finish()
 }
 
+/// Fixture that records its worker slot in a per-suite file, then writes the
+/// run result so concurrency cannot interleave the recorded slots.
+priv fn orchestrator_test_slot_script(trace_path: str, source: str) -> str {
+    return "#!/bin/sh\nprintf '%s=%s\\n' \"$$GD_TOOLS_SUITE_NAME\" \"$$GD_TOOLS_WORKER_SLOT\" >> '${trace_path}'\ncp '${source}' \"$$GD_TOOLS_NATIVE_RESULT\"\nexit 0\n"
+}
+
+/// Named batch-eligible suite used by worker-sizing and batch-plan tests.
+priv fn orchestrator_test_plain_suites(count: u64) -> Vec<NativeSuite> {
+    let suites: Vec<NativeSuite> = []
+    let i: u64 = 0
+    while i < count {
+        suites.push(orchestrator_test_suite("suite-${i}", "res://test/s${i}.gd"))
+        i = i + 1
+    }
+    return suites
+}
+
+/// Sizes of each planned batch, in dispatch order.
+priv fn orchestrator_test_batch_sizes(batches: Vec<NativeBatch>) -> Vec<u64> {
+    let sizes: Vec<u64> = []
+    let i: u64 = 0
+    while i < batches.len() {
+        sizes.push(batches[i].clone().suites.len())
+        i = i + 1
+    }
+    return sizes
+}
+
 /// A suite with no tests of its own.
 priv fn orchestrator_test_suite(name: str, resource_path: str) -> NativeSuite {
     let tests: Vec<NativeTest> = []
@@ -143,6 +171,16 @@ priv fn orchestrator_test_diagnostic_found(diagnostics: std.json.Value) -> str {
     return text
 }
 
+/// The `expected` recorded in a synthetic failure's diagnostics.
+priv fn orchestrator_test_diagnostic_expected(diagnostics: std.json.Value) -> str {
+    let expected = protocol_field(diagnostics.clone(), "expected")
+    let text = "missing"
+    if expected is .Some(raw) {
+        text = protocol_str_value(raw, "expected") ?? "missing"
+    }
+    return text
+}
+
 test "native suite runs one process per suite in discovery order" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
         let tmp = std.test.TempDir.with_prefix("gdtools-run-order")?
@@ -158,7 +196,7 @@ test "native suite runs one process per suite in discovery order" {
             orchestrator_test_suite("demo", "res://demo/a.gd"),
             orchestrator_test_suite("other", "res://demo/b.gd")
         ]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("dispatch order", orchestrator_test_read(trace_path.clone()), "demo\nother\n")
         std.test.assert_eq_str("aggregate status", native_run_status_text(run.clone().status.clone()), "passed")
@@ -185,7 +223,7 @@ test "native suite timeout reports a synthetic process error" {
         let godot = std.path.join(root.clone(), "fake_godot")
         process_test_script(godot.clone(), orchestrator_test_sleep_script(trace_path.clone()))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 1, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 1)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("timeout is an infrastructure error", native_run_status_text(run.clone().status.clone()), "error")
         std.test.assert_eq("one synthetic result", run.clone().tests.len(), 1)
@@ -212,7 +250,7 @@ test "native suite without a result reports an engine failure" {
         let godot = std.path.join(root.clone(), "fake_godot")
         process_test_script(godot.clone(), orchestrator_test_silent_script(trace_path.clone(), 3))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("missing result is an error", native_run_status_text(run.clone().status.clone()), "error")
         let failure = run.clone().tests[0].clone()
@@ -235,7 +273,7 @@ test "native suite with an unreadable result reports a protocol failure" {
         let godot = std.path.join(root.clone(), "fake_godot")
         process_test_script(godot.clone(), orchestrator_test_raw_script(trace_path.clone(), "not json", 0))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("unreadable result is an error", native_run_status_text(run.clone().status.clone()), "error")
         let failure = run.clone().tests[0].clone()
@@ -260,7 +298,7 @@ test "native suite status that disagrees with the exit code is a protocol failur
         std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
         process_test_script(godot.clone(), orchestrator_test_result_script(trace_path.clone(), prepared.clone(), 3))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("disagreement is an error", native_run_status_text(run.clone().status.clone()), "error")
         let failure = run.clone().tests[0].clone()
@@ -284,7 +322,7 @@ test "native suite failure status is reported as a failing run" {
         std.sys.write_text(prepared.clone(), orchestrator_test_result_text("failed", "failed"))?
         process_test_script(godot.clone(), orchestrator_test_result_script(trace_path.clone(), prepared.clone(), 1))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite("demo", "res://demo/a.gd")]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("failed run status", native_run_status_text(run.clone().status.clone()), "failed")
         let failure = run.clone().tests[0].clone()
@@ -333,7 +371,7 @@ test "native run stops dispatching suites when interrupted" {
             orchestrator_test_suite("demo", "res://demo/a.gd"),
             orchestrator_test_suite("other", "res://demo/b.gd")
         ]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 30, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 30)
         let failure = try {
             let _run = native_run_suites(suites.clone(), ctx.clone())?
             ""
@@ -363,7 +401,7 @@ test "native suite environment and argument vector follow the protocol" {
         std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
         process_test_script(godot.clone(), orchestrator_test_record_script(trace_path.clone(), args_path.clone(), env_path.clone(), prepared.clone()))?
         let suites: Vec<NativeSuite> = [orchestrator_test_suite_with("demo", "res://demo/a.gd", 2.5, 3)]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let _run = native_run_suites(suites.clone(), ctx.clone())?
         let recorded = orchestrator_test_read(args_path.clone())
         let expected = "--headless\n--path\n${root}\n--script\nres://addons/gd-tools-test/gd_tools_test_runner.gd\n--log-file\n${run_dir}/suite-0000.log\n"
@@ -395,7 +433,7 @@ test "native suite runs windowed only when it asks for a window" {
     orchestrator_test_check(native_suite_headless(headless.clone()), "plain suites are headless")
     let windowed = orchestrator_test_windowed_suite("demo", "res://demo/a.gd")
     orchestrator_test_check(native_suite_headless(windowed.clone()) == false, "windowed suites are not headless")
-    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10, "0")
+    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10)
     let headless_args = native_suite_argv(ctx.clone(), headless.clone(), "/run/suite-0000.log")
     std.test.assert_eq_str("headless argv leads with the switch", headless_args[0].clone(), "--headless")
     let windowed_args = native_suite_argv(ctx.clone(), windowed.clone(), "/run/suite-0000.log")
@@ -404,7 +442,7 @@ test "native suite runs windowed only when it asks for a window" {
 }
 
 test "native suite artifacts are named by index" {
-    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10, "0")
+    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10)
     std.test.assert_eq_str("first index", native_suite_slug(0), "suite-0000")
     std.test.assert_eq_str("two digits", native_suite_slug(42), "suite-0042")
     std.test.assert_eq_str("four digits", native_suite_slug(1234), "suite-1234")
@@ -426,7 +464,7 @@ test "native run aggregates an error over a test failure" {
             orchestrator_test_suite("demo", "res://demo/a.gd"),
             orchestrator_test_suite("broken", "res://demo/b.gd")
         ]
-        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10, "0")
+        let ctx = native_run_context(root.clone(), godot.clone(), run_dir.clone(), "run-fixed", 10)
         let run = native_run_suites(suites.clone(), ctx.clone())?
         std.test.assert_eq_str("dispatch order", orchestrator_test_read(trace_path.clone()), "demo\nbroken\n")
         std.test.assert_eq_str("error outranks a failure", native_run_status_text(run.clone().status.clone()), "error")
@@ -437,5 +475,165 @@ test "native run aggregates an error over a test failure" {
         std.test.assert_eq_str("run id is carried", run.clone().run_id.clone(), "run-fixed")
         std.test.assert_eq_str("stdout stays empty", std.text.trim(run.clone().stdout.clone()), "")
         std.test.assert_eq_str("no stray stderr", std.text.trim(run.clone().stderr.clone()), "")
+    }
+}
+
+test "unattributed worker result entry becomes a retryable protocol failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-unattributed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        std.sys.Fs.make_dir_all(run_dir.clone())?
+        let result_path = std.path.join(run_dir.clone(), "batch-0000.result.json")
+        std.sys.write_text(
+            result_path.clone(),
+            "{\"protocol_version\": 4, \"run_id\": \"run-fixed\", \"status\": \"passed\", \"tests\": [{\"suite\": \"demo\", \"name\": \"adds\", \"status\": \"passed\", \"duration_seconds\": 0.1, \"attempts\": 1, \"message\": \"\", \"first_failure_message\": \"\", \"diagnostics\": {}, \"engine_errors\": [], \"engine_warnings\": []}, {\"suite\": \"stray\", \"name\": \"surprise\", \"status\": \"error\", \"duration_seconds\": 0.0, \"attempts\": 1, \"message\": \"orphan entry\", \"first_failure_message\": \"\", \"diagnostics\": {}, \"engine_errors\": [], \"engine_warnings\": []}]}"
+        )?
+        let suites: Vec<NativeSuite> = [
+            orchestrator_test_suite("demo", "res://demo/a.gd"),
+            orchestrator_test_suite("other", "res://demo/b.gd")
+        ]
+        let batch = NativeBatch {
+            index: 0u64,
+            suite_indices: [0u64, 1u64],
+            suites: suites.clone(),
+            isolated: false,
+            worker_slot: 0u64
+        }
+        let ctx = native_run_context(root.clone(), "/godot", run_dir.clone(), "run-fixed", 10)
+        let outcomes = native_batch_outcomes_from_process(
+            batch,
+            ctx,
+            result_path,
+            "10s",
+            process_outcome(std.sys.Exit.Code { code: 0 }, "", "", false, false)
+        )
+        std.test.assert_eq("every batch suite gets an outcome", outcomes.len(), 2)
+        let i: u64 = 0
+        while i < outcomes.len() {
+            let outcome = outcomes[i].1.clone()
+            std.test.assert_msg(outcome.clone().retryable, "unattributed entry is retryable")
+            std.test.assert_msg(outcome.clone().has_error, "unattributed entry is an error")
+            std.test.assert_eq("synthetic process test", outcome.clone().tests.len(), 1)
+            let failure = outcome.clone().tests[0].clone()
+            std.test.assert_eq_str("synthetic name", failure.clone().name.clone(), "<process>")
+            preflight_test_check(
+                failure.clone().message.clone().contains("Native worker reported an unattributed error entry stray/surprise: orphan entry"),
+                "message names the unattributed entry"
+            )
+            std.test.assert_eq_str("protocol diagnostics kind", orchestrator_test_diagnostic_kind(failure.clone().diagnostics), "protocol")
+            std.test.assert_eq_str("protocol diagnostics expected", orchestrator_test_diagnostic_expected(failure.clone().diagnostics), "every worker result entry attributed to a batch suite")
+            std.test.assert_eq_str("protocol diagnostics found", orchestrator_test_diagnostic_found(failure.clone().diagnostics), "unattributed entry stray/surprise")
+            i = i + 1
+        }
+    }
+}
+
+test "worker slots follow effective worker count on serial and parallel paths" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-run-slots")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let run_dir = std.path.join(root.clone(), "run")
+        let trace_default = std.path.join(root.clone(), "trace-default")
+        let trace_serial = std.path.join(root.clone(), "trace-serial")
+        let trace_parallel = std.path.join(root.clone(), "trace-parallel")
+        let godot_default = std.path.join(root.clone(), "fake_godot_default")
+        let godot_serial = std.path.join(root.clone(), "fake_godot_serial")
+        let godot_parallel = std.path.join(root.clone(), "fake_godot_parallel")
+        let prepared = std.path.join(root.clone(), "result.json")
+        std.sys.write_text(prepared.clone(), orchestrator_test_result_text("passed", "passed"))?
+        process_test_script(godot_default.clone(), orchestrator_test_slot_script(trace_default.clone(), prepared.clone()))?
+        process_test_script(godot_serial.clone(), orchestrator_test_slot_script(trace_serial.clone(), prepared.clone()))?
+        process_test_script(godot_parallel.clone(), orchestrator_test_slot_script(trace_parallel.clone(), prepared.clone()))?
+        std.sys.Env.Test.set("GD_TOOLS_CPU_COUNT", "2")
+        let names: Vec<str> = ["suite-s0", "suite-s1", "suite-s2", "suite-s3", "suite-s4"]
+        let suites = orchestrator_test_plain_suites(names.len())
+        let ctx = native_run_context(root.clone(), godot_default.clone(), run_dir.clone(), "run-fixed", 10)
+        // Default sizing with 2 CPUs and 5 suites yields one worker: slot 0.
+        let serial_default = native_run_serial(suites.clone(), ctx.clone(), native_default_execution_options())?
+        std.test.assert_eq_str("serial default status", native_run_status_text(serial_default.clone().status), "passed")
+        std.test.assert_eq_str("default worker slots", orchestrator_test_read(trace_default.clone()), "suite-0=0\nsuite-1=0\nsuite-2=0\nsuite-3=0\nsuite-4=0\n")
+        // Explicit --parallel 4 capped by 2 CPUs yields 2 effective workers.
+        let exec = native_execution_options(Option.Some(4), false, false, true)
+        std.test.assert_eq("resolved effective workers", native_resolve_execution_options(exec.clone(), suites.clone()).effective_workers, 2)
+        let ctx_serial = native_run_context(root.clone(), godot_serial.clone(), run_dir.clone(), "run-fixed", 10)
+        let serial = native_run_serial(suites.clone(), ctx_serial.clone(), exec.clone())?
+        std.test.assert_eq_str("serial explicit status", native_run_status_text(serial.clone().status), "passed")
+        let expected = "suite-0=0\nsuite-1=1\nsuite-2=0\nsuite-3=1\nsuite-4=0\n"
+        std.test.assert_eq_str("serial worker slots", orchestrator_test_read(trace_serial.clone()), expected)
+        let ctx_parallel = native_run_context(root.clone(), godot_parallel.clone(), run_dir.clone(), "run-fixed", 10)
+        let parallel = native_run_suites_with(suites.clone(), ctx_parallel.clone(), exec.clone())?
+        std.test.assert_eq_str("parallel explicit status", native_run_status_text(parallel.clone().status), "passed")
+        std.test.assert_eq_str("parallel worker slots", orchestrator_test_read(trace_parallel.clone()), expected)
+    }
+}
+
+test "native worker count matches oracle sizing for AC-2 suite counts" {
+    std.test.assert_eq("empty suite set uses one worker", native_worker_count(0, 4, .None), 1)
+    let counts: Vec<u64> = [0, 1, 12, 13, 25]
+    let expected_default: Vec<u64> = [1, 1, 1, 2, 3]
+    let expected_parallel1: Vec<u64> = [1, 1, 1, 1, 1]
+    let expected_parallel4: Vec<u64> = [1, 1, 4, 4, 4]
+    let i: u64 = 0
+    while i < counts.len() {
+        std.test.assert_eq("default worker count", native_worker_count(counts[i], 4, .None), expected_default[i])
+        std.test.assert_eq("parallel 1 worker count", native_worker_count(counts[i], 4, Option.Some(1)), expected_parallel1[i])
+        std.test.assert_eq("parallel 4 worker count", native_worker_count(counts[i], 4, Option.Some(4)), expected_parallel4[i])
+        i = i + 1
+    }
+}
+
+test "native batch planning matches oracle chunks and slots for AC-2 suite counts" {
+    let counts: Vec<u64> = [0, 1, 12, 13, 25]
+    let parallel_values: Vec<Option<i64>> = [.None, Option.Some(1), Option.Some(4)]
+    let p: u64 = 0
+    while p < parallel_values.len() {
+        let c: u64 = 0
+        while c < counts.len() {
+            let suites = orchestrator_test_plain_suites(counts[c])
+            let workers = native_worker_count(suites.len(), 4, parallel_values[p])
+            let batches = native_plan_batches(suites.clone(), workers, false)
+            let total: u64 = 0
+            let b: u64 = 0
+            while b < batches.len() {
+                total = total + batches[b].suites.len()
+                std.test.assert_eq("batch index", batches[b].index, b)
+                std.test.assert_msg(batches[b].isolated == false, "batchable suites stay batched")
+                std.test.assert_eq("batch worker slot", batches[b].worker_slot, b % workers)
+                let k: u64 = 0
+                while k < batches[b].suite_indices.len() {
+                    std.test.assert_eq("discovery order preserved", batches[b].suite_indices[k], total - batches[b].suites.len() + k)
+                    k = k + 1
+                }
+                b = b + 1
+            }
+            std.test.assert_eq("batches cover every suite", total, suites.len())
+            c = c + 1
+        }
+        p = p + 1
+    }
+    std.test.assert_eq("0 suites plan no batches", native_plan_batches(orchestrator_test_plain_suites(0), 1, false).len(), 0)
+    std.test.assert_eq("12 suites form one batch", orchestrator_test_batch_sizes(native_plan_batches(orchestrator_test_plain_suites(12), 1, false)), [12])
+    std.test.assert_eq("13 suites split at 12", orchestrator_test_batch_sizes(native_plan_batches(orchestrator_test_plain_suites(13), 2, false)), [12, 1])
+    std.test.assert_eq("25 suites split at 12", orchestrator_test_batch_sizes(native_plan_batches(orchestrator_test_plain_suites(25), 3, false)), [12, 12, 1])
+    // --isolate=suite turns every suite into a singleton work item.
+    let isolate_counts: Vec<u64> = [0, 1, 12, 13, 25]
+    let expected_isolate_slots: Vec<Vec<u64>> = [[], [0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0], [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0]]
+    let i: u64 = 0
+    while i < isolate_counts.len() {
+        let suites = orchestrator_test_plain_suites(isolate_counts[i])
+        let workers = native_worker_count(suites.len(), 4, .None)
+        let batches = native_plan_batches(suites.clone(), workers, true)
+        std.test.assert_eq("isolated batch count", batches.len(), suites.len())
+        let j: u64 = 0
+        while j < batches.len() {
+            std.test.assert_msg(batches[j].clone().isolated, "isolate=suite forces singletons")
+            std.test.assert_eq("isolated batch size", batches[j].clone().suites.len(), 1)
+            std.test.assert_eq("isolated worker slot", batches[j].clone().worker_slot, expected_isolate_slots[i][j])
+            j = j + 1
+        }
+        i = i + 1
     }
 }

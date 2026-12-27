@@ -628,11 +628,11 @@
         "stdout": "exact"
       },
       "cwd": "project",
-      "description": "--parallel is deferred and rejected as an unknown option.",
+      "description": "--parallel 33 is rejected by the pinned oracle's range validation.",
       "expected": {
         "exit_code": 2,
-        "stderr": "Error: No such option '--parallel'.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--parallel'.\", \"hint\": null}]}\n"
+        "stderr": "Error: must be an integer between 1 and 32.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"must be an integer between 1 and 32.\", \"hint\": null}]}\n"
       },
       "fixture": {
         "dirs": [],
@@ -660,11 +660,11 @@
         "stdout": "exact"
       },
       "cwd": "project",
-      "description": "--compact is deferred and rejected as an unknown option.",
+      "description": "--compact is accepted by the pinned oracle and leaves the JSON payload unchanged.",
       "expected": {
         "exit_code": 2,
-        "stderr": "Error: No such option '--compact'.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--compact'.\", \"hint\": null}]}\n"
+        "stderr": "Error: No test suites were found. Add a suite extending GdToolsTest.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"No test suites were found. Add a suite extending GdToolsTest.\", \"hint\": null}]}\n"
       },
       "fixture": {
         "dirs": [],

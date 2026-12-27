@@ -92,6 +92,14 @@ priv fn has_float(value: Option<f64>) -> bool {
     value is .Some(_)
 }
 
+priv fn option_bool(value: Option<bool>) -> str {
+    match value {
+        .Some(true) => "true",
+        .Some(false) => "false",
+        .None => "<none>"
+    }
+}
+
 test "test options parse empty and expose help text" {
     let outcome = parse_test_command_args(to_angle_args())
     let maybe = parsed_options(outcome)
@@ -109,6 +117,13 @@ test "test options parse empty and expose help text" {
     opt_check_bool(!has_int(options.timeout))
     opt_check_bool(!has_text(options.junit_xml.clone()))
     opt_check_bool(!options.no_exit_code)
+    opt_check_bool(!has_int(options.parallel))
+    opt_check_bool(!has_int(options.durations))
+    opt_check_bool(!options.no_cache)
+    opt_check_bool(!options.exitfirst)
+    opt_check_bool(!(options.strict_orphans is .Some(_)))
+    opt_check_bool(!has_text(options.isolate.clone()))
+    opt_check_bool(!options.compact)
     opt_check_bool(!has_text(options.project.clone()))
     opt_check_bool(!options.verbose)
     opt_check_bool(!options.quiet)
@@ -122,6 +137,16 @@ test "test options parse empty and expose help text" {
     opt_check_bool(help.contains("--runtime [native|gut]"))
     opt_check_bool(help.contains("--junit-xml PATH"))
     opt_check_bool(help.contains("--no-exit-code"))
+    opt_check_bool(help.contains("--parallel INTEGER"))
+    opt_check_bool(help.contains("--durations INTEGER"))
+    opt_check_bool(help.contains("--no-cache"))
+    opt_check_bool(help.contains("-x, --exitfirst"))
+    opt_check_bool(help.contains("--strict-orphans / --no-strict-orphans"))
+    opt_check_bool(help.contains("--isolate [suite]"))
+    opt_check_bool(help.contains("--compact"))
+    opt_check_bool(!help.contains("--watch"))
+    opt_check_bool(!help.contains("--coverage"))
+    opt_check_bool(!help.contains("--shard"))
 }
 
 test "test options parse every supported value option attached and separated" {
@@ -282,30 +307,21 @@ test "test options reject non-numeric timeout values with BadParameter" {
     )
 }
 
-test "test options reject deferred RM-9 RM-10 RM-11 flags as unknown" {
+test "test options reject deferred RM-10 RM-11 flags as unknown" {
     let flags: Vec<str> = [
-        "--parallel",
-        "--durations",
         "--coverage",
         "--min",
         "--min-branch",
         "--show-uncovered",
-        "--no-cache",
         "--watch",
         "--changed",
         "--base",
         "--snapshot-check",
         "--snapshot-update",
-        "--exitfirst",
-        "-x",
         "--shard",
         "--random-order",
         "--no-random-order",
-        "--seed",
-        "--strict-orphans",
-        "--no-strict-orphans",
-        "--isolate",
-        "--compact"
+        "--seed"
     ]
     for i in 0..flags.len() {
         let args = to_angle_args()
@@ -335,4 +351,102 @@ test "test options leaf parser preserves dashes after terminator and root json" 
     opt_check_bool(options.verbose)
     opt_check_bool(options.root_json)
     opt_check_bool(!options.quiet)
+}
+
+test "test options parse RM-9a flags in bare value and attached forms" {
+    let bare: Vec<str> = [
+        "test", "--parallel", "--durations", "--no-cache", "-x",
+        "--strict-orphans", "--compact", "test/a.gd"
+    ]
+    let bare_options = match parsed_options(parse_test_command_args(bare)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(option_int(bare_options.parallel), 4)
+    opt_check_eq(option_int(bare_options.durations), 10)
+    opt_check_bool(bare_options.no_cache)
+    opt_check_bool(bare_options.exitfirst)
+    opt_check_str(option_bool(bare_options.strict_orphans), "true")
+    opt_check_bool(bare_options.compact)
+    opt_check_eq(bare_options.paths.len(), 1)
+    opt_check_str(bare_options.paths[0].clone(), "test/a.gd")
+
+    let explicit: Vec<str> = [
+        "test", "--parallel=1", "--durations", "0", "--isolate=suite",
+        "--no-strict-orphans", "--exitfirst", "--compact"
+    ]
+    let explicit_options = match parsed_options(parse_test_command_args(explicit)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(option_int(explicit_options.parallel), 1)
+    opt_check_eq(option_int(explicit_options.durations), 0)
+    opt_check_str(option_text(explicit_options.isolate), "suite")
+    opt_check_str(option_bool(explicit_options.strict_orphans), "false")
+    opt_check_bool(explicit_options.exitfirst)
+    opt_check_bool(explicit_options.compact)
+
+    let upper: Vec<str> = ["test", "--parallel", "32", "--durations=21", "--isolate", "suite"]
+    let upper_options = match parsed_options(parse_test_command_args(upper)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(option_int(upper_options.parallel), 32)
+    opt_check_eq(option_int(upper_options.durations), 21)
+    opt_check_str(option_text(upper_options.isolate), "suite")
+}
+
+test "test options reject RM-9a numeric range and type errors" {
+    let cases: Vec<(Vec<str>, str, str)> = [
+        (["test", "--parallel", "0"], "BadParameter", "must be an integer between 1 and 32."),
+        (["test", "--parallel", "33"], "BadParameter", "must be an integer between 1 and 32."),
+        (["test", "--parallel=33"], "BadParameter", "must be an integer between 1 and 32."),
+        (["test", "--parallel", "abc"], "BadParameter", "'abc' is not a valid integer."),
+        (["test", "--durations", "abc"], "BadParameter", "'abc' is not a valid integer."),
+        (["test", "--durations", "-1"], "NoSuchOption", "No such option '-1'."),
+        (["test", "--durations=-1"], "NoSuchOption", "No such option '-1'."),
+        (["test", "--parallel=-1"], "NoSuchOption", "No such option '-1'.")
+    ]
+    for i in 0..cases.len() {
+        let outcome = parse_test_command_args(cases[i].0.clone())
+        opt_check_str(failure_code(outcome.clone()), cases[i].1.clone())
+        opt_check_str(failure_message(outcome), cases[i].2.clone())
+    }
+}
+
+test "test options reject RM-9a attached values and invalid choices" {
+    let flag_values: Vec<(str, str)> = [
+        ("--compact", "--compact"),
+        ("--exitfirst", "--exitfirst"),
+        ("--no-cache", "--no-cache"),
+        ("--strict-orphans", "--strict-orphans"),
+        ("--no-strict-orphans", "--no-strict-orphans")
+    ]
+    for i in 0..flag_values.len() {
+        let prefix = flag_values[i].0.clone()
+        let expected = flag_values[i].1.clone()
+        let arg = "${prefix}=yes"
+        let args: Vec<str> = ["test", arg]
+        let outcome = parse_test_command_args(args)
+        opt_check_str(failure_code(outcome.clone()), "BadOptionUsage")
+        opt_check_str(
+            failure_message(outcome),
+            "Option '${expected}' does not take a value."
+        )
+    }
+
+    let choice_bad: Vec<str> = ["test", "--isolate", "other"]
+    let choice_outcome = parse_test_command_args(choice_bad)
+    opt_check_str(failure_code(choice_outcome.clone()), "BadParameter")
+    opt_check_str(failure_message(choice_outcome), "'other' is not 'suite'.")
+
+    let choice_missing: Vec<str> = ["test", "--isolate"]
+    let missing_outcome = parse_test_command_args(choice_missing)
+    opt_check_str(failure_code(missing_outcome.clone()), "BadOptionUsage")
+    opt_check_str(failure_message(missing_outcome), "Option '--isolate' requires an argument.")
+
+    let short_value: Vec<str> = ["test", "-x=yes"]
+    let short_outcome = parse_test_command_args(short_value)
+    opt_check_str(failure_code(short_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(short_outcome), "No such option '-='.")
 }

@@ -7,6 +7,270 @@ priv struct TestValidationError {
     priv exit_code: u8
 }
 
+/// Evaluation stage relative to config loading and runtime selection.
+@derive(Copy)
+priv enum TestRuleStage {
+    PreConfig,
+    PostConfig,
+    PreDispatch
+}
+
+/// Consequence of a violated rule.
+@derive(Copy)
+priv enum TestRuleSeverity {
+    Error,
+    Warning
+}
+
+/// Shape of the condition checked by a declarative flag rule.
+@derive(Copy)
+priv enum TestRuleKind {
+    Requires,
+    Exclusive,
+    ForbiddenEnv,
+    ForbiddenArgs
+}
+
+/// One declarative flag-conflict rule; entries are interpreted in table order.
+priv struct TestFlagRule {
+    priv kind: TestRuleKind,
+    priv severity: TestRuleSeverity,
+    priv stage: TestRuleStage,
+    priv flag: str,
+    priv other: Option<str>,
+    priv env_key: Option<str>,
+    priv env_value: Option<str>,
+    priv message: str
+}
+
+/// The subset of `test` flags read by the declarative rule table.
+priv struct TestFlagState {
+    priv paths: Vec<str>,
+    priv coverage: bool,
+    priv min_coverage: bool,
+    priv show_uncovered: bool,
+    priv watch: bool,
+    priv changed: bool,
+    priv base: bool,
+    priv shard: bool,
+    priv snapshot_check: bool,
+    priv snapshot_update: bool
+}
+
+/// Outcome of one stage of declarative flag validation.
+priv struct TestFlagValidation {
+    priv errors: Vec<TestValidationError>,
+    priv warnings: Vec<str>
+}
+
+/// Construct a flag state from parsed `test` options; deferred flags stay false
+/// because the option parser rejects them as unknown options.
+priv fn test_flag_state_from_options(options: TestCommandOptions) -> TestFlagState {
+    TestFlagState {
+        paths: options.paths.clone(),
+        coverage: false,
+        min_coverage: false,
+        show_uncovered: false,
+        watch: false,
+        changed: false,
+        base: false,
+        shard: false,
+        snapshot_check: false,
+        snapshot_update: false
+    }
+}
+
+/// The pinned declarative flag-validation table, in exact evaluation order.
+priv fn test_flag_rules() -> Vec<TestFlagRule> {
+    [
+        TestFlagRule {
+            kind: TestRuleKind.Requires,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreConfig,
+            flag: "base",
+            other: .Some("changed"),
+            env_key: .None,
+            env_value: .None,
+            message: "--base requires --changed."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.Exclusive,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreConfig,
+            flag: "changed",
+            other: .Some("watch"),
+            env_key: .None,
+            env_value: .None,
+            message: "--changed and --watch cannot be combined; --watch already selects suites per change."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.Exclusive,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreConfig,
+            flag: "shard",
+            other: .Some("watch"),
+            env_key: .None,
+            env_value: .None,
+            message: "--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.Exclusive,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreConfig,
+            flag: "snapshot_check",
+            other: .Some("snapshot_update"),
+            env_key: .None,
+            env_value: .None,
+            message: "--snapshot-check and --snapshot-update cannot be combined."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.Requires,
+            severity: TestRuleSeverity.Warning,
+            stage: TestRuleStage.PostConfig,
+            flag: "min",
+            other: .Some("coverage"),
+            env_key: .None,
+            env_value: .None,
+            message: "--min is only valid with --coverage; ignoring."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.Requires,
+            severity: TestRuleSeverity.Warning,
+            stage: TestRuleStage.PostConfig,
+            flag: "show_uncovered",
+            other: .Some("coverage"),
+            env_key: .None,
+            env_value: .None,
+            message: "--show-uncovered is only valid with --coverage; ignoring."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.ForbiddenEnv,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreDispatch,
+            flag: "watch",
+            other: .None,
+            env_key: .Some("CI"),
+            env_value: .Some("true"),
+            message: "--watch is interactive and cannot run with CI=true."
+        },
+        TestFlagRule {
+            kind: TestRuleKind.ForbiddenArgs,
+            severity: TestRuleSeverity.Error,
+            stage: TestRuleStage.PreDispatch,
+            flag: "watch",
+            other: .None,
+            env_key: .None,
+            env_value: .None,
+            message: "--watch does not accept path arguments; it watches the whole project scope."
+        }
+    ]
+}
+
+priv fn test_flag_is_set(flag: str, state: TestFlagState) -> bool {
+    if flag == "coverage" {
+        return state.coverage
+    }
+    if flag == "min" {
+        return state.min_coverage
+    }
+    if flag == "show_uncovered" {
+        return state.show_uncovered
+    }
+    if flag == "watch" {
+        return state.watch
+    }
+    if flag == "changed" {
+        return state.changed
+    }
+    if flag == "base" {
+        return state.base
+    }
+    if flag == "shard" {
+        return state.shard
+    }
+    if flag == "snapshot_check" {
+        return state.snapshot_check
+    }
+    if flag == "snapshot_update" {
+        return state.snapshot_update
+    }
+    false
+}
+
+priv fn ascii_lower_text(raw: str) -> str {
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    let out = raw.clone()
+    let i: u64 = 0
+    while i < upper.len() {
+        out = out.replace(upper[i..i + 1].clone(), lower[i..i + 1].clone())
+        i = i + 1
+    }
+    out
+}
+
+priv fn test_flag_rule_violated(rule: TestFlagRule, state: TestFlagState, ci_value: str) -> bool {
+    if !test_flag_is_set(rule.flag, state) {
+        return false
+    }
+    if rule.kind is TestRuleKind.Requires {
+        match rule.other {
+            .Some(other) => return !test_flag_is_set(other, state),
+            .None => return false
+        }
+    }
+    if rule.kind is TestRuleKind.Exclusive {
+        match rule.other {
+            .Some(other) => return test_flag_is_set(other, state),
+            .None => return false
+        }
+    }
+    if rule.kind is TestRuleKind.ForbiddenEnv {
+        if rule.env_key is .Some(_) {
+            let wanted = rule.env_value.clone().unwrap_or("")
+            return ascii_lower_text(ci_value) == wanted
+        }
+        return false
+    }
+    if rule.kind is TestRuleKind.ForbiddenArgs {
+        return state.paths.len() > 0
+    }
+    false
+}
+
+priv fn same_test_rule_stage(left: TestRuleStage, right: TestRuleStage) -> bool {
+    match left {
+        TestRuleStage.PreConfig => match right { TestRuleStage.PreConfig => true, _ => false },
+        TestRuleStage.PostConfig => match right { TestRuleStage.PostConfig => true, _ => false },
+        TestRuleStage.PreDispatch => match right { TestRuleStage.PreDispatch => true, _ => false }
+    }
+}
+
+/// Interpret the declarative table for one stage: the first ERROR violation
+/// stops evaluation (first-violation-wins); WARNINGS accumulate and continue.
+priv fn validate_test_flags(
+    state: TestFlagState,
+    stage: TestRuleStage,
+    ci_value: str
+) -> TestFlagValidation {
+    let errors: Vec<TestValidationError> = []
+    let warnings: Vec<str> = []
+    let rules = test_flag_rules()
+    let i: u64 = 0
+    while i < rules.len() {
+        let rule = rules[i]
+        if same_test_rule_stage(rule.stage, stage) && test_flag_rule_violated(rule, state, ci_value) {
+            if rule.severity is TestRuleSeverity.Error {
+                errors.push(test_validation_error("UsageError", rule.message))
+                break
+            }
+            warnings.push(rule.message)
+        }
+        i = i + 1
+    }
+    TestFlagValidation { errors: errors, warnings: warnings }
+}
+
 /// Effective inputs for one `test` invocation before discovery.
 priv struct EffectiveTestSettings {
     priv runtime: str,
@@ -71,9 +335,11 @@ priv fn validate_runtime_selection(cli_runtime: Option<str>, config_runtime: str
 
 /// Validate numeric CLI options and compute effective settings.
 ///
-/// Config `test.prefix`/`test.suffix` and deferred fields (`parallel`,
-/// `durations`, `random_order`, `seed`, `strict_orphans`, `snapshot_check`)
-/// are accepted by the config model but do not change these inputs.
+/// Config `test.prefix`/`test.suffix` and the RM-9a execution settings
+/// (`parallel`, `durations`, `strict_orphans`) plus deferred fields
+/// (`random_order`, `seed`, `snapshot_check`) are accepted by the config
+/// model but do not change these inputs; RM-9a settings are consumed by
+/// the execution pipeline from `TestCommandOptions`.
 priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOptions) -> EffectiveTestSettings fails { TestValidationError } {
     let runtime = validate_runtime_selection(options.runtime.clone(), config.r#test.runtime.clone())?
     let process_timeout = 300

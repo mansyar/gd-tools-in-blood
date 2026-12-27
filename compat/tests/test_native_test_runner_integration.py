@@ -373,6 +373,7 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
                 "test",
                 "--test-timeout",
                 "60",
+                "--isolate=suite",
             ],
             cwd=self.project,
             env=self.env,
@@ -637,7 +638,7 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertIn("Test Results", result.stdout)
-        self.assertIn("Total  Passed  Failed  Skipped  Duration", result.stdout)
+        self.assertIn("┃ Total ┃ Passed ┃ Failed ┃ Skipped ┃ Duration ┃", result.stdout)
         self.assertIn("[OK] All 1 test(s) passed.", result.stdout)
         self.assertNotIn("schema_version", result.stdout)
 

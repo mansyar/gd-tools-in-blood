@@ -120,8 +120,6 @@ class TestRunnerBaselineTests(unittest.TestCase):
             "cli_test_flag_base_unknown",
             "cli_test_flag_watch_unknown",
             "cli_test_flag_shard_unknown",
-            "cli_test_flag_parallel_unknown",
-            "cli_test_flag_compact_unknown",
         )
         for vector_id in deferred_flags:
             with self.subTest(vector_id=vector_id):
@@ -136,6 +134,28 @@ class TestRunnerBaselineTests(unittest.TestCase):
                 self.assertIn(
                     "No such option", envelope["errors"][0]["message"]
                 )
+
+        parallel_range = by_id["cli_test_flag_parallel_unknown"]
+        self.assertEqual(parallel_range["expected"]["exit_code"], 2)
+        self.assertEqual(
+            parallel_range["expected"]["stderr"],
+            "Error: must be an integer between 1 and 32.\n",
+        )
+        parallel_envelope = json.loads(parallel_range["expected"]["stdout"])
+        self.assertEqual(parallel_envelope["errors"][0]["code"], "BadParameter")
+        self.assertEqual(
+            parallel_envelope["errors"][0]["message"],
+            "must be an integer between 1 and 32.",
+        )
+
+        compact = by_id["cli_test_flag_compact_unknown"]
+        self.assertEqual(compact["expected"]["exit_code"], 2)
+        compact_envelope = json.loads(compact["expected"]["stdout"])
+        self.assertEqual(compact_envelope["errors"][0]["code"], "ConfigError")
+        self.assertEqual(
+            compact_envelope["errors"][0]["message"],
+            "No test suites were found. Add a suite extending GdToolsTest.",
+        )
 
         discovery = baseline["discovery"]
         discovery_by_id = {

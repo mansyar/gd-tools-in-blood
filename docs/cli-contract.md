@@ -68,10 +68,13 @@ Command-local options:
   [`native-formatter.md`](native-formatter.md) for the full `format` contract
   (`format.exclude`, `format.max_line_length`, safety checks, warnings, diffs,
   envelopes, errors).
-- `test`: `PATHS...`, `--runtime [native|gut]`, `--suite TEXT`, `--test TEXT`,
-  `--tag TEXT`, `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
-  `--no-exit-code`, `--help`. See
-  [`native-test-runner.md`](native-test-runner.md) for the full `test` contract.
+- `test`: `PATHS...`, `--runtime [native|gut]`, `--parallel [INTEGER]`,
+  `--durations [INTEGER]`, `--suite TEXT`, `--test TEXT`, `--tag TEXT`,
+  `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
+  `--no-exit-code`, `--no-cache`, `-x/--exitfirst`,
+  `--strict-orphans/--no-strict-orphans`, `--isolate [suite]`, `--compact`,
+  `--help`. See [`native-test-runner.md`](native-test-runner.md) for the full
+  `test` contract.
 - `clean`: `--coverage`, `--artifacts`, `--baselines`, `--cache`, `--snapshots`,
   `--all`, `--dry-run`, `-v/--verbose`, `--help`. With no target flag it prints
   an inventory of `.gd-tools/` and deletes nothing; `--cache` also covers
@@ -182,11 +185,11 @@ Sections and defaults:
 | `test` | `timeout_seconds` | `5.0` | Number > 0. |
 | `test` | `retries` | `0` | Integer >= 0. |
 | `test` | `tags` | `[]` | String list. |
-| `test` | `parallel` | `None` | Optional integer 1–32. |
-| `test` | `durations` | `None` | Optional integer >= 0. |
-| `test` | `random_order` | `false` | Boolean. |
-| `test` | `seed` | `None` | Optional integer >= 0. |
-| `test` | `strict_orphans` | `false` | Boolean. |
+| `test` | `parallel` | `None` | Optional integer 1–32; accepted/validated but does not feed execution (RM-9a worker cap comes from `--parallel`; see [`native-test-runner.md`](native-test-runner.md), divergence 13). |
+| `test` | `durations` | `None` | Optional integer >= 0; accepted/validated but does not feed execution (RM-9a slowest-N table comes from `--durations`). |
+| `test` | `random_order` | `false` | Boolean; accepted/validated, inert. |
+| `test` | `seed` | `None` | Optional integer >= 0; accepted/validated, inert. |
+| `test` | `strict_orphans` | `false` | Boolean; accepted/validated but does not feed execution (RM-9a orphan handling comes from `--strict-orphans`/`--no-strict-orphans`). |
 | `test` | `snapshot_check` | `false` | Boolean. |
 | `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native lint discovery. |
 | `lint` | `jobs` | `None` | Optional integer >= 1; accepted/validated, execution is serial. |
@@ -412,8 +415,8 @@ oracle suite (see divergences below for the remaining deferred surface).
   `compare-native-lifecycle`. The
   linter's persistent cache hits, parallel worker scheduling, interactive ANSI
   styling, and standalone `gdlint` executable are intentionally not implemented
-  (see [`native-linter.md`](native-linter.md)); the `test` command's deferred
-  flags and surface are listed in
+  (see [`native-linter.md`](native-linter.md)); the `test` command's implemented
+  RM-9a flags and remaining deferred flags/surface are listed in
   [`native-test-runner.md`](native-test-runner.md).
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not

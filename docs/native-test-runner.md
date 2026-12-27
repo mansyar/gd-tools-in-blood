@@ -13,8 +13,9 @@ in [`cli-contract.md`](cli-contract.md); this document covers only the `test`
 command and its runtime. The compatibility oracle for the deterministic
 surfaces is described in [`../compat/README.md`](../compat/README.md).
 
-Scope: this track implements the vertical slice of the native runner
-(`test` command, protocol v4 preflight/execution, JUnit, JSON payload). The
+Scope: this document covers the delivered native runner including RM-9a
+execution and flag parity (parallel workers, suite batching, preflight/import
+caches, fail-fast, durations, compact output, and strict-orphan controls). The
 broader deferred surface is listed under [Deferred surface](#deferred-surface).
 
 ## Synopsis
@@ -23,15 +24,37 @@ broader deferred surface is listed under [Deferred surface](#deferred-surface).
 gdtools test [OPTIONS] [PATHS]...
 
 Options:
-  --runtime [native|gut]   Test runtime selection.
-  --suite TEXT             Run only the suite with this class name.
-  --test TEXT              Run only the named test method (repeatable).
-  --tag TEXT               Run only suites with a matching tag (repeatable).
-  --test-timeout FLOAT     Per-test timeout in seconds.
-  --timeout INTEGER        Overall execution timeout in seconds.
-  --junit-xml PATH         Write JUnit XML results to PATH.
-  --no-exit-code           Exit 0 even when tests fail.
-  --help                   Show this message and exit.
+  --runtime [native|gut]          Select the test runtime (default: native).
+  --parallel INTEGER              Cap concurrent Godot worker processes at N
+                                  (1-32). Bare --parallel defaults to 4 workers.
+  --durations INTEGER             Report the N slowest tests after the run. Bare
+                                  --durations defaults to 10; --durations 0
+                                  lists every test. Omit to disable.
+  --suite TEXT                    Specify which test suite to run.
+  --test TEXT                     Specify which test to run.
+  --tag TEXT                      Run native suites matching this class tag
+                                  (repeatable).
+  --test-timeout FLOAT            Per-test timeout in seconds for native tests.
+  --junit-xml PATH                Path to write JUnit XML report.
+  --no-exit-code                  Don't exit with non-zero on test failure.
+  --timeout INTEGER               Timeout in seconds for the test run.
+  --no-cache                      Bypass caching: regenerate the coverage plan
+                                  and re-run the integration preflight instead
+                                  of serving cached results.
+  -x, --exitfirst                 Stop dispatching new batches after the first
+                                  failing suite result.
+  --strict-orphans / --no-strict-orphans
+                                  Fail tests that leak orphan nodes instead of
+                                  warning. Off unless [test] strict_orphans
+                                  enables it; --no-strict-orphans restores
+                                  warning-only mode for one run.
+  --isolate [suite]               Run every suite in its own Godot worker
+                                  process (--isolate=suite), disabling default
+                                  batching of compatible headless unit suites.
+  --compact                       Print one short line per failing test instead
+                                  of the verbose failure dump and Godot process
+                                  output.
+  --help                          Show this message and exit.
 ```
 
 The root flags (`--verbose/-v`, `--quiet/-q`, `--project/-p DIRECTORY`,
@@ -50,6 +73,8 @@ the configured `test.test_dirs` (default `["test", "tests"]`). A single
 | --- | --- | --- |
 | `PATHS...` | Explicit file/directory roots to discover. | Defaults to `test.test_dirs`. Deduplicated by exact path string, first-seen order. |
 | `--runtime [native\|gut]` | Select the runtime. | Only `native` is accepted. `gut` is a special migration error (see below); any other value is a `BadParameter` usage error. Validated *before* the project is resolved. |
+| `--parallel [INTEGER]` | Cap concurrent Godot worker processes at N (1–32). | Click `flag_value` option: bare `--parallel` defaults to `4`; `--parallel N` or `--parallel=N` sets the cap. Invalid integers exit 2 with `'<value>' is not a valid integer.`; out-of-range values exit 2 with `must be an integer between 1 and 32.`. |
+| `--durations [INTEGER]` | Report the N slowest tests after the run. | Click `flag_value` option: bare `--durations` defaults to `10`; `--durations 0` lists every test; `--durations=N` sets the limit. Omit to disable. Negative values exit 2 with `must be a non-negative integer (0 shows all tests).`, or `Error: No such option '-1'.` for Click's negative-literal parse (see below). Does not alter the JSON envelope. |
 | `--suite TEXT` | Run only the suite whose class name matches. | Filters discovered suites by name. |
 | `--test TEXT` | Run only the named test method. | The option is repeatable, but only the **last** value is applied (intentional divergence — see [Divergences](#divergences-from-the-pinned-oracle)). |
 | `--tag TEXT` | Run only suites carrying a matching tag. | Repeatable. When supplied it overrides the configured `test.tags`; otherwise the configured tag list applies. |
@@ -57,21 +82,34 @@ the configured `test.test_dirs` (default `["test", "tests"]`). A single
 | `--timeout INTEGER` | Overall process/execution timeout in seconds. | Must be greater than 0. Defaults to 300 seconds. |
 | `--junit-xml PATH` | Write the JUnit XML report to `PATH`. | Resolved against the current working directory. Defaults to `<project_root>/.gd-tools/results.xml`. |
 | `--no-exit-code` | Suppress the exit-1 test-failure code. | Only exit 1 is suppressed; an infrastructure failure still exits 2. The JSON payload and the human report still show the failures. |
+| `--no-cache` | Bypass both on-disk caches. | Complete bypass of reads and writes of `.gd-tools/native/preflight-cache` and `.gd-tools/native/import-cache`; the import and protocol preflight always run fresh. |
+| `-x`, `--exitfirst` | Stop dispatching new batches after the first failing suite result. | In-flight batches finish before results are merged; no exit-2 infrastructure failure is masked. |
+| `--strict-orphans` / `--no-strict-orphans` | Fail tests that leak orphan nodes instead of warning. | `--strict-orphans` sets `GD_TOOLS_STRICT_ORPHANS=1` in worker processes; `--no-strict-orphans` restores warning-only mode for one run. Effective default is warning-only; config `test.strict_orphans` is accepted by the config model but does not feed execution (see [Divergence 13](#divergences-from-the-pinned-oracle)). |
+| `--isolate [suite]` | Run every suite in its own Godot worker process. | `--isolate=suite` forces singletons for all suites, disabling default batching; any other choice exits 2 with `'<value>' is not 'suite'.`. |
+| `--compact` | Print one short line per failing test. | Suppresses verbose failure dumps and Godot process output in human mode; root `--json` payloads are unaffected. |
 | `--help` | Print the `test` help and exit 0. | `-h` is not accepted (unknown option, exit 2). |
 
-Long options accept `=` (`--suite=MySuite`); value-taking options without a
-value exit 2 with `Option '<name>' requires an argument.`; a value on a flag
+Long options accept `=` (`--suite=MySuite`, `--parallel=8`,
+`--isolate=suite`); value-taking options without a value exit 2 with
+`Option '<name>' requires an argument.`; a value on a flag
 (`--no-exit-code=x`) exits 2 with `Option '<name>' does not take a value.`.
 
 ### Usage and config errors (exit 2)
 
-- Unknown options — including every deferred RM-9/10/11/12/18 flag (see
-  [Deferred surface](#deferred-surface)) — are rejected as unknown options:
-  `Error: No such option '--parallel'.` for long forms and
-  `Error: No such option '-x'.` for unknown short forms.
+- Unknown options — including every deferred RM-9b/RM-10/RM-11 flag (see
+  [Deferred surface](#deferred-surface)) — are rejected as unknown options with
+  exact Click wording:
+  `Error: No such option '--base'.` for deferred long forms and
+  `Error: No such option '-z'.` for unknown short forms. Deferred flags are
+  never silently accepted.
 - Non-numeric numeric options fail their value parse:
   `Error: Invalid value for '--timeout': 'abc' is not a valid integer.` and
   `Error: Invalid value for '--test-timeout': 'abc' is not a valid float.`
+- `--parallel` accepts 1–32 (`must be an integer between 1 and 32.`) and
+  `--durations` accepts >= 0 (`must be a non-negative integer (0 shows all
+  tests).`); because both are Click `flag_value` options, a negative literal
+  like `--durations -1` or `--durations=-1` is parsed as an unknown option and
+  exits 2 with `Error: No such option '-1'.` before the range callback runs.
 - A non-positive `--timeout`/`--test-timeout` exits 2 with
   `must be greater than 0.`.
 - `--runtime gut` prints the pinned GUT migration message and exits 2:
@@ -131,9 +169,11 @@ failure (exit 2) or an interrupt (exit 130).
    loaded (both exit 2 on `gut` or an invalid value).
 2. **Root and config.** Resolve the project root (shared contract), load
    `gd-tools.toml`, and compute effective settings (process timeout, per-test
-   timeout, retries, tags). Deferred config fields (`parallel`, `durations`,
-   `random_order`, `seed`, `strict_orphans`, `snapshot_check`) are accepted by
-   the model but are inert.
+   timeout, retries, tags). Config fields `parallel`, `durations`, and
+   `strict_orphans` are accepted by the model but do not feed the runner (RM-9a
+   execution settings come from the CLI options); `random_order`, `seed`, and
+   `snapshot_check` remain deferred and inert. See
+   [Divergence 13](#divergences-from-the-pinned-oracle).
 3. **Godot resolution and version gate.** Resolve a Godot binary and probe
    `--version`, then require 4.5+.
 4. **Addon auto-sync.** Deploy both managed addons (the native test addon
@@ -142,21 +182,52 @@ failure (exit 2) or an interrupt (exit 130).
    suite/test/tag filters (see below).
 6. **Project import.** Run Godot `--headless --path <root> --import`. A
    completed nonzero exit is *not* fatal on its own; a spawn failure or a
-   timeout is fatal.
+   timeout is fatal. With caching enabled, a content-keyed import check may
+   satisfy this step without spawning Godot; `--no-cache` forces a fresh import.
 7. **Protocol v4 preflight.** Write `<run_dir>/preflight.manifest.json`, run the
-   bundled preflight script, and read back the preflight result.
-8. **Sequential suite execution.** Run each suite in its own Godot process
-   (one process per suite, sequentially).
-9. **Aggregation.** Combine per-test results (status, attempts, duration,
-   diagnostics), applying retries.
+   bundled preflight script, and read back the preflight result. With caching
+   enabled, a content-keyed cached preflight may be materialized into the run
+   directory instead; `--no-cache` forces a fresh preflight.
+8. **Concurrent suite execution.** Plan batches of compatible suites (default
+   chunks of at most 12 headless unit suites; ineligible suites and
+   `--isolate=suite` run as singletons) and dispatch them across up to
+   `native_worker_count(suite_count, cpu_count, parallel)` worker processes.
+   By default that cap is `max(1, min(cpus, ceil(suites / 12)))`; with
+   `--parallel N` it is `max(1, min(cpus, N, suites))`. Each worker gets
+   `GD_TOOLS_WORKER_SLOT` (and `GD_TOOLS_STRICT_ORPHANS=1` when
+   `--strict-orphans` is set). When `-x`/`--exitfirst` is active, no new
+   batches are dispatched after the first failing result, but already in-flight
+   batches finish.
+9. **Deterministic aggregation.** Merge completed batch results in discovery
+   order (using per-batch indices, not completion order), combine per-test
+   results (status, attempts, duration, diagnostics), and apply retries. The
+   merged suite/test ordering is independent of worker finish timing.
 10. **JUnit report.** Write the JUnit XML atomically, creating parent
     directories.
 11. **Report.** Emit the human report (stdout) or, in root `--json` mode, one
     JSON envelope on stdout with the result payload (human lines routed to
-    stderr).
+    stderr). `--compact` prints one short line per failing test instead of the
+    verbose failure dump and Godot process output; `--durations N` appends the
+    N slowest test durations (`0` shows all, omit to disable). Neither option
+    changes the JSON payload.
 
 Run directory: `<project_root>/.gd-tools/artifacts/<run_id>` where
 `run_id` is `native-<clock>` (a monotonic clock reading, unique per process).
+
+### Content-keyed caches
+
+Two fail-open caches avoid repeated import and preflight work:
+
+- `<project_root>/.gd-tools/native/import-cache` — content-keyed by the
+  project's `.gd` sources (via a stat index of `path`, `size`, `mtime`).
+- `<project_root>/.gd-tools/native/preflight-cache` — content-keyed by the
+  preflight manifest and run inputs; a cache hit writes the cached preflight
+  artifacts into the current run directory.
+
+Both caches are keyed by SHA-256 digests of the relevant content, never by wall
+clock. Corrupt, missing, or unreadable entries are ignored (fail open) and the
+corresponding step runs normally; failed imports/preflights are never cached.
+`--no-cache` bypasses both reads and writes for the whole run.
 
 ### Godot resolution
 
@@ -251,9 +322,11 @@ missing coverage addon by staging it itself).
 The default report prints a summary table, the `[OK]` success line (or a
 per-failure list), any flaky-test panel, and, on a failing run, the captured
 `--- Godot stdout ---` / `--- Godot stderr ---` sections (truncated at the
-pinned limit). The human tables are intentionally simpler than upstream where
-the contract vectors compare exit codes only; the shared envelope/JSON/JUnit
-surfaces are byte-exact.
+pinned limit). `--compact` replaces the verbose failure dump and Godot process
+output with one short line per failing test; `--durations N` appends a table of
+the N slowest test durations (`0` shows all, omit to disable). The human tables
+are intentionally simpler than upstream where the contract vectors compare exit
+codes only; the shared envelope/JSON/JUnit surfaces are byte-exact.
 
 ### JSON (root `--json`)
 
@@ -293,10 +366,20 @@ artifact-index publication is deferred (see
 
 ## Process and interrupt behavior
 
-- Each suite runs in its own Godot process; the runner sets the
+- Each scheduled suite/batch runs in its own Godot process; the runner sets the
   `GD_TOOLS_NATIVE_*` protocol environment keys (`MANIFEST`, `RESULT`,
-  `EVENTS`, `LOG`, `SCREENSHOT`, `RUN_ID`) plus `GD_TOOLS_SUITE_NAME` and
-  `GD_TOOLS_WORKER_SLOT`.
+  `EVENTS`, `LOG`, `SCREENSHOT`, `RUN_ID`) plus `GD_TOOLS_WORKER_SLOT`
+  (`0..workers-1`, assigned by batch index modulo worker count for deterministic
+  slot directories). `GD_TOOLS_SUITE_NAME` is set only for isolated suite
+  processes; batches unset it so one worker cannot claim a single suite's name.
+  `GD_TOOLS_STRICT_ORPHANS=1` is added when `--strict-orphans` is active.
+- Worker count is `max(1, min(cpus, ceil(suites / 12)))` by default (using the
+  native default batch size of 12) or `max(1, min(cpus, parallel, suites))`
+  with `--parallel N`. Batches contain at most 12 consecutive batch-eligible
+  suites; ineligible suites and `--isolate=suite` runs are singletons. Results
+  are merged in deterministic discovery/plan order, not completion order.
+  `--exitfirst`/`-x` stops new dispatches after the first failing result while
+  allowing in-flight batches to finish.
 - A suite whose process fails to spawn, or whose run directory is missing,
   is reported as a synthetic `<process>` result with diagnostic kind `engine`
   so one broken suite cannot abort the whole run (see
@@ -371,12 +454,15 @@ These are intentional, accepted divergences from the read-only Python
    hang.
 7. **Deferred artifact index.** `artifact_index_path` is always `null` and the
    JUnit report omits the `artifact_index` property.
-8. **Deferred flags rejected.** `--parallel`, `--durations`, `--coverage`,
-   `--min`, `--min-branch`, `--show-uncovered`, `--no-cache`, `--watch`,
-   `--changed`, `--base`, `--snapshot-check`, `--snapshot-update`,
-   `--exitfirst`/`-x`, `--shard`, `--random-order`, `--seed`,
-   `--strict-orphans`, `--isolate`, and `--compact` are rejected as unknown
-   options with exit 2, not silently accepted.
+8. **Deferred flags rejected (RM-9b/RM-10/RM-11).** The RM-9a execution and
+   output flags (`--parallel`, `--durations`, `--no-cache`, `--exitfirst`/`-x`,
+   `--strict-orphans`/`--no-strict-orphans`, `--isolate=suite`, `--compact`) are
+   implemented and no longer divergences. The remaining deferred flags —
+   `--coverage`, `--min`, `--min-branch`, `--show-uncovered`, `--watch`,
+   `--changed`, `--base`, `--snapshot-check`, `--snapshot-update`, `--shard`,
+   `--random-order`, and `--seed` — are still rejected as unknown options with
+   exit 2 and exact Click wording (`Error: No such option '<flag>'.`), never
+   silently accepted.
 9. **`--test` last-wins.** Only the **last** `--test` selector is applied
    (the upstream Click option is not repeated); `--tag` remains repeatable.
 10. **Coverage addon shipped; autoload and coverage execution still deferred.**
@@ -395,23 +481,37 @@ These are intentional, accepted divergences from the read-only Python
 12. **Non-byte-exact human table.** Help text and human tables may be simpler
     where the contract vectors compare exit codes only. The exact
     JSON/envelope/payload and JUnit bytes are byte-compatible.
+13. **Config fields do not feed execution.** Upstream falls back to
+    `test.parallel`, `test.durations`, and `test.strict_orphans` from
+    `gd-tools.toml` when the corresponding CLI flags are omitted. The native
+    runner accepts those fields in the config model but takes effective RM-9a
+    execution settings only from `TestCommandOptions`; omitting the CLI flags
+    uses the native defaults (worker sizing from CPU/suite count, no durations
+    table, warning-only orphans). `random_order`, `seed`, and `snapshot_check`
+    remain inert deferred config fields.
 
 ## Deferred surface
 
 Not implemented by this vertical slice (the flags are rejected, not accepted):
 
-- Parallel execution, durations/slowest-test limits, coverage `--coverage`
-  runs/thresholds/reports (RM-10), watch/changed modes, snapshots, exit-first,
-  sharding, random ordering/seeding, strict-orphans, isolation, and compact
-  mode (RM-9/10/11/12/18 surface).
+- Coverage `--coverage` runs, thresholds, and reports (RM-10); watch/changed
+  modes, snapshots (`--snapshot-check`/`--snapshot-update`), `--shard`,
+  `--random-order`, and `--seed` (RM-9b/RM-10/RM-11/RM-12/RM-18 surface).
+  All listed flags exit 2 as unknown options with exact Click wording.
 - Artifact-index publication.
 - Coverage lifecycle extras: `_GDTCoverage` autoload registration in
   `project.godot`, `init`/`addons`/`doctor`/`clean` commands, and stale
   `REMOVED_COVERAGE_FILES` cleanup (RM-12). Deploying the coverage addon files
   themselves is now part of `gdtools test`.
-- The deferred config fields (`parallel`, `durations`, `random_order`, `seed`,
-  `strict_orphans`, `snapshot_check`) are accepted by the config model but do
-  not change runner inputs.
+- The config fields `parallel`, `durations`, `strict_orphans`, `random_order`,
+  `seed`, and `snapshot_check` are accepted by the config model but do not
+  change runner inputs (see [Divergence 13](#divergences-from-the-pinned-oracle)).
+
+Implemented in RM-9a (no longer deferred): `--parallel`, `--durations`,
+`--no-cache`, `-x`/`--exitfirst`, `--strict-orphans`/`--no-strict-orphans`,
+`--isolate=suite`, and `--compact`, together with concurrent worker dispatch,
+≤12-suite batching, deterministic result merging, slowest-N durations, and
+content-keyed fail-open import/preflight caches.
 
 ## Verification
 
@@ -440,6 +540,8 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary bl
 `compare-native` runs the 98 committed CLI contract vectors; it prints
 deterministic `{command, status, binary, checked, mismatches}` JSON and exits
 nonzero on any mismatch. `compare-native-test-runner` runs the 20 deterministic
-test-runner vectors (CLI/JSON/JUnit/addon hashes) against the supplied binary.
+baseline test-runner vectors (CLI/JSON/JUnit/addon hashes) against the supplied
+binary, plus 38 opt-in additive RM-9a vectors under
+`compat/fixtures/test_runner/` when `GDTOOLS_NATIVE_COMPARE=1` is set.
 See [`../compat/README.md`](../compat/README.md) for the oracle harness,
 normalization rules, and the real-Godot fixture project.

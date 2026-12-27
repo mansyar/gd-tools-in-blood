@@ -240,3 +240,96 @@ test "no suites and Godot failures map to exact error envelopes" {
     val_check_str(godot_error.message.clone(), "Godot missing")
     val_check_eq(godot_error.exit_code, 2)
 }
+
+priv fn empty_flag_state() -> TestFlagState {
+    test_flag_state_from_options(empty_test_options(.None, false, false, false))
+}
+
+test "declarative flag rules are staged and first-violation-wins" {
+    let base_only = empty_flag_state()
+    base_only.base = true
+    let pre = validate_test_flags(base_only.clone(), TestRuleStage.PreConfig, "")
+    val_check_eq(pre.errors.len(), 1)
+    val_check_str(pre.errors[0].clone().message, "--base requires --changed.")
+    val_check_eq(pre.warnings.len(), 0)
+    val_check_eq(validate_test_flags(base_only.clone(), TestRuleStage.PostConfig, "").errors.len(), 0)
+    val_check_eq(validate_test_flags(base_only.clone(), TestRuleStage.PreDispatch, "").errors.len(), 0)
+
+    let changed_watch = empty_flag_state()
+    changed_watch.base = true
+    changed_watch.changed = true
+    changed_watch.watch = true
+    let first = validate_test_flags(changed_watch.clone(), TestRuleStage.PreConfig, "")
+    val_check_eq(first.errors.len(), 1)
+    val_check_str(
+        first.errors[0].clone().message,
+        "--changed and --watch cannot be combined; --watch already selects suites per change."
+    )
+
+    let shard_watch = empty_flag_state()
+    shard_watch.shard = true
+    shard_watch.watch = true
+    val_check_str(
+        validate_test_flags(shard_watch.clone(), TestRuleStage.PreConfig, "").errors[0].clone().message,
+        "--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern."
+    )
+
+    let snapshots = empty_flag_state()
+    snapshots.snapshot_check = true
+    snapshots.snapshot_update = true
+    val_check_str(
+        validate_test_flags(snapshots.clone(), TestRuleStage.PreConfig, "").errors[0].clone().message,
+        "--snapshot-check and --snapshot-update cannot be combined."
+    )
+}
+
+test "declarative POST_CONFIG warnings accumulate without failing" {
+    let warned = empty_flag_state()
+    warned.min_coverage = true
+    warned.show_uncovered = true
+    let result = validate_test_flags(warned.clone(), TestRuleStage.PostConfig, "")
+    val_check_eq(result.errors.len(), 0)
+    val_check_eq(result.warnings.len(), 2)
+    val_check_str(result.warnings[0].clone(), "--min is only valid with --coverage; ignoring.")
+    val_check_str(result.warnings[1].clone(), "--show-uncovered is only valid with --coverage; ignoring.")
+
+    let covered = warned.clone()
+    covered.coverage = true
+    val_check_eq(validate_test_flags(warned, TestRuleStage.PreConfig, "").warnings.len(), 0)
+    val_check_eq(validate_test_flags(covered, TestRuleStage.PostConfig, "").warnings.len(), 0)
+}
+
+test "declarative PRE_DISPATCH rules enforce CI and path constraints" {
+    let watch_ci = empty_flag_state()
+    watch_ci.watch = true
+    let ci = validate_test_flags(watch_ci.clone(), TestRuleStage.PreDispatch, "TRUE")
+    val_check_eq(ci.errors.len(), 1)
+    val_check_str(ci.errors[0].clone().message, "--watch is interactive and cannot run with CI=true.")
+
+    let watch_paths = empty_flag_state()
+    watch_paths.watch = true
+    watch_paths.paths.push("test/a.gd")
+    let paths = validate_test_flags(watch_paths.clone(), TestRuleStage.PreDispatch, "false")
+    val_check_eq(paths.errors.len(), 1)
+    val_check_str(
+        paths.errors[0].clone().message,
+        "--watch does not accept path arguments; it watches the whole project scope."
+    )
+    val_check_eq(validate_test_flags(watch_ci.clone(), TestRuleStage.PreDispatch, "false").errors.len(), 0)
+}
+
+test "RM-9a options produce no declarative rule violations" {
+    let options = empty_test_options(.None, false, false, false)
+    options.parallel = .Some(4)
+    options.durations = .Some(10)
+    options.no_cache = true
+    options.exitfirst = true
+    options.strict_orphans = .Some(true)
+    options.isolate = .Some("suite")
+    options.compact = true
+    options.paths.push("test/a.gd")
+    let state = test_flag_state_from_options(options.clone())
+    val_check_eq(validate_test_flags(state.clone(), TestRuleStage.PreConfig, "true").errors.len(), 0)
+    val_check_eq(validate_test_flags(state.clone(), TestRuleStage.PostConfig, "true").warnings.len(), 0)
+    val_check_eq(validate_test_flags(state.clone(), TestRuleStage.PreDispatch, "true").errors.len(), 0)
+}
