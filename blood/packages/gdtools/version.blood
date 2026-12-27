@@ -1,0 +1,267 @@
+namespace gdtools;
+
+/// The release identity embedded in the native CLI and bundled addons.
+pub fn release_version() -> str {
+    "0.1.0"
+}
+
+/// Display width of a string in terminal cells (single cell per non-ASCII scalar).
+priv fn table_cell_width(value: str) -> u64 {
+    let width: u64 = 0
+    let i: u64 = 0
+    let n = value.len()
+    while i < n {
+        let b = std.text.byte(value, i)
+        if b < 128 {
+            width = width + 1
+            i = i + 1
+        } else {
+            i = i + 1
+            while i < n {
+                let next = std.text.byte(value, i)
+                if next >= 128 && next < 192 {
+                    i = i + 1
+                } else {
+                    break
+                }
+            }
+            width = width + 1
+        }
+    }
+    width
+}
+
+/// Return `count` space characters.
+priv fn spaces(count: u64) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < count {
+        out.push_str(" ")
+        i = i + 1
+    }
+    out.finish()
+}
+
+/// Return `count` copies of a single Unicode box-drawing character.
+priv fn rule(count: u64, glyph: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < count {
+        out.push_str(glyph)
+        i = i + 1
+    }
+    out.finish()
+}
+
+/// Center `text` within `width`, putting any odd extra space on the right.
+priv fn center_text(text: str, width: u64) -> str {
+    let text_width = table_cell_width(text.clone())
+    let left = (width - text_width) / 2
+    let right = width - text_width - left
+    "${spaces(left)}$text${spaces(right)}"
+}
+
+/// Pad `text` to `width` cells on the right.
+priv fn pad_right(text: str, width: u64) -> str {
+    let text_width = table_cell_width(text.clone())
+    if text_width >= width {
+        return text.clone()
+    }
+    "$text${spaces(width - text_width)}"
+}
+
+/// Word-wrap a table title to the table's total width and center each line.
+priv fn render_table_title(title: str, width: u64) -> str {
+    if table_cell_width(title.clone()) <= width {
+        return "${center_text(title.clone(), width)}\n"
+    }
+    let words = title.split(" ")
+    let out = ""
+    let line = ""
+    for i in 0..words.len() {
+        if !line.is_empty() {
+            let joined = "$line ${words[i]}"
+            if table_cell_width(joined.clone()) <= width {
+                line = joined.clone()
+                continue
+            }
+            out = "$out${center_text(line.clone(), width)}\n"
+            line = words[i].clone()
+        } else {
+            line = words[i].clone()
+        }
+    }
+    if !line.is_empty() {
+        out = "$out${center_text(line.clone(), width)}\n"
+    }
+    out
+}
+
+/// Render a Rich `Table(box=HEAVY_HEAD)` with one space of cell padding.
+///
+/// Titles wrap and center within the computed table width, matching the
+/// standard table renderer used across the CLI.
+pub fn render_rich_table(title: str, headers: Vec<str>, rows: Vec<Vec<str>>, caption: str) -> str {
+    let col_widths: Vec<u64> = []
+    for c in 0..headers.len() {
+        let width = table_cell_width(headers[c].clone())
+        for r in 0..rows.len() {
+            let cell_width = table_cell_width(rows[r][c].clone())
+            if cell_width > width {
+                width = cell_width
+            }
+        }
+        col_widths.push(width + 2)
+    }
+
+    let total_width: u64 = headers.len() + 1
+    for c in 0..headers.len() {
+        total_width = total_width + col_widths[c]
+    }
+
+    let out = std.text.Builder.new()
+    out.push_str(render_table_title(title.clone(), total_width))
+
+    out.push_str("┏")
+    for c in 0..headers.len() {
+        if c > 0 {
+            out.push_str("┳")
+        }
+        out.push_str(rule(col_widths[c], "━"))
+    }
+    out.push_str("┓\n")
+
+    out.push_str("┃")
+    for c in 0..headers.len() {
+        out.push_str(" ")
+        out.push_str(pad_right(headers[c].clone(), col_widths[c] - 2))
+        out.push_str(" ┃")
+    }
+    out.push_str("\n")
+
+    out.push_str("┡")
+    for c in 0..headers.len() {
+        if c > 0 {
+            out.push_str("╇")
+        }
+        out.push_str(rule(col_widths[c], "━"))
+    }
+    out.push_str("┩\n")
+
+    for r in 0..rows.len() {
+        out.push_str("│")
+        for c in 0..headers.len() {
+            out.push_str(" ")
+            out.push_str(pad_right(rows[r][c].clone(), col_widths[c] - 2))
+            out.push_str(" │")
+        }
+        out.push_str("\n")
+    }
+
+    out.push_str("└")
+    for c in 0..headers.len() {
+        if c > 0 {
+            out.push_str("┴")
+        }
+        out.push_str(rule(col_widths[c], "─"))
+    }
+    out.push_str("┘\n")
+
+    if !caption.is_empty() {
+        out.push_str(center_text(caption.clone(), total_width))
+        out.push_str("\n")
+    }
+    out.finish()
+}
+
+/// Load the project's configuration, falling back to defaults when invalid.
+pub fn config_or_default(project_root: str) -> GdToolsConfig needs { std.sys.Fs } {
+    match load_config(project_root.clone()) {
+        ConfigLoadResult.Missing { config: cfg } => cfg,
+        ConfigLoadResult.Loaded { config: cfg } => cfg,
+        ConfigLoadResult.InvalidToml { .. } => default_config(),
+        ConfigLoadResult.InvalidConfig { .. } => default_config()
+    }
+}
+
+/// Detect the Godot version using the project configuration and PATH.
+pub fn detect_godot_version() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let cwd = current_directory()
+    let root = try {
+        find_project_root(.None, .Some(cwd.clone()))?
+    } catch {
+        ConfigError.Message { .. } => cwd.clone()
+    }
+    let cfg = config_or_default(root)
+    let info = try {
+        find_godot(cfg.godot.clone())?
+    } catch {
+        GodotError.Message { .. } => return .None
+    }
+    if info.is_valid {
+        return .Some(info.version.clone())
+    }
+    .None
+}
+
+/// Render the component version table.
+pub fn version_table(godot_version: Option<str>) -> str {
+    let godot_display: str = "not detected"
+    if godot_version is .Some(version) {
+        godot_display = version.clone()
+    }
+    let headers: Vec<str> = ["Component", "Version"]
+    let rows: Vec<Vec<str>> = [
+        ["gd-tools", release_version()],
+        ["godot", godot_display]
+    ]
+    render_rich_table("gd-tools Component Versions", headers, rows, "")
+}
+
+/// Serialize the native-only `data.versions` payload for the CLI envelope.
+pub fn version_data_json(godot_version: Option<str>) -> str {
+    let godot_display: str = "not detected"
+    if godot_version is .Some(version) {
+        godot_display = version.clone()
+    }
+    "{\"versions\": {\"gd-tools\": \"${release_version()}\", \"godot\": \"$godot_display\"}}"
+}
+
+priv fn version_help_text() -> str {
+    r##"Usage: cli version [OPTIONS]
+
+  Display version information for all components.
+
+Options:
+  --help  Show this message and exit.
+"##
+}
+
+/// Dispatch the `version` command in human or JSON mode.
+pub fn run_version_command(
+    root_json: bool,
+    args: Vec<str>
+) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" {
+            write_stdout(version_help_text())
+            return 0
+        }
+        write_stderr("Error: No such option '$arg'.\n")
+        if root_json {
+            write_stdout(single_failure_envelope("version", 2, "{}", no_such_option_entry(arg.clone())))
+        }
+        return 2
+    }
+    let godot = detect_godot_version()
+    if root_json {
+        let warnings: Vec<str> = []
+        let errors: Vec<EnvelopeError> = []
+        write_stdout(serialize_envelope(build_envelope("version", 0, version_data_json(godot), warnings, errors)))
+    } else {
+        write_stdout(version_table(godot))
+    }
+    0
+}
