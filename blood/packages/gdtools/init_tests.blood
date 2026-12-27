@@ -1,0 +1,18 @@
+namespace gdtools;
+
+test "init autoload registration appends once and is idempotent" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-initautoload")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        std.sys.Fs.make_dir_all(project.clone())?
+        let project_godot = std.path.join(project.clone(), "project.godot")
+        let input = "config_version=5\n\n[autoload]\n\nPlayer=\"*res://player.gd\"\n"
+        let expected = "config_version=5\n\n[autoload]\n\nPlayer=\"*res://player.gd\"\n_GDTCoverage=\"*res://addons/gd-tools-coverage/coverage.gd\"\n"
+        std.sys.write_text(project_godot.clone(), input)?
+        assert init_register_coverage_autoload(project.clone())?
+        assert doctor_read_text(project_godot.clone()).unwrap_or("") == expected
+        assert init_register_coverage_autoload(project.clone())?
+        assert doctor_read_text(project_godot.clone()).unwrap_or("") == expected
+    }
+}
