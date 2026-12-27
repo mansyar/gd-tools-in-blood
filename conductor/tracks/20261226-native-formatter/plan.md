@@ -112,15 +112,18 @@
 - **Covers:** FR-11, FR-12, NFR-1, NFR-5, NFR-6, AC-6, AC-7
 - **Touches:** `.github/workflows/ci.yml`, `README.md`, `blood/README.md`, `docs/cli-contract.md`, `docs/native-formatter.md`, `compat/README.md`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))" && git diff --exit-code origin/main -- gd-tools compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 8915e0a
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-5.md
 
-- [ ] **P5.T1: Wire formatter probe build and comparator into CI contract job** — covers: FR-11
-  - [ ] **P5.T1.1: Add `formatprobe` build and `compare-native-formatter` step beside parser/linter parity; keep existing contract/unit checks intact**
-  - [ ] **P5.T1.2: Validate workflow YAML and confirm no Python enters product binary build/check steps**
-- [ ] **P5.T2: Update product and compatibility documentation** — covers: FR-12
-  - [ ] **P5.T2.1: Document formatter engine API, safety checks, config/CLI options, modes, diffs, warnings, JSON envelope, exit codes, and errors in `docs/native-formatter.md`, `docs/cli-contract.md`, `blood/README.md`, and `README.md`**
-  - [ ] **P5.T2.2: Document `formatprobe`/comparator usage/evidence, intentional divergences (serial no-cache/no-worker execution, structured config errors, ANSI styling), and deferred cache/parallel follow-up debt in `compat/README.md` and docs**
-- [ ] **P5.T3: Run final parity and scope audit** — covers: FR-10, FR-11, FR-12, NFR-1, NFR-5, NFR-6
-  - [ ] **P5.T3.1: Run all configured static/unit/contract/comparator/manifest/CI checks and confirm `gd-tools/` and goldens are untouched**
-  - [ ] **P5.T3.2: Record follow-up cache/parallel-performance debt at completion and prepare phase evidence**
+- [x] **P5.T1: Wire formatter probe build and comparator into CI contract job** — covers: FR-11
+  - [x] **P5.T1.1: Add `formatprobe` build and `compare-native-formatter` step beside parser/linter parity; keep existing contract/unit checks intact**
+  - [x] **P5.T1.2: Validate workflow YAML and confirm no Python enters product binary build/check steps**
+- [x] **P5.T2: Update product and compatibility documentation** — covers: FR-12
+  - [x] **P5.T2.1: Document formatter engine API, safety checks, config/CLI options, modes, diffs, warnings, JSON envelope, exit codes, and errors in `docs/native-formatter.md`, `docs/cli-contract.md`, `blood/README.md`, and `README.md`**
+  - [x] **P5.T2.2: Document `formatprobe`/comparator usage/evidence, intentional divergences (serial no-cache/no-worker execution, structured config errors, ANSI styling), and deferred cache/parallel follow-up debt in `compat/README.md` and docs**
+- [x] **P5.T3: Run final parity and scope audit** — covers: FR-10, FR-11, FR-12, NFR-1, NFR-5, NFR-6
+  - [x] **P5.T3.1: Run all configured static/unit/contract/comparator/manifest/CI checks and confirm `gd-tools/` and goldens are untouched**
+  - [x] **P5.T3.2: Record follow-up cache/parallel-performance debt at completion and prepare phase evidence**
 

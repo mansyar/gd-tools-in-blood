@@ -85,3 +85,9 @@ No new deviations were introduced in Phase 5.
 - Scope diff proof: `git diff --exit-code origin/main -- gd-tools compat/goldens`
   exited 0 with empty output; `git status --short` is clean. Only the six Touches
   files plus this evidence file differ from `f02fb9a`.
+
+## Primary verification (orchestrator)
+
+- `phase_guard.py --track 20261226-native-formatter --phase 5 --reported-commits a08a951,6da6219,187fd8e,7d500c8` → `ok: true`, clean tree, no state/secret/outside-Touches violations, `squash_guard.can_squash: true`, `plan_progress` 4/5 phases and 46/55 tasks.
+- Exact Phase 5 verification chain re-run synchronously in the foreground → exit 0: `ok: check`; advisory lint only; `311 passed, 0 failed`; `formatprobe.main` and `gdtools.main` built; compat suite `Ran 129 tests ... OK (skipped=16)`; `verify checked: 481 mismatches: []`; `manifest total: 487`; `compare-native-formatter checked: 490 mismatches: []`; CI YAML parsed cleanly; `git diff --exit-code origin/main -- gd-tools compat/goldens` empty.
+- Result: **verified**; accepted with approved divergences above. Phase task commits squashed to the phase checkpoint before the state commit.
