@@ -248,6 +248,12 @@
       "stderr": "                                                 gd-tools Doctor                                                 \n┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┓\n┃ Check             ┃ Status ┃ Message                                                               ┃ Fix Hint ┃\n┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━┩\n│ Godot Binary      │ ✓      │ Godot 4.8.0 at ./fake_godot                                           │          │\n│ Godot Version     │ ✓      │ Godot 4.8.0 is >= 4.5.0                                               │          │\n│ Native Test Addon │ ✓      │ Native test addon installed (v1.0.0)                                  │          │\n│ Legacy GUT        │ ✓      │ No legacy GUT artifacts found                                         │          │\n│ Coverage Addon    │ ✓      │ Coverage addon installed (v1.0.0)                                     │          │\n│ Editor Plugin     │ ✓      │ Editor plugin installed (v1.0.0)                                      │          │\n│ gd-tools.toml     │ ✓      │ gd-tools.toml is valid                                                │          │\n│ GD Toolkit        │ ✓      │ gdlint and gdformat are installed                                     │          │\n│ Autoload          │ ✓      │ _GDTCoverage autoload is not registered (optional for native runtime) │          │\n└───────────────────┴────────┴───────────────────────────────────────────────────────────────────────┴──────────┘\n                                                9/9 checks passed                                                \n[OK] Fixed .gd-tools/: Created .gd-tools/ directory\n",
       "stdout": "{\"schema_version\": 1, \"command\": \"doctor\", \"ok\": true, \"exit_code\": 0, \"data\": {\"all_passed\": true, \"checks\": [{\"name\": \"Godot Binary\", \"passed\": true, \"message\": \"Godot 4.8.0 at ./fake_godot\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Godot Version\", \"passed\": true, \"message\": \"Godot 4.8.0 is >= 4.5.0\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Native Test Addon\", \"passed\": true, \"message\": \"Native test addon installed (v1.0.0)\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Legacy GUT\", \"passed\": true, \"message\": \"No legacy GUT artifacts found\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Coverage Addon\", \"passed\": true, \"message\": \"Coverage addon installed (v1.0.0)\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Editor Plugin\", \"passed\": true, \"message\": \"Editor plugin installed (v1.0.0)\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"gd-tools.toml\", \"passed\": true, \"message\": \"gd-tools.toml is valid\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"GD Toolkit\", \"passed\": true, \"message\": \"gdlint and gdformat are installed\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Autoload\", \"passed\": true, \"message\": \"_GDTCoverage autoload is not registered (optional for native runtime)\", \"fix_hint\": \"\", \"severity\": \"critical\"}], \"passed\": 9, \"total\": 9, \"fix\": true, \"fixed\": [\".gd-tools/\"], \"fixed_checks\": [{\"name\": \".gd-tools/\", \"action\": \"Created .gd-tools/ directory\"}], \"remaining\": [], \"remaining_checks\": [], \"errors\": []}, \"warnings\": [], \"errors\": []}\n"
     },
+    "doctor_json_gut_legacy": {
+      "exit_code": 0,
+      "expected_files": {},
+      "stderr": "                                                                                                                                                                                                       gd-tools Doctor                                                                                                                                                                                                       \n┏━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n┃ Check             ┃ Status ┃ Message                                                                                                                                                                                                                                                                   ┃ Fix Hint                                                                                                         ┃\n┡━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩\n│ Godot Binary      │ ✓      │ Godot 4.8.0 at ./fake_godot                                                                                                                                                                                                                                               │                                                                                                                  │\n│ Godot Version     │ ✓      │ Godot 4.8.0 is >= 4.5.0                                                                                                                                                                                                                                                   │                                                                                                                  │\n│ Native Test Addon │ ✓      │ Native test addon installed (version file missing)                                                                                                                                                                                                                        │ Run `gd-tools init` to create the version file.                                                                  │\n│ Legacy GUT        │ ✓      │ Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): addons/gut (GUT addon); .gutconfig.json; GutTest suites: tests/integration/d_test.gd, tests/integration/e_test.gd, tests/integration/z_test.gd, tests/unit/a_test.gd, tests/unit/b_test.gd (+2 more) │ Run `gd-tools migrate` to move suites to the native runtime, or remove the artifacts. See docs/gut-migration.md. │\n│ Coverage Addon    │ ✓      │ Coverage addon installed (version file missing)                                                                                                                                                                                                                           │ Run `gd-tools init` to create the version file.                                                                  │\n│ Editor Plugin     │ ✓      │ Editor plugin installed (version file missing)                                                                                                                                                                                                                            │ Run `gd-tools init` to create the version file.                                                                  │\n│ gd-tools.toml     │ ✓      │ gd-tools.toml is valid                                                                                                                                                                                                                                                    │                                                                                                                  │\n│ GD Toolkit        │ ✓      │ gdlint and gdformat are installed                                                                                                                                                                                                                                         │                                                                                                                  │\n│ Autoload          │ ✓      │ _GDTCoverage autoload is registered                                                                                                                                                                                                                                       │                                                                                                                  │\n└───────────────────┴────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘\n                                                                                                                                                                                                      9/9 checks passed                                                                                                                                                                                                      \n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"doctor\", \"ok\": true, \"exit_code\": 0, \"data\": {\"all_passed\": true, \"checks\": [{\"name\": \"Godot Binary\", \"passed\": true, \"message\": \"Godot 4.8.0 at ./fake_godot\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Godot Version\", \"passed\": true, \"message\": \"Godot 4.8.0 is >= 4.5.0\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Native Test Addon\", \"passed\": true, \"message\": \"Native test addon installed (version file missing)\", \"fix_hint\": \"Run `gd-tools init` to create the version file.\", \"severity\": \"warning\"}, {\"name\": \"Legacy GUT\", \"passed\": true, \"message\": \"Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): addons/gut (GUT addon); .gutconfig.json; GutTest suites: tests/integration/d_test.gd, tests/integration/e_test.gd, tests/integration/z_test.gd, tests/unit/a_test.gd, tests/unit/b_test.gd (+2 more)\", \"fix_hint\": \"Run `gd-tools migrate` to move suites to the native runtime, or remove the artifacts. See docs/gut-migration.md.\", \"severity\": \"warning\"}, {\"name\": \"Coverage Addon\", \"passed\": true, \"message\": \"Coverage addon installed (version file missing)\", \"fix_hint\": \"Run `gd-tools init` to create the version file.\", \"severity\": \"warning\"}, {\"name\": \"Editor Plugin\", \"passed\": true, \"message\": \"Editor plugin installed (version file missing)\", \"fix_hint\": \"Run `gd-tools init` to create the version file.\", \"severity\": \"warning\"}, {\"name\": \"gd-tools.toml\", \"passed\": true, \"message\": \"gd-tools.toml is valid\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"GD Toolkit\", \"passed\": true, \"message\": \"gdlint and gdformat are installed\", \"fix_hint\": \"\", \"severity\": \"critical\"}, {\"name\": \"Autoload\", \"passed\": true, \"message\": \"_GDTCoverage autoload is registered\", \"fix_hint\": \"\", \"severity\": \"critical\"}], \"passed\": 9, \"total\": 9}, \"warnings\": [], \"errors\": []}\n"
+    },
     "doctor_json_healthy": {
       "exit_code": 0,
       "expected_files": {},
@@ -306,6 +312,28 @@
       "expected_files": {},
       "stderr": "No hooks selected; nothing to install.\n",
       "stdout": "{\"schema_version\": 1, \"command\": \"install-hooks\", \"ok\": false, \"exit_code\": 1, \"data\": {\"status\": \"nothing-to-do\", \"hooks\": [], \"deselected_present\": [], \"hooks_file\": \"<TEMP_DIR>/work/.pre-commit-hooks.yaml\", \"config_file\": \"<TEMP_DIR>/work/.pre-commit-config.yaml\"}, \"warnings\": [\"No hooks selected; nothing to install.\"], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'install-hooks' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "hooks_malformed_config": {
+      "exit_code": 2,
+      "expected_files": {
+        ".pre-commit-config.yaml": "repos: [\n",
+        ".pre-commit-hooks.yaml": "- id: gd-tools-format\n  name: gd-tools format --check\n  entry: gd-tools format --check\n  language: system\n  files: \\.gd$\n- id: gd-tools-lint\n  name: gd-tools lint\n  entry: gd-tools lint\n  language: system\n  files: \\.gd$\n- id: gd-tools-test\n  name: gd-tools test\n  entry: gd-tools test\n  language: system\n  pass_filenames: false\n",
+        "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+        "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+      },
+      "stderr": "[FAIL] Malformed .pre-commit-config.yaml: while parsing a flow node\nexpected the node content, but found '<stream end>'\n  in \"<unicode string>\", line 2, column 1:\n    \n    ^\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"install-hooks\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Malformed .pre-commit-config.yaml: while parsing a flow node\\nexpected the node content, but found '<stream end>'\\n  in \\\"<unicode string>\\\", line 2, column 1:\\n    \\n    ^\", \"hint\": null}]}\n"
+    },
+    "hooks_outside_git": {
+      "exit_code": 0,
+      "expected_files": {
+        ".pre-commit-config.yaml": "repos:\n- repo: local\n  hooks:\n  - id: gd-tools-format\n    name: gd-tools format --check\n    entry: gd-tools format --check\n    language: system\n    files: \\.gd$\n  - id: gd-tools-lint\n    name: gd-tools lint\n    entry: gd-tools lint\n    language: system\n    files: \\.gd$\n  - id: gd-tools-test\n    name: gd-tools test\n    entry: gd-tools test\n    language: system\n    pass_filenames: false\n",
+        ".pre-commit-hooks.yaml": "- id: gd-tools-format\n  name: gd-tools format --check\n  entry: gd-tools format --check\n  language: system\n  files: \\.gd$\n- id: gd-tools-lint\n  name: gd-tools lint\n  entry: gd-tools lint\n  language: system\n  files: \\.gd$\n- id: gd-tools-test\n  name: gd-tools test\n  entry: gd-tools test\n  language: system\n  pass_filenames: false\n",
+        "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+        "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+      },
+      "stderr": "[OK] Added gd-tools-format (format).\n[OK] Added gd-tools-lint (lint).\n[OK] Added gd-tools-test (test).\n[OK] Wrote .pre-commit-hooks.yaml\n[OK] Merged .pre-commit-config.yaml\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"install-hooks\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"installed\", \"hooks\": [{\"id\": \"gd-tools-format\", \"name\": \"format\", \"status\": \"added\"}, {\"id\": \"gd-tools-lint\", \"name\": \"lint\", \"status\": \"added\"}, {\"id\": \"gd-tools-test\", \"name\": \"test\", \"status\": \"added\"}], \"deselected_present\": [], \"hooks_file\": \"<TEMP_DIR>/work/.pre-commit-hooks.yaml\", \"config_file\": \"<TEMP_DIR>/work/.pre-commit-config.yaml\"}, \"warnings\": [], \"errors\": []}\n"
     },
     "hooks_repeat": {
       "exit_code": 0,
@@ -450,6 +478,14 @@
       "description": "Human summary reports the native 0.1.0 addon version.",
       "surface": "stderr"
     },
+    "install-hooks-malformed-config": {
+      "description": "Native-only guard: install-hooks parses the existing config before writing any hooks file, exits 2 with a structured GdToolsError envelope, and leaves the malformed config intact.",
+      "surface": "exit_code,stdout,stderr,expected_files"
+    },
+    "install-hooks-outside-git": {
+      "description": "Native-only guard: install-hooks outside a git repository exits 2 with a structured GdToolsError envelope and writes no files.",
+      "surface": "exit_code,stdout,stderr,expected_files"
+    },
     "version-flag": {
       "description": "Root --version reports the native embedded 0.1.0.",
       "surface": "stdout"
@@ -540,6 +576,45 @@
         "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
       }
     },
+    "doctor_gut_suites": {
+      "dirs": [
+        ".gd-tools"
+      ],
+      "executables": [
+        "fake_godot"
+      ],
+      "files": {
+        ".gitignore": ".gd-tools/\n",
+        ".gutconfig.json": "{\"dirs\": [\"tests\"]}\n",
+        "addons/gd-tools-coverage/coverage.gd": "extends Node\n",
+        "addons/gd-tools-coverage/coverage_core.gd": "extends Node\n",
+        "addons/gd-tools-editor/coverage_overlay.gd": "extends Control\n",
+        "addons/gd-tools-editor/dock.gd": "extends Control\n",
+        "addons/gd-tools-editor/plugin.cfg": "[plugin]\nname=\"gd-tools\"\ndescription=\"gd-tools editor plugin\"\nauthor=\"gd-tools\"\nversion=\"0.1.0\"\nscript=\"plugin.gd\"\n",
+        "addons/gd-tools-editor/plugin.gd": "extends EditorPlugin\n",
+        "addons/gd-tools-test/gd_tools_mock.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_native_coverage.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_parameter_naming.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_snapshot_serializer.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_snapshot_store.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_test.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_test_context.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_test_preflight.gd": "extends Node\n",
+        "addons/gd-tools-test/gd_tools_test_runner.gd": "extends Node\n",
+        "addons/gut/plugin.cfg": "[plugin]\nname=\"GUT\"\ndescription=\"GUT addon\"\nauthor=\"gut\"\nversion=\"9.0.0\"\nscript=\"plugin.gd\"\n",
+        "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+        "gd-tools.toml": "[test]\nprefix = \"test_\"\n",
+        "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n\n[autoload]\n\n_GDTCoverage=\"*res://addons/gd-tools-coverage/coverage.gd\"\n",
+        "tests/ignored.gd": "extends Node\n",
+        "tests/integration/d_test.gd": "extends GutTest\n",
+        "tests/integration/e_test.gd": "# comment\nextends GutTest\n",
+        "tests/integration/z_test.gd": "extends GutTest\n",
+        "tests/unit/a_test.gd": "extends GutTest\n",
+        "tests/unit/b_test.gd": "extends GutTest\n",
+        "tests/unit/nested/c_test.gd": "extends GutTest\n",
+        "tests/unit/nested/f_test.gd": "extends GutTest\n"
+      }
+    },
     "doctor_healthy": {
       "dirs": [
         ".gd-tools"
@@ -596,7 +671,8 @@
     },
     "empty_project": {
       "dirs": [
-        ".gd-tools"
+        ".gd-tools",
+        ".git"
       ],
       "executables": [
         "fake_godot"
@@ -606,8 +682,24 @@
         "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
       }
     },
+    "hooks_bad_config": {
+      "dirs": [
+        ".gd-tools",
+        ".git"
+      ],
+      "executables": [
+        "fake_godot"
+      ],
+      "files": {
+        ".pre-commit-config.yaml": "repos: [\n",
+        "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+        "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+      }
+    },
     "hooks_installed": {
-      "dirs": [],
+      "dirs": [
+        ".git"
+      ],
       "executables": [
         "fake_godot"
       ],
@@ -619,9 +711,22 @@
         "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
       }
     },
-    "hooks_project": {
+    "hooks_no_git": {
       "dirs": [
         ".gd-tools"
+      ],
+      "executables": [
+        "fake_godot"
+      ],
+      "files": {
+        "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+        "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+      }
+    },
+    "hooks_project": {
+      "dirs": [
+        ".gd-tools",
+        ".git"
       ],
       "executables": [
         "fake_godot"
@@ -861,10 +966,27 @@
       },
       "cwd": ".",
       "env": {},
-      "expectation": null,
+      "expectation": "doctor-json",
       "expected_files": [],
       "fixture": "missing_project",
       "id": "doctor_missing_project",
+      "suite": "doctor"
+    },
+    {
+      "argv": [
+        "--json",
+        "doctor"
+      ],
+      "compare": {
+        "stderr": "ignore",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "env": {},
+      "expectation": "doctor-json",
+      "expected_files": [],
+      "fixture": "doctor_gut_suites",
+      "id": "doctor_json_gut_legacy",
       "suite": "doctor"
     },
     {
@@ -1214,6 +1336,42 @@
       "expected_files": [],
       "fixture": "empty_project",
       "id": "hooks_unknown_hook",
+      "suite": "install-hooks"
+    },
+    {
+      "argv": [
+        "--json",
+        "install-hooks",
+        "--all"
+      ],
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "env": {},
+      "expectation": "install-hooks-outside-git",
+      "expected_files": "__all__",
+      "fixture": "hooks_no_git",
+      "id": "hooks_outside_git",
+      "suite": "install-hooks"
+    },
+    {
+      "argv": [
+        "--json",
+        "install-hooks",
+        "--all"
+      ],
+      "compare": {
+        "stderr": "exact",
+        "stdout": "exact"
+      },
+      "cwd": ".",
+      "env": {},
+      "expectation": "install-hooks-malformed-config",
+      "expected_files": "__all__",
+      "fixture": "hooks_bad_config",
+      "id": "hooks_malformed_config",
       "suite": "install-hooks"
     },
     {

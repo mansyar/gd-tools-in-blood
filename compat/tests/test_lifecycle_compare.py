@@ -86,7 +86,7 @@ def _tiny_baseline() -> dict:
                     '{"gd-tools": "1.0.0", "godot": "4.8.0"}}}\n'
                 ),
                 "stderr": "",
-                "expected_files": {},
+                "expected_files": {"project.godot": ""},
             },
             "doctor_exit_only": {
                 "exit_code": 1,
@@ -135,9 +135,12 @@ if args == ["--json", "doctor"]:
     sys.stderr.write('doctor warning\\n')
     sys.exit(1 if mode == "pass" else 2)
 if args == ["--json", "doctor", "--fix"]:
-    data = 'ok\\n' if mode == "pass" else 'wrong\\n'
+    data = 'wrong\\n' if mode == "mismatch" else 'ok\\n'
     with open('report.txt', 'w', encoding='utf-8') as handle:
         handle.write(data)
+    if mode == "extra":
+        with open('unexpected.txt', 'w', encoding='utf-8') as handle:
+            handle.write('surprise\\n')
     sys.exit(0)
 sys.exit(3)
 """
@@ -231,6 +234,37 @@ class LifecycleCompareTests(unittest.TestCase):
                     ("doctor_writes_file", "file:report.txt"),
                 },
             )
+
+    def test_extra_file_mismatch_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_tiny_root(root)
+            binary = _write_dummy_binary(root, "extra")
+            result = run_cli(
+                [
+                    "compare-native-lifecycle",
+                    "--binary",
+                    str(binary),
+                    "--suite",
+                    "doctor",
+                ],
+                env_root=root,
+            )
+            self.assertEqual(result.returncode, 1)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "mismatch")
+            self.assertIn(
+                {
+                    "id": "doctor_writes_file",
+                    "surface": "file:unexpected.txt",
+                    "expected": None,
+                    "actual": "surprise\n",
+                },
+                payload["mismatches"],
+            )
+            self.assertNotIn("file:project.godot", {
+                item["surface"] for item in payload["mismatches"]
+            })
 
     def test_python_profile_keeps_raw_expectations(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

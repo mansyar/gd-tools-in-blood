@@ -107,6 +107,21 @@ LIFECYCLE_EXPECTATIONS: dict[str, dict[str, Any]] = {
         ),
         "surface": "expected_files",
     },
+    "install-hooks-outside-git": {
+        "description": (
+            "Native-only guard: install-hooks outside a git repository exits "
+            "2 with a structured GdToolsError envelope and writes no files."
+        ),
+        "surface": "exit_code,stdout,stderr,expected_files",
+    },
+    "install-hooks-malformed-config": {
+        "description": (
+            "Native-only guard: install-hooks parses the existing config "
+            "before writing any hooks file, exits 2 with a structured "
+            "GdToolsError envelope, and leaves the malformed config intact."
+        ),
+        "surface": "exit_code,stdout,stderr,expected_files",
+    },
 }
 
 _PYTHON_JSON_VALUE_RE = re.compile(r'("python":\s*)"[^"\n]*"')
@@ -233,7 +248,18 @@ _VECTORS: tuple[dict[str, Any], ...] = (
         "argv": ["--json", "doctor"],
         "env": {},
         "compare": {"stdout": "exact", "stderr": "ignore"},
-        "expectation": None,
+        "expectation": "doctor-json",
+        "expected_files": [],
+    },
+    {
+        "id": "doctor_json_gut_legacy",
+        "suite": "doctor",
+        "fixture": "doctor_gut_suites",
+        "cwd": ".",
+        "argv": ["--json", "doctor"],
+        "env": {},
+        "compare": {"stdout": "exact", "stderr": "ignore"},
+        "expectation": "doctor-json",
         "expected_files": [],
     },
     {
@@ -467,6 +493,28 @@ _VECTORS: tuple[dict[str, Any], ...] = (
         "compare": {"stdout": "exact", "stderr": "ignore"},
         "expectation": None,
         "expected_files": [],
+    },
+    {
+        "id": "hooks_outside_git",
+        "suite": "install-hooks",
+        "fixture": "hooks_no_git",
+        "cwd": ".",
+        "argv": ["--json", "install-hooks", "--all"],
+        "env": {},
+        "compare": {"stdout": "exact", "stderr": "exact"},
+        "expectation": "install-hooks-outside-git",
+        "expected_files": "__all__",
+    },
+    {
+        "id": "hooks_malformed_config",
+        "suite": "install-hooks",
+        "fixture": "hooks_bad_config",
+        "cwd": ".",
+        "argv": ["--json", "install-hooks", "--all"],
+        "env": {},
+        "compare": {"stdout": "exact", "stderr": "exact"},
+        "expectation": "install-hooks-malformed-config",
+        "expected_files": "__all__",
     },
     {
         "id": "completion_bash",
@@ -819,6 +867,22 @@ def _checks_from_doctor_table(table: str) -> list[dict[str, Any]]:
     return checks
 
 
+def _install_hooks_error_stdout(message: str) -> str:
+    """Render the native structured exit-2 install-hooks envelope."""
+    envelope = {
+        "schema_version": 1,
+        "command": "install-hooks",
+        "ok": False,
+        "exit_code": 2,
+        "data": {},
+        "warnings": [],
+        "errors": [
+            {"code": "GdToolsError", "message": message, "hint": None},
+        ],
+    }
+    return json.dumps(envelope) + "\n"
+
+
 def apply_lifecycle_expectations(
     vector: dict[str, Any],
     record: dict[str, Any],
@@ -851,6 +915,29 @@ def apply_lifecycle_expectations(
             result["expected_files"][rel_path] = _apply_expectation(
                 expectation, "expected_files", content
             )
+    vector_id = vector.get("id")
+    if vector_id == "hooks_outside_git":
+        message = "Not a git repository: <TEMP_DIR>/work"
+        result["exit_code"] = 2
+        result["stdout"] = _install_hooks_error_stdout(message)
+        result["stderr"] = f"Error: {message}\n"
+        result["expected_files"] = {
+            "fake_godot": (
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n"
+                "  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n"
+            ),
+            "project.godot": (
+                "config_version=5\n\n[application]\n\n"
+                "config/name=\"LifecycleFixture\"\n"
+            ),
+        }
+    elif vector_id == "hooks_malformed_config":
+        message = "Malformed .pre-commit-config.yaml"
+        result["exit_code"] = 2
+        result["stdout"] = _install_hooks_error_stdout(message)
+        result["stderr"] = f"Error: {message}\n"
+        result["expected_files"].pop(".pre-commit-hooks.yaml", None)
+        result["expected_files"][".pre-commit-config.yaml"] = "repos: [\n"
     return result
 
 

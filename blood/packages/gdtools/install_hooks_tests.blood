@@ -1,0 +1,59 @@
+// Unit tests for native-only `install-hooks` git and config guards.
+namespace gdtools;
+
+test "install-hooks outside git exits 2 with a structured error and no writes" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-hooks-nogit")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_install_hooks_command(true, Option.Some(root.clone()), ["--all"])
+        assert code == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: Not a git repository: $root\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"install-hooks\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Not a git repository: $root\", \"hint\": null}]}\n"
+        assert !(std.sys.Fs.exists(std.path.join(root.clone(), ".pre-commit-hooks.yaml"))?)
+        assert !(std.sys.Fs.exists(std.path.join(root.clone(), ".pre-commit-config.yaml"))?)
+    }
+}
+
+test "install-hooks detects .git in an ancestor directory" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-hooks-ancestor")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all(tmp.join(".git")?)?
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_install_hooks_command(true, Option.Some(root.clone()), ["--all"])
+        assert code == 0
+        assert (std.sys.Fs.exists(std.path.join(root.clone(), ".pre-commit-hooks.yaml"))?)
+        assert (std.sys.Fs.exists(std.path.join(root.clone(), ".pre-commit-config.yaml"))?)
+    }
+}
+
+test "install-hooks rejects malformed config before writing any file" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-hooks-badyaml")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".git"))?
+        std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+        let bad = "repos: [\n"
+        let config_file = std.path.join(root.clone(), ".pre-commit-config.yaml")
+        std.sys.write_text(config_file.clone(), bad)?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_install_hooks_command(true, Option.Some(root.clone()), ["--all"])
+        assert code == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: Malformed .pre-commit-config.yaml\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"install-hooks\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"Malformed .pre-commit-config.yaml\", \"hint\": null}]}\n"
+        assert !(std.sys.Fs.exists(std.path.join(root.clone(), ".pre-commit-hooks.yaml"))?)
+        assert doctor_read_text(config_file.clone()).unwrap_or("") == bad
+    }
+}

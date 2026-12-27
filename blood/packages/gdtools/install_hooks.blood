@@ -143,6 +143,27 @@ priv fn install_hooks_selection(hooks: Option<str>, all: bool) -> (Vec<str>, Opt
     (["format", "lint"], .None)
 }
 
+/// Check for `.git` (directory or worktree file) at `root` or any ancestor.
+priv fn install_hooks_in_git_repo(root: str) -> bool needs { std.sys.Fs } {
+    let current = root.clone()
+    loop {
+        if try { std.sys.Fs.exists(std.path.join(current.clone(), ".git"))? } catch {
+            std.sys.IoError { .. } => false
+        } {
+            return true
+        }
+        let parent = try {
+            std.path.parent(current.clone())?
+        } catch {
+            std.NotFound => return false
+        }
+        if parent == current {
+            return false
+        }
+        current = parent
+    }
+}
+
 /// Run the `install-hooks` command with parsed root options.
 pub fn run_install_hooks_command(root_json: bool, explicit: Option<str>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let parsed = install_hooks_parse_args(args.clone())
@@ -167,6 +188,10 @@ pub fn run_install_hooks_command(root_json: bool, explicit: Option<str>, args: V
     let hooks_file = std.path.join(root.clone(), ".pre-commit-hooks.yaml")
     let config_file = std.path.join(root.clone(), ".pre-commit-config.yaml")
 
+    if !install_hooks_in_git_repo(root.clone()) {
+        return install_hooks_failure(root_json, "GdToolsError", 2, "Not a git repository: $root")
+    }
+
     if selection.is_empty() {
         let message = "No hooks selected; nothing to install."
         let warnings: Vec<str> = [message.clone()]
@@ -184,6 +209,9 @@ pub fn run_install_hooks_command(root_json: bool, explicit: Option<str>, args: V
         std.sys.IoError { kind, path } => {
             let message = "Unable to write pre-commit files: ${path}: ${std.sys.IoKind.message(kind)}"
             return install_hooks_failure(root_json, "GdToolsError", 1, message.clone())
+        }
+        PreCommitError.MalformedConfig => {
+            return install_hooks_failure(root_json, "GdToolsError", 2, "Malformed .pre-commit-config.yaml")
         }
     }
 

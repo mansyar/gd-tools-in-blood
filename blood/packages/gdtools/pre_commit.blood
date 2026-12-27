@@ -198,19 +198,24 @@ priv fn pre_commit_parse_repo(
     RepoEntry { fields: fields, hooks: hooks }
 }
 
-/// Parse an existing `.pre-commit-config.yaml`, returning `None` on bad YAML.
-priv fn pre_commit_parse_config(text: str) -> Option<Vec<RepoEntry>> {
+/// Malformed `.pre-commit-config.yaml` failure (exit 2).
+pub enum PreCommitError {
+    MalformedConfig
+}
+
+/// Parse an existing `.pre-commit-config.yaml`, failing on malformed YAML.
+priv fn pre_commit_parse_config(text: str) -> Vec<RepoEntry> fails { PreCommitError } {
     let doc = try {
         yaml.parse(text.clone())?
     } catch {
-        yaml.Error { .. } => return .None
+        yaml.Error { .. } => fail PreCommitError.MalformedConfig
     }
     let root_node = match yaml.Doc.root_id(doc) {
         .Some(node) => node,
-        .None => return Option.Some([])
+        .None => return []
     }
     if yaml.Doc.kind(doc, root_node) != yaml.NodeKind.Map {
-        return Option.Some([])
+        return []
     }
     let repos: Vec<RepoEntry> = []
     let repos_id = yaml.Doc.get(doc, root_node, "repos")
@@ -225,7 +230,7 @@ priv fn pre_commit_parse_config(text: str) -> Option<Vec<RepoEntry>> {
             i = i + 1
         }
     }
-    Option.Some(repos)
+    repos
 }
 
 /// Emit one mapping entry of a hook as canonical block YAML.
@@ -277,18 +282,20 @@ pub fn pre_commit_dump_config(repos: Vec<RepoEntry>) -> str {
 }
 
 /// Install or update the selected hooks without touching foreign entries.
-pub fn pre_commit_install_hooks(root: str, selection: Vec<str>) -> InstallHooksResult needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn pre_commit_install_hooks(root: str, selection: Vec<str>) -> InstallHooksResult needs { std.sys.Fs } fails { std.sys.IoError, PreCommitError } {
     let hooks_file = std.path.join(root.clone(), ".pre-commit-hooks.yaml")
     let config_file = std.path.join(root.clone(), ".pre-commit-config.yaml")
+
+    // Validate the existing config before writing either file so a malformed
+    // config cannot leave a partially installed hooks state.
+    let config_text = doctor_read_text(config_file.clone()).unwrap_or("")
+    let repos = pre_commit_parse_config(config_text.clone())?
 
     let hook_defs: Vec<HookEntry> = []
     for i in 0..selection.len() {
         hook_defs.push(HookEntry { fields: pre_commit_hook_definition(selection[i].clone()) })
     }
     std.sys.write_text(hooks_file.clone(), pre_commit_dump_hooks_file(hook_defs.clone()))?
-
-    let config_text = doctor_read_text(config_file.clone()).unwrap_or("")
-    let repos = pre_commit_parse_config(config_text.clone()).unwrap_or([])
     let local: Option<u64> = .None
     for i in 0..repos.len() {
         let repo_val = pre_commit_field_value(repos[i].fields.clone(), "repo")

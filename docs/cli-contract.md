@@ -403,9 +403,13 @@ oracle suite (see divergences below for the remaining deferred surface).
   collection are not implemented in this track. The parser, linter (`lint`),
   formatter (`format`), test runner (`test`), `version`, `doctor`, `init`,
   `addons`, `clean`, `install-hooks`, and `completion` are implemented as native
-  vertical slices. The root `--help` command list is intentionally frozen to the
-  contract golden (it omits the lifecycle commands added after Phase 1); root
-  help text is not byte-compared for lifecycle commands. The
+  vertical slices. The root `--help` command list still omits the five lifecycle
+  commands added after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and
+  `completion`) so the Phase 1 contract golden vectors remain byte-compatible;
+  this is a documented compatibility mapping (debt F8 / RM-28), not a claim
+  that root help lists every implemented command. Root help text is not
+  byte-compared for lifecycle commands, while lifecycle behavior is verified by
+  `compare-native-lifecycle`. The
   linter's persistent cache hits, parallel worker scheduling, interactive ANSI
   styling, and standalone `gdlint` executable are intentionally not implemented
   (see [`native-linter.md`](native-linter.md)); the `test` command's deferred

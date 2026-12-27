@@ -23,6 +23,7 @@ from gdtools_oracle.contract_baselines import (
 from gdtools_oracle.errors import OracleError
 from gdtools_oracle.lifecycle_baselines import (
     LIFECYCLE_SUITES,
+    _collect_files,
     apply_lifecycle_expectations,
     load_lifecycle_baseline,
     normalize_lifecycle_output,
@@ -121,6 +122,10 @@ def _run_vector(
         work = temp_base / "work"
         work.mkdir()
         materialize_fixture(work, fixture)
+        preexisting_files = {
+            rel: normalize_lifecycle_output(data, temp_base)
+            for rel, data in sorted(_collect_files(work).items())
+        }
         cwd_rel = vector.get("cwd", ".")
         cwd = work if cwd_rel == "." else work / cwd_rel
         try:
@@ -191,16 +196,20 @@ def _run_vector(
                         actual[surface],
                     )
                 )
-        for rel, expected_text in sorted(
-            expected.get("expected_files", {}).items()
-        ):
-            path = work / rel
-            if path.is_file():
-                actual_text = normalize_lifecycle_output(
-                    path.read_bytes(), temp_base
-                )
+        actual_files = {
+            rel: normalize_lifecycle_output(data, temp_base)
+            for rel, data in sorted(_collect_files(work).items())
+        }
+        selection_all = vector.get("expected_files") == "__all__"
+        expected_files = dict(expected.get("expected_files", {}))
+        untouched_files = {} if selection_all else preexisting_files
+        all_rels = set(expected_files) | set(actual_files) | set(untouched_files)
+        for rel in sorted(all_rels):
+            if rel in expected_files:
+                expected_text = expected_files[rel]
             else:
-                actual_text = None
+                expected_text = untouched_files.get(rel)
+            actual_text = actual_files.get(rel)
             if actual_text != expected_text:
                 mismatches.append(
                     _mismatch(
