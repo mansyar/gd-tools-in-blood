@@ -93,11 +93,15 @@
 - **Covers:** FR-10, NFR-4, NFR-5, AC-7, AC-9
 - **Touches:** `docs/native-test-runner.md`, `docs/cli-contract.md`, `conductor/tracks/20261227-test-runner-execution-parity/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P5.T1: Run full static, unit, contract, and live Godot integration verification** — covers: NFR-5, AC-7, AC-8
-- [ ] **P5.T2: Sync `docs/native-test-runner.md` and `docs/cli-contract.md` divergences** — covers: FR-10, AC-9
-- [ ] **P5.T3: Commit integrated verification evidence and touch-boundary check** — covers: NFR-4, NFR-5
+- [x] **P5.T1: Run full static, unit, contract, and live Godot integration verification** — covers: NFR-5, AC-7, AC-8
+- [x] **P5.T2: Sync `docs/native-test-runner.md` and `docs/cli-contract.md` divergences** — covers: FR-10, AC-9
+- [x] **P5.T3: Commit integrated verification evidence and touch-boundary check** — covers: NFR-4, NFR-5
+
+- **Result:** verified
+- **Checkpoint:** 845404f
+- **Evidence:** conductor/tracks/20261227-test-runner-execution-parity/verification/integrated.md
 
 <!--
 Review fixes are appended by `conductor-review` as:
@@ -109,7 +113,7 @@ Review fixes are appended by `conductor-review` as:
 - **Covers:** review findings
 - **Touches:** ...
 - **Verification:** ...
-- **Status:** pending
+- **Status:** verified
 
 - [ ] **R1.T1: Resolve `finding ID`** — covers: `finding ID`
 -->
