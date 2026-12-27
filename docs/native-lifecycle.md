@@ -68,6 +68,26 @@ recurses into nested subdirectories, reports `addons/gut (GUT addon)` and
 at five paths with `(+N more)`, and matches
 `gd-tools/src/gd_tools/doctor.py`.
 
+Legacy-GUT fidelity rules (verified against the pinned Python oracle):
+
+- A `.gd` file is a `GutTest` suite when its content matches Python's multiline
+  `^\s*extends\s+GutTest(?:\s|$)` (with `re.MULTILINE`), i.e. arbitrary
+  whitespace — spaces, tabs, CRLF, or a newline — before `extends` and after it
+  before `GutTest`, followed by whitespace or end-of-text. `extendsGutTest` and
+  `extends GutTestHelper` are not matches. The native
+  `doctor_has_gut_extends` applies the same semantics at text start and after
+  each `\n`.
+- `addons/gut (GUT addon)` is reported only when `addons/gut` is a directory
+  (`Path.is_dir()` equivalent via `doctor_is_dir`); a regular file or absent
+  path produces no such label. `.gutconfig.json` still requires a regular file.
+- Six additive oracle vectors and fixtures under
+  `compat/fixtures/lifecycle/additive/doctor_legacy_gut_vectors.json` cover
+  these edges (multi-space, leading tab, tab-with-comment, CRLF, multiline
+  `extends`, >5 suites with `(+N more)`, plain file at `addons/gut`, and missing
+  directory). They are checked by the additive comparator with
+  red-before-green proof (`verification/phase-1.md`, `verification/phase-2.md`)
+  and live outside the byte-stable 37-vector committed golden baseline.
+
 `register_coverage_autoload(root)` is the shared idempotent helper that writes
 `_GDTCoverage="*res://addons/gd-tools-coverage/coverage.gd"` as the **first**
 entry in the `[autoload]` section of `project.godot`. It creates the section
