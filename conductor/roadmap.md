@@ -21,7 +21,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-9 | Complete native test-runner parity | feature | high | RM-5 | — | user |
 | RM-10 | Implement native coverage planner, runtime integration, and reports | feature | high | RM-3, RM-4, RM-5, RM-6, RM-9 | — | user |
 | RM-11 | Implement watch mode and combined check workflow | feature | high | RM-4, RM-7, RM-8, RM-9, RM-10 | — | user |
 | RM-12 | Implement project lifecycle commands and version/doctor contract | feature | high | RM-2, RM-3, RM-4 | — | user |
