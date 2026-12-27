@@ -76,11 +76,14 @@
 - **Covers:** FR-4, FR-9, NFR-3, AC-4, AC-8
 - **Touches:** `blood/packages/gdtools/test_preflight.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_addon.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 15b77c4
+- **Evidence:** conductor/tracks/20261227-test-runner-execution-parity/verification/phase-4.md
 
-- [ ] **P4.T1: Implement preflight and import cache stores under `.gd-tools/native/`** — covers: FR-4
-- [ ] **P4.T2: Implement fail-open invalidation and `--no-cache` bypass** — covers: FR-4, NFR-3, AC-4
-- [ ] **P4.T3: Add cache unit/live-Godot tests and additive oracle vectors** — covers: FR-4, FR-9, AC-4, AC-8
+- [x] **P4.T1: Implement preflight and import cache stores under `.gd-tools/native/`** — covers: FR-4
+- [x] **P4.T2: Implement fail-open invalidation and `--no-cache` bypass** — covers: FR-4, NFR-3, AC-4
+- [x] **P4.T3: Add cache unit/live-Godot tests and additive oracle vectors** — covers: FR-4, FR-9, AC-4, AC-8
 
 ## Phase 5: Integrated Verification & Doc Sync
 
