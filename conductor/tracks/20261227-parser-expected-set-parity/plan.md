@@ -52,10 +52,13 @@
 - **Touches:** `blood/packages/gdscript/parser.blood`,
   `blood/packages/gdscript/tests/*`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe` (record phase evidence showing remaining mismatches limited strictly to issue #4)
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e55f01f
+- **Evidence:** conductor/tracks/20261227-parser-expected-set-parity/verification/phase-3.md
 
-- [ ] **P3.T1: Distinguish inline lambda suites in the return-keyword path** — covers: FR-3
-- [ ] **P3.T2: Add exact Blood diagnostic tests for both inline lambda cases** — covers: AC-3
+- [x] **P3.T1: Distinguish inline lambda suites in the return-keyword path** — covers: FR-3
+- [x] **P3.T2: Add exact Blood diagnostic tests for both inline lambda cases** — covers: AC-3
 
 ## Phase 4: Pattern context dimensions, integrated verification, and issue closure
 
