@@ -33,12 +33,15 @@
 - **Covers:** FR-1, FR-2, NFR-1, AC-1, AC-2
 - **Touches:** `blood/packages/gdscript/parser.blood`,
   `blood/packages/gdscript/tests/*`
-- **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdtools` (record phase evidence showing remaining mismatches limited strictly to issues #3 and #4)
-- **Status:** pending
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe` (record phase evidence showing remaining mismatches limited strictly to issues #3 and #4)
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** c5966e6
+- **Evidence:** conductor/tracks/20261227-parser-expected-set-parity/verification/phase-2.md
 
-- [ ] **P2.T1: Introduce shared explicit suite-kind context helper** — covers: NFR-1
-- [ ] **P2.T2: Fix `expected_expr_tail_after_stmt` for indented-suite semicolons** — covers: FR-1, AC-1
-- [ ] **P2.T3: Fix `expected_return_keyword_error` and add exact Blood diagnostics tests** — covers: FR-2, AC-2
+- [x] **P2.T1: Introduce shared explicit suite-kind context helper** — covers: NFR-1
+- [x] **P2.T2: Fix `expected_expr_tail_after_stmt` for indented-suite semicolons** — covers: FR-1, AC-1
+- [x] **P2.T3: Fix `expected_return_keyword_error` and add exact Blood diagnostics tests** — covers: FR-2, AC-2
 
 ## Phase 3: Inline lambda return-keyword failure point
 
@@ -48,7 +51,7 @@
 - **Covers:** FR-3, AC-3
 - **Touches:** `blood/packages/gdscript/parser.blood`,
   `blood/packages/gdscript/tests/*`
-- **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdtools` (record phase evidence showing remaining mismatches limited strictly to issue #4)
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe` (record phase evidence showing remaining mismatches limited strictly to issue #4)
 - **Status:** pending
 
 - [ ] **P3.T1: Distinguish inline lambda suites in the return-keyword path** — covers: FR-3
@@ -65,7 +68,7 @@
   `blood/packages/gdscript/tests/*`, `compat/goldens/parser/*`,
   `docs/parser-contract.md`,
   `conductor/tracks/20261227-parser-expected-set-parity/verification/integrated.md`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
 - **Status:** pending
 
 - [ ] **P4.T1: Add `allow_plus`/`allow_tilde` to `PatternAtomContext` and propagate** — covers: FR-4
