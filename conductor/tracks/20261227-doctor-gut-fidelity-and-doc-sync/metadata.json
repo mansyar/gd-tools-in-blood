@@ -8,7 +8,7 @@
     "20261227-native-lifecycle-version-doctor"
   ],
   "created_at": "2026-12-27T14:16:49Z",
-  "updated_at": "2026-12-27T22:50:00Z",
+  "updated_at": "2026-12-27T23:45:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261227-doctor-gut-fidelity-and-doc-sync",
@@ -17,10 +17,10 @@
   "progress": {
     "phases_total": 3,
     "phases_verified": 3,
-    "tasks_total": 22,
-    "tasks_done": 22
+    "tasks_total": 26,
+    "tasks_done": 26
   },
-  "last_checkpoint": "f41c2e9",
+  "last_checkpoint": "8511be0",
   "review_verdict": "BLOCK",
   "review_rounds": 1,
   "doc_sync": "pending",

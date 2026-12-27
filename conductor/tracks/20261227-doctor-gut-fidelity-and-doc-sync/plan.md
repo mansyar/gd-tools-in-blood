@@ -99,9 +99,15 @@ Review fixes are appended by `conductor-review` as:
 - **Covers:** F1, F2, F3
 - **Touches:** `blood/packages/gdtools/doctor.blood`, `blood/packages/gdtools/doctor_tests.blood`, `compat/tests/test_doctor_legacy_gut_vectors.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build lintprobe.main -o .blood/bin/lintprobe && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Resolve F1 (stat-based directory check)** — covers: F1, FR-2, AC-2, AC-3
-- [ ] **R1.T2: Resolve F2 (U+001C–U+001F `\s` parity)** — covers: F2, FR-1, AC-1, AC-3
-- [ ] **R1.T3: Resolve F3 (Python style guide)** — covers: F3
-- [ ] **R1.T4: Run full gate and record `verification/phase-R1.md`** — covers: F1, F2, F3, AC-6
+- [x] **R1.T1: Resolve F1 (stat-based directory check)** — covers: F1, FR-2, AC-2, AC-3
+- [x] **R1.T2: Resolve F2 (U+001C–U+001F `\s` parity)** — covers: F2, FR-1, AC-1, AC-3
+- [x] **R1.T3: Resolve F3 (Python style guide)** — covers: F3
+- [x] **R1.T4: Run full gate and record `verification/phase-R1.md`** — covers: F1, F2, F3, AC-6
+
+<!--
+**Result:** verified
+**Checkpoint:** 8511be0
+**Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/phase-R1.md
+-->
