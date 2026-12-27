@@ -38,14 +38,17 @@
 - **Covers:** FR-1, FR-2, FR-8, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, AC-1, AC-2, AC-3, AC-9, AC-11
 - **Touches:** `blood/packages/gdtools/*`, `blood/packages/gdtools/version.blood`,
   `blood/packages/gdtools/doctor.blood`, `docs/native-lifecycle.md`
-- **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor`
-- **Status:** pending
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor`
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 182fe8f
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-2.md
 
-- [ ] **P2.T1: Implement release identity and `version`** — covers: FR-1, AC-1
-  - [ ] **P2.T1.1:** Wire root `--version` and `version` dispatch with embedded `0.1.0`
-  - [ ] **P2.T1.2:** Emit native-only `data.versions` JSON envelope and human table
-- [ ] **P2.T2: Implement native-only `doctor` checks and reporting** — covers: FR-2, AC-2
-- [ ] **P2.T3: Implement `doctor --fix`, autoload registration, and docs** — covers: FR-2, FR-8, AC-3, AC-9, NFR-5
+- [x] **P2.T1: Implement release identity and `version`** — covers: FR-1, AC-1
+  - [x] **P2.T1.1:** Wire root `--version` and `version` dispatch with embedded `0.1.0`
+  - [x] **P2.T1.2:** Emit native-only `data.versions` JSON envelope and human table
+- [x] **P2.T2: Implement native-only `doctor` checks and reporting** — covers: FR-2, AC-2
+- [x] **P2.T3: Implement `doctor --fix`, autoload registration, and docs** — covers: FR-2, FR-8, AC-3, AC-9, NFR-5
 
 ## Phase 3: Init and addons
 
@@ -57,7 +60,7 @@
   `blood/packages/gdtools/init.blood`,
   `blood/packages/gdtools/addons.blood`,
   `blood/packages/gdtools/addons_manager.blood`
-- **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite init,addons`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite init,addons`
 - **Status:** pending
 
 - [ ] **P3.T1: Implement `init --non-interactive` scaffolding** — covers: FR-3, AC-4
@@ -75,7 +78,7 @@
   `blood/packages/gdtools/install_hooks.blood`,
   `blood/packages/gdtools/pre_commit.blood`,
   `blood/packages/gdtools/completion.blood`, `docs/cli-contract.md`
-- **Verification:** `cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite clean,install-hooks,completion`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite clean,install-hooks,completion`
 - **Status:** pending
 
 - [ ] **P4.T1: Implement `clean` inventory, target flags, and `REMOVED_COVERAGE_FILES` cleanup** — covers: FR-5, FR-8, AC-6, AC-9
