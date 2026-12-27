@@ -826,3 +826,42 @@ test "semicolon return keyword atoms keep indented suite tail context" {
     assert nested_if.has_expected("_DEDENT")
     assert nested_if.has_expected("_NL")
 }
+
+test "inline lambda empty return before newline expects deferred expression start" {
+    let diag = assert_rejected("var f = func(): return if", .UnexpectedToken)
+    assert diag_token_type(diag) == "_NL"
+    assert diag_token_value(diag) == "\n"
+    assert diag.location.line == 1 && diag.location.column == 26 && diag.location.offset == 25
+    assert diag.expected.len() == 24
+    assert !diag.has_expected("_NL")
+    assert diag.has_expected("AMPERSAND")
+    assert diag.has_expected("AWAIT")
+    assert diag.has_expected("FUNC")
+    assert diag.has_expected("GET")
+    assert diag.has_expected("NAME")
+    assert diag.has_expected("NOT")
+    assert diag.has_expected("SET")
+    assert diag.previous_tokens.len() == 0
+    assert diag.message == "Unexpected token Token('_NL', '\\n') at line 1, column 26. Expected one of: AMPERSAND, AWAIT, BANG, BIN, CIRCUMFLEX, DOLLAR, FUNC, GET, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NOT, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, SET, TILDE."
+}
+
+test "inline lambda empty return before assignment expects expression tail after keyword" {
+    let diag = assert_rejected("var f = func(): return if = 1", .UnexpectedToken)
+    assert diag_token_type(diag) == "EQUAL"
+    assert diag_token_value(diag) == "="
+    assert diag.location.line == 1 && diag.location.column == 27 && diag.location.offset == 26
+    assert diag.expected.len() == 20
+    assert diag.has_expected("_NL")
+    assert diag.has_expected("AMPERSAND")
+    assert diag.has_expected("REGULAR_STRING")
+    assert diag.has_expected("TILDE")
+    assert !diag.has_expected("AWAIT")
+    assert !diag.has_expected("FUNC")
+    assert !diag.has_expected("GET")
+    assert !diag.has_expected("NOT")
+    assert !diag.has_expected("SET")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "IF"
+    assert diag.previous_tokens[0].value == "if"
+    assert diag.message == "Unexpected token Token('EQUAL', '=') at line 1, column 27. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('IF', 'if')."
+}
