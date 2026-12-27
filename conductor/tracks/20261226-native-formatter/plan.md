@@ -39,20 +39,23 @@
 - **Covers:** FR-2, FR-4, NFR-2, NFR-3, NFR-4, AC-2, AC-3
 - **Touches:** `blood/packages/gdtoolkit/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** bc91a98
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-2.md
 
-- [ ] **P2.T1: Implement pinned line-length wrapping and continuation layout** — covers: FR-2
-  - [ ] **P2.T1.1: Implement wrapping decisions for function/class headers, calls, parameters, arrays/dicts, chains, and expressions, including exact-boundary and nested cases**
-  - [ ] **P2.T1.2: Support configured `max_line_length` and optional `spaces_for_indent` propagation through context/rendering**
-- [ ] **P2.T2: Implement comments, regions, and final newline behavior** — covers: FR-2
-  - [ ] **P2.T2.1: Collect and attach inline and standalone comments with pinned offset/indent/order, including EOF/comments-only/blank-line cases**
-  - [ ] **P2.T2.2: Detect `# gdformat: off/on` marker variants and restore original region lines/bytes exactly, including unclosed/multiple regions**
-- [ ] **P2.T3: Implement safety checks and typed violations** — covers: FR-4
-  - [ ] **P2.T3.1: Implement comment-persistence, loosened tree-invariant, and formatting-stability checks with usable violation details/diffs**
-  - [ ] **P2.T3.2: Expose the public safety API and ensure parse/safety failures are returned cleanly without modifying input state**
-- [ ] **P2.T4: Add wrapping/comment/safety tests and idempotence matrix** — covers: FR-2, FR-4
-  - [ ] **P2.T4.1: Cover long lines at/below/above limits, unbreakable tokens, comments on wrapped/multiline constructs, multiline strings, regions, and indent modes**
-  - [ ] **P2.T4.2: Cover all three safety violations, clean-pass cases, formatted-output parse failure, and repeated-format stability across representative corpus constructs**
+- [x] **P2.T1: Implement pinned line-length wrapping and continuation layout** — covers: FR-2
+  - [x] **P2.T1.1: Implement wrapping decisions for function/class headers, calls, parameters, arrays/dicts, chains, and expressions, including exact-boundary and nested cases**
+  - [x] **P2.T1.2: Support configured `max_line_length` and optional `spaces_for_indent` propagation through context/rendering**
+- [x] **P2.T2: Implement comments, regions, and final newline behavior** — covers: FR-2
+  - [x] **P2.T2.1: Collect and attach inline and standalone comments with pinned offset/indent/order, including EOF/comments-only/blank-line cases**
+  - [x] **P2.T2.2: Detect `# gdformat: off/on` marker variants and restore original region lines/bytes exactly, including unclosed/multiple regions**
+- [x] **P2.T3: Implement safety checks and typed violations** — covers: FR-4
+  - [x] **P2.T3.1: Implement comment-persistence, loosened tree-invariant, and formatting-stability checks with usable violation details/diffs**
+  - [x] **P2.T3.2: Expose the public safety API and ensure parse/safety failures are returned cleanly without modifying input state**
+- [x] **P2.T4: Add wrapping/comment/safety tests and idempotence matrix** — covers: FR-2, FR-4
+  - [x] **P2.T4.1: Cover long lines at/below/above limits, unbreakable tokens, comments on wrapped/multiline constructs, multiline strings, regions, and indent modes**
+  - [x] **P2.T4.2: Cover all three safety violations, clean-pass cases, formatted-output parse failure, and repeated-format stability across representative corpus constructs**
 
 ## Phase 3: `gdtools format` CLI, runner, diffs, and JSON envelope
 

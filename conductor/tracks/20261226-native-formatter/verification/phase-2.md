@@ -70,4 +70,10 @@
 
 - Command: `cd blood && blood check && blood lint && blood test`
 - Exit code: `0`
-- Result: `ok: check`; `blood lint` exit 0 (advisory lints only); `blood test` `ok listed=0 picked=297 executed=123 passed=297 failed=0 skipped=0 refused=0 cached=174`.
+- Result: `ok: check`; `blood lint` exit 0 (advisory lints only); `blood test` `ok listed=0 picked=297 executed=119 passed=297 failed=0 skipped=0 refused=0 cached=178`.
+
+## Primary verification (orchestrator)
+
+- Command: `cd blood && blood check && blood lint && blood test`
+- Exit code: `0`
+- Result: `ok: check`; `blood lint` exit 0 (advisory lints only); `blood test` `ok listed=0 picked=297 executed=119 passed=297 failed=0 skipped=0 refused=0 cached=178`. No state, secret, or out-of-Touches file violations.
