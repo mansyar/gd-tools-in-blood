@@ -3,30 +3,30 @@
 - **Track:** `20261226-native-formatter`
 - **Type:** `feature`
 - **Branch:** `feat/20261226-native-formatter`
-- **Range:** `2b36678a244bb0a667c7ce24bf7876f457358a11..f897a56`
-- **Date:** `2026-12-27T12:48:36+07:00`
-- **Verdict:** `PASS WITH FINDINGS`
+- **Range:** `2b36678a244bb0a667c7ce24bf7876f457358a11..626796e`
+- **Date:** `2026-12-27T13:10:00+07:00`
+- **Verdict:** `PASS`
 
 ## Summary
 
 All five phases and 55 tasks are implemented and verified with byte-exact
 corpus and runner parity (460/460 outputs, 27/27 errors, 3/3 runner goldens,
-490 checked with zero mismatches). Read-only review found two local correctness
-defects (Unicode visual-width accounting in wrapping and `-q` suppression of
-`No .gd files found.`) plus two documentation inaccuracies. No Critical or High
-findings; all four findings are objective and in scope, so they are scheduled
-for a Review Fixes phase (R1) before completion.
+490 checked with zero mismatches). Round 1 found two local correctness defects
+(Unicode visual-width accounting in wrapping and `-q` suppression of
+`No .gd files found.`) plus two documentation inaccuracies. All four findings
+were resolved in Phase R1 (`a8062be`) with behavioral tests; delta re-review
+round 2 confirmed every finding fixed and returned `PASS` with zero findings.
 
 ## Verification
 
 Freshness reuse from `conductor/tracks/20261226-native-formatter/verification/integrated.md`
-at `f897a56`; no non-Conductor files changed after checkpoint `8915e0a`.
+at `626796e`; no non-Conductor files changed after checkpoint `a8062be`.
 
 | Layer | Command | Result | Evidence |
 | --- | --- | --- | --- |
 | static | `cd blood && blood check` | pass | `verification/integrated.md` |
 | lint | `blood lint` | pass (advisory only) | `verification/integrated.md` |
-| test | `blood test` | pass (311 passed) | `verification/integrated.md` |
+| test | `blood test` | pass (313 passed) | `verification/integrated.md` |
 | build | `blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools` | pass | `verification/integrated.md` |
 | contract | `compat/.venv/bin/python -m unittest discover -s compat/tests` | pass (129 tests, 16 skipped) | `verification/integrated.md` |
 | contract | `compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check` | pass (481 / 487) | `verification/integrated.md` |
@@ -44,11 +44,11 @@ at `f897a56`; no non-Conductor files changed after checkpoint `8915e0a`.
 | FR-5 | P3.T2 | `format_tests.blood`, `cli.blood` | covered |
 | FR-6 | P3.T1 | `format_tests.blood` | covered |
 | FR-7 | P3.T1 | `format_tests.blood`, `formatter_compare.py` | covered |
-| FR-8 | P3.T3 | `format_tests.blood` | partial (F2 `-q` no-files suppression) |
-| FR-9 | P3.T3 | `format_tests.blood` | partial (F2 `-q` warnings suppression) |
+| FR-8 | P3.T3, R1.T2 | `format_tests.blood` | covered |
+| FR-9 | P3.T3, R1.T2 | `format_tests.blood` | covered |
 | FR-10 | P4.T1–P4.T4 | `formatprobe/main.blood`, `test_formatter_compare.py` | covered |
 | FR-11 | P5.T1 | `.github/workflows/ci.yml` | covered |
-| FR-12 | P5.T2 | `docs/native-formatter.md`, `docs/cli-contract.md`, READMEs | partial (F3, F4 inaccuracies) |
+| FR-12 | P5.T2, R1.T3 | `docs/native-formatter.md`, `docs/cli-contract.md`, READMEs | covered |
 | NFR-1 | P1–P5 | `integration.md`, build checks | covered |
 | NFR-2 | P1.T2, P2.T1, P4.T4 | `formatter_compare.py` | covered (F1 non-ASCII width edge) |
 | NFR-3 | P2.T4, P3.T1 | `formatter_phase2_tests.blood`, `format_tests.blood` | covered |
@@ -58,10 +58,10 @@ at `f897a56`; no non-Conductor files changed after checkpoint `8915e0a`.
 | AC-1 | P1–P4 | `verification/integrated.md` | covered |
 | AC-2 | P1.T4, P2.T4 | `formatter_tests.blood`, `formatter_phase2_tests.blood` | covered |
 | AC-3 | P2.T3, P2.T4 | `formatter_phase2_tests.blood`, `format_tests.blood` | covered |
-| AC-4 | P3.T1–P3.T4 | `format_tests.blood`, `verification/integrated.md` | partial (F2) |
+| AC-4 | P3.T1–P3.T4, R1.T2 | `format_tests.blood`, `verification/integrated.md` | covered |
 | AC-5 | P4.T2, P4.T3 | `test_formatter_compare.py`, `verification/integrated.md` | covered |
 | AC-6 | P5.T1 | `.github/workflows/ci.yml` | covered |
-| AC-7 | P5.T2, P5.T3 | `verification/integrated.md`, docs | partial (F3, F4) |
+| AC-7 | P5.T2, P5.T3, R1.T3 | `verification/integrated.md`, docs | covered |
 
 ## Findings
 
@@ -130,12 +130,18 @@ at `f897a56`; no non-Conductor files changed after checkpoint `8915e0a`.
 
 - <none>
 
+## Round 2 delta re-review
+
+Independent fresh reviewer confirmed F1–F4 fully fixed by `a8062be`, verified
+the new F1/F2 behavioral tests uncached and against the pinned 4.8.0 and Click
+oracles, re-ran the full verification chain at `626796e`, and found no new
+Critical/High/Medium/Low findings (`verdict: PASS`, `needs: []`).
+
 ## Plan compliance
 
-All five checkpoints and all 55 tasks in `plan.md` are marked done and match
-their declared requirement coverage. Commits after `8915e0a` through `f897a56`
-contain only Conductor state and the RM-29 follow-up row. No scope expansion;
-`gd-tools/` and `compat/goldens/` are untouched.
+All five checkpoints, all 55 planned tasks, and all Phase R1 fix tasks in
+`plan.md` are marked done and match their declared requirement coverage. No
+scope expansion; `gd-tools/` and `compat/goldens/` are untouched.
 
 ## Out of scope
 
@@ -152,10 +158,13 @@ handling, Conductor prose, generated files and lockfiles.
 
 ## Doc sync
 
-`pending` — F3 and F4 corrections scheduled in Phase R1.
+`synced` — F3 and F4 corrections landed in Phase R1; `conductor/product.md`,
+`conductor/tech-stack.md`, and `conductor/product-guidelines.md` already cover
+format behavior and required no changes.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | PASS WITH FINDINGS | 0 | 0 | 2 | 2 | 0 (Phase R1 scheduled) |
+| 2 | PASS | 0 | 0 | 0 | 0 | 4 (F1–F4 fixed in Phase R1) |
