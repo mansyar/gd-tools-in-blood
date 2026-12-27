@@ -20,6 +20,7 @@ GENERATORS: tuple[str, ...] = (
     "coverage",
     "contract",
     "test_runner",
+    "lifecycle",
 )
 
 

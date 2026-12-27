@@ -1,0 +1,243 @@
+// Idempotent `install-hooks` command.
+//
+// Generates `.pre-commit-hooks.yaml` and merges selected gd-tools hooks into
+// `.pre-commit-config.yaml`, leaving foreign hooks and deselected gd-tools
+// hooks untouched.
+namespace gdtools;
+
+priv fn install_hooks_failure(root_json: bool, code: str, exit_code: u8, message: str) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), message.clone(), .None)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("install-hooks", exit_code, "", [], errors)))
+    }
+    exit_code
+}
+
+/// Render the shared data payload for `install-hooks`.
+priv fn install_hooks_data_json(
+    status: str,
+    outcomes: Vec<HookOutcome>,
+    deselected: Vec<str>,
+    hooks_file: str,
+    config_file: str
+) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"status\": ")
+    out.push_str("\"${json_escape(status.clone())}\"")
+    out.push_str(", \"hooks\": [")
+    for i in 0..outcomes.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str("{\"id\": \"${json_escape(outcomes[i].id.clone())}\", \"name\": \"${json_escape(outcomes[i].name.clone())}\", \"status\": \"${json_escape(outcomes[i].status.clone())}\"}")
+    }
+    out.push_str("], \"deselected_present\": ")
+    out.push_str(json_string_array(deselected.clone()))
+    out.push_str(", \"hooks_file\": \"${json_escape(hooks_file.clone())}\"")
+    out.push_str(", \"config_file\": \"${json_escape(config_file.clone())}\"")
+    out.push_str("}")
+    out.finish()
+}
+
+/// Parse `install-hooks` options into (all, hooks, non_interactive, help, failure).
+priv fn install_hooks_parse_args(args: Vec<str>) -> (bool, Option<str>, bool, bool, Option<str>) {
+    let all = false
+    let hooks: Option<str> = .None
+    let non_interactive = false
+    let help = false
+    let end_of_options = false
+    let failure: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() && failure is .None {
+        let arg = args[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    failure = Option.Some("Option '--help' does not take a value.")
+                    continue
+                }
+                help = true
+                i = i + 1
+                continue
+            }
+            if name == "--all" || name == "--non-interactive" {
+                if explicit is .Some(_) {
+                    failure = Option.Some("Option '$name' does not take a value.".clone())
+                    continue
+                }
+                if name == "--all" {
+                    all = true
+                } else {
+                    non_interactive = true
+                }
+                i = i + 1
+                continue
+            }
+            if name == "--hooks" {
+                let value = ""
+                let consumed = false
+                if explicit is .Some(v) {
+                    value = v.clone()
+                    consumed = true
+                } else if i + 1 < args.len() {
+                    value = args[i + 1].clone()
+                    consumed = true
+                }
+                if !consumed {
+                    failure = Option.Some("Option '--hooks' requires an argument.")
+                    continue
+                }
+                hooks = Option.Some(value.clone())
+                i = i + 1
+                if explicit is .None {
+                    i = i + 1
+                }
+                continue
+            }
+            failure = Option.Some("No such option '$name'.".clone())
+            continue
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            failure = Option.Some("No such option '-$short'.".clone())
+            continue
+        }
+        failure = Option.Some(unexpected_args_message([arg]))
+        i = i + 1
+    }
+    (all, hooks, non_interactive, help, failure)
+}
+
+/// Split, trim and deduplicate the `--hooks` selection; validate every name.
+/// Returns `(selection, unknown_name)`.
+priv fn install_hooks_selection(hooks: Option<str>, all: bool) -> (Vec<str>, Option<str>) {
+    if all {
+        return (["format", "lint", "test"], .None)
+    }
+    let selection: Vec<str> = []
+    if hooks is .Some(raw) {
+        let pieces = raw.clone().split(",")
+        for i in 0..pieces.len() {
+            let name = pieces[i].trim().clone()
+            if name.is_empty() {
+                continue
+            }
+            if !pre_commit_is_known_hook(name.clone()) {
+                return ([], Option.Some(name.clone()))
+            }
+            if !selection.contains(name.clone()) {
+                selection.push(name.clone())
+            }
+        }
+        return (selection, .None)
+    }
+    (["format", "lint"], .None)
+}
+
+/// Check for `.git` (directory or worktree file) at `root` or any ancestor.
+priv fn install_hooks_in_git_repo(root: str) -> bool needs { std.sys.Fs } {
+    let current = root.clone()
+    loop {
+        if try { std.sys.Fs.exists(std.path.join(current.clone(), ".git"))? } catch {
+            std.sys.IoError { .. } => false
+        } {
+            return true
+        }
+        let parent = try {
+            std.path.parent(current.clone())?
+        } catch {
+            std.NotFound => return false
+        }
+        if parent == current {
+            return false
+        }
+        current = parent
+    }
+}
+
+/// Run the `install-hooks` command with parsed root options.
+pub fn run_install_hooks_command(root_json: bool, explicit: Option<str>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let parsed = install_hooks_parse_args(args.clone())
+    let all = parsed.0
+    let hooks = parsed.1
+    let help = parsed.3
+    let failure = parsed.4
+    if help {
+        let _unused = write_stdout("Usage: cli install-hooks [OPTIONS]\n\n  Install pre-commit hooks for gd-tools in the current project.\n\nOptions:\n  --all              Enable every hook (format, lint, and test).\n  --hooks HOOKS      Comma-separated hook selection.\n  --non-interactive  Never prompt; install the default pair.\n  --help             Show this message and exit.\n")
+        return 0
+    }
+    if failure is .Some(message) {
+        let code = if message.starts_with("No such option") { "NoSuchOption" } else if message.starts_with("Option '") { "BadOptionUsage" } else { "UsageError" }
+        return install_hooks_failure(root_json, code.clone(), 2, message.clone())
+    }
+    let parsed_selection = install_hooks_selection(hooks.clone(), all)
+    let selection = parsed_selection.0.clone()
+    if parsed_selection.1 is .Some(unknown) {
+        return install_hooks_failure(root_json, "BadParameter", 2, "unknown hook '$unknown'; choose from format, lint, test.")
+    }
+    let root = doctor_root(explicit.clone())
+    let hooks_file = std.path.join(root.clone(), ".pre-commit-hooks.yaml")
+    let config_file = std.path.join(root.clone(), ".pre-commit-config.yaml")
+
+    if !install_hooks_in_git_repo(root.clone()) {
+        return install_hooks_failure(root_json, "GdToolsError", 2, "Not a git repository: $root")
+    }
+
+    if selection.is_empty() {
+        let message = "No hooks selected; nothing to install."
+        let warnings: Vec<str> = [message.clone()]
+        let errors: Vec<EnvelopeError> = [command_error_entry("install-hooks", 1)]
+        let _unused = write_stderr("$message\n")
+        if root_json {
+            let _unused = write_stdout(serialize_envelope(build_envelope("install-hooks", 1, install_hooks_data_json("nothing-to-do", [], [], hooks_file.clone(), config_file.clone()), warnings, errors)))
+        }
+        return 1
+    }
+
+    let result = try {
+        pre_commit_install_hooks(root.clone(), selection.clone())?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let message = "Unable to write pre-commit files: ${path}: ${std.sys.IoKind.message(kind)}"
+            return install_hooks_failure(root_json, "GdToolsError", 1, message.clone())
+        }
+        PreCommitError.MalformedConfig => {
+            return install_hooks_failure(root_json, "GdToolsError", 2, "Malformed .pre-commit-config.yaml")
+        }
+    }
+
+    let human = std.text.Builder.new()
+    let warnings: Vec<str> = []
+    for i in 0..result.outcomes.len() {
+        let outcome = result.outcomes[i].clone()
+        if outcome.status == "added" {
+            human.push_str("[OK] Added ${outcome.id} (${outcome.name}).\n")
+        } else {
+            let line = "Updated ${outcome.id} (${outcome.name})."
+            let _unused = warnings.push(line.clone())
+            human.push_str("$line\n")
+        }
+    }
+    if !result.deselected_present.is_empty() {
+        let names = std.text.join(result.deselected_present.clone(), ", ")
+        let line = "Present but not selected: $names (left in .pre-commit-config.yaml; remove manually if unwanted)."
+        let _unused = warnings.push(line.clone())
+        human.push_str("$line\n")
+    }
+    human.push_str("[OK] Wrote .pre-commit-hooks.yaml\n")
+    human.push_str("[OK] Merged .pre-commit-config.yaml\n")
+    if root_json {
+        let _unused = write_stdout(serialize_envelope(build_envelope("install-hooks", 0, install_hooks_data_json(result.status.clone(), result.outcomes.clone(), result.deselected_present.clone(), result.hooks_file.clone(), result.config_file.clone()), warnings, [])))
+    }
+    let _unused = write_stderr(human.finish())
+    0
+}

@@ -1,0 +1,918 @@
+namespace gdtools;
+
+/// One diagnostic result emitted by the doctor command.
+pub struct DoctorCheck {
+    pub name: str,
+    pub passed: bool,
+    pub message: str,
+    pub fix_hint: str,
+    pub severity: str,
+}
+
+/// One remediation applied by `doctor --fix`.
+pub struct DoctorFixAction {
+    pub name: str,
+    pub action: str,
+}
+
+/// Aggregated doctor checks and summary counts.
+pub struct DoctorResult {
+    pub checks: Vec<DoctorCheck>,
+    pub passed: u64,
+    pub total: u64,
+    pub all_passed: bool,
+}
+
+/// Outcome of `doctor --fix` before the checks are re-run.
+pub struct DoctorFixResult {
+    pub fixed: Vec<DoctorFixAction>,
+    pub errors: Vec<str>,
+    pub config_error: bool,
+}
+
+priv fn doctor_check(name: str, passed: bool, message: str, fix_hint: str, severity: str) -> DoctorCheck {
+    DoctorCheck {
+        name: name.clone(),
+        passed: passed,
+        message: message.clone(),
+        fix_hint: fix_hint.clone(),
+        severity: severity.clone()
+    }
+}
+
+priv fn doctor_bool(value: bool) -> str {
+    if value {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+/// True when `path` exists and is readable as a regular file or directory.
+priv fn doctor_file_exists(path: str) -> bool needs { std.sys.Fs } {
+    let present = try {
+        std.sys.Fs.exists(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    present
+}
+
+/// Read a text file, returning `None` when it is missing or unreadable.
+priv fn doctor_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None
+    }
+    .Some(text.clone())
+}
+
+/// Resolve the project root, falling back to the current directory.
+priv fn doctor_root(explicit: Option<str>) -> str needs { std.sys.Fs } {
+    let cwd = current_directory()
+    try {
+        find_project_root(explicit.clone(), .Some(cwd.clone()))?
+    } catch {
+        ConfigError.Message { .. } => cwd.clone()
+    }
+}
+
+/// Resolve a Godot binary without aborting doctor when none is available.
+priv fn doctor_find_godot(config: GodotConfig) -> Option<GodotInfo> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let info = try {
+        find_godot(config.clone())?
+    } catch {
+        GodotError.Message { .. } => return .None
+    }
+    .Some(info.clone())
+}
+
+/// Numeric triple of a `major.minor.patch` version string.
+priv fn doctor_version_triple(version: str) -> (u64, u64, u64) {
+    let parts = version.split(".")
+    let major = if parts.len() > 0 {
+        try {
+            std.num.parse_u64(std.text.trim(parts[0].clone()))?
+        } catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 0
+        }
+    } else {
+        0
+    }
+    let minor = if parts.len() > 1 {
+        try {
+            std.num.parse_u64(std.text.trim(parts[1].clone()))?
+        } catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 0
+        }
+    } else {
+        0
+    }
+    let patch = if parts.len() > 2 {
+        try {
+            std.num.parse_u64(std.text.trim(parts[2].clone()))?
+        } catch {
+            std.Malformed { .. } => 0,
+            std.Overflow { .. } => 0
+        }
+    } else {
+        0
+    }
+    (major, minor, patch)
+}
+
+/// True when `deployed` is older than (or unparseable relative to) `current`.
+priv fn doctor_version_is_older(deployed: str, current: str) -> bool {
+    let a = doctor_version_triple(deployed.clone())
+    let b = doctor_version_triple(current.clone())
+    if a.0 != b.0 {
+        return a.0 < b.0
+    }
+    if a.1 != b.1 {
+        return a.1 < b.1
+    }
+    a.2 < b.2
+}
+
+/// First two diagnostics: Godot binary resolution and minimum version.
+priv fn doctor_godot_checks(info: Option<GodotInfo>) -> (DoctorCheck, DoctorCheck) {
+    let install_hint = "Install Godot 4.5+ from https://godotengine.org and set GODOT_BIN or add to PATH."
+    if info is .Some(godot) {
+        let binary = doctor_check("Godot Binary", true, "Godot ${godot.version.clone()} at ${godot.path.clone()}", "", "critical")
+        if godot.is_valid {
+            let version = doctor_check("Godot Version", true, "Godot ${godot.version.clone()} is >= 4.5.0", "", "critical")
+            return (binary, version)
+        }
+        let version = doctor_check("Godot Version", false, "Godot ${godot.version.clone()} is below required 4.5.0", install_hint.clone(), "critical")
+        return (binary, version)
+    }
+    let binary = doctor_check("Godot Binary", false, "Godot binary not found", install_hint.clone(), "critical")
+    let version = doctor_check("Godot Version", false, "Godot binary not found - cannot check version", install_hint.clone(), "critical")
+    (binary, version)
+}
+
+priv fn coverage_addon_files() -> Vec<str> {
+    ["coverage.gd", "coverage_core.gd"]
+}
+
+priv fn native_test_addon_files() -> Vec<str> {
+    [
+        "gd_tools_test.gd",
+        "gd_tools_mock.gd",
+        "gd_tools_parameter_naming.gd",
+        "gd_tools_test_context.gd",
+        "gd_tools_test_runner.gd",
+        "gd_tools_test_preflight.gd",
+        "gd_tools_native_coverage.gd",
+        "gd_tools_snapshot_serializer.gd",
+        "gd_tools_snapshot_store.gd"
+    ]
+}
+
+priv fn editor_plugin_files() -> Vec<str> {
+    ["plugin.cfg", "plugin.gd", "dock.gd", "coverage_overlay.gd"]
+}
+
+/// Diagnostic for one bundled addon directory.
+priv fn doctor_addon_check(
+    label: str,
+    display_label: str,
+    dir_name: str,
+    files: Vec<str>,
+    missing_label: str,
+    missing_hint: str,
+    severity: str,
+    root: str
+) -> DoctorCheck needs { std.sys.Fs } {
+    let dir = std.path.join(root.clone(), "addons/${dir_name}")
+    let prefix = "${dir}/"
+    let missing: Vec<str> = []
+    for i in 0..files.len() {
+        if !doctor_file_exists("$prefix${files[i]}") {
+            missing.push(files[i].clone())
+        }
+    }
+    if missing.len() > 0 {
+        return doctor_check(
+            label.clone(),
+            false,
+            "$missing_label: ${std.text.join(missing, ", ")}",
+            missing_hint.clone(),
+            severity.clone()
+        )
+    }
+    let version_text = doctor_read_text("${prefix}_version.txt")
+    if version_text is .None {
+        return doctor_check(
+            label.clone(),
+            true,
+            "$display_label installed (version file missing)",
+            "Run `gd-tools init` to create the version file.",
+            "warning"
+        )
+    }
+    let deployed = std.text.trim(version_text.unwrap_or(""))
+    let release = release_version()
+    if doctor_version_is_older(deployed.clone(), release.clone()) {
+        return doctor_check(
+            label.clone(),
+            true,
+            "$display_label is outdated (v$deployed deployed, v$release available)",
+            "Run `gd-tools init` to update.",
+            "warning"
+        )
+    }
+    doctor_check(label.clone(), true, "$display_label installed (v$deployed)", "", "critical")
+}
+
+/// True when `doctor --fix` should reinstall the named addon.
+priv fn doctor_addon_needs_update(dir_name: str, files: Vec<str>, root: str) -> bool needs { std.sys.Fs } {
+    let dir = std.path.join(root.clone(), "addons/${dir_name}")
+    let prefix = "${dir}/"
+    for i in 0..files.len() {
+        if !doctor_file_exists("$prefix${files[i]}") {
+            return true
+        }
+    }
+    let version_text = doctor_read_text("${prefix}_version.txt")
+    if version_text is .None {
+        return true
+    }
+    let deployed = std.text.trim(version_text.unwrap_or(""))
+    doctor_version_is_older(deployed.clone(), release_version())
+}
+
+/// True when a GDScript source declares a `GutTest` suite at line start.
+priv fn doctor_has_gut_extends(text: str) -> bool {
+    let lines = text.lines()
+    for i in 0..lines.len() {
+        let trimmed = std.text.trim(lines[i].clone())
+        if trimmed == "extends GutTest"
+            || trimmed.starts_with("extends GutTest ")
+            || trimmed.starts_with("extends GutTest\t")
+        {
+            return true
+        }
+    }
+    false
+}
+
+/// Compare relative POSIX paths by component, mirroring Python `Path` ordering.
+priv fn doctor_rel_path_cmp(a: str, b: str) -> std.Ordering {
+    let left = a.split("/")
+    let right = b.split("/")
+    let i: u64 = 0
+    while i < left.len() && i < right.len() {
+        if left[i] != right[i] {
+            return left[i].cmp(right[i])
+        }
+        i = i + 1
+    }
+    left.len().cmp(right.len())
+}
+
+/// Recursively collect `GutTest` suite paths below a test directory.
+priv fn doctor_gut_suites_in_dir(root: str, rel_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let dir = std.path.join(root.clone(), rel_dir.clone())
+    let entries = try {
+        std.sys.Fs.list(dir.clone())?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    entries.sort_by(|a: std.sys.DirEntry, b: std.sys.DirEntry| -> std.Ordering {
+        a.name.cmp(b.name)
+    })
+    let suites: Vec<str> = []
+    for i in 0..entries.len() {
+        let name = entries[i].name.clone()
+        let child_rel = if rel_dir.is_empty() { name.clone() } else { "$rel_dir/$name" }
+        let child_abs = std.path.join(dir, name.clone())
+        if entries[i].kind is std.sys.FileKind.Dir {
+            let nested = doctor_gut_suites_in_dir(root, child_rel.clone())
+            for j in 0..nested.len() {
+                suites.push(nested[j].clone())
+            }
+        } else if name.ends_with(".gd") && doctor_file_exists(child_abs.clone()) {
+            let content = doctor_read_text(child_abs)
+            if content is .Some(text) && doctor_has_gut_extends(text.clone()) {
+                suites.push(child_rel.clone())
+            }
+        }
+    }
+    suites
+}
+
+/// Detect legacy GUT artifacts, which are unused by the native runtime.
+///
+/// Artifact groups, sorted recursive suite discovery, and the five-suite cap
+/// follow `gd-tools/src/gd_tools/doctor.py`.
+priv fn doctor_legacy_gut_check(root: str, test_dirs: Vec<str>) -> DoctorCheck needs { std.sys.Fs } {
+    let artifacts: Vec<str> = []
+    if doctor_file_exists(std.path.join(root.clone(), "addons/gut")) {
+        artifacts.push("addons/gut (GUT addon)")
+    }
+    if doctor_file_exists(std.path.join(root.clone(), ".gutconfig.json")) {
+        artifacts.push(".gutconfig.json")
+    }
+    let suites: Vec<str> = []
+    for d in 0..test_dirs.len() {
+        let found = doctor_gut_suites_in_dir(root, test_dirs[d].clone())
+        for i in 0..found.len() {
+            suites.push(found[i].clone())
+        }
+    }
+    suites.sort_by(|a: str, b: str| -> std.Ordering {
+        doctor_rel_path_cmp(a.clone(), b.clone())
+    })
+    if !suites.is_empty() {
+        let limit = if suites.len() > 5 { 5 } else { suites.len() }
+        let listing = std.text.join(suites.slice(0, limit), ", ")
+        if suites.len() > 5 {
+            listing = "$listing (+${suites.len() - 5} more)"
+        }
+        artifacts.push("GutTest suites: $listing")
+    }
+    if artifacts.len() == 0 {
+        return doctor_check("Legacy GUT", true, "No legacy GUT artifacts found", "", "critical")
+    }
+    doctor_check(
+        "Legacy GUT",
+        true,
+        "Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): ${std.text.join(artifacts, "; ")}",
+        "Run `gd-tools migrate` to move suites to the native runtime, or remove the artifacts. See docs/gut-migration.md.",
+        "warning"
+    )
+}
+
+/// Normalize the TOML parser's table-header error into a located diagnostic.
+priv fn doctor_toml_error_detail(text: str) -> str {
+    let detail = try {
+        toml.parse(text.clone())?
+        ""
+    } catch {
+        toml.Error { msg, .. } => map_toml_error(msg.clone())
+    }
+    if detail == "expected ']' to close the table header" {
+        let lines = text.lines()
+        for i in 0..lines.len() {
+            let line = lines[i].clone()
+            if std.text.trim(line.clone()).starts_with("[") && !line.contains("]") {
+                return "Expected ']' at the end of a table declaration (at line ${i + 1}, column ${line.len() + 1})"
+            }
+        }
+    }
+    detail
+}
+
+/// Validate `gd-tools.toml` syntax and configuration values.
+priv fn doctor_config_check(root: str) -> DoctorCheck needs { std.sys.Fs } {
+    let path = std.path.join(root.clone(), "gd-tools.toml")
+    if !doctor_file_exists(path.clone()) {
+        return doctor_check("gd-tools.toml", false, "gd-tools.toml not found", "Run `gd-tools init` to generate gd-tools.toml.", "critical")
+    }
+    let text = doctor_read_text(path).unwrap_or("")
+    let syntax_detail = doctor_toml_error_detail(text.clone())
+    if !syntax_detail.is_empty() {
+        return doctor_check("gd-tools.toml", false, "gd-tools.toml is invalid TOML: $syntax_detail", "Fix the TOML syntax in gd-tools.toml or run `gd-tools init`.", "critical")
+    }
+    match parse_config_text(text) {
+        ConfigParseResult.Parsed { .. } => doctor_check("gd-tools.toml", true, "gd-tools.toml is valid", "", "critical"),
+        ConfigParseResult.InvalidToml { detail } => doctor_check("gd-tools.toml", false, "gd-tools.toml is invalid TOML: $detail", "Fix the TOML syntax in gd-tools.toml or run `gd-tools init`.", "critical"),
+        ConfigParseResult.InvalidConfig { .. } => doctor_check("gd-tools.toml", false, "gd-tools.toml is invalid: validation failed", "Fix the values in gd-tools.toml or run `gd-tools init` to regenerate it.", "critical")
+    }
+}
+
+/// Check whether `_GDTCoverage` is registered in `[autoload]` of `project.godot`.
+pub fn doctor_autoload_check(root: str) -> DoctorCheck needs { std.sys.Fs } {
+    let path = std.path.join(root.clone(), "project.godot")
+    let content = doctor_read_text(path)
+    if content is .None {
+        return doctor_check(
+            "Autoload",
+            true,
+            "project.godot not found (optional for native runtime)",
+            "Run `gd-tools init` to deploy coverage addon.",
+            "warning"
+        )
+    }
+    let lines = content.unwrap_or("").lines()
+    let in_autoload = false
+    for i in 0..lines.len() {
+        let stripped = std.text.trim(lines[i].clone())
+        if stripped.starts_with("[") {
+            in_autoload = stripped == "[autoload]"
+            continue
+        }
+        if in_autoload && stripped.starts_with("_GDTCoverage=") {
+            return doctor_check("Autoload", true, "_GDTCoverage autoload is registered", "", "critical")
+        }
+    }
+    doctor_check("Autoload", true, "_GDTCoverage autoload is not registered (optional for native runtime)", "", "critical")
+}
+
+/// Register `_GDTCoverage` in the `[autoload]` section of `project.godot`.
+///
+/// Mirrors `gd-tools/src/gd_tools/init.py`: create `[autoload]` when absent,
+/// fix an incorrect path, and move an existing entry to position 0 so it loads
+/// before project scripts. Already-correct files are left byte-unchanged.
+pub fn register_coverage_autoload(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(root.clone(), "project.godot")
+    let content = doctor_read_text(path)
+    if content is .None {
+        return false
+    }
+    let text = content.unwrap_or("")
+    let autoload_line = "_GDTCoverage=\"*res://addons/gd-tools-coverage/coverage.gd\""
+    let lines = text.split("\n")
+    let header_idx: Option<u64> = .None
+    let entry_indices: Vec<u64> = []
+    let entry_lines: Vec<str> = []
+    let in_autoload = false
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        let stripped = std.text.trim(line.clone())
+        if stripped.starts_with("[") && stripped.ends_with("]") {
+            in_autoload = stripped == "[autoload]"
+            if in_autoload {
+                header_idx = Option.Some(i)
+            }
+        } else if in_autoload && !stripped.is_empty() && stripped.contains("=") {
+            entry_indices.push(i)
+            entry_lines.push(line.clone())
+        }
+        i = i + 1
+    }
+    let gdtc_pos: Option<u64> = .None
+    for k in 0..entry_lines.len() {
+        if std.text.trim(entry_lines[k].clone()).starts_with("_GDTCoverage=") {
+            gdtc_pos = Option.Some(k)
+            break
+        }
+    }
+    if gdtc_pos is .None {
+        if header_idx is .Some(header) {
+            let insert_at = header + 1u64
+            while insert_at < lines.len() && std.text.trim(lines[insert_at].clone()).is_empty() {
+                insert_at = insert_at + 1u64
+            }
+            try {
+                lines.insert(insert_at, autoload_line.clone())?
+            } catch {
+                std.NotFound => return false
+            }
+            std.sys.write_text(path.clone(), std.text.join(lines, "\n"))?
+        } else {
+            let base = if text.ends_with("\n") { text.clone() } else { "$text\n" }
+            std.sys.write_text(path.clone(), "$base\n[autoload]\n\n${autoload_line}\n")?
+        }
+        return true
+    }
+
+    let pos = gdtc_pos.unwrap_or(0u64)
+    let line_idx = entry_indices[pos]
+    let needs_write = false
+    if std.text.trim(lines[line_idx].clone()) != autoload_line {
+        lines[line_idx] = autoload_line.clone()
+        needs_write = true
+    }
+    if pos == 0u64 {
+        if needs_write {
+            std.sys.write_text(path.clone(), std.text.join(lines, "\n"))?
+        }
+        return true
+    }
+    let header = match header_idx {
+        .Some(index) => index,
+        .None => return false
+    }
+    try {
+        let _removed = lines.remove(line_idx)?
+    } catch {
+        std.NotFound => return false
+    }
+    let insert_at = header + 1u64
+    while insert_at < lines.len() && std.text.trim(lines[insert_at].clone()).is_empty() {
+        insert_at = insert_at + 1u64
+    }
+    try {
+        lines.insert(insert_at, autoload_line.clone())?
+    } catch {
+        std.NotFound => return false
+    }
+    std.sys.write_text(path.clone(), std.text.join(lines, "\n"))?
+    true
+}
+
+/// Sorted YAML set representation shared by `gdlintrc` and `gdformatrc`.
+priv fn doctor_rc_excludes(excludes: Vec<str>) -> str {
+    let sorted = excludes.clone()
+    sorted.sort()
+    let out = std.text.Builder.new()
+    out.push_str("excluded_directories: !!set\n")
+    for i in 0..sorted.len() {
+        out.push_str("  ${sorted[i]}: null\n")
+    }
+    out.finish()
+}
+
+priv fn doctor_gdlintrc_content(config: GdToolsConfig) -> str {
+    doctor_rc_excludes(config.lint.exclude.clone())
+}
+
+priv fn doctor_gdformatrc_content(config: GdToolsConfig) -> str {
+    let body = doctor_rc_excludes(config.format.exclude.clone())
+    "${body}line_length: ${config.format.max_line_length}\n"
+}
+
+/// Ensure `.gd-tools/` exists and `.gitignore` mentions it.
+priv fn doctor_ensure_data_dir(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data_dir = std.path.join(root.clone(), ".gd-tools")
+    if doctor_file_exists(data_dir.clone()) {
+        return false
+    }
+    std.sys.Fs.make_dir_all(data_dir.clone())?
+    let ignore_path = std.path.join(root.clone(), ".gitignore")
+    let existing = doctor_read_text(ignore_path.clone()).unwrap_or("")
+    let has_entry = false
+    let lines = existing.lines()
+    for i in 0..lines.len() {
+        if std.text.trim(lines[i].clone()) == ".gd-tools/" {
+            has_entry = true
+        }
+    }
+    if !has_entry {
+        let content = if existing.is_empty() {
+            ".gd-tools/\n"
+        } else if existing.ends_with("\n") {
+            "$existing.gd-tools/\n"
+        } else {
+            "$existing\n.gd-tools/\n"
+        }
+        std.sys.write_text(ignore_path, content)?
+    }
+    true
+}
+
+/// Run the 8 native-only doctor diagnostics in canonical order.
+pub fn run_native_doctor_checks(root: str, godot: Option<GodotInfo>) -> Vec<DoctorCheck> needs { std.sys.Fs } {
+    let config = config_or_default(root.clone())
+    let godot_checks = doctor_godot_checks(godot.clone())
+    let checks: Vec<DoctorCheck> = []
+    checks.push(godot_checks.0.clone())
+    checks.push(godot_checks.1.clone())
+    checks.push(doctor_addon_check(
+        "Native Test Addon",
+        "Native test addon",
+        "gd-tools-test",
+        native_test_addon_files(),
+        "Missing native test files",
+        "Run `gd-tools init` to deploy the native test addon.",
+        "critical",
+        root.clone()
+    ))
+    checks.push(doctor_legacy_gut_check(root.clone(), config.r#test.test_dirs.clone()))
+    checks.push(doctor_addon_check(
+        "Coverage Addon",
+        "Coverage addon",
+        "gd-tools-coverage",
+        coverage_addon_files(),
+        "Missing coverage files",
+        "Run `gd-tools init` to install the coverage addon.",
+        "warning",
+        root.clone()
+    ))
+    checks.push(doctor_addon_check(
+        "Editor Plugin",
+        "Editor plugin",
+        "gd-tools-editor",
+        editor_plugin_files(),
+        "Missing editor plugin files",
+        "Run `gd-tools init` to deploy the editor plugin.",
+        "warning",
+        root.clone()
+    ))
+    checks.push(doctor_config_check(root.clone()))
+    checks.push(doctor_autoload_check(root.clone()))
+    checks
+}
+
+/// Return the native-only JSON check list unchanged (no Python/gdtoolkit slot).
+pub fn doctor_json_checks(move checks: Vec<DoctorCheck>) -> Vec<DoctorCheck> {
+    checks
+}
+
+/// Aggregate check results into a `DoctorResult`.
+pub fn doctor_aggregate(checks: Vec<DoctorCheck>) -> DoctorResult {
+    let passed: u64 = 0
+    let all_passed = true
+    for i in 0..checks.len() {
+        if checks[i].passed {
+            passed = passed + 1
+        }
+        if !checks[i].passed && checks[i].severity == "critical" {
+            all_passed = false
+        }
+    }
+    DoctorResult {
+        checks: checks.clone(),
+        passed: passed,
+        total: checks.len(),
+        all_passed: all_passed
+    }
+}
+
+/// Serialize one `DoctorCheck` using the ordered payload keys.
+pub fn doctor_check_json(check: DoctorCheck) -> str {
+    let name = envelope_json_escape(check.name.clone())
+    let message = envelope_json_escape(check.message.clone())
+    let hint = envelope_json_escape(check.fix_hint.clone())
+    let severity = envelope_json_escape(check.severity.clone())
+    "{\"name\": \"$name\", \"passed\": ${doctor_bool(check.passed)}, \"message\": \"$message\", \"fix_hint\": \"$hint\", \"severity\": \"$severity\"}"
+}
+
+/// Serialize a check list as a JSON array.
+pub fn doctor_checks_json(checks: Vec<DoctorCheck>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    for i in 0..checks.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(doctor_check_json(checks[i].clone()))
+    }
+    out.push_str("]")
+    out.finish()
+}
+
+/// Serialize the ordered `data` payload of a `doctor --json` response.
+pub fn doctor_data_json(result: DoctorResult) -> str {
+    "{\"all_passed\": ${doctor_bool(result.all_passed)}, \"checks\": ${doctor_checks_json(result.checks.clone())}, \"passed\": ${result.passed}, \"total\": ${result.total}}"
+}
+
+/// Serialize the ordered `data` payload of a `doctor --fix --json` response.
+pub fn doctor_fix_data_json(
+    result: DoctorResult,
+    fixed: Vec<DoctorFixAction>,
+    remaining: Vec<DoctorCheck>,
+    errors: Vec<str>
+) -> str {
+    let actions = std.text.Builder.new()
+    actions.push_str("[")
+    for i in 0..fixed.len() {
+        if i > 0 {
+            actions.push_str(", ")
+        }
+        let name = envelope_json_escape(fixed[i].name.clone())
+        let action = envelope_json_escape(fixed[i].action.clone())
+        actions.push_str("{\"name\": \"$name\", \"action\": \"$action\"}")
+    }
+    actions.push_str("]")
+    let remaining_names: Vec<str> = []
+    for i in 0..remaining.len() {
+        remaining_names.push(remaining[i].name.clone())
+    }
+    "{\"all_passed\": ${doctor_bool(result.all_passed)}, \"checks\": ${doctor_checks_json(result.checks.clone())}, \"passed\": ${result.passed}, \"total\": ${result.total}, \"fix\": true, \"fixed\": ${json_string_array(fixed_names(fixed.clone()))}, \"fixed_checks\": ${actions.finish()}, \"remaining\": ${json_string_array(remaining_names)}, \"remaining_checks\": ${doctor_checks_json(remaining)}, \"errors\": ${json_string_array(errors)}}"
+}
+
+priv fn fixed_names(actions: Vec<DoctorFixAction>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..actions.len() {
+        names.push(actions[i].name.clone())
+    }
+    names
+}
+
+/// Render the Rich doctor table with status symbols and a pass-count caption.
+pub fn doctor_human_table(checks: Vec<DoctorCheck>) -> str {
+    let rows: Vec<Vec<str>> = []
+    let passed: u64 = 0
+    for i in 0..checks.len() {
+        let check = checks[i].clone()
+        let symbol: str = "✓"
+        if !check.passed {
+            if check.severity == "warning" {
+                symbol = "⚠"
+            } else {
+                symbol = "✗"
+            }
+        } else {
+            passed = passed + 1
+        }
+        rows.push([check.name.clone(), symbol, check.message.clone(), check.fix_hint.clone()])
+    }
+    let headers: Vec<str> = ["Check", "Status", "Message", "Fix Hint"]
+    let caption = "$passed/${checks.len()} checks passed"
+    render_rich_table("gd-tools Doctor", headers, rows, caption)
+}
+
+/// Apply safe, idempotent remediations for missing or stale managed files.
+pub fn doctor_fix_issues(explicit: Option<str>) -> DoctorFixResult needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = doctor_root(explicit.clone())
+    if !doctor_file_exists(std.path.join(root.clone(), "project.godot")) {
+        let errors: Vec<str> = []
+        errors.push("Godot project root not found.")
+        return DoctorFixResult { fixed: [], errors: errors, config_error: true }
+    }
+    let fixed: Vec<DoctorFixAction> = []
+    let errors: Vec<str> = []
+    let release = release_version()
+
+    if doctor_addon_needs_update("gd-tools-coverage", coverage_addon_files(), root.clone()) {
+        let installed = false
+        let _attempt = try {
+            let _outcome = install_coverage_addon(root.clone())?
+            installed = true
+        } catch {
+            AddonError.Message(msg) => {
+                errors.push("Coverage Addon: $msg")
+            }
+        }
+        if installed {
+            fixed.push(DoctorFixAction { name: "Coverage Addon", action: "Installed gd-tools-coverage addon (v$release)" })
+        }
+    }
+    if doctor_addon_needs_update("gd-tools-test", native_test_addon_files(), root.clone()) {
+        let installed = false
+        let _attempt = try {
+            let _outcome = install_native_test_addon(root.clone())?
+            installed = true
+        } catch {
+            AddonError.Message(msg) => {
+                errors.push("Native Test Addon: $msg")
+            }
+        }
+        if installed {
+            fixed.push(DoctorFixAction { name: "Native Test Addon", action: "Installed gd-tools-test addon (v$release)" })
+        }
+    }
+    if doctor_addon_needs_update("gd-tools-editor", editor_plugin_files(), root.clone()) {
+        let installed = false
+        let _attempt = try {
+            let _outcome = install_managed_addon(root.clone(), "addons/gd-tools-editor", bundled_editor_plugin_assets(), bundled_editor_plugin_version())?
+            installed = true
+        } catch {
+            AddonError.Message(msg) => {
+                errors.push("Editor Plugin: $msg")
+            }
+        }
+        if installed {
+            fixed.push(DoctorFixAction { name: "Editor Plugin", action: "Installed gd-tools-editor addon (v$release)" })
+        }
+    }
+
+    let config = config_or_default(root.clone())
+    let toml_path = std.path.join(root.clone(), "gd-tools.toml")
+    if !doctor_file_exists(toml_path.clone()) {
+        std.sys.write_text(toml_path, format_config_toml(config.clone()))?
+        fixed.push(DoctorFixAction { name: "gd-tools.toml", action: "Created gd-tools.toml" })
+    }
+
+    let lint_path = std.path.join(root.clone(), "gdlintrc")
+    let lint_dot = std.path.join(root.clone(), ".gdlintrc")
+    if !doctor_file_exists(lint_path.clone()) && !doctor_file_exists(lint_dot) {
+        std.sys.write_text(lint_path, doctor_gdlintrc_content(config.clone()))?
+        fixed.push(DoctorFixAction { name: "gdlintrc", action: "Created gdlintrc" })
+    }
+    let format_path = std.path.join(root.clone(), "gdformatrc")
+    let format_dot = std.path.join(root.clone(), ".gdformatrc")
+    if !doctor_file_exists(format_path.clone()) && !doctor_file_exists(format_dot) {
+        std.sys.write_text(format_path, doctor_gdformatrc_content(config.clone()))?
+        fixed.push(DoctorFixAction { name: "gdformatrc", action: "Created gdformatrc" })
+    }
+
+    if doctor_ensure_data_dir(root.clone())? {
+        fixed.push(DoctorFixAction { name: ".gd-tools/", action: "Created .gd-tools/ directory" })
+    }
+
+    DoctorFixResult { fixed: fixed, errors: errors, config_error: false }
+}
+
+priv fn doctor_help_text() -> str {
+    r##"Usage: cli doctor [OPTIONS]
+
+  Check the environment for required tools.
+
+Options:
+  --fix   Apply safe, idempotent fixes and re-run the checks.
+  --help  Show this message and exit.
+"##
+}
+
+/// Dispatch the `doctor` command, emitting the JSON envelope or human table.
+pub fn run_doctor_command(
+    root_json: bool,
+    explicit: Option<str>,
+    args: Vec<str>
+) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let fix_result = try {
+        run_doctor_body(root_json, explicit.clone(), args.clone())?
+    } catch {
+        std.sys.IoError { .. } => return report_doctor_failure("Unable to read or write project files.", 1)
+    }
+    fix_result
+}
+
+priv fn report_doctor_failure(message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
+    let warnings: Vec<str> = []
+    let errors: Vec<EnvelopeError> = []
+    errors.push(envelope_error("GdToolsError", message.clone(), .None))
+    write_stderr("[ERROR] $message\n")
+    write_stdout(serialize_envelope(build_envelope("doctor", exit_code, "", warnings, errors)))
+    exit_code
+}
+
+priv fn run_doctor_body(
+    root_json: bool,
+    explicit: Option<str>,
+    args: Vec<str>
+) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let fix = false
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" {
+            write_stdout(doctor_help_text())
+            return 0
+        }
+        if arg == "--fix" {
+            fix = true
+            i = i + 1
+            continue
+        }
+        let message = "No such option '$arg'."
+        write_stderr("Error: $message\n")
+        if root_json {
+            write_stdout(single_failure_envelope("doctor", source_exit_code("NoSuchOption"), "", no_such_option_entry(arg.clone())))
+        }
+        return 2
+    }
+
+    let root = doctor_root(explicit.clone())
+    let cfg = config_or_default(root.clone())
+    let godot = doctor_find_godot(cfg.godot.clone())
+
+    if fix {
+        let fix_result = doctor_fix_issues(explicit.clone())?
+        let checks = run_native_doctor_checks(root.clone(), godot.clone())
+        let payload_checks = doctor_json_checks(checks.clone())
+        let result = doctor_aggregate(payload_checks.clone())
+        let remaining: Vec<DoctorCheck> = []
+        for i in 0..checks.len() {
+            if !checks[i].passed {
+                remaining.push(checks[i].clone())
+            }
+        }
+        let data = doctor_fix_data_json(result.clone(), fix_result.fixed.clone(), remaining.clone(), fix_result.errors.clone())
+        let exit_code: u8 = 2
+        if !fix_result.config_error {
+            exit_code = if result.all_passed { 0 } else { 1 }
+        }
+        let table = doctor_human_table(checks.clone())
+        let human = "$table"
+        for i in 0..fix_result.fixed.len() {
+            human = "$human[OK] Fixed ${fix_result.fixed[i].name}: ${fix_result.fixed[i].action}\n"
+        }
+        for i in 0..remaining.len() {
+            human = "$human[ERROR] Remaining failure: ${remaining[i].name} - ${remaining[i].message}\n"
+        }
+        for i in 0..fix_result.errors.len() {
+            human = "$human[ERROR] Fix failed: ${fix_result.errors[i]}\n"
+        }
+        if root_json {
+            let envelope_errors: Vec<EnvelopeError> = []
+            if exit_code != 0 {
+                envelope_errors.push(command_error_entry("doctor", exit_code))
+            }
+            let warnings: Vec<str> = []
+            write_stdout(serialize_envelope(build_envelope("doctor", exit_code, data, warnings, envelope_errors)))
+            write_stderr(human)
+        } else {
+            write_stdout(human)
+        }
+        return exit_code
+    }
+
+    let checks = run_native_doctor_checks(root.clone(), godot.clone())
+    let payload_checks = doctor_json_checks(checks.clone())
+    let result = doctor_aggregate(payload_checks.clone())
+    let data = doctor_data_json(result.clone())
+    let exit_code: u8 = if result.all_passed { 0 } else { 1 }
+    let table = doctor_human_table(checks.clone())
+    if root_json {
+        let envelope_errors: Vec<EnvelopeError> = []
+        if exit_code != 0 {
+            envelope_errors.push(command_error_entry("doctor", exit_code))
+        }
+        let warnings: Vec<str> = []
+        write_stdout(serialize_envelope(build_envelope("doctor", exit_code, data, warnings, envelope_errors)))
+        write_stderr(table)
+    } else {
+        write_stdout(table)
+    }
+    exit_code
+}

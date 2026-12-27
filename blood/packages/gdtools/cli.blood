@@ -6,6 +6,7 @@ priv fn root_help_text() -> str {
   gd-tools: A modern development workflow CLI for GDScript.
 
 Options:
+  --version                Show the version and exit.
   -v, --verbose            Show verbose output including underlying commands and
                            timing.
   -q, --quiet              Suppress non-essential output (update checks,
@@ -18,9 +19,11 @@ Options:
 
 Commands:
   config         Configuration management commands.
+  doctor         Check the environment for required tools.
   format         Format GDScript files.
   lint           Lint GDScript files.
   test           Run the native test suites.
+  version        Display version information for all components.
 "##
 }
 
@@ -156,6 +159,27 @@ priv fn parse_error_command(args: Vec<str>) -> str {
         if arg == "lint" {
             return "lint"
         }
+        if arg == "doctor" {
+            return "doctor"
+        }
+        if arg == "version" {
+            return "version"
+        }
+        if arg == "init" {
+            return "init"
+        }
+        if arg == "addons" {
+            return "addons"
+        }
+        if arg == "clean" {
+            return "clean"
+        }
+        if arg == "install-hooks" {
+            return "install-hooks"
+        }
+        if arg == "completion" {
+            return "completion"
+        }
         return "cli"
     }
     "cli"
@@ -222,6 +246,7 @@ priv fn parse_short_root_cluster(
 
 enum RootAction {
     Help,
+    Version,
     Failure { failure: EnvelopeError },
     Command { command: str, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str> }
 }
@@ -243,6 +268,9 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
         if !end_of_options && arg == "--help" {
             return RootAction.Help
         }
+        if !end_of_options && arg == "--version" {
+            return RootAction.Version
+        }
         if !end_of_options && arg == "--json" {
             i = i + 1
             continue
@@ -256,6 +284,12 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
                     return RootAction.Failure { failure: bad_option_usage_entry("Option '--help' does not take a value.") }
                 }
                 return RootAction.Help
+            }
+            if name == "--version" {
+                if explicit is .Some(_) {
+                    return RootAction.Failure { failure: bad_option_usage_entry("Option '--version' does not take a value.") }
+                }
+                return RootAction.Version
             }
             if name == "--json" || name == "--verbose" || name == "--quiet" {
                 if explicit is .Some(_) {
@@ -782,6 +816,10 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             write_stdout(root_help_text())
             0
         }
+        RootAction.Version => {
+            write_stdout("gd-tools ${release_version()}\n")
+            0
+        }
         RootAction.Failure { failure: err } => {
             let code = err.code.clone()
             let exit_code = source_exit_code(code)
@@ -805,7 +843,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
                 return exit_code
             }
             if v && q {
-                let invoked = if cmd == "config" { "config" } else if cmd == "test" { "test" } else if cmd == "format" { "format" } else if cmd == "lint" { "lint" } else { "cli" }
+                let invoked = parse_error_command(args.clone())
                 write_stderr("Error: --verbose and --quiet are mutually exclusive.\n")
                 if root_json {
                     let failure = command_error_entry(invoked, 2)
@@ -824,6 +862,27 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             }
             if cmd == "lint" {
                 return run_lint_command(root_json, proj, v, q, tail)
+            }
+            if cmd == "version" {
+                return run_version_command(root_json, tail)
+            }
+            if cmd == "doctor" {
+                return run_doctor_command(root_json, proj, tail)
+            }
+            if cmd == "init" {
+                return run_init_command(root_json, proj, tail)
+            }
+            if cmd == "addons" {
+                return run_addons_command(root_json, proj, tail)
+            }
+            if cmd == "clean" {
+                return run_clean_command(root_json, proj, tail)
+            }
+            if cmd == "install-hooks" {
+                return run_install_hooks_command(root_json, proj, tail)
+            }
+            if cmd == "completion" {
+                return run_completion_command(root_json, tail)
             }
             let message = "No such command '$cmd'."
             if root_json {

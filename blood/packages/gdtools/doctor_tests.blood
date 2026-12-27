@@ -1,0 +1,77 @@
+namespace gdtools;
+
+test "doctor check JSON preserves key order" {
+    let check = doctor_check("Autoload", true, "_GDTCoverage autoload is registered", "", "critical")
+    assert doctor_check_json(check) == r##"{"name": "Autoload", "passed": true, "message": "_GDTCoverage autoload is registered", "fix_hint": "", "severity": "critical"}"##
+}
+
+test "doctor aggregate counts warnings as non-blocking" {
+    let checks: Vec<DoctorCheck> = []
+    checks.push(doctor_check("Godot Binary", true, "Godot 4.8.0 at ./fake_godot", "", "critical"))
+    checks.push(doctor_check("Coverage Addon", false, "Missing coverage files: coverage.gd", "Run `gd-tools init` to install the coverage addon.", "warning"))
+    checks.push(doctor_check("gd-tools.toml", false, "gd-tools.toml not found", "Run `gd-tools init` to generate gd-tools.toml.", "critical"))
+    let result = doctor_aggregate(checks.clone())
+    assert result.passed == 1
+    assert result.total == 3
+    assert !result.all_passed
+    assert doctor_data_json(result) == r##"{"all_passed": false, "checks": [{"name": "Godot Binary", "passed": true, "message": "Godot 4.8.0 at ./fake_godot", "fix_hint": "", "severity": "critical"}, {"name": "Coverage Addon", "passed": false, "message": "Missing coverage files: coverage.gd", "fix_hint": "Run `gd-tools init` to install the coverage addon.", "severity": "warning"}, {"name": "gd-tools.toml", "passed": false, "message": "gd-tools.toml not found", "fix_hint": "Run `gd-tools init` to generate gd-tools.toml.", "severity": "critical"}], "passed": 1, "total": 3}"##
+}
+
+test "doctor JSON emits native checks only with no GD Toolkit slot" {
+    let checks: Vec<DoctorCheck> = []
+    checks.push(doctor_check("Godot Binary", true, "ok", "", "critical"))
+    checks.push(doctor_check("Autoload", true, "_GDTCoverage autoload is registered", "", "critical"))
+    let result = doctor_json_checks(checks.clone())
+    assert result.len() == 2
+    for i in 0..result.len() {
+        assert result[i].name != "GD Toolkit"
+    }
+}
+
+test "doctor outside a project emits 8 native checks only" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-doctoroutside")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        std.sys.Fs.make_dir_all(work.clone())?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_doctor_command(true, Option.Some(work.clone()), [])
+        assert code == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert !out.contains("GD Toolkit")
+        assert out.contains("\"total\": 8")
+        assert out.contains("\"command\": \"doctor\"")
+    }
+}
+
+test "doctor fix reports addon install failures without claiming a fix" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-doctorfixerr")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+        let blocked = std.path.join(root.clone(), "addons/gd-tools-coverage/coverage_core.gd")
+        std.sys.Fs.make_dir_all(blocked.clone())?
+        let result = doctor_fix_issues(Option.Some(root.clone()))?
+        assert result.errors.len() == 1
+        assert std.text.starts_with(result.errors[0].clone(), "Coverage Addon: unable to read ")
+        let found = false
+        for i in 0..result.fixed.len() {
+            if result.fixed[i].name == "Coverage Addon" {
+                found = true
+            }
+        }
+        assert !found
+    }
+}
+
+test "doctor fix payload preserves ordered keys" {
+    let result = doctor_aggregate([doctor_check("Autoload", true, "ok", "", "critical")])
+    let fixed: Vec<DoctorFixAction> = []
+    fixed.push(DoctorFixAction { name: "gd-tools.toml", action: "Created gd-tools.toml" })
+    let remaining: Vec<DoctorCheck> = []
+    let errors: Vec<str> = []
+    assert doctor_fix_data_json(result, fixed, remaining, errors) == r##"{"all_passed": true, "checks": [{"name": "Autoload", "passed": true, "message": "ok", "fix_hint": "", "severity": "critical"}], "passed": 1, "total": 1, "fix": true, "fixed": ["gd-tools.toml"], "fixed_checks": [{"name": "gd-tools.toml", "action": "Created gd-tools.toml"}], "remaining": [], "remaining_checks": [], "errors": []}"##
+}

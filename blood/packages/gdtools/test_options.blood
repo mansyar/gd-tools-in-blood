@@ -228,6 +228,10 @@ priv fn parse_test_command_args(args: Vec<str>) -> TestParseOutcome {
     let root = parse_root_args(args.clone())
     match root {
         RootAction.Help => TestParseOutcome.Help,
+        RootAction.Version => TestParseOutcome.Failure {
+            failure: envelope_error("UsageError", "Missing command.", .None),
+            root_json: root_json
+        },
         RootAction.Failure { failure } => TestParseOutcome.Failure {
             failure: failure.clone(),
             root_json: root_json

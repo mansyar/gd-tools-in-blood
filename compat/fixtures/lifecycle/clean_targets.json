@@ -1,0 +1,19 @@
+{
+  "dirs": [".gd-tools/artifacts/run_001", ".gd-tools/native", ".gd-tools/cache", ".gd-tools/snapshots"],
+  "files": {
+    "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n\n[autoload]\n\n_GDTCoverage=\"*res://addons/gd-tools-coverage/coverage.gd\"\n",
+    "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+    "gd-tools.toml": "[test]\nprefix = \"test_\"\n",
+    ".gitignore": ".gd-tools/\n",
+    "addons/gd-tools-test/gd_tools_test.gd": "extends Node\n",
+    "addons/gd-tools-coverage/coverage.gd": "extends Node\n",
+    "addons/gd-tools-editor/plugin.cfg": "[plugin]\nname=\"gd-tools\"\n",
+    ".gd-tools/coverage/baseline.json": "{\"lines\": 10}\n",
+    ".gd-tools/coverage/coverage.json": "{\"coverage\": 75}\n",
+    ".gd-tools/artifacts/run_001/result.json": "{\"passed\": 1}\n",
+    ".gd-tools/native/cache.bin": "cache\n",
+    ".gd-tools/cache/tool.bin": "tool\n",
+    ".gd-tools/snapshots/snap.json": "{\"snapshot\": 1}\n"
+  },
+  "executables": ["fake_godot"]
+}

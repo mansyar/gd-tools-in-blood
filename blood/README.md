@@ -290,8 +290,11 @@ discovery rules).
 
 The binary still accepts the hidden internal `--smoke` flag, which prints
 `gdtools-dev-smoke-ok` with exit 0 for startup/linkage/CI smoke checks. It is
-absent from help and is not a user-facing command. `version`, `doctor`, and
-release packaging are deferred (RM-12).
+absent from help and is not a user-facing command. `version`, `doctor`, and the
+other lifecycle commands (`init`, `addons`, `clean`, `install-hooks`,
+`completion`) are implemented as native-only commands; see
+[docs/native-lifecycle.md](../docs/native-lifecycle.md). Release packaging and
+signing remain deferred.
 
 ## Dev-only runtime probes (`runtimeprobes`)
 
@@ -364,15 +367,23 @@ releases.
   blood/.blood/bin/gdtools`, and
   `compare-native-formatter --probe blood/.blood/bin/formatprobe --binary
   blood/.blood/bin/gdtools`, so parser, linter, and formatter parity are
-  enforced with pinned tooling while the `linux` job remains Python-free. It never feeds
+  enforced with pinned tooling while the `linux` job remains Python-free. It also runs
+   `compare-native --binary blood/.blood/bin/gdtools`,
+   `compare-native-test-runner --binary blood/.blood/bin/gdtools`,
+   `compare-native-lifecycle --binary blood/.blood/bin/gdtools`, and
+   `addon-assets --check`, enforcing all six native comparators plus the bundled
+   addon asset check with pinned tooling. It never feeds
   Python or `compat/` into the `linux` job or the shipped binary; `compat/` is
   not present in either Blood package manifest.
 
-- The repository currently has no git remote, so live GitHub Actions execution
-  is pending. Local Linux verification provides the current evidence.
-- CI is Linux-only. Windows validation is deferred until Blood publishes a
-  Windows release archive (roadmap item RM-18); there is no Windows job in the
-  workflow yet.
+- Remote `origin` (`https://github.com/mansyar/gd-tools-in-blood.git`) exists,
+  and live CI/PR execution is exercised through the remote. Local Linux
+  verification with pinned Godot 4.8 for the real-Godot integration suite is
+  the authoritative evidence recorded here; no specific live GitHub Actions run
+  status is asserted.
+- CI is Linux-only. Windows is `Unverified` and deferred until Blood publishes
+  a Windows release archive (roadmap item RM-18); there is no Windows job in
+  the workflow yet.
 
 ## Build scope and runtime constraints
 
@@ -412,8 +423,11 @@ implemented):
   syntax-only (no semantic AST/binding/type checking) and its intentional
   divergences are listed in
   [`../docs/parser-contract.md`](../docs/parser-contract.md).
-- `version`/`doctor` contracts, release identity, and lifecycle/packaging
-  commands (deferred under RM-12).
+- `version`/`doctor` and the other native lifecycle commands are implemented with
+  native-only divergences documented in
+  [`../docs/native-lifecycle.md`](../docs/native-lifecycle.md); coverage
+  lifecycle extras, `--coverage`, watch, and release packaging remain deferred
+  (RM-10/RM-12).
 - Network update/addon checks (intentionally never performed; equivalent to
   `GD_TOOLS_NO_UPDATE_CHECK=1`).
 - Release packaging and signing, and Windows/macOS validation. Linux is the

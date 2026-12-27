@@ -162,5 +162,17 @@ jobs:
       - name: Compare native formatter parity
         run: compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools
 
+      - name: Compare native CLI contract parity
+        run: compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
+
+      - name: Compare native test-runner parity
+        run: compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
+
+      - name: Compare native lifecycle parity
+        run: compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools
+
+      - name: Verify bundled addon assets
+        run: compat/.venv/bin/python -m gdtools_oracle addon-assets --check
+
       - name: Run oracle harness tests
         run: compat/.venv/bin/python -m unittest discover -s compat/tests

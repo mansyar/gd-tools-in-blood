@@ -1,0 +1,7 @@
+{
+  "dirs": [],
+  "files": {
+    "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n"
+  },
+  "executables": ["fake_godot"]
+}

@@ -1,0 +1,471 @@
+// Deterministic `clean` inventory and targeted removal.
+//
+// Targets are a fixed map under `<project_root>/.gd-tools` so user project
+// files are never deleted. With no target flags, `clean` only reports an
+// inventory; `--dry-run` computes sizes without deleting anything.
+namespace gdtools;
+
+priv struct CleanTarget {
+    priv name: str,
+    priv path: str,
+    priv label: str,
+    priv status: str,
+    priv freed_bytes: u64,
+    priv error: Option<str>
+}
+
+/// Files from earlier versions that are no longer shipped with the coverage
+/// addon. `clean --coverage` moves them aside after backing them up.
+priv fn removed_coverage_files() -> Vec<str> {
+    ["pre_run_hook.gd", "post_run_hook.gd"]
+}
+
+/// Fixed target map in canonical order, mirroring the upstream clean contract.
+priv fn clean_target_paths(root: str) -> Vec<CleanTarget> {
+    let gd = std.path.join(root, ".gd-tools")
+    let cov = std.path.join(gd, "coverage")
+    let out: Vec<CleanTarget> = []
+    out.push(CleanTarget {
+        name: "coverage",
+        path: cov.clone(),
+        label: ".gd-tools/coverage",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out.push(CleanTarget {
+        name: "artifacts",
+        path: std.path.join(gd, "artifacts"),
+        label: ".gd-tools/artifacts",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out.push(CleanTarget {
+        name: "baselines",
+        path: std.path.join(cov, "baseline.json"),
+        label: ".gd-tools/coverage/baseline.json",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out.push(CleanTarget {
+        name: "cache",
+        path: std.path.join(gd, "native"),
+        label: ".gd-tools/native",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out.push(CleanTarget {
+        name: "tool_cache",
+        path: std.path.join(gd, "cache"),
+        label: ".gd-tools/cache",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out.push(CleanTarget {
+        name: "snapshots",
+        path: std.path.join(gd, "snapshots"),
+        label: ".gd-tools/snapshots",
+        status: "",
+        freed_bytes: 0u64,
+        error: .None
+    })
+    out
+}
+
+/// Total size in bytes of all regular files below `path`.
+/// Unreadable entries are skipped instead of failing the whole measurement.
+priv fn clean_measure_dir(path: str) -> u64 needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(path)?
+    } catch {
+        std.sys.IoError { .. } => return 0u64
+    }
+    let total: u64 = 0u64
+    for i in 0..entries.len() {
+        let child = std.path.join(path, entries[i].name)
+        let stat = try {
+            std.sys.Fs.lstat(child)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        if stat.kind == std.sys.FileKind.Dir {
+            total += clean_measure_dir(child)
+        } else if stat.kind == std.sys.FileKind.File {
+            total += stat.len
+        }
+    }
+    total
+}
+
+/// Measure a file or directory tree, returning 0 when absent.
+priv fn clean_measure(path: str) -> u64 needs { std.sys.Fs } {
+    if !doctor_file_exists(path) {
+        return 0u64
+    }
+    let stat = try {
+        std.sys.Fs.lstat(path)?
+    } catch {
+        std.sys.IoError { .. } => return 0u64
+    }
+    if stat.kind == std.sys.FileKind.Dir {
+        clean_measure_dir(path)
+    } else {
+        stat.len
+    }
+}
+
+/// Remove a directory tree (files and subdirectories) or a single file.
+priv fn clean_remove_tree(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.lstat(path)?
+    if stat.kind != std.sys.FileKind.Dir {
+        std.sys.Fs.remove(path)?
+        return
+    }
+    let entries = std.sys.Fs.list(path)?
+    for i in 0..entries.len() {
+        clean_remove_tree(std.path.join(path, entries[i].name))?
+    }
+    std.sys.Fs.remove(path)?
+}
+
+/// Format byte counts like the upstream console formatter.
+priv fn clean_humanize_bytes(value: u64) -> str {
+    let unit: u64 = 1024u64
+    if value < unit {
+        let bytes = std.text.Builder.new()
+        bytes.push_u64(value)
+        return "${bytes.finish()} B"
+    }
+    let divisor = unit
+    let suffix = "KB"
+    if value >= unit * unit * unit {
+        divisor = unit * unit * unit
+        suffix = "GB"
+    } else if value >= unit * unit {
+        divisor = unit * unit
+        suffix = "MB"
+    }
+    let scaled = value / divisor
+    let tenths = (value * 10u64 + divisor / 2u64) / divisor
+    "${scaled}.${tenths % 10u64} ${suffix}"
+}
+
+/// Serialize one target into the compact JSON data payload.
+priv fn clean_target_json(target: CleanTarget) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"name\": ")
+    out.push_str("\"${json_escape(target.name)}\"")
+    out.push_str(", \"path\": ")
+    out.push_str("\"${json_escape(target.path)}\"")
+    out.push_str(", \"status\": ")
+    out.push_str("\"${json_escape(target.status)}\"")
+    out.push_str(", \"freed_bytes\": ${target.freed_bytes}")
+    out.push_str(", \"error\": ")
+    if target.error is .Some(err) {
+        out.push_str("\"${json_escape(err)}\"")
+    } else {
+        out.push_str("null")
+    }
+    out.push_str("}")
+    out.finish()
+}
+
+/// Serialize the full `clean` data payload.
+priv fn clean_data_json(
+    targets: Vec<CleanTarget>,
+    freed_bytes: u64,
+    failed: bool,
+    inventory: bool,
+    dry_run: bool
+) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"targets\": [")
+    for i in 0..targets.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(clean_target_json(targets[i].clone()))
+    }
+    out.push_str("], \"freed_bytes\": ${freed_bytes}")
+    out.push_str(", \"failed\": ")
+    out.push_str(if failed { "true" } else { "false" })
+    out.push_str(", \"inventory\": ")
+    out.push_str(if inventory { "true" } else { "false" })
+    out.push_str(", \"dry_run\": ")
+    out.push_str(if dry_run { "true" } else { "false" })
+    out.push_str("}")
+    out.finish()
+}
+
+/// Emit a command-level parse failure using the shared envelope contract.
+priv fn clean_failure(root_json: bool, code: str, message: str) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [envelope_error(code, message, .None)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("clean", 2, "", [], errors)))
+    }
+    2
+}
+
+/// Remove stale coverage files listed in `REMOVED_COVERAGE_FILES`, preserving
+/// a backup before deleting each one.
+priv fn clean_removed_coverage_files(root: str) -> str needs { std.sys.Fs } {
+    let addon_dir = std.path.join(root, "addons/gd-tools-coverage")
+    let backups_dir = std.path.join(addon_dir, ".backups")
+    let files = removed_coverage_files()
+    let out = std.text.Builder.new()
+    for i in 0..files.len() {
+        let target = std.path.join(addon_dir, files[i])
+        if !doctor_file_exists(target) {
+            continue
+        }
+        let backed_up: Option<str> = try {
+            std.sys.Fs.make_dir_all(backups_dir)?
+            let backup = std.path.join(backups_dir, "${files[i]}.bak")
+            std.sys.Fs.copy_file(target, backup)?
+            std.sys.Fs.remove(target)?
+            Option.Some(backup)
+        } catch {
+            std.sys.IoError { .. } => Option.None
+        }
+        if backed_up is .Some(backup) {
+            out.push_str("[OK] Removed ${files[i]} (no longer part of gd-tools). Backed up to $backup\n")
+        }
+    }
+    out.finish()
+}
+
+/// Parse `clean` options into (target flags, dry_run, help, end_of_options, failure).
+priv fn clean_parse_args(args: Vec<str>) -> (bool, bool, bool, bool, bool, bool, bool, bool, bool, Option<str>) {
+    let coverage = false
+    let artifacts = false
+    let baselines = false
+    let cache = false
+    let snapshots = false
+    let all = false
+    let dry_run = false
+    let help = false
+    let end_of_options = false
+    let failure: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() && failure is .None {
+        let arg = args[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg)
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" {
+                if explicit is .Some(_) {
+                    failure = Option.Some("Option '--help' does not take a value.")
+                    continue
+                }
+                help = true
+                i = i + 1
+                continue
+            }
+            if name == "--coverage" || name == "--artifacts" || name == "--baselines" || name == "--cache" || name == "--snapshots" || name == "--all" || name == "--dry-run" {
+                if explicit is .Some(_) {
+                    failure = Option.Some("Option '$name' does not take a value.")
+                    continue
+                }
+                if name == "--coverage" {
+                    coverage = true
+                }
+                if name == "--artifacts" {
+                    artifacts = true
+                }
+                if name == "--baselines" {
+                    baselines = true
+                }
+                if name == "--cache" {
+                    cache = true
+                }
+                if name == "--snapshots" {
+                    snapshots = true
+                }
+                if name == "--all" {
+                    all = true
+                }
+                if name == "--dry-run" {
+                    dry_run = true
+                }
+                i = i + 1
+                continue
+            }
+            failure = Option.Some("No such option '$name'.")
+            continue
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            failure = Option.Some("No such option '-$short'.")
+            continue
+        }
+        failure = Option.Some(unexpected_args_message([arg]))
+        i = i + 1
+    }
+    (coverage, artifacts, baselines, cache, snapshots, all, dry_run, help, end_of_options, failure)
+}
+
+/// Run the `clean` command with parsed root options.
+pub fn run_clean_command(root_json: bool, explicit: Option<str>, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let parsed = clean_parse_args(args)
+    let coverage = parsed.0
+    let artifacts = parsed.1
+    let baselines = parsed.2
+    let cache = parsed.3
+    let snapshots = parsed.4
+    let all = parsed.5
+    let dry_run = parsed.6
+    let help = parsed.7
+    let failure = parsed.9
+    if help {
+        let _unused = write_stdout("Usage: cli clean [OPTIONS]\n\n  Remove generated artifacts under .gd-tools/.\n\nOptions:\n  --coverage    Remove .gd-tools/coverage.\n  --artifacts   Remove .gd-tools/artifacts.\n  --baselines   Remove .gd-tools/coverage/baseline.json.\n  --cache       Remove .gd-tools/native and .gd-tools/cache.\n  --snapshots   Remove .gd-tools/snapshots.\n  --all         Remove all targets.\n  --dry-run     Report what would be removed without deleting anything.\n  --help        Show this message and exit.\n")
+        return 0
+    }
+    if failure is .Some(message) {
+        let code = if message.starts_with("No such option") { "NoSuchOption" } else if message.starts_with("Option '") { "BadOptionUsage" } else { "UsageError" }
+        return clean_failure(root_json, code, message)
+    }
+
+    let root = doctor_root(explicit)
+    let targets = clean_target_paths(root)
+    let inventory = !(coverage || artifacts || baselines || cache || snapshots || all)
+    let human = std.text.Builder.new()
+    let warnings: Vec<str> = []
+    let entries: Vec<CleanTarget> = []
+
+    if inventory {
+        let header = "gd-tools artifacts inventory (.gd-tools/):"
+        let _unused = warnings.push(header.clone())
+        human.push_str("$header\n")
+        for i in 0..targets.len() {
+            let entry = targets[i].clone()
+            let size = clean_measure(entry.path)
+            entry.status = if doctor_file_exists(entry.path) { "present" } else { "absent" }
+            entry.freed_bytes = size
+            if entry.status == "present" {
+                human.push_str("  ${entry.label}: ${clean_humanize_bytes(size)}\n")
+            } else {
+                human.push_str("  ${entry.label}: nothing present\n")
+            }
+            entries.push(entry)
+        }
+        let hint = "Hint: run `gd-tools clean --coverage` (or --artifacts, --baselines, --cache, --snapshots) to remove a target, or `gd-tools clean --all` to remove everything. Nothing was deleted."
+        let _unused = warnings.push(hint.clone())
+        human.push_str("$hint\n")
+        let freed: u64 = 0u64
+        for i in 0..entries.len() {
+            freed += entries[i].freed_bytes
+        }
+        if root_json {
+            let _unused = write_stdout(serialize_envelope(build_envelope("clean", 0, clean_data_json(entries, freed, false, true, false), warnings, [])))
+        }
+        let _unused = write_stderr(human.finish())
+        return 0
+    }
+
+    let select_coverage = coverage || all
+    let select_artifacts = artifacts || all
+    let select_baselines = baselines || all
+    let select_cache = cache || all
+    let select_tool_cache = cache || all
+    let select_snapshots = snapshots || all
+
+    for i in 0..targets.len() {
+        let entry = targets[i].clone()
+        let selected = if entry.name == "coverage" {
+            select_coverage
+        } else if entry.name == "artifacts" {
+            select_artifacts
+        } else if entry.name == "baselines" {
+            select_baselines
+        } else if entry.name == "cache" {
+            select_cache
+        } else if entry.name == "tool_cache" {
+            select_tool_cache
+        } else {
+            select_snapshots
+        }
+        if !selected {
+            continue
+        }
+        if entry.name == "baselines" && select_coverage {
+            entry.status = "subsumed"
+            entry.freed_bytes = 0u64
+            entries.push(entry)
+            continue
+        }
+        let size = clean_measure(entry.path)
+        if !doctor_file_exists(entry.path) {
+            entry.status = "nothing"
+            entry.freed_bytes = 0u64
+            human.push_str("  ${entry.label}: nothing to remove\n")
+            entries.push(entry)
+            continue
+        }
+        if dry_run {
+            entry.status = "would-remove"
+            entry.freed_bytes = size
+            let line = "would remove ${entry.label} (${clean_humanize_bytes(size)})"
+            let _unused = warnings.push(line.clone())
+            human.push_str("$line\n")
+            entries.push(entry)
+            continue
+        }
+        let removal_error: Option<str> = try {
+            clean_remove_tree(entry.path)?
+            Option.None
+        } catch {
+            std.sys.IoError { kind, .. } => Option.Some("failed to remove ${entry.path}: ${std.sys.IoKind.message(kind)}")
+        }
+        if removal_error is .Some(err) {
+            entry.status = "failed"
+            entry.freed_bytes = clean_measure(entry.path)
+            entry.error = Option.Some(err.clone())
+            human.push_str("Error: $err\n")
+        } else {
+            entry.status = "removed"
+            entry.freed_bytes = size
+            human.push_str("[OK] removed ${entry.label} (${clean_humanize_bytes(size)} freed)\n")
+        }
+        entries.push(entry)
+    }
+
+    if select_coverage && !dry_run {
+        human.push_str(clean_removed_coverage_files(root))
+    }
+
+    let freed: u64 = 0u64
+    let failed = false
+    for i in 0..entries.len() {
+        freed += entries[i].freed_bytes
+        if entries[i].status == "failed" {
+            failed = true
+        }
+    }
+    let summary = clean_humanize_bytes(freed)
+    if dry_run {
+        human.push_str("dry run: $summary would be freed (nothing deleted)\n")
+    } else if failed {
+        human.push_str("cleaning failed; $summary freed before failure\n")
+    } else if freed > 0u64 {
+        human.push_str("$summary freed\n")
+    } else {
+        human.push_str("nothing to remove\n")
+    }
+    let exit_code: u8 = if failed { 2 } else { 0 }
+    if root_json {
+        let _unused = write_stdout(serialize_envelope(build_envelope("clean", exit_code, clean_data_json(entries, freed, failed, false, dry_run), warnings, [])))
+    }
+    let _unused = write_stderr(human.finish())
+    exit_code
+}

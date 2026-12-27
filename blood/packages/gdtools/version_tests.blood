@@ -1,0 +1,22 @@
+namespace gdtools;
+
+test "release version is embedded as 0.1.0" {
+    assert release_version() == "0.1.0"
+}
+
+test "version data payload reports native components only" {
+    assert version_data_json(.Some("4.8.0")) == r##"{"versions": {"gd-tools": "0.1.0", "godot": "4.8.0"}}"##
+    assert version_data_json(.None) == r##"{"versions": {"gd-tools": "0.1.0", "godot": "not detected"}}"##
+}
+
+test "version table matches rich heavy head layout" {
+    assert version_table(.Some("4.8.0")) == r##"  gd-tools Component   
+       Versions        
+┏━━━━━━━━━━━┳━━━━━━━━━┓
+┃ Component ┃ Version ┃
+┡━━━━━━━━━━━╇━━━━━━━━━┩
+│ gd-tools  │ 0.1.0   │
+│ godot     │ 4.8.0   │
+└───────────┴─────────┘
+"##
+}

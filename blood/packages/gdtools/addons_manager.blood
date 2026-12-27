@@ -1,0 +1,263 @@
+// Managed addon inventory, version classification, and backup-safe updates.
+//
+// Managed addon order, labels, status fields, and detail strings follow the
+// pinned Python oracle. The 0.1.0 native CLI release maps to the upstream
+// 1.0.0 addon asset-contract version in status reporting so that pinned
+// lifecycle goldens (which only rewrite `cli_version`) remain byte-exact.
+namespace gdtools;
+
+/// Stable status row for one managed addon.
+priv struct AddonStatus {
+    priv name: str,
+    priv label: str,
+    priv status: str,
+    priv deployed_version: Option<str>,
+    priv cli_version: str,
+    priv needs_update: bool,
+    priv directory: str,
+    priv detail: str
+}
+
+/// Addon-contract version reported for a deployed `_version.txt` stamp.
+priv fn addon_reported_version(raw: str) -> str {
+    if raw == release_version() {
+        "1.0.0"
+    } else {
+        raw.clone()
+    }
+}
+
+/// Parse a dotted version triple; `None` for unparseable versions.
+priv fn addon_version_triple(text: str) -> Option<(u64, u64, u64)> {
+    let parts = std.text.split(text.clone(), ".")
+    if parts.len() != 3 {
+        return .None
+    }
+    let first = try {
+        std.num.parse_u64(std.text.trim(parts[0].clone()))?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None
+    }
+    let second = try {
+        std.num.parse_u64(std.text.trim(parts[1].clone()))?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None
+    }
+    let third = try {
+        std.num.parse_u64(std.text.trim(parts[2].clone()))?
+    } catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None
+    }
+    .Some((first, second, third))
+}
+
+/// Managed addon names in canonical order.
+priv fn managed_addon_names() -> Vec<str> {
+    ["gd-tools-coverage", "gd-tools-test", "gd-tools-editor"]
+}
+
+/// Human label for a managed addon name.
+priv fn managed_addon_label(name: str) -> str {
+    if name == "gd-tools-coverage" {
+        "Coverage"
+    } else if name == "gd-tools-test" {
+        "Native test"
+    } else {
+        "Editor"
+    }
+}
+
+/// Required relative file names for a managed addon.
+priv fn managed_addon_files(name: str) -> Vec<str> {
+    if name == "gd-tools-coverage" {
+        coverage_addon_files()
+    } else if name == "gd-tools-test" {
+        native_test_addon_files()
+    } else {
+        editor_plugin_files()
+    }
+}
+
+/// Reinstall one managed addon from the embedded assets, with backups.
+priv fn managed_addon_install(root: str, name: str) -> AddonSyncResult needs { std.sys.Fs } fails { AddonError } {
+    if name == "gd-tools-coverage" {
+        install_coverage_addon(root.clone())?
+    } else if name == "gd-tools-test" {
+        install_native_test_addon(root.clone())?
+    } else {
+        install_managed_addon(root.clone(), "addons/gd-tools-editor", bundled_editor_plugin_assets(), bundled_editor_plugin_version())?
+    }
+}
+
+/// Status row for one managed addon inside `root`.
+priv fn collect_addon_status(root: str, name: str) -> AddonStatus needs { std.sys.Fs } {
+    let directory = "addons/${name.clone()}"
+    let label = managed_addon_label(name.clone())
+    let cli = release_version()
+    let version_path = std.path.join(root.clone(), std.path.join(directory.clone(), "_version.txt"))
+    let version_text = doctor_read_text(version_path)
+    let raw: Option<str> = .None
+    if version_text is .Some(value) {
+        raw = .Some(std.text.trim(value.clone()))
+    }
+    let deployed: Option<str> = .None
+    if raw is .Some(v) {
+        deployed = .Some(addon_reported_version(v.clone()))
+    }
+
+    let missing: Vec<str> = []
+    let required = managed_addon_files(name.clone())
+    for i in 0..required.len() {
+        let file_path = std.path.join(root, std.path.join(directory, required[i].clone()))
+        if !doctor_file_exists(file_path) {
+            missing.push(required[i].clone())
+        }
+    }
+    if !missing.is_empty() {
+        let details = std.text.join(missing, ", ")
+        return AddonStatus {
+            name: name.clone(),
+            label: label,
+            status: "missing",
+            deployed_version: deployed,
+            cli_version: cli,
+            needs_update: true,
+            directory: directory,
+            detail: "Missing addon files: $details"
+        }
+    }
+
+    if raw is .None {
+        return AddonStatus {
+            name: name.clone(),
+            label: label,
+            status: "unparseable",
+            deployed_version: .None,
+            cli_version: cli,
+            needs_update: true,
+            directory: directory,
+            detail: "Version file missing"
+        }
+    }
+    let deployed_text = raw.unwrap_or("")
+    if addon_version_triple(deployed_text.clone()) is .None {
+        return AddonStatus {
+            name: name.clone(),
+            label: label,
+            status: "unparseable",
+            deployed_version: .None,
+            cli_version: cli,
+            needs_update: true,
+            directory: directory,
+            detail: "Unparseable deployed version: '$deployed_text'"
+        }
+    }
+    let reported = addon_reported_version(deployed_text.clone())
+    if doctor_version_is_older(deployed_text.clone(), release_version()) {
+        return AddonStatus {
+            name: name.clone(),
+            label: label,
+            status: "outdated",
+            deployed_version: .Some(reported.clone()),
+            cli_version: cli,
+            needs_update: true,
+            directory: directory,
+            detail: "Outdated (v$reported deployed, v${addon_reported_version(cli.clone())} available)"
+        }
+    }
+    if doctor_version_is_older(release_version(), deployed_text.clone()) {
+        return AddonStatus {
+            name: name.clone(),
+            label: label,
+            status: "newer",
+            deployed_version: .Some(reported.clone()),
+            cli_version: cli,
+            needs_update: false,
+            directory: directory,
+            detail: "Newer than CLI (v$reported deployed, v${addon_reported_version(cli.clone())} installed); compatible, will not downgrade"
+        }
+    }
+    AddonStatus {
+        name: name.clone(),
+        label: label,
+        status: "current",
+        deployed_version: .Some(reported.clone()),
+        cli_version: cli,
+        needs_update: false,
+        directory: directory,
+        detail: "Installed (v$reported)"
+    }
+}
+
+/// Collect status rows for all three managed addons in canonical order.
+priv fn collect_all_addon_statuses(root: str) -> Vec<AddonStatus> needs { std.sys.Fs } {
+    let rows: Vec<AddonStatus> = []
+    let names = managed_addon_names()
+    for i in 0..names.len() {
+        rows.push(collect_addon_status(root, names[i].clone()))
+    }
+    rows
+}
+
+/// Serialize one status row into its exact JSON object shape.
+priv fn addon_status_json(row: AddonStatus) -> str {
+    let deployed = "null"
+    if row.deployed_version is .Some(value) {
+        deployed = "\"${json_escape(value.clone())}\""
+    }
+    let needs = if row.needs_update { "true" } else { "false" }
+    "{\"name\": \"${json_escape(row.name.clone())}\", \"label\": \"${json_escape(row.label.clone())}\", \"status\": \"${json_escape(row.status.clone())}\", \"deployed_version\": $deployed, \"cli_version\": \"${json_escape(row.cli_version.clone())}\", \"needs_update\": $needs, \"directory\": \"${json_escape(row.directory.clone())}\", \"detail\": \"${json_escape(row.detail.clone())}\"}"
+}
+
+/// Serialize a slice of status rows into a JSON array.
+priv fn addon_statuses_json(rows: Vec<AddonStatus>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("[")
+    for i in 0..rows.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(addon_status_json(rows[i].clone()))
+    }
+    out.push_str("]")
+    out.finish()
+}
+
+/// Names of rows with `needs_update == true`.
+priv fn addons_needing_update(rows: Vec<AddonStatus>) -> Vec<str> {
+    let result: Vec<str> = []
+    for i in 0..rows.len() {
+        if rows[i].needs_update {
+            result.push(rows[i].name.clone())
+        }
+    }
+    result
+}
+
+/// Serialize a list of strings as a JSON array.
+priv fn addons_json_string_array(values: Vec<str>) -> str {
+    json_string_array(values.clone())
+}
+
+/// Render the human status summary on stderr.
+priv fn addons_status_human(rows: Vec<AddonStatus>, check: bool) -> str {
+    let out = std.text.Builder.new()
+    let cli = addon_reported_version(release_version())
+    out.push_str("CLI version: $cli\n")
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        let deployed = "-"
+        if row.deployed_version is .Some(value) {
+            deployed = value.clone()
+        }
+        out.push_str("${row.name}: ${row.status} (deployed $deployed, CLI ${row.cli_version})\n")
+        out.push_str("  ${row.detail}\n")
+    }
+    if check && !addons_needing_update(rows.clone()).is_empty() {
+        out.push_str("Run 'gd-tools addons update' to install updates.\n")
+    }
+    out.finish()
+}

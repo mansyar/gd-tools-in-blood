@@ -10,3 +10,4 @@
 - [x] **Track: Implement native linter with pinned gdtoolkit parity** — [20261224-native-linter](./archive/20261224-native-linter/index.md) — feature — high
 - [x] **Track: Implement native formatter with byte parity and safety gates** — [20261226-native-formatter](./archive/20261226-native-formatter/index.md) — feature — high
 - [x] **Track: Parser expected-set parity (issues #1–#4)** — [20261227-parser-expected-set-parity](./archive/20261227-parser-expected-set-parity/index.md) — bug — high
+- [x] **Track: Native lifecycle commands, version, and doctor contract** — [20261227-native-lifecycle-version-doctor](./archive/20261227-native-lifecycle-version-doctor/index.md) — feature — high
