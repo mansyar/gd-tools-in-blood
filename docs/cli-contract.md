@@ -23,8 +23,15 @@ Implemented commands:
 | `lint` | Lint GDScript files with the native linter (see [`native-linter.md`](native-linter.md)). |
 | `format` | Format GDScript files with the native formatter (see [`native-formatter.md`](native-formatter.md)). |
 | `test` | Run the native GdToolsTest suites (see [`native-test-runner.md`](native-test-runner.md)). |
+| `version` | Display release identity and component version information. |
+| `doctor` | Check the environment and optionally fix managed project files (`--fix`). |
+| `init` | Install or update managed addons and `_GDTCoverage` autoload. |
+| `addons` | Manage managed addon status (`status`) and backups/updates (`update`). |
+| `clean` | Inventory or remove `.gd-tools/` artifacts (inventory, `--coverage`, `--artifacts`, `--baselines`, `--cache`, `--snapshots`, `--all`, `--dry-run`). |
+| `install-hooks` | Write `.pre-commit-hooks.yaml` and merge `.pre-commit-config.yaml` idempotently (`--all`, `--hooks`, `--non-interactive`). |
+| `completion` | Emit a Click-compatible shell completion script for `bash`, `zsh`, `fish`, or `powershell`. |
 
-Root usage:
+Root usage (frozen help text, byte-verified by `compat/goldens/contract/`):
 
 ```text
 Usage: cli [OPTIONS] COMMAND [ARGS]...
@@ -65,6 +72,23 @@ Command-local options:
   `--tag TEXT`, `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
   `--no-exit-code`, `--help`. See
   [`native-test-runner.md`](native-test-runner.md) for the full `test` contract.
+- `clean`: `--coverage`, `--artifacts`, `--baselines`, `--cache`, `--snapshots`,
+  `--all`, `--dry-run`, `-v/--verbose`, `--help`. With no target flag it prints
+  an inventory of `.gd-tools/` and deletes nothing; `--cache` also covers
+  `.gd-tools/cache` (`tool_cache`), and `--baselines` is subsumed by
+  `--coverage`/`--all`. `--coverage` also backs up and removes the legacy
+  `pre_run_hook.gd`/`post_run_hook.gd` coverage files (FR-8). Removal is
+  strictly scoped to `.gd-tools/`; inventory and `--dry-run` never mutate the
+  project.
+- `install-hooks`: `--all`, `--hooks TEXT` (comma-separated names from
+  `format, lint, test`; trimmed and deduplicated in order), `--non-interactive`,
+  `--help`. With no selection in non-interactive mode, `format` and `lint` are
+  installed. An empty selection exits 1 (`nothing-to-do`) without writing
+  files; an unknown hook name exits 2 (`BadParameter`). Re-running updates
+  managed hook definitions in place and preserves foreign repos/hooks.
+- `completion`: `SHELL` in `bash`, `zsh`, `fish`, `powershell`, or `--help`.
+  An invalid shell exits 2 (`BadParameter`
+  `'<shell>' is not one of 'bash', 'zsh', 'fish', 'powershell'.`).
 
 Root flags conflict/parse behavior:
 
@@ -111,8 +135,8 @@ Root flags conflict/parse behavior:
 | Exit | Meaning |
 | --- | --- |
 | `0` | Success, including warnings-only outcomes (`config validate` with path warnings or missing config), `lint` runs with no error issues (including when no `.gd` files are found), `format` runs with no skipped files (including when no `.gd` files are found, and `--check` with no files needing formatting), and a `test` run with no failing tests (including an all-skipped run). |
-| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures, `lint` runs with error issues, `format` runs with skipped files or `--check` files needing formatting, and `test` runs with failing tests (`--no-exit-code` suppresses this to 0). |
-| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"`/`--runtime` validation, missing project root, option conflicts, `config schema --output` write failures, `lint` usage/config/discovery/gdlintrc failures, `format` `--check`/`--diff` conflict and `--jobs`/config failures, and `test` infrastructure failures (Godot resolution/version gate, addon deployment, import, preflight, JUnit write, no suites found). |
+| `1` | Runtime/domain failure not classified as config/usage: e.g. `config validate` invalid TOML or Pydantic schema errors, generic command failures, `lint` runs with error issues, `format` runs with skipped files or `--check` files needing formatting, `test` runs with failing tests (`--no-exit-code` suppresses this to 0), and `install-hooks` with no hooks selected (`nothing-to-do`, no files written). |
+| `2` | Config/usage/root contract exits: `ConfigError`, `NoSuchCommand`, `NoSuchOption`, `BadOptionUsage`, `BadParameter`, `UsageError`, `test.runtime="gut"`/`--runtime` validation, missing project root, option conflicts, `config schema --output` write failures, `lint` usage/config/discovery/gdlintrc failures, `format` `--check`/`--diff` conflict and `--jobs`/config failures, and `test` infrastructure failures (Godot resolution/version gate, addon deployment, import, preflight, JUnit write, no suites found), `completion` invalid shell, `install-hooks` unknown hook, and `clean` removal failures. |
 | `130` | Interrupt: a `test` run cancelled by SIGINT/SIGTERM (`NativeInterruptError`); no other current command raises it. |
 
 Error codes map to exits in the envelope layer: `NativeInterruptError` → 130;
@@ -305,6 +329,24 @@ files_skipped, diffs, check, diff`. When no files are discovered,
 message and the envelope warning. Other human diagnostics and exceptions go
 to stderr when root `--json` is active; skip warnings always go to stderr.
 
+`clean` root-`--json` data key order on a completed run is `targets, freed_bytes,
+failed, inventory, dry_run`; each target entry is keyed `name, path, status,
+freed_bytes, error`. Targets are ordered `coverage, artifacts, baselines, cache,
+tool_cache, snapshots`; statuses are `present`, `absent`, `nothing`,
+`subsumed`, `would-remove`, `removed`, or `failed`. Inventory header/hint and
+would-remove lines are captured in `warnings`; removal failures set `failed:
+true` and exit 2.
+
+`install-hooks` root-`--json` data key order is `status, hooks,
+deselected_present, hooks_file, config_file`; each hook entry is keyed `id,
+name, status` with status `added` or `updated`. `Updated <id> (<name>).` and
+`Present but not selected: ...` lines are captured in `warnings`. Empty
+selection emits `status: "nothing-to-do"` with a `CommandError` envelope and
+exits 1.
+
+`completion` writes the chosen Click-compatible script to stdout with empty
+stderr; in root-`--json` mode it emits the shared envelope with `data: {}`.
+
 ## Discovery and exclusion contract
 
 The native discovery module (`discovery.blood`) mirrors the Python oracle
@@ -348,8 +390,8 @@ Contents, exclusions, and dedup match all 20 oracle discovery cases.
 absent from root/config help and is not a gd-tools compatibility command. It
 remains solely for startup/linkage/smoke checks.
 
-There is no release identity, `version`, or `doctor` surface yet; those are
-deferred (see divergences below).
+`version` and `doctor` are implemented and byte-verified by the lifecycle
+oracle suite (see divergences below for the remaining deferred surface).
 
 ## Intentional divergences and limits
 
@@ -357,17 +399,18 @@ deferred (see divergences below).
   update checks or addon-version notices. This is equivalent to running the
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
-- **Deferred lifecycle surface.** `version`, `doctor`, coverage, watch, `init`,
-  `addons`, `clean`, `install-hooks`, `completion`, `migrate`, and `check` are
-  not implemented in this track. The parser, linter (`lint`), formatter
-  (`format`), and test runner (`test`) are implemented as native vertical
-  slices. The
+- **Deferred lifecycle surface.** `migrate`, `check`, `watch`, and full coverage
+  collection are not implemented in this track. The parser, linter (`lint`),
+  formatter (`format`), test runner (`test`), `version`, `doctor`, `init`,
+  `addons`, `clean`, `install-hooks`, and `completion` are implemented as native
+  vertical slices. The root `--help` command list is intentionally frozen to the
+  contract golden (it omits the lifecycle commands added after Phase 1); root
+  help text is not byte-compared for lifecycle commands. The
   linter's persistent cache hits, parallel worker scheduling, interactive ANSI
   styling, and standalone `gdlint` executable are intentionally not implemented
   (see [`native-linter.md`](native-linter.md)); the `test` command's deferred
   flags and surface are listed in
-  [`native-test-runner.md`](native-test-runner.md). `version --json`, doctor
-  checks, and release identity remain deferred (RM-12).
+  [`native-test-runner.md`](native-test-runner.md).
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
   byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
@@ -397,10 +440,11 @@ deferred (see divergences below).
   contract vectors use `exit_only`/`ignore`. All exact JSON, TOML, schema,
   envelope, error, and data payload surfaces are byte-compatible.
 - **Pure-Blood product.** Product code uses only Blood with
-  `std.sys.Env`, `std.sys.Stdio`, and `std.sys.Fs` capabilities (plus the std
-  library and the locked `pkg/toml` dependency). There is no Python, subprocess
-  fallback, network, telemetry, or FFI in shipped code. `compat/` and Python
-  are development/CI-only.
+  `std.sys.Env`, `std.sys.Stdio`, `std.sys.Fs`, and `std.sys.Process`
+  (Godot version probes only) capabilities (plus the std library and the locked
+  `pkg/toml` and `pkg/yaml` dependencies). There is no Python, arbitrary
+  subprocess fallback, network, telemetry, or FFI in shipped code. `compat/`
+  and Python are development/CI-only.
 
 ## Development and verification workflow
 
@@ -430,6 +474,7 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.
 compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
+compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor,init,addons,clean,install-hooks,completion
 ```
 
 - `manifest` regenerates `compat/corpus/manifest.json`; `manifest --check`
@@ -464,6 +509,13 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary bl
   modes (`format`, `check`, `diff`, each in human and `--json` modes), for
   `checked: 490`; see [`native-formatter.md`](native-formatter.md) and
   [`../compat/README.md`](../compat/README.md).
+- `compare-native-lifecycle --binary PATH --suite ...` runs the committed
+  lifecycle oracle vectors (`version`, `doctor`, `init`, `addons`, `clean`,
+  `install-hooks`, `completion`) in isolated temporary fixtures, comparing exit
+  codes, exact stdout/stderr, and expected file bytes after temp-path
+  normalization; it prints deterministic
+  `{command, status, binary, profile, suites, checked, mismatches}` JSON and
+  exits nonzero on any mismatch.
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
   0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,

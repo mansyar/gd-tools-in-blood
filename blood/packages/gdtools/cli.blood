@@ -165,6 +165,21 @@ priv fn parse_error_command(args: Vec<str>) -> str {
         if arg == "version" {
             return "version"
         }
+        if arg == "init" {
+            return "init"
+        }
+        if arg == "addons" {
+            return "addons"
+        }
+        if arg == "clean" {
+            return "clean"
+        }
+        if arg == "install-hooks" {
+            return "install-hooks"
+        }
+        if arg == "completion" {
+            return "completion"
+        }
         return "cli"
     }
     "cli"
@@ -859,6 +874,15 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             }
             if cmd == "addons" {
                 return run_addons_command(root_json, proj, tail)
+            }
+            if cmd == "clean" {
+                return run_clean_command(root_json, proj, tail)
+            }
+            if cmd == "install-hooks" {
+                return run_install_hooks_command(root_json, proj, tail)
+            }
+            if cmd == "completion" {
+                return run_completion_command(root_json, tail)
             }
             let message = "No such command '$cmd'."
             if root_json {

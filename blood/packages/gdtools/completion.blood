@@ -1,0 +1,199 @@
+// `completion` command: shell completion scripts matching the pinned Click
+// output byte-for-byte for bash, zsh, fish, and powershell.
+namespace gdtools;
+
+priv fn completion_bash_script() -> str {
+    r##"_gd_tools_completion() {
+    local IFS=$'\n'
+    local response
+
+    response=$(env COMP_WORDS="${COMP_WORDS[*]}" COMP_CWORD=$COMP_CWORD _GD_TOOLS_COMPLETE=bash_complete $1)
+
+    for completion in $response; do
+        IFS=',' read type value <<< "$completion"
+
+        if [[ $type == 'dir' ]]; then
+            COMPREPLY=()
+            compopt -o dirnames
+        elif [[ $type == 'file' ]]; then
+            COMPREPLY=()
+            compopt -o default
+        elif [[ $type == 'plain' ]]; then
+            COMPREPLY+=($value)
+        fi
+    done
+
+    return 0
+}
+
+_gd_tools_completion_setup() {
+    complete -o nosort -F _gd_tools_completion gd-tools
+}
+
+_gd_tools_completion_setup;
+
+"##
+}
+
+priv fn completion_zsh_script() -> str {
+    r##"#compdef gd-tools
+
+_gd_tools_completion() {
+    local -a completions
+    local -a completions_with_descriptions
+    local -a response
+    (( ! $+commands[gd-tools] )) && return 1
+
+    response=("${(@f)$(env COMP_WORDS="${words[*]}" COMP_CWORD=$((CURRENT-1)) _GD_TOOLS_COMPLETE=zsh_complete gd-tools)}")
+
+    for type key descr in ${response}; do
+        if [[ "$type" == "plain" ]]; then
+            if [[ "$descr" == "_" ]]; then
+                completions+=("$key")
+            else
+                completions_with_descriptions+=("$key":"$descr")
+            fi
+        elif [[ "$type" == "dir" ]]; then
+            _path_files -/
+        elif [[ "$type" == "file" ]]; then
+            _path_files -f
+        fi
+    done
+
+    if [ -n "$completions_with_descriptions" ]; then
+        _describe -V unsorted completions_with_descriptions -U
+    fi
+
+    if [ -n "$completions" ]; then
+        compadd -U -V unsorted -a completions
+    fi
+}
+
+if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
+    # autoload from fpath, call function directly
+    _gd_tools_completion "$@"
+else
+    # eval/source/. command, register function for later
+    compdef _gd_tools_completion gd-tools
+fi
+
+"##
+}
+
+priv fn completion_fish_script() -> str {
+    r##"function _gd_tools_completion;
+    set -l response (env _GD_TOOLS_COMPLETE=fish_complete COMP_WORDS=(commandline -cp) COMP_CWORD=(commandline -t) gd-tools);
+
+    for completion in $response;
+        set -l metadata (string split "," $completion);
+
+        if test $metadata[1] = "dir";
+            __fish_complete_directories $metadata[2];
+        else if test $metadata[1] = "file";
+            __fish_complete_path $metadata[2];
+        else if test $metadata[1] = "plain";
+            echo $metadata[2];
+        end;
+    end;
+end;
+
+complete --no-files --command gd-tools --arguments "(_gd_tools_completion)";
+
+"##
+}
+
+priv fn completion_powershell_script() -> str {
+    r##"Register-ArgumentCompleter -Native -CommandName gd-tools -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+
+    $words = $commandAst.CommandElements | ForEach-Object { $_.ToString() }
+    $env:COMP_WORDS = $words -join ' '
+    $commandElements = $commandAst.CommandElements
+    $env:COMP_CWORD = $commandElements.Count
+    for ($i = 0; $i -lt $commandElements.Count; $i++) {
+        if ($cursorPosition -le $commandElements[$i].Extent.StartOffset) {
+            $env:COMP_CWORD = $i
+            break
+        }
+    }
+
+    $env:_GD_TOOLS_COMPLETE = "powershell_complete"
+    gd-tools | ForEach-Object {
+        $values = $_.Split(",")
+        if ($values[0] -eq "dir") {
+            [System.Management.Automation.CompletionResult]::new($values[1], $values[1], "ParameterValue", $values[1])
+        } elseif ($values[0] -eq "file") {
+            [System.Management.Automation.CompletionResult]::new($values[1], $values[1], "ParameterValue", $values[1])
+        } else {
+            $help = if ($values[2] -eq "_") { "" } else { $values[2] }
+            [System.Management.Automation.CompletionResult]::new($values[1], $values[1], "ParameterValue", $help)
+        }
+    }
+
+    $env:COMP_WORDS = $null
+    $env:COMP_CWORD = 0
+    $env:_GD_TOOLS_COMPLETE = $null
+}
+
+"##
+}
+
+/// Run the `completion` command.
+pub fn run_completion_command(root_json: bool, args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let shell = ""
+    let extra: Vec<str> = []
+    let end_of_options = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--help" {
+            let _unused = write_stdout("Usage: cli completion [OPTIONS] [SHELL]\n\n  Print a shell completion script.\n\nArguments:\n  [SHELL]  One of bash, zsh, fish, powershell.\n\nOptions:\n  --help   Show this message and exit.\n")
+            return 0
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            let short: str = arg[1..2].clone()
+            let message = "No such option '-$short'."
+            let _unused = write_stderr("Error: $message\n")
+            if root_json {
+                let errors: Vec<EnvelopeError> = [no_such_option_entry("-$short")]
+                let _unused = write_stdout(serialize_envelope(build_envelope("completion", 2, "", [], errors)))
+            }
+            return 2
+        }
+        if shell.is_empty() {
+            shell = arg
+        } else {
+            extra.push(arg)
+        }
+        i = i + 1
+    }
+    if shell == "bash" && extra.is_empty() {
+        let _unused = write_stdout(completion_bash_script())
+        return 0
+    }
+    if shell == "zsh" && extra.is_empty() {
+        let _unused = write_stdout(completion_zsh_script())
+        return 0
+    }
+    if shell == "fish" && extra.is_empty() {
+        let _unused = write_stdout(completion_fish_script())
+        return 0
+    }
+    if shell == "powershell" && extra.is_empty() {
+        let _unused = write_stdout(completion_powershell_script())
+        return 0
+    }
+    let chosen = if shell.is_empty() { "" } else { shell.clone() }
+    let message = "'$chosen' is not one of 'bash', 'zsh', 'fish', 'powershell'."
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [bad_parameter_entry(message.clone())]
+        let _unused = write_stdout(serialize_envelope(build_envelope("completion", 2, "", [], errors)))
+    }
+    2
+}
