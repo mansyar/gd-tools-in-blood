@@ -17,11 +17,11 @@ the additive vectors through the same ``_run_vector`` comparison used by
 ``compare-native-test-runner``, defaulting to ``GDTOOLS_NATIVE_BINARY`` or the
 built ``blood/.blood/bin/gdtools``. Phase 1 records the expected red result.
 
-The pinned baseline still contains two pre-RM-9a expectations
-(``cli_test_flag_parallel_unknown`` and ``cli_test_flag_compact_unknown``) that
-declare ``--parallel`` and ``--compact`` unknown. Those must be reconciled by
-the track owner when the native CLI starts accepting RM-9a flags; Phase 1
-keeps all 20 baseline vectors byte-stable as required.
+The two contradictory pre-RM-9a baseline expectations
+(``cli_test_flag_parallel_unknown`` and ``cli_test_flag_compact_unknown``),
+which declared ``--parallel`` and ``--compact`` unknown, were retired during
+Phase 2 in favor of pinned oracle output; all 20 baseline vectors remain
+byte-stable.
 """
 
 from __future__ import annotations

@@ -664,6 +664,33 @@ test "import cache invalidates on project and declaration changes" {
     }
 }
 
+test "non-UTF-8 .gd bytes invalidate the import cache key" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-import-nonutf8")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        cache_test_project(root.clone(), "extends Node\n")?
+        let cache_dir = std.path.join(root.clone(), ".gd-tools/native/import-cache")
+        let suite = std.path.join(root.clone(), "test/suite.gd")
+        let key1 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        // Unreadable-as-UTF-8 `.gd` bodies hash their full bytes, never "absent".
+        let invalid_a: Vec<u8> = [255u8, 254u8, 65u8]
+        std.sys.Fs.write(suite.clone(), invalid_a)?
+        let digest_a = cache_digest_import_file(suite.clone())
+        preflight_test_check(digest_a.clone() != "absent", "non-UTF-8 body has a content digest")
+        std.test.assert_eq_str("full-file sha256 fallback", digest_a.clone(), cache_hash_file(suite.clone()))
+        let key2 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(key2.clone() != key1.clone(), "valid-to-non-UTF-8 edit invalidates")
+        let invalid_b: Vec<u8> = [255u8, 254u8, 66u8, 67u8]
+        std.sys.Fs.write(suite.clone(), invalid_b)?
+        let digest_b = cache_digest_import_file(suite.clone())
+        preflight_test_check(digest_b.clone() != digest_a.clone(), "distinct non-UTF-8 bodies differ")
+        let key3 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(key3.clone() != key2.clone(), "non-UTF-8 byte edit changes the import key")
+        std.test.assert_eq_str("missing .gd is still absent", cache_digest_import_file(std.path.join(root.clone(), "test/missing.gd")), "absent")
+    }
+}
+
 test "import cache fails open on corrupt state and stat index" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdtools-import-failopen")?

@@ -5,11 +5,12 @@ namespace gdtools;
 //
 // The pipeline follows the pinned oracle: runtime and config validation, Godot
 // resolution with the 4.5+ gate, addon sync, discovery and filtering, the
-// protocol v4 preflight, sequential per-suite execution, aggregation, the JUnit
-// report, then the human or JSON report. The documented divergences are the
-// addon auto-sync before the import, the unpublished artifact index
-// (`artifact_index_path` is always null), the rejection of the deferred
-// RM-9/10/11 flags, and the non-byte-exact human table.
+// protocol v4 preflight, concurrent batch/worker execution across bounded
+// workers, aggregation, the JUnit report, then the human or JSON report. The
+// documented divergences are the addon auto-sync before the import, the
+// unpublished artifact index (`artifact_index_path` is always null), the
+// rejection of the deferred RM-9b/RM-10/RM-11 flags, and the non-byte-exact
+// human table.
 // ---------------------------------------------------------------------------
 
 /// Exit code for an interrupted run.
@@ -499,7 +500,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     // Parallel suite execution (FR-2, FR-3, FR-5, FR-9, FR-17).
     let suites = native_merge_preflight_suites(preflight.clone().result.suites, discovered.clone())
-    let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds, "0")
+    let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds)
     let exec = native_execution_options(options.clone().parallel, options.clone().exitfirst, options.clone().strict_orphans ?? false, options.clone().isolate == .Some("suite"))
     let executed = try {
         native_run_suites_with(suites.clone(), ctx.clone(), exec.clone())?

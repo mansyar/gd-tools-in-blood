@@ -18,8 +18,7 @@ priv struct NativeRunContext {
     priv godot_binary: str,
     priv run_dir: str,
     priv run_id: str,
-    priv process_timeout_seconds: i64,
-    priv worker_slot: str
+    priv process_timeout_seconds: i64
 }
 
 /// Builds a run context.
@@ -28,16 +27,14 @@ priv fn native_run_context(
     godot_binary: str,
     run_dir: str,
     run_id: str,
-    process_timeout_seconds: i64,
-    worker_slot: str
+    process_timeout_seconds: i64
 ) -> NativeRunContext {
     return NativeRunContext {
         project_root: project_root.clone(),
         godot_binary: godot_binary.clone(),
         run_dir: run_dir.clone(),
         run_id: run_id.clone(),
-        process_timeout_seconds: process_timeout_seconds,
-        worker_slot: worker_slot.clone()
+        process_timeout_seconds: process_timeout_seconds
     }
 }
 
@@ -46,7 +43,8 @@ priv struct NativeExecutionOptions {
     priv parallel: Option<i64>,
     priv exitfirst: bool,
     priv strict_orphans: bool,
-    priv isolate_suite: bool
+    priv isolate_suite: bool,
+    priv effective_workers: u64
 }
 
 /// Builds execution options.
@@ -55,7 +53,8 @@ priv fn native_execution_options(parallel: Option<i64>, exitfirst: bool, strict_
         parallel: parallel,
         exitfirst: exitfirst,
         strict_orphans: strict_orphans,
-        isolate_suite: isolate_suite
+        isolate_suite: isolate_suite,
+        effective_workers: 1
     }
 }
 
@@ -447,10 +446,7 @@ priv fn native_execute_suite(
             )
         )
     }
-    let slot = 0
-    if exec.parallel is .Some(value) && value > 0 {
-        slot = index % value.to_u64()
-    }
+    let slot = index % exec.effective_workers
     let env = native_suite_env(ctx, exec, manifest_path.clone(), result_path.clone(), events_path.clone(), log_path.clone(), base.clone(), slot, Option.Some(suite_name.clone()), inherited)
     let args = native_suite_argv(ctx, suite.clone(), log_path.clone())
     let outcome = try {
@@ -545,10 +541,7 @@ priv fn native_execute_suite_parallel(
             )
         )
     }
-    let slot = 0
-    if exec.parallel is .Some(value) && value > 0 {
-        slot = index % value.to_u64()
-    }
+    let slot = index % exec.effective_workers
     let env = native_suite_env(ctx, exec, manifest_path.clone(), result_path.clone(), events_path.clone(), log_path.clone(), base.clone(), slot, Option.Some(suite_name.clone()), inherited)
     let args = native_suite_argv(ctx, suite.clone(), log_path.clone())
     let outcome = try {
@@ -636,6 +629,14 @@ priv fn native_worker_count(suite_count: u64, cpu_count: u64, parallel: Option<i
         return 1
     }
     return workers
+}
+
+/// Resolves the effective worker count once for a suite set so every worker slot
+/// matches the oracle's `context.parallel` (FR-2, FR-3).
+priv fn native_resolve_execution_options(exec: NativeExecutionOptions, suites: Vec<NativeSuite>) -> NativeExecutionOptions needs { std.sys.Env, std.sys.Fs } {
+    let resolved = exec.clone()
+    resolved.effective_workers = native_worker_count(suites.len(), native_cpu_count(), resolved.clone().parallel)
+    return resolved
 }
 
 /// Four-digit batch index used to name shared batch artifacts.
@@ -918,6 +919,38 @@ priv fn native_batch_outcomes_from_process(
         )
     }
     let tests = result.clone().tests
+    // Any result entry whose suite is not in the batch manifest is a worker
+    // protocol error; retrying the batch in isolation attributes it (FR-3, FR-7).
+    let unattributed: Option<u64> = .None
+    let u: u64 = 0
+    while u < tests.len() {
+        let known = false
+        let k: u64 = 0
+        while k < suites.len() {
+            if suites[k].clone().name == tests[u].suite {
+                known = true
+            }
+            k = k + 1
+        }
+        if !known {
+            unattributed = Option.Some(u)
+            break
+        }
+        u = u + 1
+    }
+    if unattributed is .Some(index) {
+        let entry = tests[index].clone()
+        let detail = "${entry.clone().suite}/${entry.clone().name}: ${entry.clone().message}"
+        return native_batch_failure_outcomes(
+            batch,
+            "Native worker reported an unattributed error entry ${detail}",
+            native_protocol_diagnostics(
+                "every worker result entry attributed to a batch suite",
+                "unattributed entry ${entry.clone().suite}/${entry.clone().name}",
+                "re-run the suites individually to attribute the failure; report this if it persists"
+            )
+        )
+    }
     let outcomes: Vec<(u64, NativeSuiteOutcome)> = []
     let s: u64 = 0
     while s < suites.len() {
@@ -1269,8 +1302,8 @@ priv fn native_run_serial(
     let inherited = std.sys.Env.vars()
     let outcomes: Vec<(u64, NativeSuiteOutcome)> = []
     let trigger: Option<str> = .None
-    let workers = native_worker_count(suites.len(), 1, exec.parallel)
-    let batches = native_plan_batches(suites, workers, exec.isolate_suite)
+    let exec = native_resolve_execution_options(exec.clone(), suites.clone())
+    let batches = native_plan_batches(suites, exec.clone().effective_workers, exec.clone().isolate_suite)
     let b: u64 = 0
     while b < batches.len() {
         let part = native_execute_work_item(batches[b].clone(), ctx, exec, inherited)
@@ -1307,8 +1340,9 @@ priv fn native_run_suites_with(
     ctx: NativeRunContext,
     exec: NativeExecutionOptions
 ) -> NativeRunResult needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.tasks.Tasks } fails { NativeInterruptError } {
-    let workers = native_worker_count(suites.len(), native_cpu_count(), exec.parallel)
-    let batches = native_plan_batches(suites, workers, exec.isolate_suite)
+    let exec = native_resolve_execution_options(exec.clone(), suites.clone())
+    let workers = exec.clone().effective_workers
+    let batches = native_plan_batches(suites, workers, exec.clone().isolate_suite)
     if workers <= 1 || batches.len() <= 1 {
         return native_run_serial(suites, ctx, exec)?
     }

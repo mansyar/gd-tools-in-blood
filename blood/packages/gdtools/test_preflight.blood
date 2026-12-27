@@ -1345,16 +1345,25 @@ priv fn cache_gd_declaration_projection(source: str) -> Option<str> {
 /// Digest one import-relevant file; `.gd` scripts use declaration projection.
 priv fn cache_digest_import_file(path: str) -> str needs { std.sys.Fs } {
     if cache_ends_with_ci(path, ".gd") {
-        let source = cache_read_text(path)
-        if source is .None {
-            return "absent"
+        // Non-UTF-8 bytes cannot be projected; hash the full file so distinct
+        // unreadable-as-text bodies never collide on the "absent" digest.
+        let bytes = cache_read_bytes(path)
+        if bytes is .Some(data) {
+            let decoded: Option<str> = try {
+                Option.Some(std.bytes.to_str(data.clone().view_of())?)
+            } catch {
+                std.Malformed { .. } => .None
+            }
+            if decoded is .Some(source) {
+                let projection = cache_gd_declaration_projection(source.clone())
+                if projection is .Some(text) {
+                    let projection_text: str = text.clone()
+                    return cache_hash_text("${CACHE_GD_DECLARATION_PREFIX}${projection_text}")
+                }
+            }
+            return cache_sha256(data.clone().view_of())
         }
-        let projection = cache_gd_declaration_projection(source ?? "")
-        if projection is .Some(text) {
-            let projection_text: str = text.clone()
-            return cache_hash_text("${CACHE_GD_DECLARATION_PREFIX}${projection_text}")
-        }
-        return cache_hash_file(path)
+        return "absent"
     }
     return cache_hash_file(path)
 }
