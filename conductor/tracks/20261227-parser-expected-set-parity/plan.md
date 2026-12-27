@@ -72,8 +72,11 @@
   `docs/parser-contract.md`,
   `conductor/tracks/20261227-parser-expected-set-parity/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified — 499/0 `compare-native-parser`, 0/7 exact vector drift, 319 Blood tests, 135 compat/Godot tests, issues #1–#4 closed
+- **Checkpoint:** `772a1ca`
+- **Evidence:** `conductor/tracks/20261227-parser-expected-set-parity/verification/phase-4.md`
 
-- [ ] **P4.T1: Add `allow_plus`/`allow_tilde` to `PatternAtomContext` and propagate** — covers: FR-4
-- [ ] **P4.T2: Add exact Blood pattern diagnostic tests** — covers: AC-4
-- [ ] **P4.T3: Record integrated verification, sync docs, and close issues #1–#4** — covers: FR-5, NFR-2, NFR-3, AC-5
+- [x] **P4.T1: Add `allow_plus`/`allow_tilde` to `PatternAtomContext` and propagate** — covers: FR-4
+- [x] **P4.T2: Add exact Blood pattern diagnostic tests** — covers: AC-4
+- [x] **P4.T3: Record integrated verification, sync docs, and close issues #1–#4** — covers: FR-5, NFR-2, NFR-3, AC-5
