@@ -76,12 +76,18 @@ Review fixes are appended by `conductor-review` as:
 - **Covers:** FR-6, FR-7, FR-8, NFR-1, NFR-2, NFR-3, AC-6, AC-7, AC-8
 - **Touches:** `conductor/tech-stack.md`, `README.md`, `docs/native-lifecycle.md`, `conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build lintprobe.main -o .blood/bin/lintprobe && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Reconcile live docs** — covers: FR-6, AC-7
-  - [ ] **P3.T1.1: Correct outdated formatter/coverage, style-guide, and status-note claims in `conductor/tech-stack.md` and the remaining-scope claim in `README.md`**
-  - [ ] **P3.T1.2: Add a legacy-GUT fidelity note to `docs/native-lifecycle.md`; leave archived reviews immutable**
-- [ ] **P3.T2: Run full CI-equivalent verification and record evidence** — covers: FR-7, NFR-1, NFR-2, AC-6, AC-8
-  - [ ] **P3.T2.1: Execute every command in the Phase 3 verification gate and write `verification/integrated.md` with outputs and checkout boundaries**
-- [ ] **P3.T3: Record RM-31 retirement linkage** — covers: FR-8, NFR-3
-  - [ ] **P3.T3.1: Note the RM-31 retirement handoff to `conductor-roadmap` and confirm no new review findings**
+- [x] **P3.T1: Reconcile live docs** — covers: FR-6, AC-7
+  - [x] **P3.T1.1: Correct outdated formatter/coverage, style-guide, and status-note claims in `conductor/tech-stack.md` and the remaining-scope claim in `README.md`**
+  - [x] **P3.T1.2: Add a legacy-GUT fidelity note to `docs/native-lifecycle.md`; leave archived reviews immutable**
+- [x] **P3.T2: Run full CI-equivalent verification and record evidence** — covers: FR-7, NFR-1, NFR-2, AC-6, AC-8
+  - [x] **P3.T2.1: Execute every command in the Phase 3 verification gate and write `verification/integrated.md` with outputs and checkout boundaries**
+- [x] **P3.T3: Record RM-31 retirement linkage** — covers: FR-8, NFR-3
+  - [x] **P3.T3.1: Note the RM-31 retirement handoff to `conductor-roadmap` (executed as `c6857ff`) and confirm no new review findings**
+
+<!--
+**Result:** verified
+**Checkpoint:** f41c2e9
+**Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/integrated.md
+-->
