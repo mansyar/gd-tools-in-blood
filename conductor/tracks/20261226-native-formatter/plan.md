@@ -64,20 +64,23 @@
 - **Covers:** FR-5, FR-6, FR-7, FR-8, FR-9, NFR-2, NFR-3, NFR-4, AC-4
 - **Touches:** `blood/packages/gdtools/**`
 - **Verification:** `cd blood && blood check && blood lint && blood test`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b9872ed
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-3.md
 
-- [ ] **P3.T1: Implement format config/discovery and serial runner** — covers: FR-6, FR-7
-  - [ ] **P3.T1.1: Use shared project/config/exclude resolution, deterministic `.gd` discovery/dedup, UTF-8 reading, and CRLF/CR normalization; validate `format.jobs`/`format.cache`/`--jobs`/`--no-cache` without workers or cache**
-  - [ ] **P3.T1.2: Implement per-file format/safety/skip ordering, default write-only-safe-changed mode, check-mode no-write/early safety behavior, and exact `Warning: Skipping ...` warnings with skipped-file accounting**
-- [ ] **P3.T2: Register and wire the `format` command** — covers: FR-5
-  - [ ] **P3.T2.1: Register `format` in root help/dispatch; implement `--check`, `--diff`, `--jobs/-j`, `--no-cache`, path handling, `--check`/`--diff` conflict, option validation, and shared config/usage exit-2 errors**
-  - [ ] **P3.T2.2: Handle root `--json`, `-p/--project`, `-v/-q`, help, and no-files/all-skipped paths in human and JSON modes**
-- [ ] **P3.T3: Implement unified diff and human/JSON output** — covers: FR-7, FR-8, FR-9
-  - [ ] **P3.T3.1: Implement exact captured unified diff bytes over normalized split lines and default/check/diff human summaries, messages, verbose lines, and stream routing**
-  - [ ] **P3.T3.2: Emit the shared v1 root JSON envelope with command `format` and exact data fields/boolean flags, keeping stdout a single valid envelope**
-- [ ] **P3.T4: Add CLI and runner tests** — covers: FR-5, FR-6, FR-7, FR-8, FR-9
-  - [ ] **P3.T4.1: Cover parsing/help/errors/conflicts, config fields/excludes/discovery/dedup/order, project vs cwd, bad paths, invalid UTF-8/unreadable inputs, write failures, jobs/cache validation, and no cache/worker side effects**
-  - [ ] **P3.T4.2: Cover format/check/diff side effects/counts/warnings/diffs/messages, exit 0/1/2, no-files/all-skipped, root JSON envelope/routing, and untouched files on check/diff/safety failure**
+- [x] **P3.T1: Implement format config/discovery and serial runner** — covers: FR-6, FR-7
+  - [x] **P3.T1.1: Use shared project/config/exclude resolution, deterministic `.gd` discovery/dedup, UTF-8 reading, and CRLF/CR normalization; validate `format.jobs`/`format.cache`/`--jobs`/`--no-cache` without workers or cache**
+  - [x] **P3.T1.2: Implement per-file format/safety/skip ordering, default write-only-safe-changed mode, check-mode no-write/early safety behavior, and exact `Warning: Skipping ...` warnings with skipped-file accounting**
+- [x] **P3.T2: Register and wire the `format` command** — covers: FR-5
+  - [x] **P3.T2.1: Register `format` in root help/dispatch; implement `--check`, `--diff`, `--jobs/-j`, `--no-cache`, path handling, `--check`/`--diff` conflict, option validation, and shared config/usage exit-2 errors**
+  - [x] **P3.T2.2: Handle root `--json`, `-p/--project`, `-v/-q`, help, and no-files/all-skipped paths in human and JSON modes**
+- [x] **P3.T3: Implement unified diff and human/JSON output** — covers: FR-7, FR-8, FR-9
+  - [x] **P3.T3.1: Implement exact captured unified diff bytes over normalized split lines and default/check/diff human summaries, messages, verbose lines, and stream routing**
+  - [x] **P3.T3.2: Emit the shared v1 root JSON envelope with command `format` and exact data fields/boolean flags, keeping stdout a single valid envelope**
+- [x] **P3.T4: Add CLI and runner tests** — covers: FR-5, FR-6, FR-7, FR-8, FR-9
+  - [x] **P3.T4.1: Cover parsing/help/errors/conflicts, config fields/excludes/discovery/dedup/order, project vs cwd, bad paths, invalid UTF-8/unreadable inputs, write failures, jobs/cache validation, and no cache/worker side effects**
+  - [x] **P3.T4.2: Cover format/check/diff side effects/counts/warnings/diffs/messages, exit 0/1/2, no-files/all-skipped, root JSON envelope/routing, and untouched files on check/diff/safety failure**
 
 ## Phase 4: Native probe and strict formatter parity comparator
 
