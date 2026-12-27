@@ -16,13 +16,16 @@
 - **Covers:** FR-1, FR-8, FR-9, AC-1, AC-7
 - **Touches:** `compat/goldens/test_runner/`, `compat/fixtures/test_runner/`, `compat/tests/`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b3d333a
+- **Evidence:** conductor/tracks/20261227-test-runner-execution-parity/verification/phase-1.md
 
-- [ ] **P1.T1: Add CLI flag and validation vector fixtures** — covers: FR-1, FR-8, FR-9
-  - [ ] **P1.T1.1: Cover accepted flag forms (bare, `=`, value, short `-x`) and defaults**
-  - [ ] **P1.T1.2: Cover range/type/choice errors and deferred unknown-option rejections**
-- [ ] **P1.T2: Regenerate and verify additive test_runner goldens** — covers: FR-9, AC-7
-- [ ] **P1.T3: Record red `compare-native-test-runner` proof and comparator tests** — covers: FR-9, AC-1
+- [x] **P1.T1: Add CLI flag and validation vector fixtures** — covers: FR-1, FR-8, FR-9
+  - [x] **P1.T1.1: Cover accepted flag forms (bare, `=`, value, short `-x`) and defaults**
+  - [x] **P1.T1.2: Cover range/type/choice errors and deferred unknown-option rejections**
+- [x] **P1.T2: Regenerate and verify additive test_runner goldens** — covers: FR-9, AC-7
+- [x] **P1.T3: Record red `compare-native-test-runner` proof and comparator tests** — covers: FR-9, AC-1
 
 ## Phase 2: CLI Flags & Declarative Validation
 

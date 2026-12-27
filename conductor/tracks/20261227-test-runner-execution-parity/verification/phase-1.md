@@ -90,3 +90,18 @@ functions as `compare-native-test-runner`.
    oracle; Phase 2 native CLI should match that wording to stay compatible.
 3. `compat/.venv` was bootstrapped offline using cached wheels (gitignored);
    `blood/.blood/bin/gdtools` was built for the red proof (gitignored).
+
+## Primary verification
+
+Primary agent re-ran the exact phase verification command and `verify_phase`
+on the squashed phase commit:
+
+| Layer | Command | Exit | Result |
+| --- | --- | --- | --- |
+| oracle manifest | `compat/.venv/bin/python -m gdtools_oracle manifest --check` | 0 | `status: ok` (487 files) |
+| goldens | `compat/.venv/bin/python -m gdtools_oracle verify` | 0 | `checked: 482`, `mismatches: []` |
+| unit/contract | `compat/.venv/bin/python -m unittest discover -s compat/tests` | 0 | `Ran 152 tests`, `OK (skipped=17)` |
+| verify_phase | `cd blood && blood check && blood test` | 0 | `ok: check`; 334 passed, 0 failed |
+
+Result: pass. Working tree clean; no state/secret violations; two task commits
+squashed into one phase commit.
