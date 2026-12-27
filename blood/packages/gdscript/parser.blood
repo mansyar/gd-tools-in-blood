@@ -37,6 +37,17 @@ priv struct StreamBuild {
     error: Option<IndentFailure>
 }
 
+/// Explicit statement-suite context for diagnostic expected sets.
+///
+/// Indented non-lambda suites (`_func_body`) can end with `_DEDENT`; inline
+/// suites and lambda bodies cannot. Storing the kind when a suite opens avoids
+/// inferring it from previous tokens, which breaks inside semicolon chains.
+@derive(Copy, Eq)
+priv enum StmtSuiteKind {
+    IndentedNonLambda,
+    InlineOrLambda
+}
+
 /// Recursive-descent parser state.
 priv struct Parser {
     tokens: Vec<ParseToken>,
@@ -56,7 +67,8 @@ priv struct Parser {
     diagnostics_truncated: bool,
     recovering: bool,
     history: Vec<u64>,
-    after_inline_lambda: bool
+    after_inline_lambda: bool,
+    suite_kind: StmtSuiteKind
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +162,8 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
         diagnostics_truncated: false,
         recovering: false,
         history: [],
-        after_inline_lambda: false
+        after_inline_lambda: false,
+        suite_kind: .InlineOrLambda
     }
     p_begin(mut p, .SourceFile)
     let ok = try {
@@ -384,15 +397,30 @@ priv fn expected_expr_tail_const(class_level: bool) -> Vec<str> {
     names
 }
 
-priv fn expected_expr_tail_after_stmt(p: Parser, back: u64) -> Vec<str> {
-    if !p_in_lambda(p) && p.pos >= back {
-        let prev = p.tokens[p.pos - back].token.kind
-        if prev == .Newline || prev == .Indent {
-            return expected_expr_tail_stmt()
-        }
+/// Shared suite-kind context helper: true for indented non-lambda suites, whose
+/// statements may terminate at `_DEDENT` as well as `_NL`.
+priv fn in_indented_non_lambda_suite(p: Parser) -> bool {
+    p.suite_kind == .IndentedNonLambda
+}
+
+/// Suite kind derived from how a suite opens: an indented block is an
+/// `_func_body`; an inline block or lambda body is inline/lambda context.
+priv fn stmt_suite_kind_for(indented: bool) -> StmtSuiteKind {
+    if indented { .IndentedNonLambda } else { .InlineOrLambda }
+}
+
+/// Shared statement-tail expected set from the explicit suite-kind context.
+priv fn expected_stmt_tail(p: Parser) -> Vec<str> {
+    if in_indented_non_lambda_suite(p) {
+        return expected_expr_tail_stmt()
     }
     let names: Vec<str> = ["_NL"]
     names
+}
+
+/// Expected tail for an expression statement, from explicit suite context.
+priv fn expected_expr_tail_after_stmt(p: Parser) -> Vec<str> {
+    expected_stmt_tail(p)
 }
 
 priv fn expected_pattern_dict(with_lpar: bool) -> Vec<str> {
@@ -2029,9 +2057,13 @@ priv fn parse_func_arg(mut p: Parser) fails { SyntaxAbort } {
 
 priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .Suite)
-    if at(p, .Newline) {
+    let saved_kind = p.suite_kind
+    let indented = at(p, .Newline)
+    p.suite_kind = stmt_suite_kind_for(indented)
+    if indented {
         p_advance(mut p)
         if !at(p, .Indent) {
+            p.suite_kind = saved_kind
             p_end(mut p)
             return
         }
@@ -2050,6 +2082,7 @@ priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
     } else {
         parse_func_stmt(mut p)?
     }
+    p.suite_kind = saved_kind
     p_end(mut p)
 }
 
@@ -2109,28 +2142,10 @@ priv fn is_invalid_return_atom_keyword(kind: TokenKind) -> bool {
         || kind == .KeywordOr
 }
 
-priv fn p_in_lambda(p: Parser) -> bool {
-    let i = p.node_stack.len()
-    while i > 0 {
-        let id = p.node_stack[i - 1]
-        if p.nodes[id].kind == .Lambda {
-            return true
-        }
-        i -= 1
-    }
-    false
-}
-
+/// Expected set for an invalid keyword atom in a `return` expression, from
+/// the same explicit suite-kind context as expression statements.
 priv fn expected_return_keyword_error(p: Parser) -> Vec<str> {
-    let indented = !p_in_lambda(p) && p.pos >= 2
-        && (p.tokens[p.pos - 2].token.kind == .Newline
-            || p.tokens[p.pos - 2].token.kind == .Indent)
-    if indented {
-        let names: Vec<str> = ["_DEDENT", "_NL"]
-        return names
-    }
-    let names: Vec<str> = ["_NL"]
-    names
+    expected_stmt_tail(p)
 }
 
 priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
@@ -2144,7 +2159,7 @@ priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
             p_fail_expected_no_prev(mut p, expected)?
         }
         if !is_stmt_end(p) {
-            let expected = expected_expr_tail_after_stmt(p, 2)
+            let expected = expected_expr_tail_after_stmt(p)
             parse_expr(mut p, expected)?
         }
         p_end(mut p)
@@ -2166,7 +2181,7 @@ priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
         p_end(mut p)
     } else {
         p_begin(mut p, .ExprStmt)
-        let expected = expected_expr_tail_after_stmt(p, 1)
+        let expected = expected_expr_tail_after_stmt(p)
         parse_expr(mut p, expected)?
         p_end(mut p)
     }
@@ -2725,6 +2740,8 @@ priv fn parse_dict_colon_entry(mut p: Parser) fails { SyntaxAbort } {
 
 priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .Lambda)
+    let saved_kind = p.suite_kind
+    p.suite_kind = .InlineOrLambda
     p_expect(mut p, .KeywordFunc, [.KeywordFunc])?
     if is_contextual_name_kind(p.peek_kind()) {
         p_advance(mut p)
@@ -2762,6 +2779,7 @@ priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
             parse_simple_func_stmt(mut p)?
         }
     }
+    p.suite_kind = saved_kind
     p_end(mut p)
 }
 

@@ -747,3 +747,82 @@ test "review fixes preserve leading and trailing trivia source order" {
     assert trailing[1].span.start == 9
     assert trailing[2].span.start == 14
 }
+
+test "semicolon expression statements keep indented suite tail context" {
+    let expr = assert_rejected("func f():\n\tpass; g() = 1", .UnexpectedToken)
+    assert diag_token_type(expr) == "EQUAL"
+    assert diag_token_value(expr) == "="
+    assert expr.location.line == 2 && expr.location.column == 12 && expr.location.offset == 21
+    assert expr.expected.len() == 2
+    assert expr.has_expected("_DEDENT")
+    assert expr.has_expected("_NL")
+    assert expr.previous_tokens.len() == 0
+    assert expr.message == "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _DEDENT, _NL."
+
+    let return_expr = assert_rejected("func f():\n\tpass; return g() = 1", .UnexpectedToken)
+    assert diag_token_type(return_expr) == "EQUAL"
+    assert diag_token_value(return_expr) == "="
+    assert return_expr.location.line == 2 && return_expr.location.column == 19 && return_expr.location.offset == 28
+    assert return_expr.expected.len() == 2
+    assert return_expr.has_expected("_DEDENT")
+    assert return_expr.has_expected("_NL")
+    assert return_expr.previous_tokens.len() == 0
+    assert return_expr.message == "Unexpected token Token('EQUAL', '=') at line 2, column 19. Expected one of: _DEDENT, _NL."
+
+    let multi = assert_rejected("func f():\n\tpass; pass; g() = 1", .UnexpectedToken)
+    assert multi.expected.len() == 2
+    assert multi.has_expected("_DEDENT")
+    assert multi.has_expected("_NL")
+
+    let nested_if = assert_rejected("func f():\n\tif x:\n\t\tpass; g() = 1", .UnexpectedToken)
+    assert nested_if.expected.len() == 2
+    assert nested_if.has_expected("_DEDENT")
+    assert nested_if.has_expected("_NL")
+
+    let inline = assert_rejected("func f(): pass; g() = 1", .UnexpectedToken)
+    assert inline.expected.len() == 1
+    assert inline.has_expected("_NL")
+    assert inline.message == "Unexpected token Token('EQUAL', '=') at line 1, column 21. Expected one of: _NL."
+
+    let lambda = assert_rejected("var x = func():\n\tpass; g() = 1", .UnexpectedToken)
+    assert lambda.expected.len() == 1
+    assert lambda.has_expected("_NL")
+    assert lambda.message == "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _NL."
+
+    let nested_if_in_lambda = assert_rejected("var x = func():\n\tif y:\n\t\tpass; g() = 1", .UnexpectedToken)
+    assert nested_if_in_lambda.expected.len() == 2
+    assert nested_if_in_lambda.has_expected("_DEDENT")
+    assert nested_if_in_lambda.has_expected("_NL")
+}
+
+test "semicolon return keyword atoms keep indented suite tail context" {
+    let and_after_semicolon = assert_rejected("func f():\n\tpass; return and", .UnexpectedToken)
+    assert diag_token_type(and_after_semicolon) == "AND"
+    assert diag_token_value(and_after_semicolon) == "and"
+    assert and_after_semicolon.location.line == 2 && and_after_semicolon.location.column == 15 && and_after_semicolon.location.offset == 24
+    assert and_after_semicolon.expected.len() == 2
+    assert and_after_semicolon.has_expected("_DEDENT")
+    assert and_after_semicolon.has_expected("_NL")
+    assert and_after_semicolon.previous_tokens.len() == 0
+    assert and_after_semicolon.message == "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _DEDENT, _NL."
+
+    let first_keyword = assert_rejected("func f():\n\treturn and\n", .UnexpectedToken)
+    assert first_keyword.expected.len() == 2
+    assert first_keyword.has_expected("_DEDENT")
+    assert first_keyword.has_expected("_NL")
+
+    let inline = assert_rejected("func f(): return and\n", .UnexpectedToken)
+    assert inline.expected.len() == 1
+    assert inline.has_expected("_NL")
+    assert inline.message == "Unexpected token Token('AND', 'and') at line 1, column 18. Expected one of: _NL."
+
+    let lambda = assert_rejected("var x = func():\n\tpass; return and", .UnexpectedToken)
+    assert lambda.expected.len() == 1
+    assert lambda.has_expected("_NL")
+    assert lambda.message == "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _NL."
+
+    let nested_if = assert_rejected("func f():\n\tif x:\n\t\tpass; return and", .UnexpectedToken)
+    assert nested_if.expected.len() == 2
+    assert nested_if.has_expected("_DEDENT")
+    assert nested_if.has_expected("_NL")
+}
