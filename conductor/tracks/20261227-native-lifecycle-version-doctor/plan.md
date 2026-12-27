@@ -112,3 +112,26 @@
 - [x] **P5.T1: Wire all native comparators and `addon-assets --check` into CI** — covers: FR-10, AC-10
 - [x] **P5.T2: Run integrated verification and record evidence** — covers: AC-11
 - [x] **P5.T3: Reconcile stale docs, tech-stack, and RM-27 status** — covers: FR-10, NFR-5, AC-10
+
+## Phase R1: Review Fixes
+
+- **Goal:** resolve all round-1 review findings F1–F10 (High F1–F3, Medium
+  F4–F7, Low F8–F10) and re-run the complete configured verification chain.
+- **Depends on:** Phase 5
+- **Covers:** FR-2, FR-6, FR-8, FR-9, NFR-2, NFR-3, NFR-4, NFR-5, AC-2, AC-3, AC-7, AC-9, AC-11
+- **Touches:** `blood/packages/gdtools/*`, `compat/src/gdtools_oracle/*`,
+  `compat/fixtures/lifecycle/*`, `compat/goldens/lifecycle/*`, `compat/tests/*`,
+  `docs/native-lifecycle.md`, `docs/cli-contract.md`
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 65d77c9
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-R1.md
+
+- [x] **R1.T1: Remove fake `GD Toolkit` doctor check (F1) and set `doctor_missing_project` expectation**
+- [x] **R1.T2: Port full `_GDTCoverage` autoload registration and Blood unit tests (F2)**
+- [x] **R1.T3: Add outside-git structured exit-2 guard and native-only expectation (F3)**
+- [x] **R1.T4: Fix `doctor --fix` fixed-action accounting (F4)**
+- [x] **R1.T5: Protect malformed `.pre-commit-config.yaml` from overwrite (F5)**
+- [x] **R1.T6: Detect unexpected extra files in lifecycle comparator (F6)**
+- [x] **R1.T7: Make legacy GUT diagnostics deterministic and oracle-aligned (F7)**
+- [x] **R1.T8: Resolve documentation findings F8–F10**
