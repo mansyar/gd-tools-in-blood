@@ -2,7 +2,7 @@
   "id": "20261226-native-formatter",
   "title": "Implement native formatter with byte parity and safety gates",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "high",
   "depends_on": [
     "20261223-gdtoolkit-compatibility-oracle-harness",
@@ -10,7 +10,7 @@
     "20261223-lossless-gdscript-parser"
   ],
   "created_at": "2026-12-27T04:57:12+07:00",
-  "updated_at": "2026-12-27T13:10:00+07:00",
+  "updated_at": "2026-12-27T13:29:39+07:00",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261226-native-formatter",
@@ -25,11 +25,11 @@
   "last_checkpoint": "a8062be",
   "review_verdict": "PASS",
   "review_rounds": 2,
-  "doc_sync": "synced",
-  "pr_url": null,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/9",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-27T13:29:39+07:00",
+  "archive_path": "conductor/archive/20261226-native-formatter"
 }

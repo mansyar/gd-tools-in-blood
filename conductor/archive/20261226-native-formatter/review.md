@@ -158,7 +158,7 @@ handling, Conductor prose, generated files and lockfiles.
 
 ## Doc sync
 
-`synced` — F3 and F4 corrections landed in Phase R1; `conductor/product.md`,
+`none` — F3 and F4 corrections landed in Phase R1; `conductor/product.md`,
 `conductor/tech-stack.md`, and `conductor/product-guidelines.md` already cover
 format behavior and required no changes.
 
