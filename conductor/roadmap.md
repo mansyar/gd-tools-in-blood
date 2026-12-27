@@ -31,7 +31,6 @@
 | RM-21 | Decide raw directory traversal order support for discovery | chore | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-28 | Add persistent lint cache and parallel worker execution | feature | medium | 20261224-native-linter | — | implement:20261224-native-linter |
 | RM-29 | Add persistent format cache and parallel worker execution | feature | medium | 20261226-native-formatter | — | implement:20261226-native-formatter |
-| RM-31 | Fix doctor legacy GUT check to require a directory rather than a file | bug | medium | 20261227-native-lifecycle-version-doctor | — | review:20261227-native-lifecycle-version-doctor |
 
 ## Later
 
@@ -47,3 +46,4 @@
 
 | id | title | reason |
 | --- | --- | --- |
+| RM-31 | Fix doctor legacy GUT check to require a directory rather than a file | Fixed in 20261227-doctor-gut-fidelity-and-doc-sync via `doctor_is_dir` and green additive vector `doctor_legacy_gut_plain_file` (checkpoint `fec031c`) |

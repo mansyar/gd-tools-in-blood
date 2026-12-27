@@ -21,7 +21,10 @@ and tested on Linux. The pinned Python/gdtoolkit compatibility harness under
 `addon-assets --check` are enforced in the Linux `contract` CI job while the
 `linux` Blood job remains Python-free; remote `origin` exists
 (`https://github.com/mansyar/gd-tools-in-blood.git`) and live CI/PR execution
-is exercised through the remote. The coverage planner is the remaining product
+is exercised through the remote. Doctor's `Legacy GUT` check is byte-faithful
+to the pinned Python oracle for arbitrary `extends ... GutTest` whitespace and
+`addons/gut` directory-kind, verified by six additive lifecycle vectors outside
+the unchanged golden baseline. The coverage planner is the remaining product
 work (persistent lint/format caches and parallel workers are deferred
 optimization debt); Windows validation is `Unverified` and deferred (RM-18).
 Local Linux verification with pinned Godot 4.8 for the real-Godot integration
@@ -191,8 +194,9 @@ and 27/27 canonical structured errors (487 corpus observations) plus 3/3 runner
 goldens (`format`, `check`, `diff`), with
 `compare-native-formatter` reporting `checked: 490, mismatches: []`. CLI
 contract parity checks 98 vectors (`compare-native`), test-runner parity checks
-20 vectors (`compare-native-test-runner`), lifecycle parity checks 34 vectors
-across 7 suites (`compare-native-lifecycle`), and `addon-assets --check` pins
+20 vectors (`compare-native-test-runner`), lifecycle parity checks 37 vectors
+across 7 suites (`compare-native-lifecycle`) plus 6 additive legacy-GUT vectors
+outside the golden baseline, and `addon-assets --check` pins
 the eleven bundled `.gd` addon files. All of these are enforced in CI's Linux
 `contract` job with pinned Blood 0.0.19; `origin` exists and live CI/PR runs
 are exercised through the remote. See
