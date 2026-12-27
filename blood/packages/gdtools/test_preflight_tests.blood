@@ -580,3 +580,221 @@ test "native import smoke against a real Godot" {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Content-keyed preflight/import caches (FR-4, FR-9, NFR-3, AC-4).
+// ---------------------------------------------------------------------------
+
+/// Minimal project with importable inputs plus the pinned addon script name.
+priv fn cache_test_project(root: str, source: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "test"))?
+    std.sys.Fs.make_dir_all(std.path.join(root.clone(), ".godot"))?
+    std.sys.Fs.make_dir_all(std.path.join(root.clone(), "addons/gd-tools-test"))?
+    std.sys.write_text(
+        std.path.join(root.clone(), "project.godot"),
+        "config_version=5\n\n[application]\n\nconfig/name=\"cache-test\"\n"
+    )?
+    std.sys.write_text(std.path.join(root.clone(), "test/suite.gd"), source.clone())?
+    std.sys.write_text(std.path.join(root.clone(), "addons/gd-tools-test/gd_tools_test_preflight.gd"), "extends SceneTree\n")?
+}
+
+/// Stub engine that records each invocation and writes a preflight result.
+priv fn cache_test_engine(log_path: str, source: str) -> str {
+    return "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> '${log_path}'\nif [ -n \"$$GD_TOOLS_NATIVE_PREFLIGHT_RESULT\" ]; then cp '${source}' \"$$GD_TOOLS_NATIVE_PREFLIGHT_RESULT\"; fi\nexit 0\n"
+}
+
+/// Stub engine that times out, so an import fails before writing freshness.
+priv fn cache_test_hanging_engine() -> str {
+    return "#!/bin/sh\nsleep 30\n"
+}
+
+/// Reads the recorded stub engine invocation count, failing open to zero.
+priv fn cache_test_invocations(log_path: str) -> u64 needs { std.sys.Fs } {
+    let text = cache_read_text(log_path)
+    if text is .Some(body) {
+        return body.clone().lines().len()
+    }
+    return 0
+}
+
+test "sha-256 cache hashing matches published digests" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.assert_eq_str("empty digest", cache_hash_text(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        std.test.assert_eq_str("abc digest", cache_hash_text("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-sha")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let file = std.path.join(tmp.path(), "data.txt")
+        std.sys.write_text(file.clone(), "abc")?
+        std.test.assert_eq_str("file digest", cache_hash_file(file.clone()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        std.test.assert_eq_str("missing file digest", cache_hash_file(std.path.join(tmp.path(), "absent.txt")), "absent")
+    }
+}
+
+test "import cache invalidates on project and declaration changes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-import-cache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        cache_test_project(root.clone(), "extends Node\nfunc _ready():\n    pass\n")?
+        let cache_dir = std.path.join(root.clone(), ".gd-tools/native/import-cache")
+        let key1 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(cache_store_import(cache_dir.clone(), key1.clone()), "freshness state written")
+        preflight_test_check(cache_check_import(cache_dir.clone(), key1.clone(), root.clone()), "fresh import hits")
+        // A body-only edit keeps the GDScript declaration projection stable.
+        std.sys.write_text(std.path.join(root.clone(), "test/suite.gd"), "extends Node\nfunc _ready():\n    print('changed')\n")?
+        let key2 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        std.test.assert_eq_str("body edits do not change key", key2.clone(), key1.clone())
+        preflight_test_check(cache_check_import(cache_dir.clone(), key2.clone(), root.clone()), "entry still hits")
+        // A declaration edit invalidates the key.
+        std.sys.write_text(std.path.join(root.clone(), "test/suite.gd"), "extends Control\nfunc _ready():\n    pass\n")?
+        let key3 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(key3.clone() != key1.clone(), "declaration change invalidates")
+        preflight_test_check(!cache_check_import(cache_dir.clone(), key3.clone(), root.clone()), "stale import misses")
+        preflight_test_check(cache_store_import(cache_dir.clone(), key3.clone()), "freshness restored")
+        preflight_test_check(cache_check_import(cache_dir.clone(), key3.clone(), root.clone()), "restored entry hits")
+        std.sys.write_text(
+            std.path.join(root.clone(), "project.godot"),
+            "config_version=5\n\n[application]\n\nconfig/name=\"changed\"\n"
+        )?
+        let key4 = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(key4.clone() != key3.clone(), "project.godot change invalidates")
+        preflight_test_check(!cache_check_import(cache_dir.clone(), key4.clone(), root.clone()), "project change misses")
+        let other_version = cache_compute_import_key(root.clone(), "4.7.stable", cache_dir.clone())
+        preflight_test_check(other_version.clone() != key4.clone(), "Godot version change invalidates")
+    }
+}
+
+test "import cache fails open on corrupt state and stat index" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-import-failopen")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        cache_test_project(root.clone(), "extends Node\n")?
+        let cache_dir = std.path.join(root.clone(), ".gd-tools/native/import-cache")
+        let key = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        preflight_test_check(cache_store_import(cache_dir.clone(), key.clone()), "state written")
+        std.sys.write_text(std.path.join(cache_dir.clone(), "stat-index.json"), "{not json")?
+        let recomputed = cache_compute_import_key(root.clone(), "4.8.stable", cache_dir.clone())
+        std.test.assert_eq_str("corrupt stat index recomputes the same key", recomputed.clone(), key.clone())
+        std.sys.write_text(std.path.join(cache_dir.clone(), "state.json"), "{not json")?
+        preflight_test_check(!cache_check_import(cache_dir.clone(), key.clone(), root.clone()), "corrupt state misses")
+        std.sys.write_text(std.path.join(cache_dir.clone(), "state.json"), "{\"schema_version\":1,\"cache_key\":\"${key}\"}")?
+        preflight_test_check(!cache_check_import(cache_dir.clone(), key.clone(), root.clone()), "incompatible schema misses")
+        // A project without `.godot` misses even when state.json matches.
+        let other_root = std.path.join(tmp.path(), "unimported")
+        std.sys.Fs.make_dir_all(other_root.clone())?
+        std.sys.write_text(std.path.join(other_root.clone(), "project.godot"), "config_version=5\n")?
+        let other_cache = std.path.join(other_root.clone(), ".gd-tools/native/import-cache")
+        let other_key = cache_compute_import_key(other_root.clone(), "4.8.stable", other_cache.clone())
+        preflight_test_check(cache_store_import(other_cache.clone(), other_key.clone()), "state written without import")
+        preflight_test_check(!cache_check_import(other_cache.clone(), other_key.clone(), other_root.clone()), "missing .godot misses")
+    }
+}
+
+test "preflight cache validates schema, key and integration dependencies" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-preflight-cache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        cache_test_project(root.clone(), "extends Node\n")?
+        std.sys.write_text(std.path.join(root.clone(), "scene.tscn"), "[gd_scene]\n")?
+        let cache_dir = std.path.join(root.clone(), ".gd-tools/native/preflight-cache")
+        let suites: Vec<NativeSuite> = [
+            native_merge_suite_flags(discovery_test_suite("demo", "res://test/suite.gd"), [])
+        ]
+        let key = cache_compute_preflight_key(suites.clone(), root.clone(), "4.8.stable")
+        let result = NativePreflightResult {
+            protocol_version: 4,
+            status: NativePreflightStatus.Ok,
+            suites: [
+                NativeSuite {
+                    name: "demo",
+                    path: "res://test/suite.gd",
+                    tests: [],
+                    tags: [],
+                    integration: Option.Some(NativeSuiteIntegration {
+                        scene: Option.Some("res://scene.tscn"),
+                        resources: [],
+                        mode: NativeExecutionMode.Headless
+                    }),
+                    runtime: NativeRuntimeMode.Native,
+                    isolated: true,
+                    integration_declared: true
+                }
+            ],
+            error: Option.None
+        }
+        preflight_test_check(cache_store_preflight(cache_dir.clone(), key.clone(), result.clone(), root.clone()), "payload stored")
+        let loaded = cache_load_preflight(cache_dir.clone(), key.clone(), root.clone())
+        preflight_test_check(loaded is .Some(_), "cached result loads")
+        let other_version = cache_compute_preflight_key(suites, root.clone(), "4.7.stable")
+        preflight_test_check(other_version.clone() != key.clone(), "Godot version changes preflight key")
+        std.sys.write_text(std.path.join(root.clone(), "scene.tscn"), "[gd_scene]\n[node name=\"Root\"]\n")?
+        let stale = cache_load_preflight(cache_dir.clone(), key.clone(), root.clone())
+        preflight_test_check(stale is .None, "changed integration dependency misses")
+        preflight_test_check(cache_store_preflight(cache_dir.clone(), key.clone(), result.clone(), root.clone()), "payload refreshed")
+        std.sys.write_text(std.path.join(cache_dir.clone(), "${key}.json"), "{corrupt")?
+        preflight_test_check(cache_load_preflight(cache_dir.clone(), key.clone(), root.clone()) is .None, "corrupt payload fails open")
+        std.sys.write_text(std.path.join(cache_dir.clone(), "bad.json"), "{\"schema_version\":1,\"cache_key\":\"bad\",\"result\":\"{}\",\"integration_dependencies\":{}}")?
+        preflight_test_check(cache_load_preflight(cache_dir.clone(), "bad", root.clone()) is .None, "incompatible schema fails open")
+    }
+}
+
+test "import and preflight caches bypass with --no-cache and never cache failed imports" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-command")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        cache_test_project(root.clone(), "extends Node\n")?
+        let log_path = std.path.join(tmp.path(), "engine.log")
+        let result_source = std.path.join(tmp.path(), "preflight.result.json")
+        std.sys.write_text(result_source.clone(), preflight_test_ok_result())?
+        let engine = std.path.join(tmp.path(), "engine.sh")
+        godot_make_executable(engine.clone(), cache_test_engine(log_path.clone(), result_source.clone()))?
+        let import_cache = std.path.join(root.clone(), ".gd-tools/native/import-cache")
+        let preflight_cache = std.path.join(root.clone(), ".gd-tools/native/preflight-cache")
+        let manifest = NativeManifest {
+            protocol_version: 4,
+            project_root: root.clone(),
+            runtime: NativeRuntimeMode.Native,
+            suites: [],
+            coverage: NativeCoverage { enabled: false, plan_path: Option.None, output_path: Option.None }
+        }
+        // A failed import leaves no freshness entry behind.
+        let hanging = std.path.join(tmp.path(), "hanging.sh")
+        godot_make_executable(hanging.clone(), cache_test_hanging_engine())?
+        let import_failed = try {
+            native_ensure_project_imported(root.clone(), hanging.clone(), "4.8.stable", 1, false)?
+            false
+        } catch {
+            PreflightError { .. } => true
+            NativeInterruptError { .. } => fail native_interrupt_error()
+        }
+        preflight_test_check(import_failed, "failed import aborts the run")
+        let failed_key = cache_compute_import_key(root.clone(), "4.8.stable", import_cache.clone())
+        preflight_test_check(!cache_check_import(import_cache.clone(), failed_key.clone(), root.clone()), "failed import does not update cache")
+        // A successful import stores freshness and skips the next import.
+        native_ensure_project_imported(root.clone(), engine.clone(), "4.8.stable", 10, false)?
+        preflight_test_check(cache_check_import(import_cache.clone(), failed_key.clone(), root.clone()), "successful import stores freshness")
+        std.test.assert_eq("one import call", cache_test_invocations(log_path.clone()), 1)
+        native_ensure_project_imported(root.clone(), engine.clone(), "4.8.stable", 10, false)?
+        std.test.assert_eq("import cache hit", cache_test_invocations(log_path.clone()), 1)
+        native_ensure_project_imported(root.clone(), engine.clone(), "4.8.stable", 10, true)?
+        std.test.assert_eq("no-cache bypasses import cache", cache_test_invocations(log_path.clone()), 2)
+        // Preflight cache stores only successful results, and hits materialize artifacts.
+        let run_dir = std.path.join(tmp.path(), "run-a")
+        let first = native_run_preflight_cached(root.clone(), manifest.clone(), engine.clone(), "4.8.stable", run_dir.clone(), preflight_cache.clone(), 10, true)?
+        preflight_test_check(native_preflight_status_text(first.clone().result.status) == "ok", "first preflight succeeds")
+        std.test.assert_eq("preflight invoked", cache_test_invocations(log_path.clone()), 3)
+        let hit = native_run_preflight_cached(root.clone(), manifest.clone(), engine.clone(), "4.8.stable", std.path.join(tmp.path(), "run-b"), preflight_cache.clone(), 10, true)?
+        preflight_test_check(native_preflight_status_text(hit.clone().result.status) == "ok", "cached preflight succeeds")
+        std.test.assert_eq("preflight cache hit", cache_test_invocations(log_path.clone()), 3)
+        let hit_manifest = std.path.join(std.path.join(tmp.path(), "run-b"), native_preflight_manifest_name())
+        let hit_result = std.path.join(std.path.join(tmp.path(), "run-b"), native_preflight_result_name())
+        preflight_test_check(cache_read_text(hit_manifest.clone()) is .Some(_), "cache hit materializes manifest")
+        preflight_test_check(cache_read_text(hit_result.clone()) is .Some(_), "cache hit materializes result")
+        let bypassed = native_run_preflight_cached(root.clone(), manifest.clone(), engine.clone(), "4.8.stable", std.path.join(tmp.path(), "run-c"), preflight_cache.clone(), 10, false)?
+        preflight_test_check(native_preflight_status_text(bypassed.clone().result.status) == "ok", "--no-cache preflight succeeds")
+        std.test.assert_eq("no-cache bypasses preflight cache", cache_test_invocations(log_path.clone()), 4)
+    }
+}

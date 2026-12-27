@@ -632,3 +632,1006 @@ priv fn native_merge_preflight_suites(resolved: Vec<NativeSuite>, discovered: Ve
     }
     return merged
 }
+
+// ---------------------------------------------------------------------------
+// Content-hash caches (FR-4, NFR-3): preflight + Godot import freshness.
+//
+// The cache is a pure optimization: every read and write error fails open so a
+// corrupt, locked, or read-only cache can never fail a test run. Keys mirror
+// the upstream SHA-256 component layout so entries are interchangeable.
+// ---------------------------------------------------------------------------
+
+priv const CACHE_PREFLIGHT_SCHEMA_VERSION: u64 = 2
+priv const CACHE_IMPORT_SCHEMA_VERSION: u64 = 2
+priv const CACHE_STAT_INDEX_SCHEMA_VERSION: u64 = 1
+priv const CACHE_GD_DECLARATION_PREFIX: str = "gd-declarations:v1\n"
+priv const CACHE_ADDON_SCRIPT_GLOB: str = "addons/gd-tools-test/*.gd"
+
+@overflow(wrap)
+priv fn cache_rotr32(x: u32, n: u32) -> u32 {
+    return (x >> n) | (x << (32 - n))
+}
+
+@overflow(wrap)
+priv fn cache_sha256_compress(move state: Vec<u32>, block: [u8]) -> Vec<u32> {
+    let k: Vec<u32> = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+        0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+        0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ]
+    let w: Vec<u32> = []
+    let i: u64 = 0
+    while i < 16 {
+        w.push(std.bytes.load_u32_be(block, i * 4))
+        i = i + 1
+    }
+    let j: u64 = 16
+    while j < 64 {
+        let x = w[j - 15]
+        let y = w[j - 2]
+        let s0 = cache_rotr32(x, 7) ^ cache_rotr32(x, 18) ^ (x >> 3)
+        let s1 = cache_rotr32(y, 17) ^ cache_rotr32(y, 19) ^ (y >> 10)
+        w.push(w[j - 16] + s0 + w[j - 7] + s1)
+        j = j + 1
+    }
+    let a = state[0]
+    let b = state[1]
+    let c = state[2]
+    let d = state[3]
+    let e = state[4]
+    let f = state[5]
+    let g = state[6]
+    let h = state[7]
+    let t: u64 = 0
+    while t < 64 {
+        let s1 = cache_rotr32(e, 6) ^ cache_rotr32(e, 11) ^ cache_rotr32(e, 25)
+        let ch = (e & f) ^ (~e & g)
+        let temp1 = h + s1 + ch + k[t] + w[t]
+        let s0 = cache_rotr32(a, 2) ^ cache_rotr32(a, 13) ^ cache_rotr32(a, 22)
+        let maj = (a & b) ^ (a & c) ^ (b & c)
+        let temp2 = s0 + maj
+        h = g
+        g = f
+        f = e
+        e = d + temp1
+        d = c
+        c = b
+        b = a
+        a = temp1 + temp2
+        t = t + 1
+    }
+    state[0] = state[0] + a
+    state[1] = state[1] + b
+    state[2] = state[2] + c
+    state[3] = state[3] + d
+    state[4] = state[4] + e
+    state[5] = state[5] + f
+    state[6] = state[6] + g
+    state[7] = state[7] + h
+    return state
+}
+
+/// SHA-256 hex digest used for both cache keys and content hashes.
+@overflow(wrap)
+priv fn cache_sha256(data: [u8]) -> str {
+    let state: Vec<u32> = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ]
+    let padded: Vec<u8> = []
+    padded.push_bytes(data)
+    padded.push_byte(0x80)
+    let pad = (64 - ((padded.len() + 8) % 64)) % 64
+    let i: u64 = 0
+    while i < pad {
+        padded.push_byte(0)
+        i = i + 1
+    }
+    padded.push_u64_be((data.len() * 8))
+    let offset: u64 = 0
+    while offset < padded.len() {
+        state = cache_sha256_compress(move state, padded.view_range(offset, offset + 64))
+        offset = offset + 64
+    }
+    let out: Vec<u8> = []
+    let word: u64 = 0
+    while word < 8 {
+        out.push_hex(state[word].to_u64(), 8, std.enc.Case.Lower)
+        word = word + 1
+    }
+    return std.bytes.to_str(out.view_of()) ?? ""
+}
+
+priv fn cache_hash_text(text: str) -> str {
+    return cache_sha256(std.bytes.of_str(text).view_of())
+}
+
+priv fn cache_read_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let result = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    return .Some(result)
+}
+
+priv fn cache_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let result = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None
+    }
+    return .Some(result)
+}
+
+/// Returns SHA-256 hex of a file's bytes, or `"absent"` when unreadable.
+priv fn cache_hash_file(path: str) -> str needs { std.sys.Fs } {
+    let bytes = cache_read_bytes(path)
+    if bytes is .Some(data) {
+        return cache_sha256(data.view_of())
+    }
+    return "absent"
+}
+
+/// Atomically writes text, failing open on any filesystem error.
+priv fn cache_write_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let written = try {
+        atomic_write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    return written
+}
+
+priv fn cache_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let info = try {
+        std.sys.Fs.lstat(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    return info.kind == std.sys.FileKind.Dir
+}
+
+priv fn cache_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let info = try {
+        std.sys.Fs.lstat(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    return info.kind == std.sys.FileKind.File
+}
+
+/// Resolves a `res://...` path against the project root.
+priv fn cache_resolve_res_path(path: str, project_root: str) -> str {
+    if path.starts_with("res://") {
+        return std.path.join(project_root, path[6..path.len()].clone())
+    }
+    return std.path.join(project_root, path)
+}
+
+/// Canonical deterministic JSON for one resolved suite, used as one component
+/// of the preflight cache key (mirroring upstream's suite serialization).
+priv fn cache_suite_key_json(suite: NativeSuite) -> str {
+    return native_suite_json(suite)
+}
+
+/// Collects resolved `INTEGRATION` asset paths from a preflight result.
+priv fn cache_integration_paths(result: NativePreflightResult) -> Vec<str> {
+    let found: std.Set<str> = std.Set.new<str>()
+    let suites = result.clone().suites
+    let i: u64 = 0
+    while i < suites.len() {
+        let suite = suites[i].clone()
+        if suite.clone().integration is .Some(integration) {
+            if integration.clone().scene is .Some(scene) {
+                if scene.starts_with("res://") {
+                    found.insert(scene.clone())
+                }
+            }
+            let resources = integration.clone().resources
+            let j: u64 = 0
+            while j < resources.len() {
+                let value = resources[j].clone().path
+                if value.starts_with("res://") {
+                    found.insert(value.clone())
+                }
+                j = j + 1
+            }
+        }
+        let tests = suite.clone().tests
+        let t: u64 = 0
+        while t < tests.len() {
+            if tests[t].clone().integration is .Some(integration) {
+                if integration.clone().scene is .Some(scene) {
+                    if scene.starts_with("res://") {
+                        found.insert(scene.clone())
+                    }
+                }
+                let resources = integration.clone().resources
+                let r: u64 = 0
+                while r < resources.len() {
+                    let value = resources[r].clone().path
+                    if value.starts_with("res://") {
+                        found.insert(value.clone())
+                    }
+                    r = r + 1
+                }
+            }
+            t = t + 1
+        }
+        i = i + 1
+    }
+    let paths: Vec<str> = []
+    let items = found.items_view()
+    let k: u64 = 0
+    while k < items.len() {
+        paths.push(items[k].clone())
+        k = k + 1
+    }
+    paths.sort()
+    return paths
+}
+
+@derive(std.Json)
+priv struct CacheStatEntry {
+    mtime_ns: i64,
+    size: u64,
+    digest: str
+}
+
+@derive(std.Json)
+priv struct CacheStatIndex {
+    schema_version: u64,
+    files: std.Map<str, CacheStatEntry>
+}
+
+priv fn cache_load_stat_index(cache_dir: str) -> std.Map<str, CacheStatEntry> needs { std.sys.Fs } {
+    let text = cache_read_text(std.path.join(cache_dir, "stat-index.json"))
+    if text is .Some(body) {
+        let parsed = try {
+            std.json.decode<CacheStatIndex>(body)?
+        } catch {
+            std.json.Bad { .. } => return std.Map.new<str, CacheStatEntry>()
+        }
+        if parsed.schema_version == CACHE_STAT_INDEX_SCHEMA_VERSION {
+            return parsed.files
+        }
+    }
+    return std.Map.new<str, CacheStatEntry>()
+}
+
+priv fn cache_store_stat_index(cache_dir: str, move files: std.Map<str, CacheStatEntry>) -> bool needs { std.sys.Fs } {
+    let payload = CacheStatIndex { schema_version: CACHE_STAT_INDEX_SCHEMA_VERSION, files: files }
+    return cache_write_text(std.path.join(cache_dir, "stat-index.json"), std.json.encode(payload))
+}
+
+priv fn cache_stat_signature(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
+    let info = try {
+        std.sys.Fs.lstat(path)?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    return .Some((info.modified.ns, info.len))
+}
+
+priv fn cache_excluded_dir(name: str) -> bool {
+    return name == ".git" || name == ".godot" || name == ".gd-tools"
+        || name == ".vscode" || name == ".idea" || name == "__pycache__"
+}
+
+/// Case-insensitive ASCII suffix check for import-relevant file extensions.
+priv fn cache_ends_with_ci(value: str, suffix: str) -> bool {
+    if value.len() < suffix.len() {
+        return false
+    }
+    let start = value.len() - suffix.len()
+    let i: u64 = 0
+    while i < suffix.len() {
+        let a = value.byte(start + i)
+        let b = suffix.byte(i)
+        if a >= 65 && a <= 90 {
+            a = a + 32
+        }
+        if b >= 65 && b <= 90 {
+            b = b + 32
+        }
+        if a != b {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+priv fn cache_import_suffix(path: str) -> bool {
+    return cache_ends_with_ci(path, ".bmp") || cache_ends_with_ci(path, ".cfg") || cache_ends_with_ci(path, ".csv")
+        || cache_ends_with_ci(path, ".fbx") || cache_ends_with_ci(path, ".gd") || cache_ends_with_ci(path, ".gdextension")
+        || cache_ends_with_ci(path, ".gdshader") || cache_ends_with_ci(path, ".gdshaderinc") || cache_ends_with_ci(path, ".gltf")
+        || cache_ends_with_ci(path, ".glb") || cache_ends_with_ci(path, ".import") || cache_ends_with_ci(path, ".jpeg")
+        || cache_ends_with_ci(path, ".jpg") || cache_ends_with_ci(path, ".mp3") || cache_ends_with_ci(path, ".obj")
+        || cache_ends_with_ci(path, ".ogg") || cache_ends_with_ci(path, ".otf") || cache_ends_with_ci(path, ".png")
+        || cache_ends_with_ci(path, ".res") || cache_ends_with_ci(path, ".scn") || cache_ends_with_ci(path, ".svg")
+        || cache_ends_with_ci(path, ".theme") || cache_ends_with_ci(path, ".tres") || cache_ends_with_ci(path, ".tscn")
+        || cache_ends_with_ci(path, ".toml") || cache_ends_with_ci(path, ".ttf") || cache_ends_with_ci(path, ".wav")
+        || cache_ends_with_ci(path, ".webp") || cache_ends_with_ci(path, ".woff") || cache_ends_with_ci(path, ".woff2")
+}
+
+/// Deterministic walk of import-relevant project files, pruning tool dirs.
+priv fn cache_walk_import_inputs(dir: str, base: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => return
+    }
+    let dirs: Vec<str> = []
+    let files: Vec<str> = []
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        if entry.kind == std.sys.FileKind.Dir {
+            if !cache_excluded_dir(entry.clone().name) {
+                dirs.push(entry.clone().name.clone())
+            }
+        } else if entry.kind == std.sys.FileKind.File {
+            if cache_import_suffix(entry.clone().name) {
+                files.push(entry.clone().name.clone())
+            }
+        }
+        i = i + 1
+    }
+    dirs.sort()
+    files.sort()
+    let d: u64 = 0
+    while d < dirs.len() {
+        cache_walk_import_inputs(std.path.join(dir, dirs[d].clone()), base, mut out)
+        d = d + 1
+    }
+    let f: u64 = 0
+    while f < files.len() {
+        let full = std.path.join(dir, files[f].clone())
+        out.push(std.path.relative(base, full))
+        f = f + 1
+    }
+}
+
+/// Returns `true` when `text` is a whitespace-free GDScript identifier start.
+priv fn cache_gd_ident_start(ch: u32) -> bool {
+    return (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || ch == 95
+}
+
+priv fn cache_gd_ident_char(ch: u32) -> bool {
+    return cache_gd_ident_start(ch) || (ch >= 48 && ch <= 57)
+}
+
+priv fn cache_gd_is_open_bracket(text: str) -> bool {
+    return text == "(" || text == "[" || text == "{"
+}
+
+priv fn cache_gd_close_matches(open: str, close: str) -> bool {
+    return (open == "(" && close == ")") || (open == "[" && close == "]") || (open == "{" && close == "}")
+}
+
+priv struct CacheGdToken {
+    kind: str,
+    text: str,
+    col: u64
+}
+
+/// Tolerant GDScript lexer for declaration projection.
+/// Fails to `.None` on unterminated string literals so callers fall back to
+/// hashing the full file.
+priv fn cache_gd_lex(source: str) -> Option<Vec<CacheGdToken>> {
+    let tokens: Vec<CacheGdToken> = []
+    let index: u64 = 0
+    let col: u64 = 0
+    let len = source.len()
+    while index < len {
+        let decoded = std.text.decode_char(source, index)
+        let cp = decoded.c
+        let step = decoded.len
+        if cp == 13u32 || cp == 10u32 {
+            if cp == 13u32 && index + step < len && source.byte(index + step) == 10u8 {
+                tokens.push(CacheGdToken { kind: "newline", text: "\n", col: col })
+                index = index + 2
+            } else {
+                tokens.push(CacheGdToken { kind: "newline", text: "\n", col: col })
+                index = index + step
+            }
+            col = 0
+            continue
+        }
+        if cp == 32u32 || cp == 9u32 {
+            index = index + step
+            col = col + 1
+            continue
+        }
+        if cp == 35u32 {
+            while index < len {
+                let cur = std.text.decode_char(source, index)
+                if cur.c == 13u32 || cur.c == 10u32 {
+                    break
+                }
+                index = index + cur.len
+                col = col + 1
+            }
+            continue
+        }
+        if cp == 34u32 || cp == 39u32 {
+            let quote_char = std.text.from_scalar(cp)
+            let triple = index + 2 < len && source[index..index + 3] == "${quote_char}${quote_char}${quote_char}"
+            let delim: str = quote_char
+            let delim_len: u64 = 1
+            if triple {
+                delim = "${quote_char}${quote_char}${quote_char}"
+                delim_len = 3
+            }
+            let start_col = col
+            let pos = index + delim_len
+            let cur_col = col + delim_len
+            let closed = false
+            while pos < len {
+                let cur = std.text.decode_char(source, pos)
+                let cur_step = cur.len
+                if cur.c == 92u32 {
+                    if pos + cur_step >= len {
+                        return .None
+                    }
+                    let escaped = std.text.decode_char(source, pos + cur_step)
+                    pos = pos + cur_step + escaped.len
+                    cur_col = cur_col + 2
+                    continue
+                }
+                if pos + delim_len <= len && source[pos..pos + delim_len] == delim {
+                    pos = pos + delim_len
+                    cur_col = cur_col + delim_len
+                    closed = true
+                    break
+                }
+                if !triple && (cur.c == 13u32 || cur.c == 10u32) {
+                    break
+                }
+                pos = pos + cur_step
+                cur_col = cur_col + 1
+            }
+            if !closed {
+                return .None
+            }
+            tokens.push(CacheGdToken { kind: "string", text: source[index..pos].clone(), col: start_col })
+            index = pos
+            col = cur_col
+            continue
+        }
+        if cache_gd_ident_start(cp) {
+            let start = index
+            let start_col = col
+            while index < len {
+                let next = std.text.decode_char(source, index)
+                if !cache_gd_ident_char(next.c) {
+                    break
+                }
+                index = index + next.len
+                col = col + 1
+            }
+            tokens.push(CacheGdToken { kind: "ident", text: source[start..index].clone(), col: start_col })
+            continue
+        }
+        tokens.push(CacheGdToken { kind: "other", text: std.text.from_scalar(cp), col: col })
+        index = index + step
+        col = col + 1
+    }
+    return .Some(tokens)
+}
+
+priv fn cache_gd_needs_space(previous: str, current: str) -> bool {
+    if previous == "@" || previous == "(" || previous == "[" || previous == "{" || previous == "." {
+        return false
+    }
+    if current == ")" || current == "]" || current == "}" || current == "."
+        || current == "," || current == ":" || current == "(" || current == "[" {
+        return false
+    }
+    return true
+}
+
+priv fn cache_gd_normalize(tokens: Vec<CacheGdToken>, start: u64, end: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i = start
+    while i < end {
+        if i > start {
+            let prev = tokens[i - 1].clone().text
+            if cache_gd_needs_space(prev, tokens[i].clone().text) {
+                out.push_str(" ")
+            }
+        }
+        out.push_str(tokens[i].clone().text)
+        i = i + 1
+    }
+    return out.to_str() ?? ""
+}
+
+priv fn cache_gd_matching_bracket(tokens: Vec<CacheGdToken>, start: u64) -> Option<u64> {
+    let stack: Vec<str> = []
+    let i = start
+    while i < tokens.len() {
+        let tok = tokens[i].clone()
+        if tok.kind == "other" {
+            if cache_gd_is_open_bracket(tok.clone().text) {
+                stack.push(tok.clone().text.clone())
+            } else {
+                let close = tok.clone().text
+                if close == ")" || close == "]" || close == "}" {
+                    if stack.len() == 0 {
+                        return .None
+                    }
+                    let open = stack.pop() ?? ""
+                    if !cache_gd_close_matches(open, close) {
+                        return .None
+                    }
+                    if stack.len() == 0 {
+                        return .Some(i)
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    return .None
+}
+
+/// Projects one `@annotation` at `index`; `.None` signals malformed input.
+priv fn cache_gd_project_annotation(tokens: Vec<CacheGdToken>, index: u64) -> Option<(str, u64)> {
+    if index + 1 >= tokens.len() {
+        return .None
+    }
+    if tokens[index + 1].clone().kind != "ident" {
+        return .None
+    }
+    let name = tokens[index + 1].clone().text
+    let cursor = index + 2
+    let has_args = cursor < tokens.len() && tokens[cursor].clone().text == "("
+    let end = cursor
+    if has_args {
+        let closing = cache_gd_matching_bracket(tokens, cursor)
+        if closing is .None {
+            return .None
+        }
+        end = (closing ?? cursor) + 1
+    }
+    if name == "icon" {
+        if !has_args {
+            return .None
+        }
+        return .Some((cache_gd_normalize(tokens, index, end), end))
+    }
+    if name == "tool" {
+        return .Some((cache_gd_normalize(tokens, index, end), end))
+    }
+    return .Some(("", end))
+}
+
+priv fn cache_gd_project_statement(tokens: Vec<CacheGdToken>, start: u64, end: u64, top_level: bool) -> Option<str> {
+    if !top_level || end <= start {
+        return .Some("")
+    }
+    let index = start
+    let parts: Vec<str> = []
+    while index < end && tokens[index].clone().text == "@" {
+        let projected = cache_gd_project_annotation(tokens, index)
+        if projected is .None {
+            return .None
+        }
+        let pair = projected ?? ("", index)
+        if pair.0 != "" {
+            parts.push(pair.0.clone())
+        }
+        index = pair.1
+    }
+    if index < end {
+        let keyword = tokens[index].clone()
+        if keyword.kind == "ident" && (keyword.text == "class_name" || keyword.text == "extends" || keyword.text == "tool") {
+            if keyword.text == "class_name" {
+                if end - index < 2 || tokens[index + 1].clone().kind != "ident" {
+                    return .None
+                }
+                let next = tokens[index + 1].clone().text
+                if next == "class_name" || next == "extends" || next == "tool" {
+                    return .None
+                }
+            } else if keyword.text == "extends" && end - index < 2 {
+                return .None
+            }
+            parts.push(cache_gd_normalize(tokens, index, end))
+        }
+    }
+    return .Some(std.text.join(parts, "\n"))
+}
+
+/// Declaration projection covering `class_name`, `extends`, `@icon`, and
+/// `tool`/`@tool`; comments and bodies do not affect the import cache key.
+priv fn cache_gd_declaration_projection(source: str) -> Option<str> {
+    let body = source
+    if body.len() >= 3 && body.byte(0) == 0xef && body.byte(1) == 0xbb && body.byte(2) == 0xbf {
+        body = body[3..body.len()]
+    }
+    let tokens = cache_gd_lex(body)
+    if tokens is .None {
+        return .None
+    }
+    let toks = tokens ?? []
+    let declarations: Vec<str> = []
+    let statement_start: u64 = 0
+    let brackets: Vec<str> = []
+    let top_level = false
+    let in_statement = false
+    let i: u64 = 0
+    while i < toks.len() {
+        let tok = toks[i].clone()
+        if tok.kind == "newline" {
+            if in_statement {
+                let continued = toks[i - 1].clone().text == "\\"
+                if brackets.len() == 0 && !continued {
+                    let projection = cache_gd_project_statement(toks, statement_start, i, top_level)
+                    if projection is .None {
+                        return .None
+                    }
+                    let text = projection ?? ""
+                    if text != "" {
+                        declarations.push(text.clone())
+                    }
+                    in_statement = false
+                    top_level = false
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if !in_statement {
+            statement_start = i
+            top_level = tok.col == 0
+            in_statement = true
+        }
+        if tok.kind == "other" {
+            if cache_gd_is_open_bracket(tok.clone().text) {
+                brackets.push(tok.clone().text.clone())
+            } else {
+                let close = tok.clone().text
+                if close == ")" || close == "]" || close == "}" {
+                    if brackets.len() == 0 {
+                        return .None
+                    }
+                    let open = brackets.pop() ?? ""
+                    if !cache_gd_close_matches(open, close) {
+                        return .None
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    if brackets.len() > 0 {
+        return .None
+    }
+    if in_statement {
+        if toks[toks.len() - 1].clone().text == "\\" {
+            return .None
+        }
+        let projection = cache_gd_project_statement(toks, statement_start, toks.len(), top_level)
+        if projection is .None {
+            return .None
+        }
+        let text = projection ?? ""
+        if text != "" {
+            declarations.push(text.clone())
+        }
+    }
+    return .Some(std.text.join(declarations, "\n"))
+}
+
+/// Digest one import-relevant file; `.gd` scripts use declaration projection.
+priv fn cache_digest_import_file(path: str) -> str needs { std.sys.Fs } {
+    if cache_ends_with_ci(path, ".gd") {
+        let source = cache_read_text(path)
+        if source is .None {
+            return "absent"
+        }
+        let projection = cache_gd_declaration_projection(source ?? "")
+        if projection is .Some(text) {
+            let projection_text: str = text.clone()
+            return cache_hash_text("${CACHE_GD_DECLARATION_PREFIX}${projection_text}")
+        }
+        return cache_hash_file(path)
+    }
+    return cache_hash_file(path)
+}
+
+/// Returns one import input's digest, reusing a recorded digest when its
+/// `(mtime_ns, size)` signature is unchanged.
+priv fn cache_digest_with_stat(path: str, relative: str, previous: std.Map<str, CacheStatEntry>, mut current: std.Map<str, CacheStatEntry>) -> str needs { std.sys.Fs } {
+    let signature = cache_stat_signature(path)
+    if signature is .Some((mtime, size)) {
+        let entry = previous.lookup(relative.clone())
+        if entry is .Some(cached) {
+            if cached.mtime_ns == mtime && cached.size == size {
+                current.insert(relative.clone(), cached.clone())
+                return cached.digest.clone()
+            }
+        }
+    }
+    let digest = cache_digest_import_file(path)
+    if signature is .Some((mtime, size)) {
+        current.insert(relative.clone(), CacheStatEntry { mtime_ns: mtime, size: size, digest: digest.clone() })
+    }
+    return digest
+}
+
+/// Computes the upstream-compatible import freshness cache key and refreshes
+/// the `(mtime_ns, size)` stat index.
+priv fn cache_compute_import_key(project_root: str, godot_version: str, cache_dir: str) -> str needs { std.sys.Fs } {
+    let previous = cache_load_stat_index(cache_dir)
+    let current: std.Map<str, CacheStatEntry> = std.Map.new<str, CacheStatEntry>()
+    let components: Vec<str> = ["schema:2", "godot:${godot_version}"]
+
+    components.push("project.godot:${cache_digest_with_stat(std.path.join(project_root, "project.godot"), "project.godot", previous, mut current)}")
+    let inputs: Vec<str> = []
+    cache_walk_import_inputs(project_root, project_root, mut inputs)
+    inputs.sort()
+    let i: u64 = 0
+    while i < inputs.len() {
+        let relative = inputs[i].clone()
+        let digest = cache_digest_with_stat(std.path.join(project_root, relative.clone()), relative.clone(), previous, mut current)
+        components.push("${relative}:${digest}")
+        i = i + 1
+    }
+    let changed = previous.len() != current.len()
+    if !changed {
+        let keys = previous.keys_view()
+        let k: u64 = 0
+        while k < keys.len() {
+            let old = previous.lookup(keys[k].clone())
+            let new = current.lookup(keys[k].clone())
+            if old is .None || new is .None {
+                changed = true
+                break
+            }
+            let a = old ?? CacheStatEntry { mtime_ns: 0, size: 0, digest: "" }
+            let b = new ?? CacheStatEntry { mtime_ns: 0, size: 0, digest: "" }
+            if a.mtime_ns != b.mtime_ns || a.size != b.size || a.digest != b.digest {
+                changed = true
+                break
+            }
+            k = k + 1
+        }
+    }
+    if changed {
+        cache_store_stat_index(cache_dir, current)
+    }
+    return cache_hash_text(std.text.join(components, "\n"))
+}
+
+/// Reports whether the last successful import still matches `cache_key`.
+priv fn cache_check_import(cache_dir: str, cache_key: str, project_root: str) -> bool needs { std.sys.Fs } {
+    if !cache_is_dir(std.path.join(project_root, ".godot")) {
+        return false
+    }
+    let text = cache_read_text(std.path.join(cache_dir, "state.json"))
+    if text is .Some(body) {
+        let parsed = try {
+            std.json.decode<CacheImportState>(body)?
+        } catch {
+            std.json.Bad { .. } => return false
+        }
+        return parsed.schema_version == CACHE_IMPORT_SCHEMA_VERSION && parsed.cache_key == cache_key
+    }
+    return false
+}
+
+@derive(std.Json)
+priv struct CacheImportState {
+    schema_version: u64,
+    cache_key: str
+}
+
+/// Atomically persists successful import freshness, failing open.
+priv fn cache_store_import(cache_dir: str, move cache_key: str) -> bool needs { std.sys.Fs } {
+    let payload = CacheImportState { schema_version: CACHE_IMPORT_SCHEMA_VERSION, cache_key: cache_key }
+    return cache_write_text(std.path.join(cache_dir, "state.json"), std.json.encode(payload))
+}
+
+/// Computes the upstream-compatible preflight cache key from discovered suites.
+priv fn cache_compute_preflight_key(suites: Vec<NativeSuite>, project_root: str, godot_version: str) -> str needs { std.sys.Fs } {
+    let components: Vec<str> = ["schema:2", "godot:${godot_version}"]
+    let i: u64 = 0
+    while i < suites.len() {
+        let suite = suites[i].clone()
+        components.push(cache_suite_key_json(suite.clone()))
+        let source = cache_resolve_res_path(suite.clone().path, project_root)
+        components.push("${suite.clone().path}:${cache_hash_file(source)}")
+        i = i + 1
+    }
+    components.push("project.godot:${cache_hash_file(std.path.join(project_root, "project.godot"))}")
+    let addon_dir = std.path.join(project_root, "addons/gd-tools-test")
+    let entries = try {
+        std.sys.Fs.list(addon_dir)?
+    } catch {
+        std.sys.IoError { .. } => return cache_hash_text(std.text.join(components, "\n"))
+    }
+    let scripts: Vec<str> = []
+    let j: u64 = 0
+    while j < entries.len() {
+        let entry = entries[j].clone()
+        if entry.kind == std.sys.FileKind.File && cache_import_suffix(entry.clone().name) && entry.clone().name.ends_with(".gd") {
+            scripts.push(entry.clone().name.clone())
+        }
+        j = j + 1
+    }
+    scripts.sort()
+    let k: u64 = 0
+    while k < scripts.len() {
+        let relative = "addons/gd-tools-test/${scripts[k].clone()}"
+        components.push("${relative}:${cache_hash_file(std.path.join(project_root, relative.clone()))}")
+        k = k + 1
+    }
+    return cache_hash_text(std.text.join(components, "\n"))
+}
+
+@derive(std.Json)
+priv struct CachePreflightEnvelope {
+    schema_version: u64,
+    cache_key: str,
+    result: str,
+    integration_dependencies: std.Map<str, str>
+}
+
+/// Re-validates resolved `INTEGRATION` assets stored with a cached result.
+priv fn cache_integration_dependencies_current(deps: std.Map<str, str>, project_root: str) -> bool needs { std.sys.Fs } {
+    let keys = deps.keys_view()
+    let i: u64 = 0
+    while i < keys.len() {
+        let path = keys[i].clone()
+        if !path.starts_with("res://") {
+            return false
+        }
+        let expected = deps.lookup(path.clone()) ?? ""
+        if cache_hash_file(cache_resolve_res_path(path, project_root)) != expected {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// Reads a cached preflight result, failing open to `.None` on every error.
+priv fn cache_load_preflight(cache_dir: str, cache_key: str, project_root: str) -> Option<NativePreflightResult> needs { std.sys.Fs } {
+    let text = cache_read_text(std.path.join(cache_dir, "${cache_key}.json"))
+    if text is .None {
+        return .None
+    }
+    let parsed = try {
+        std.json.decode<CachePreflightEnvelope>(text ?? "")?
+    } catch {
+        std.json.Bad { .. } => return .None
+    }
+    if parsed.schema_version != CACHE_PREFLIGHT_SCHEMA_VERSION || parsed.cache_key != cache_key {
+        return .None
+    }
+    let deps = parsed.clone().integration_dependencies
+    if deps.len() > 0 && !cache_integration_dependencies_current(deps, project_root) {
+        return .None
+    }
+    let result = try {
+        Option.Some(parse_native_preflight_result(parsed.clone().result)?)
+    } catch {
+        ProtocolError { .. } => Option<NativePreflightResult>.None
+    }
+    return result
+}
+
+/// Atomically stores a successful preflight result with its resolved
+/// `INTEGRATION` asset hashes, failing open on errors.
+priv fn cache_store_preflight(cache_dir: str, cache_key: str, result: NativePreflightResult, project_root: str) -> bool needs { std.sys.Fs } {
+    let deps: std.Map<str, str> = std.Map.new<str, str>()
+    let paths = cache_integration_paths(result.clone())
+    let i: u64 = 0
+    while i < paths.len() {
+        deps.insert(paths[i].clone(), cache_hash_file(cache_resolve_res_path(paths[i].clone(), project_root)))
+        i = i + 1
+    }
+    let payload = CachePreflightEnvelope {
+        schema_version: CACHE_PREFLIGHT_SCHEMA_VERSION,
+        cache_key: cache_key.clone(),
+        result: native_preflight_result_json_text(result.clone()),
+        integration_dependencies: deps
+    }
+    return cache_write_text(std.path.join(cache_dir, "${cache_key}.json"), std.json.encode(payload))
+}
+
+priv fn cache_materialize_preflight_artifacts(run_dir: str, manifest: NativeManifest, result: NativePreflightResult) -> bool needs { std.sys.Fs } {
+    let manifest_ok = cache_write_text(std.path.join(run_dir, native_preflight_manifest_name()), native_manifest_json(manifest))
+    if !manifest_ok {
+        return false
+    }
+    return cache_write_text(std.path.join(run_dir, native_preflight_result_name()), native_preflight_result_json_text(result))
+}
+
+priv fn native_preflight_result_json_text(result: NativePreflightResult) -> str {
+    let body: std.bytes.Bytes = std.bytes.Bytes.new()
+    body.push_str("{\"protocol_version\":4,\"status\":")
+    body.push_str(native_json_string(native_preflight_status_text(result.clone().status)))
+    body.push_str(",\"suites\":[")
+    let suites = result.clone().suites
+    let i: u64 = 0
+    while i < suites.len() {
+        if i > 0 {
+            body.push_str(",")
+        }
+        body.push_str(native_suite_json(suites[i].clone()))
+        i = i + 1
+    }
+    body.push_str("],\"error\":")
+    body.push_str(native_json_option_string(result.clone().error))
+    body.push_str("}")
+    return body.to_str() ?? ""
+}
+
+/// Resolves the preflight through the cache; on a hit materializes the run's
+/// manifest/result artifacts so the artifact index contract stays identical.
+priv fn native_run_preflight_cached(project_root: str, manifest: NativeManifest, godot_binary: str, godot_version: str, run_dir: str, cache_dir: str, timeout_seconds: i64, use_cache: bool) -> NativePreflightOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { PreflightError, NativeInterruptError } {
+    if !use_cache {
+        return native_run_preflight(project_root, manifest, godot_binary, run_dir, timeout_seconds)?
+    }
+    let cache_key = cache_compute_preflight_key(manifest.clone().suites, project_root, godot_version)
+    let cached = cache_load_preflight(cache_dir, cache_key.clone(), project_root)
+    if cached is .Some(result) {
+        if cache_materialize_preflight_artifacts(run_dir, manifest.clone(), result.clone()) {
+            return NativePreflightOutcome {
+                result: result,
+                manifest_path: std.path.join(run_dir, native_preflight_manifest_name()),
+                result_path: std.path.join(run_dir, native_preflight_result_name()),
+                log_path: std.path.join(run_dir, native_preflight_log_name()),
+                stdout: "",
+                stderr: ""
+            }
+        }
+    }
+    let fresh = native_run_preflight(project_root, manifest, godot_binary, run_dir, timeout_seconds)?
+    if native_preflight_status_text(fresh.clone().result.status) == "ok" {
+        cache_store_preflight(cache_dir, cache_key, fresh.clone().result, project_root)
+    }
+    return fresh
+}
+
+/// Ensures the project is imported, using the import freshness cache when
+/// enabled. A failed import never updates the cache.
+priv fn native_ensure_project_imported(project_root: str, godot_binary: str, godot_version: str, timeout_seconds: i64, no_cache: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals } fails { PreflightError, NativeInterruptError } {
+    let cache_dir = std.path.join(project_root, ".gd-tools/native/import-cache")
+    let cache_key: Option<str> = if no_cache {
+        Option<str>.None
+    } else {
+        Option<str>.Some(cache_compute_import_key(project_root, godot_version, cache_dir))
+    }
+    if cache_key is .Some(key) {
+        if cache_check_import(cache_dir, key.clone(), project_root) {
+            return
+        }
+    }
+    native_import_project(project_root, godot_binary, timeout_seconds)?
+    if cache_key is .Some(key) {
+        cache_store_import(cache_dir, key.clone())
+    }
+    return
+}

@@ -463,17 +463,15 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     // Project import (FR-7): a completed nonzero exit is not fatal on its own.
     // An interrupt during the import must stop the run before the run directory
     // is created, on the shared interrupt path (FR-17).
-    let import_failure: Option<str> = try {
-        native_import_project(root.clone(), godot.clone().path, settings.clone().process_timeout_seconds)?
-        .None
+    try {
+        native_ensure_project_imported(root.clone(), godot.clone().path, godot.clone().version, settings.clone().process_timeout_seconds, options.clone().no_cache)?
     } catch {
-        PreflightError { message, .. } => .Some(message.clone()),
+        PreflightError { message, .. } => {
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+        }
         NativeInterruptError { message } => {
             return test_interrupt_failure(root_json, message.clone())
         }
-    }
-    if import_failure is .Some(detail) {
-        return test_infrastructure_failure(root_json, test_infrastructure_code(), detail.clone(), 2)
     }
     // Protocol v4 preflight (FR-8).
     let run_id = test_run_id()
@@ -485,15 +483,8 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         suites: test_suite_manifest(discovered.clone()),
         coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
     }
-    let manifest_path = std.path.join(run_dir.clone(), native_preflight_manifest_name())
-    let result_path = std.path.join(run_dir.clone(), native_preflight_result_name())
-    let log_path = std.path.join(run_dir.clone(), native_preflight_log_name())
-    let prepared = native_prepare_preflight_files(run_dir.clone(), manifest_path.clone(), manifest.clone(), result_path.clone(), log_path.clone())
-    if prepared is .Some(detail) {
-        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
-    }
     let preflight = try {
-        native_run_preflight(root.clone(), manifest.clone(), godot.clone().path, run_dir.clone(), settings.clone().process_timeout_seconds)?
+        native_run_preflight_cached(root.clone(), manifest.clone(), godot.clone().path, godot.clone().version, run_dir.clone(), std.path.join(root.clone(), ".gd-tools/native/preflight-cache"), settings.clone().process_timeout_seconds, !options.clone().no_cache)?
     } catch {
         PreflightError { message, .. } => {
             return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
