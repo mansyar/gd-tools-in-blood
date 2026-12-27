@@ -33,7 +33,6 @@
 | RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
-| RM-27 | Add native parity comparators to the CI contract job | chore | medium | 20261224-native-test-runner-vertical-slice | — | implement:20261224-native-test-runner-vertical-slice |
 | RM-28 | Add persistent lint cache and parallel worker execution | feature | medium | 20261224-native-linter | — | implement:20261224-native-linter |
 | RM-29 | Add persistent format cache and parallel worker execution | feature | medium | 20261226-native-formatter | — | implement:20261226-native-formatter |
 

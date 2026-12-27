@@ -114,7 +114,7 @@ remains RM-15.
 ## Debt
 
 - F11, F12 — two Low legacy-GUT oracle-fidelity edge cases, deferred to a
-  follow-up track (RM-28 proposed); non-blocking under `review.strict: false`.
+  follow-up track (new roadmap item proposed); non-blocking under `review.strict: false`.
 
 ## Doc sync
 
