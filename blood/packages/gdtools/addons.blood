@@ -1,0 +1,157 @@
+// `addons`, `addons status [--check]`, and `addons update [--dry-run]`.
+//
+// Status rows, JSON envelope keys, and human stderr text match the pinned
+// Python oracle. Updates use the shared managed addon installer, which
+// backs up modified files to `.backups/<name>.bak` before overwriting.
+namespace gdtools;
+
+/// Parsed `addons` subcommand.
+priv enum AddonsAction {
+    Status { check: bool },
+    Update { dry_run: bool }
+}
+
+/// Parse `addons` arguments; `None` means a usage error with the given text.
+priv fn addons_parse_args(args: Vec<str>) -> Option<AddonsAction> {
+    if args.is_empty() {
+        return .Some(AddonsAction.Status { check: false })
+    }
+    let sub = args[0].clone()
+    if sub == "status" {
+        let check = false
+        let i: u64 = 1
+        while i < args.len() {
+            let arg = args[i].clone()
+            if arg == "--check" {
+                check = true
+            } else {
+                return .None
+            }
+            i = i + 1
+        }
+        .Some(AddonsAction.Status { check: check })
+    } else if sub == "update" {
+        let dry_run = false
+        let i: u64 = 1
+        while i < args.len() {
+            let arg = args[i].clone()
+            if arg == "--dry-run" {
+                dry_run = true
+            } else {
+                return .None
+            }
+            i = i + 1
+        }
+        .Some(AddonsAction.Update { dry_run: dry_run })
+    } else if sub == "--help" || sub == "-h" {
+        .Some(AddonsAction.Status { check: false })
+    } else {
+        .None
+    }
+}
+
+/// Emit an `addons` usage error with the shared envelope contract.
+priv fn addons_usage_error(root_json: bool, bad: str) -> u8 needs { std.sys.Stdio } {
+    let message = "No such option '$bad'."
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [no_such_option_entry(bad.clone())]
+        let _unused = write_stdout(serialize_envelope(build_envelope("addons", 2, "", [], errors)))
+    }
+    2
+}
+
+/// Emit an `addons` runtime failure with the shared envelope contract.
+priv fn addons_runtime_error(root_json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [command_error_entry("addons", 1)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("addons", 1, "", [], errors)))
+    }
+    1
+}
+
+/// Handle `addons status [--check]`.
+priv fn addons_run_status(root: str, root_json: bool, check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let rows = collect_all_addon_statuses(root.clone())
+    let needs = addons_needing_update(rows.clone())
+    let all_current = needs.is_empty()
+    let exit_code: u8 = if check && !all_current { 1 } else { 0 }
+
+    let _unused = write_stderr(addons_status_human(rows.clone(), check))
+    if root_json {
+        let check_text = if check { "true" } else { "false" }
+        let all_text = if all_current { "true" } else { "false" }
+        let data = "{\"cli_version\": \"${release_version()}\", \"addons\": ${addon_statuses_json(rows.clone())}, \"all_current\": $all_text, \"needs_update\": ${addons_json_string_array(needs.clone())}, \"check\": $check_text}"
+        let errors: Vec<EnvelopeError> = []
+        if exit_code == 1 {
+            errors.push(command_error_entry("addons", 1))
+        }
+        let _unused = write_stdout(serialize_envelope(build_envelope("addons", exit_code, data, [], errors)))
+    }
+    exit_code
+}
+
+/// Handle `addons update [--dry-run]`.
+priv fn addons_run_update(root: str, root_json: bool, dry_run: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let before = collect_all_addon_statuses(root.clone())
+    let planned = addons_needing_update(before.clone())
+    let skipped: Vec<str> = []
+    for i in 0..before.len() {
+        if before[i].status == "newer" {
+            skipped.push(before[i].name.clone())
+        }
+    }
+    let updated: Vec<str> = []
+    let warning_text = ""
+    if !dry_run {
+        for i in 0..planned.len() {
+            let name = planned[i].clone()
+            let result = try {
+                managed_addon_install(root, name)?
+            } catch {
+                AddonError.Message(msg) => return addons_runtime_error(root_json, msg.clone())
+            }
+            for j in 0..result.warnings.len() {
+                warning_text = "$warning_text${result.warnings[j]}\n"
+            }
+            updated.push(name.clone())
+            let _unused = write_stderr("[OK] Updated $name\n")
+        }
+    } else {
+        for i in 0..planned.len() {
+            let _unused = write_stderr("Would update: ${planned[i].clone()}\n")
+        }
+    }
+    if !warning_text.is_empty() {
+        let _unused = write_stderr(warning_text)
+    }
+
+    let rows = if dry_run { before.clone() } else { collect_all_addon_statuses(root.clone()) }
+    let all_current = addons_needing_update(rows.clone()).is_empty()
+    if !dry_run && updated.is_empty() && planned.is_empty() {
+        let _unused = write_stderr("All managed addons are current\n")
+    }
+    if root_json {
+        let dry_text = if dry_run { "true" } else { "false" }
+        let all_text = if all_current { "true" } else { "false" }
+        let data = "{\"cli_version\": \"${release_version()}\", \"dry_run\": $dry_text, \"planned\": ${addons_json_string_array(planned.clone())}, \"updated\": ${addons_json_string_array(updated.clone())}, \"skipped\": ${addons_json_string_array(skipped.clone())}, \"addons\": ${addon_statuses_json(rows.clone())}, \"all_current\": $all_text}"
+        let _unused = write_stdout(serialize_envelope(build_envelope("addons", 0, data, [], [])))
+    }
+    0
+}
+
+/// Dispatch the `addons` family with already-parsed root options.
+pub fn run_addons_command(root_json: bool, explicit: Option<str>, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let action = addons_parse_args(args.clone())
+    if action is .None {
+        let bad = if args.is_empty() { "addons" } else { args[0].clone() }
+        return addons_usage_error(root_json, bad.clone())
+    }
+    let root = doctor_root(explicit.clone())
+    let parsed = action.unwrap_or(AddonsAction.Status { check: false })
+    match parsed {
+        AddonsAction.Status { check } => addons_run_status(root.clone(), root_json, check),
+        AddonsAction.Update { dry_run } => addons_run_update(root.clone(), root_json, dry_run)
+    }
+}
