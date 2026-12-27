@@ -10,11 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from gdtoolkit.parser import parser
 
@@ -83,8 +84,49 @@ def _mismatch(
     }
 
 
+def _run_vector_probe(
+    binary: Path | Sequence[str],
+    input_paths: list[Path],
+    timeout: int,
+) -> dict[str, dict[str, Any]]:
+    """Run a probe path or explicit command list and return observations."""
+    if isinstance(binary, Path):
+        return _run_probe(binary.resolve(), input_paths, timeout)
+    argv = [str(part) for part in binary]
+    env = os.environ.copy()
+    env.update(
+        {
+            "GD_TOOLS_NO_UPDATE_CHECK": "1",
+            "NO_COLOR": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+    )
+    completed = subprocess.run(
+        [*argv, "--batch", *(str(path) for path in input_paths)],
+        cwd=str(Path(argv[0]).parent),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        timeout=timeout,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise AssertionError(f"probe exited with status {completed.returncode}: {detail}")
+    payload = json.loads(completed.stdout.decode("utf-8"))
+    if not isinstance(payload, dict) or not isinstance(
+        payload.get("inputs"), list
+    ):
+        raise AssertionError("probe output must be an object with an inputs list")
+    return {
+        item["path"]: item
+        for item in payload["inputs"]
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    }
+
+
 def compare_vector_observations(
-    binary: Path,
+    binary: Path | Sequence[str],
     root: Path | None = None,
     *,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
@@ -92,7 +134,8 @@ def compare_vector_observations(
     """Compare native probe observations against exact oracle vectors.
 
     Args:
-        binary: Path to the native parser probe executable.
+        binary: Path to the native parser probe executable, or an explicit
+            command list for interpreters (portable on Windows).
         root: Repository root; defaults to the installed oracle root.
         timeout: Probe subprocess timeout in seconds.
 
@@ -105,7 +148,7 @@ def compare_vector_observations(
     input_paths = [
         (base / vector["fixture"]).resolve() for vector in vectors
     ]
-    observations = _run_probe(binary.resolve(), input_paths, timeout)
+    observations = _run_vector_probe(binary, input_paths, timeout)
     mismatches: list[dict[str, Any]] = []
     for vector, path in zip(vectors, input_paths):
         observation = observations.get(str(path))
@@ -275,16 +318,16 @@ class ParserDiagnosticVectorsTests(unittest.TestCase):
             vector["id"]: vector["expected_error"] for vector in vectors
         }
         probe_script = (
-            f"#!{sys.executable}\n"
             "import json\n"
             "import os\n"
             "import sys\n"
+            "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
             "assert args and args[0] == '--batch'\n"
             "errors = json.loads(os.environ['VECTOR_ERRORS'])\n"
             "inputs = []\n"
             "for path in args[1:]:\n"
-            "    vector = path.rsplit('/', 1)[-1][:-3]\n"
+            "    vector = Path(path).stem\n"
             "    inputs.append({\n"
             "        'path': path,\n"
             "        'status': 'error',\n"
@@ -299,11 +342,11 @@ class ParserDiagnosticVectorsTests(unittest.TestCase):
         os.environ["VECTOR_ERRORS"] = json.dumps(errors)
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                binary = Path(tmp) / "dummy-probe"
-                binary.write_text(probe_script, encoding="utf-8")
-                os.chmod(binary, 0o755)
+                probe = Path(tmp) / "dummy_probe.py"
+                probe.write_text(probe_script, encoding="utf-8")
+                command = [sys.executable, str(probe)]
                 result = compare_vector_observations(
-                    binary, repository_root(), timeout=30
+                    command, repository_root(), timeout=30
                 )
                 self.assertEqual(result["status"], "ok")
                 self.assertEqual(result["checked"], len(vectors))
@@ -314,7 +357,7 @@ class ParserDiagnosticVectorsTests(unittest.TestCase):
                 errors["issue2_semicolon_return_and"]["expected"] = ["_NL"]
                 os.environ["VECTOR_ERRORS"] = json.dumps(errors)
                 drifted = compare_vector_observations(
-                    binary, repository_root(), timeout=30
+                    command, repository_root(), timeout=30
                 )
                 self.assertEqual(drifted["status"], "mismatch")
                 self.assertEqual(

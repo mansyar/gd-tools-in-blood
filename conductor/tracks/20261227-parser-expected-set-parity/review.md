@@ -5,16 +5,15 @@
 - Branch: fix/20261227-parser-expected-set-parity
 - Range: d614932c11645e116d15dc80d2678878b67e4d07..HEAD
 - Date: 2026-12-27
-- Verdict: PASS WITH FINDINGS
+- Verdict: PASS
 
 ## Summary
 
 All four residual strict-diagnostic divergences (review findings F12–F15 / GitHub issues #1–#4)
 are fixed with exact oracle diagnostic vectors, Blood unit tests, docs sync, and full
 verification evidence. Requirements coverage is complete across FR-1..FR-5, NFR-1..NFR-3,
-and AC-1..AC-5. One Low Windows-portability finding in a newly added compat test helper
-was identified; it does not affect shipped code or Linux verification and is scheduled
-for mechanical resolution in Phase R1.
+and AC-1..AC-5. One Low Windows-portability finding (F1) in a newly added compat test
+helper was resolved in Phase R1 with full re-verification of every layer; no findings remain.
 
 ## Verification
 
@@ -58,7 +57,7 @@ unchanged, GitHub issues #1–#4 closed.
 
 | ID | File | Line | What | Why | Fix | Requirement | Test gap |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| F1 | `compat/tests/test_parser_diagnostic_vectors.py` | 287 | Dummy probe derives vector IDs via POSIX-only `path.rsplit('/', 1)[-1][:-3]` and is executed through a shebang (`#!{sys.executable}`). | New comparator drift test would fail on Windows (backslash paths and non-executable shebang scripts); Linux CI and shipped product code unaffected (Windows CI deferred, RM-18). | Use `Path(path).stem` in the probe and invoke it via `[sys.executable, str(probe)]` with a command-list-capable probe runner. | NFR-3 | none (the finding is itself a test portability defect) |
+| F1 (resolved in R1) | `compat/tests/test_parser_diagnostic_vectors.py` | 287 | Dummy probe derives vector IDs via POSIX-only `path.rsplit('/', 1)[-1][:-3]` and is executed through a shebang (`#!{sys.executable}`). | New comparator drift test would fail on Windows (backslash paths and non-executable shebang scripts); Linux CI and shipped product code unaffected (Windows CI deferred, RM-18). | Resolved: `Path(path).stem` in the probe, `_run_vector_probe` command-list support, and `[sys.executable, str(probe)]` invocation; `verification/phase-R1.md`. | NFR-3 | none (the finding is itself a test portability defect) |
 
 ## Plan compliance
 
@@ -76,13 +75,13 @@ recorded in phase evidence and `plan.md`. `git diff --check` clean.
 
 ## Debt
 
-None. F1 is scheduled for mechanical resolution in Phase R1.
+None. F1 was resolved in Phase R1 (`verification/phase-R1.md`).
 
 ## History
 
 | Round | Verdict | Counts | Fixed |
 | --- | --- | --- | --- |
-| 1 | PASS WITH FINDINGS | 0 Critical, 0 High, 0 Medium, 1 Low | Phase R1 scheduled for F1 |
+| 1 | PASS WITH FINDINGS | 0 Critical, 0 High, 0 Medium, 1 Low (F1) | F1 resolved in Phase R1 (trivial-fix fast path); final verdict PASS; full verification re-run |
 
 ## Doc sync
 
