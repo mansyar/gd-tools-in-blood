@@ -9,7 +9,7 @@
     "20261223-gdtoolkit-compatibility-oracle-harness"
   ],
   "created_at": "2026-12-27T09:09:45Z",
-  "updated_at": "2026-12-27T09:11:30Z",
+  "updated_at": "2026-12-27T09:15:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261227-parser-expected-set-parity",
@@ -17,11 +17,11 @@
   "base_sha": "d614932c11645e116d15dc80d2678878b67e4d07",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 0,
-    "tasks_total": 10,
-    "tasks_done": 0
+    "phases_verified": 1,
+    "tasks_total": 12,
+    "tasks_done": 4
   },
-  "last_checkpoint": null,
+  "last_checkpoint": "4ba6349",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

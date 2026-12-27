@@ -15,12 +15,15 @@
 - **Touches:** `compat/goldens/parser/*`, `compat/fixtures/parser/*`,
   `compat/tests/test_parser*.py`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests -k parser`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 4ba6349
+- **Evidence:** conductor/tracks/20261227-parser-expected-set-parity/verification/phase-1.md
 
-- [ ] **P1.T1: Add six exact oracle diagnostic vectors for issues #1–#4** — covers: FR-5
-  - [ ] **P1.T1.1:** Add semicolon expression and return cases (#1, #2) and inline lambda cases (#3)
-  - [ ] **P1.T1.2:** Add comparison-operator and attribute-dot pattern cases (#4)
-- [ ] **P1.T2: Record red-proof comparator mismatch baseline** — covers: AC-5
+- [x] **P1.T1: Add six exact oracle diagnostic vectors for issues #1–#4** — covers: FR-5
+  - [x] **P1.T1.1:** Add semicolon expression and return cases (#1, #2) and inline lambda cases (#3)
+  - [x] **P1.T1.2:** Add comparison-operator and attribute-dot pattern cases (#4)
+- [x] **P1.T2: Record red-proof comparator mismatch baseline** — covers: AC-5
 
 ## Phase 2: Suite-kind context for semicolon statements and returns
 
