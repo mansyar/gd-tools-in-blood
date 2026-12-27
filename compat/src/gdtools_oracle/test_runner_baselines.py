@@ -520,25 +520,25 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "id": "cli_test_flag_parallel_unknown",
             "category": "flag_validation",
             "description": (
-                "--parallel is deferred and rejected as an unknown option."
+                "--parallel 33 is rejected by the pinned oracle's range "
+                "validation."
             ),
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--parallel", "33"],
             "compare": pass_exact,
-            "native_expected": _native_unknown_option("--parallel"),
         },
         {
             "id": "cli_test_flag_compact_unknown",
             "category": "flag_validation",
             "description": (
-                "--compact is deferred and rejected as an unknown option."
+                "--compact is accepted by the pinned oracle and leaves the "
+                "JSON payload unchanged."
             ),
             "fixture": _project_fixture(),
             "cwd": "project",
             "argv": ["--json", "test", "--compact"],
             "compare": pass_exact,
-            "native_expected": _native_unknown_option("--compact"),
         },
         {
             "id": "cli_test_deploys_native_addon",

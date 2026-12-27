@@ -605,15 +605,16 @@ class AdditiveOracleVectorTests(unittest.TestCase):
                 expected["stderr"].removeprefix("Error: ").rstrip("\n"),
             )
         # The authored rejection format matches the pinned baseline's
-        # unknown-option vectors (three deferred flags plus two pre-RM-9a
-        # entries that must be reconciled when --parallel/--compact land).
+        # remaining deferred unknown-option vectors (--base, --watch, --shard);
+        # the two legacy --parallel/--compact divergences were retired when
+        # those flags landed in RM-9a.
         baseline_deferred = [
             vector for vector in self.baseline["cli_vectors"]
             if vector["expected"]["stderr"].startswith(
                 "Error: No such option '"
             )
         ]
-        self.assertEqual(len(baseline_deferred), 5)
+        self.assertEqual(len(baseline_deferred), 3)
         for vector in baseline_deferred:
             self.assertEqual(vector["expected"]["exit_code"], 2)
             self.assertTrue(

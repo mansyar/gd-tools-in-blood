@@ -147,6 +147,31 @@ priv fn test_config_runtime_failure(root_json: bool, config: GdToolsConfig) -> O
     return failure
 }
 
+/// Evaluate the declarative flag-validation table for one stage. The first
+/// error produces the pinned usage failure; warnings print outside JSON mode.
+priv fn test_flag_stage_failure(
+    root_json: bool,
+    options: TestCommandOptions,
+    stage: TestRuleStage
+) -> Option<u8> needs { std.sys.Env, std.sys.Stdio } {
+    let ci_value = std.sys.Env.var("CI") ?? ""
+    let result = validate_test_flags(
+        test_flag_state_from_options(options.clone()),
+        stage,
+        ci_value.clone()
+    )
+    if !root_json {
+        for warning in result.clone().warnings {
+            write_stdout("Warning: ${warning.clone()}\n")
+        }
+    }
+    if result.clone().errors.len() > 0 {
+        let first = result.errors[0].clone()
+        return .Some(test_validation_failure(root_json, first.code.clone(), first.message.clone(), first.exit_code))
+    }
+    .None
+}
+
 // ---------------------------------------------------------------------------
 // Manifest shaping
 // ---------------------------------------------------------------------------
@@ -312,6 +337,10 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     if runtime_failure is .Some(code) {
         return TestSetupOutcome.Failed { code: code }
     }
+    let pre_config = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PreConfig)
+    if pre_config is .Some(code) {
+        return TestSetupOutcome.Failed { code: code }
+    }
     let root = match resolve_root(options.clone().project, Option.Some(current_directory())) {
         RootOutcome.Found(found) => found,
         RootOutcome.Failed(message) => {
@@ -333,6 +362,10 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     if config_failure is .Some(code) {
         return TestSetupOutcome.Failed { code: code }
     }
+    let post_config = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PostConfig)
+    if post_config is .Some(code) {
+        return TestSetupOutcome.Failed { code: code }
+    }
     let settings = try {
         resolve_effective_settings(config.clone(), options.clone())?
     } catch {
@@ -350,6 +383,10 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     if !godot.clone().is_valid {
         let message = unsupported_godot_message(godot.clone().version)
         return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()) }
+    }
+    let pre_dispatch = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PreDispatch)
+    if pre_dispatch is .Some(code) {
+        return TestSetupOutcome.Failed { code: code }
     }
     return TestSetupOutcome.Ready { root: root.clone(), config: config.clone(), settings: settings.clone(), godot: godot.clone() }
 }
