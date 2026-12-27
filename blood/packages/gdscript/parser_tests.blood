@@ -865,3 +865,41 @@ test "inline lambda empty return before assignment expects expression tail after
     assert diag.previous_tokens[0].value == "if"
     assert diag.message == "Unexpected token Token('EQUAL', '=') at line 1, column 27. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('IF', 'if')."
 }
+
+test "pattern comparison RHS expects oracle comparison operator names" {
+    let diag = assert_rejected("func f():\n\tmatch x:\n\t\t1 < :", .UnexpectedToken)
+    assert diag_token_type(diag) == "COLON"
+    assert diag_token_value(diag) == ":"
+    assert diag.location.line == 3 && diag.location.column == 7 && diag.location.offset == 26
+    assert diag.expected.len() == 20
+    assert diag.has_expected("PLUS")
+    assert diag.has_expected("MINUS")
+    assert diag.has_expected("TILDE")
+    assert !diag.has_expected("BANG")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "LESSTHAN"
+    assert diag.previous_tokens[0].value == "<"
+    assert diag.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LESSTHAN', '<')."
+}
+
+test "pattern attribute dot RHS excludes tilde to match oracle" {
+    let diag = assert_rejected("func f():\n\tmatch x:\n\t\ta. :", .UnexpectedToken)
+    assert diag_token_type(diag) == "COLON"
+    assert diag_token_value(diag) == ":"
+    assert diag.location.line == 3 && diag.location.column == 6 && diag.location.offset == 25
+    assert diag.expected.len() == 17
+    assert !diag.has_expected("TILDE")
+    assert !diag.has_expected("PLUS")
+    assert !diag.has_expected("BANG")
+    assert !diag.has_expected("MINUS")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "DOT"
+    assert diag.previous_tokens[0].value == "."
+    assert diag.message == "Unexpected token Token('COLON', ':') at line 3, column 6. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, _NL, __ANON_6. Previous tokens: Token('DOT', '.')."
+
+    let dot_after_comparison = assert_rejected("func f():\n\tmatch x:\n\t\t1 < a. :", .UnexpectedToken)
+    assert dot_after_comparison.expected.len() == 17
+    assert !dot_after_comparison.has_expected("TILDE")
+    assert !dot_after_comparison.has_expected("PLUS")
+    assert dot_after_comparison.message == "Unexpected token Token('COLON', ':') at line 3, column 10. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, _NL, __ANON_6. Previous tokens: Token('DOT', '.')."
+}

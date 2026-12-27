@@ -2887,6 +2887,8 @@ priv struct PatternAtomContext {
     at_element_start: bool,
     allow_bang: bool,
     allow_minus: bool,
+    allow_plus: bool,
+    allow_tilde: bool,
     in_list: bool,
     in_dict: bool
 }
@@ -2896,16 +2898,25 @@ priv fn pattern_element_context(in_list: bool, in_dict: bool) -> PatternAtomCont
         at_element_start: true,
         allow_bang: true,
         allow_minus: true,
+        allow_plus: false,
+        allow_tilde: true,
         in_list: in_list,
         in_dict: in_dict
     }
 }
 
-priv fn pattern_operator_context(allow_bang: bool, allow_minus: bool) -> PatternAtomContext {
+priv fn pattern_operator_context(
+    allow_bang: bool,
+    allow_minus: bool,
+    allow_plus: bool,
+    allow_tilde: bool
+) -> PatternAtomContext {
     PatternAtomContext {
         at_element_start: false,
         allow_bang: allow_bang,
         allow_minus: allow_minus,
+        allow_plus: allow_plus,
+        allow_tilde: allow_tilde,
         in_list: false,
         in_dict: false
     }
@@ -2915,14 +2926,21 @@ priv fn expected_pattern_atom(ctx: PatternAtomContext) -> Vec<str> {
     let names: Vec<str> = [
         "AMPERSAND", "BIN", "CIRCUMFLEX", "DOLLAR", "HEX", "LBRACE",
         "LONG_RSTRING", "LONG_STRING", "LPAR", "LSQB", "NAME", "NUMBER",
-        "PERCENT", "REGULAR_RSTRING", "REGULAR_STRING", "TILDE", "_NL",
-        "__ANON_6"
+        "PERCENT", "REGULAR_RSTRING", "REGULAR_STRING", "_NL", "__ANON_6"
     ]
     if ctx.allow_bang {
         names.push("BANG")
     }
     if ctx.allow_minus {
         names.push("MINUS")
+    }
+    // Lark's shared _comp_op state merges the pattern grammar with the
+    // expression grammar, whose unary "+" leaks into comparison RHS sets.
+    if ctx.allow_plus {
+        names.push("PLUS")
+    }
+    if ctx.allow_tilde {
+        names.push("TILDE")
     }
     if ctx.at_element_start && ctx.in_list {
         names.push("RSQB")
@@ -2985,17 +3003,17 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
     if at(p, .KeywordNot) || at(p, .Bang) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 4, pattern_operator_context(true, true))?
+        parse_pattern_pratt(mut p, 4, pattern_operator_context(true, true, false, true))?
         p_end(mut p)
     } else if at(p, .Minus) || at(p, .Plus) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, true))?
+        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, true, false, true))?
         p_end(mut p)
     } else if at(p, .Tilde) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, false))?
+        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, false, false, true))?
         p_end(mut p)
     } else {
         parse_pattern_postfix(mut p, ctx)?
@@ -3005,9 +3023,9 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
         if at(p, .KeywordIf) && 1 >= min_prec {
             p_wrap_open(mut p, mark, .TernaryExpr)
             p_advance(mut p)
-            parse_pattern_pratt(mut p, 2, pattern_operator_context(true, true))?
+            parse_pattern_pratt(mut p, 2, pattern_operator_context(true, true, false, true))?
             p_expect(mut p, .KeywordElse, [.KeywordElse])?
-            parse_pattern_pratt(mut p, 1, pattern_operator_context(true, true))?
+            parse_pattern_pratt(mut p, 1, pattern_operator_context(true, true, false, true))?
             p_end(mut p)
             continue
         }
@@ -3026,7 +3044,12 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
         p_advance(mut p)
         let allow_bang = kind == .KeywordOr || kind == .PipePipe
             || kind == .KeywordAnd || kind == .AmpAmp
-        parse_pattern_pratt(mut p, prec + 1, pattern_operator_context(allow_bang, true))?
+        let allow_plus = is_comparison_kind(kind)
+        parse_pattern_pratt(
+            mut p,
+            prec + 1,
+            pattern_operator_context(allow_bang, true, allow_plus, true)
+        )?
         p_end(mut p)
     }
     p_leave(mut p)
@@ -3038,7 +3061,8 @@ priv fn parse_pattern_postfix(mut p: Parser, ctx: PatternAtomContext) fails { Sy
     while at(p, .Dot) {
         p_wrap_open(mut p, mark, .PatternElement)
         p_advance(mut p)
-        parse_pattern_call(mut p, pattern_operator_context(false, false))?
+        // attr_pattern's RHS is call_pattern, which cannot begin with "~".
+        parse_pattern_call(mut p, pattern_operator_context(false, false, false, false))?
         p_end(mut p)
     }
 }
