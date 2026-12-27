@@ -1,0 +1,13 @@
+{
+  "dirs": [],
+  "executables": [
+    "fake_godot"
+  ],
+  "files": {
+    ".pre-commit-config.yaml": "repos:\n- repo: https://example.invalid/foreign\n  rev: v1.0.0\n  hooks:\n  - id: foreign-check\n- repo: local\n  hooks:\n  - id: gd-tools-format\n    name: gd-tools format --check\n    entry: gd-tools format --check\n    language: system\n    files: \\.gd$\n  - id: gd-tools-lint\n    name: gd-tools lint\n    entry: gd-tools lint\n    language: system\n    files: \\.gd$\n  - id: gd-tools-test\n    name: gd-tools test\n    entry: gd-tools test\n    language: system\n    pass_filenames: false\n",
+    ".pre-commit-hooks.yaml": "- id: gd-tools-format\n  name: gd-tools format --check\n  entry: gd-tools format --check\n  language: system\n  files: \\.gd$\n- id: gd-tools-lint\n  name: gd-tools lint\n  entry: gd-tools lint\n  language: system\n  files: \\.gd$\n- id: gd-tools-test\n  name: gd-tools test\n  entry: gd-tools test\n  language: system\n  pass_filenames: false\n",
+    "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+    "gd-tools.toml": "[test]\nprefix = \"test_\"\n",
+    "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+  }
+}

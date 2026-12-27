@@ -14,7 +14,9 @@ compared with `compare-native-parser`, and the native linter engine
 `compare-native-linter` using the dev-only `lintprobe`, and the native formatter
 engine (`blood/packages/gdtoolkit`) plus its CLI runner are compared with
 `compare-native-formatter` using the dev-only `formatprobe`. The native test
-runner is compared with `compare-native-test-runner`. Remaining coverage parity
+runner is compared with `compare-native-test-runner`. Lifecycle commands
+(`version`, `doctor`, `init`, `addons`, `clean`, `install-hooks`, `completion`)
+are compared with `compare-native-lifecycle`. Remaining coverage parity
 work builds on the same goldens. No Blood package depends on `compat/`
 or Python, and no shipped Blood binary invokes Python or reads `compat/` at
 build or runtime.
@@ -30,7 +32,7 @@ build or runtime.
 - After bootstrap, `manifest --check`, `generate`, `verify`,
   `compare-native-parser`, `compare-native-linter`,
   `compare-native-formatter`, `compare-native`, `compare-native-test-runner`,
-  and the unit tests are fully offline.
+  `compare-native-lifecycle`, and the unit tests are fully offline.
 
 ## Bootstrap
 
@@ -65,6 +67,7 @@ Run all commands with `compat/.venv/bin/python -m gdtools_oracle <command>`.
 | `compare-native-linter --probe PATH --binary PATH` | Dev-only comparison of 986 direct linter observations + 8 runner comparisons against `lintprobe` and `gdtools` | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-formatter --probe PATH --binary PATH` | Dev-only comparison of 487 corpus formatter observations + 3 runner comparisons against `formatprobe` and `gdtools` | 0 ok, 1 mismatch/error/missing binary |
 | `compare-native-test-runner --binary PATH` | Dev-only comparison of deterministic test-runner CLI vectors, JUnit bytes, and addon hashes against a native executable | 0 ok, 1 mismatch/error/missing binary |
+| `compare-native-lifecycle --binary PATH [--suite LIST] [--profile native\|python]` | Dev-only comparison of deterministic lifecycle golden vectors (JSON envelopes, exit codes, exact stdout/stderr, generated file bytes) against a native executable | 0 ok, 1 mismatch/error/missing binary |
 
 Output is deterministic JSON. The `manifest --check` command reports
 `error` records with stable codes `manifest_missing`, `manifest_invalid`,
@@ -90,6 +93,20 @@ below. `compare-native-linter --probe PATH --binary PATH` runs the dev-only
 checks total) and exits nonzero on mismatches, child failures/invalid output,
 or a missing/invalid baseline, manifest, probe, or CLI binary. See "Native
 linter comparator" below.
+
+`compare-native-lifecycle --binary PATH` runs the committed lifecycle baseline
+(`compat/goldens/lifecycle/baseline.json`) in a fresh temporary fixture per
+vector, with `GD_TOOLS_NO_UPDATE_CHECK=1`, neutralized `GODOT_BIN=./fake_godot`
+(an executable stub printing `4.8.0`), and no network or real Godot dependency.
+It compares exit codes always, exact normalized stdout/stderr where declared,
+and normalized generated file bytes. `--suite` accepts a comma-separated subset
+of `version,doctor,init,addons,clean,install-hooks,completion` (default: all).
+The default `--profile native` applies documented expectation transforms for
+intentional native divergences (native version `0.1.0`, `version --json` keys
+limited to `gd-tools` and `godot`, doctor tables/envelopes without the Python
+`GD Toolkit` check, native addon `_version.txt` bytes, and `addons` CLI version);
+`--profile python` compares raw pinned Python oracle output and is used for
+self-verification against `python -m gd_tools`.
 
 `GDTOOLS_ORACLE_ROOT` may override the repository root used for corpus and
 manifest resolution during tests; environment checks still validate the
@@ -466,7 +483,7 @@ Set `GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64` to run the
 real-Godot integration tests in `compat/tests/`; without it, those tests skip
 and the offline fake-Godot vectors still run.
 
-## Formatter, parser, linter, coverage, contract, and test-runner goldens
+## Formatter, parser, linter, coverage, contract, test-runner, and lifecycle goldens
 
 Generated goldens live under `compat/goldens/`:
 
@@ -488,8 +505,17 @@ compat/goldens/
   test_runner/
     baseline.json               # test-runner CLI/discovery/Godot/JSON/addon vectors
     junit/*.xml                 # exact native JUnit XML golden bytes
+  lifecycle/
+    baseline.json               # lifecycle vectors, declarative fixtures, captures, expectations
 ```
 
+- `compat/goldens/lifecycle/baseline.json` embeds 34 deterministic vectors across
+  `version`, `doctor`, `init`, `addons`, `clean`, `install-hooks`, and
+  `completion`, their declarative `compat/fixtures/lifecycle/*.json` inputs,
+  pinned Python oracle captures (exit code, normalized stdout/stderr, and exact
+  normalized generated file bytes), documented normalization rules, and
+  expectation transforms for intentional native divergences. `generate` and
+  `verify` treat this file as a first-class golden root.
 - `compat/goldens/formatter/baseline.json` records every corpus manifest
   entry in manifest source and file order. Parseable inputs record an exact
   UTF-8 output file under `compat/goldens/formatter/outputs/<source>/...`
@@ -625,6 +651,8 @@ Golden comparisons normalize only documented volatile fields, implemented in
 | `temp-paths` | `<TEMP_DIR>` | Caller-supplied temporary directory prefixes |
 | `timestamps` | `<TIMESTAMP>` | ISO-8601 date-times with `T` and timezone |
 | `python-version-banner` | `<PYTHON_VERSION>` | Standalone `Python X.Y.Z` banner lines |
+| `lifecycle-python-version` | `<PYTHON_VERSION>` | Python runtime version strings/table rows in lifecycle `version` output |
+| `lifecycle-native-divergences` | documented expectations | `version` keys/value, `doctor` Python check, addon `_version.txt`, `init` summary, `addons` CLI version |
 
 Test-runner baseline normalization additionally replaces 32-hex native run ids
 directly under `.gd-tools/artifacts/` with `<RUN_ID>` (implemented in
@@ -642,6 +670,12 @@ file-effect records; all other envelope bytes, key order, spacing, UTF-8
 content, exit codes, and schema bytes are preserved exactly. Formatter baseline
 normalization applies only to temporary paths in runner stderr and CLI data;
 corpus output bytes and canonical structured errors are unchanged.
+Lifecycle baseline normalization applies `<TEMP_DIR>` plus the Python version
+string/table-row rule to captured stdout/stderr and generated file bytes; it
+never masks exit codes, error codes, assertions, or non-version file contents.
+Documented native expectation transforms in `gdtools_oracle.lifecycle_baselines`
+are applied to expected captures only under `--profile native` and are recorded
+in `LIFECYCLE_EXPECTATIONS`.
 `compare-native`
 applies the same `<TEMP_DIR>` replacement to actual and expected contract
 output; native binaries must therefore remain deterministic outside temporary
@@ -667,7 +701,13 @@ missing/non-executable binaries, missing baseline, and canonical error/normaliza
 behavior), and
 `compare-native-test-runner` (passing dummy binary, strict exit/stdout/stderr/
 file/addon mismatches, deterministic mismatch reports, invalid/missing
-baseline, and missing/non-executable binary). Test-runner baseline tests also
+baseline, and missing/non-executable binary), and `compare-native-lifecycle`
+(suite filtering, native/python profiles, strict exit/stdout/stderr/file
+mismatches, invalid suite/profile/binary errors, and self-verification of the
+committed baseline against the pinned Python oracle entrypoint). Lifecycle
+baseline tests cover deterministic regeneration, suite/family coverage,
+normalization rules, and every documented expectation transform.
+Test-runner baseline tests also
 check committed structure, normalization, JUnit hashes, repeat-capture
 determinism, and fixture-project discovery on temporary copies.
 

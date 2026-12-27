@@ -148,6 +148,39 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="accepted for symmetry; report output is always JSON",
     )
+    lifecycle_compare = subparsers.add_parser(
+        "compare-native-lifecycle",
+        help=(
+            "compare native lifecycle command vectors against lifecycle "
+            "goldens"
+        ),
+    )
+    lifecycle_compare.add_argument(
+        "--binary",
+        required=True,
+        help="path to the native gdtools executable to compare",
+    )
+    lifecycle_compare.add_argument(
+        "--suite",
+        default=None,
+        help=(
+            "comma-separated subset of lifecycle suites to compare "
+            "(default: all suites)"
+        ),
+    )
+    lifecycle_compare.add_argument(
+        "--profile",
+        default="native",
+        help=(
+            "expectation profile (native or python; python self-verifies "
+            "the pinned oracle)"
+        ),
+    )
+    lifecycle_compare.add_argument(
+        "--json",
+        action="store_true",
+        help="accepted for symmetry; report output is always JSON",
+    )
     addon_parser = subparsers.add_parser(
         "addon-assets",
         help=(
@@ -273,6 +306,18 @@ def _dispatch(args: argparse.Namespace) -> int:
             Path(args.probe),
             Path(args.binary),
             root,
+        )
+        _emit(result)
+        return 0 if result["status"] == "ok" else 1
+
+    if args.command == "compare-native-lifecycle":
+        from gdtools_oracle.lifecycle_compare import compare_native_lifecycle
+
+        result = compare_native_lifecycle(
+            Path(args.binary),
+            root,
+            suite=args.suite,
+            profile=args.profile,
         )
         _emit(result)
         return 0 if result["status"] == "ok" else 1

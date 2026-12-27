@@ -1,0 +1,6 @@
+{
+  "dirs": [".gd-tools"],
+  "files": {
+    "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n"
+  }
+}

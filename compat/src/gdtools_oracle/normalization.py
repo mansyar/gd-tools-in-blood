@@ -49,6 +49,23 @@ NORMALIZATION_RULES: tuple[dict[str, str], ...] = (
             f"Python {PYTHON_VERSION_PLACEHOLDER}."
         ),
     },
+    {
+        "id": "lifecycle-python-version",
+        "placeholder": PYTHON_VERSION_PLACEHOLDER,
+        "description": (
+            "Volatile Python runtime strings in lifecycle version output "
+            f"become {PYTHON_VERSION_PLACEHOLDER}."
+        ),
+    },
+    {
+        "id": "lifecycle-native-divergences",
+        "placeholder": "<NATIVE_EXPECTATION>",
+        "description": (
+            "Documented Python-to-native differences in version keys, "
+            "version value, and doctor check names are applied by "
+            "lifecycle expectations."
+        ),
+    },
 )
 
 _TIMESTAMP_RE = re.compile(
