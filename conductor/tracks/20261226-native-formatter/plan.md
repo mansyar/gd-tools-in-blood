@@ -134,12 +134,15 @@
 - **Covers:** F1, F2, F3, F4
 - **Touches:** `blood/packages/gdtoolkit/formatter.blood`, `blood/packages/gdtoolkit/formatter_tests.blood`, `blood/packages/gdtoolkit/formatter_phase2_tests.blood`, `blood/packages/gdtools/format_command.blood`, `blood/packages/gdtools/format_tests.blood`, `docs/native-formatter.md`, `docs/cli-contract.md`
 - **Verification:** `cd blood && blood check && blood lint && blood test && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools && cd .. && compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml', encoding='utf-8'))" && git diff --exit-code origin/main -- gd-tools compat/goldens`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** a8062be
+- **Evidence:** conductor/tracks/20261226-native-formatter/verification/phase-R1.md
 
-- [ ] **R1.T1: Fix F1 visual width to count Unicode code points** — covers: F1, FR-1, FR-2, NFR-2
-  - [ ] **R1.T1.1: Update `fmt_visual_length` in `blood/packages/gdtoolkit/formatter.blood` to iterate code points with tab width 4 and add a boundary wrapping test against pinned gdtoolkit 4.8.0**
-- [ ] **R1.T2: Fix F2 quiet suppression of no-files message** — covers: F2, FR-8, FR-9
-  - [ ] **R1.T2.1: Thread `options.quiet` into `format_human_output` and envelope warnings in `blood/packages/gdtools/format_command.blood` and add human/`--json` `-q` tests**
-- [ ] **R1.T3: Fix F3 and F4 documentation inaccuracies** — covers: F3, F4, FR-12, AC-7
-  - [ ] **R1.T3.1: Correct default discovery, no-files stdout/stderr routing, and envelope warnings claims in `docs/native-formatter.md` and `docs/cli-contract.md`**
+- [x] **R1.T1: Fix F1 visual width to count Unicode code points** — covers: F1, FR-1, FR-2, NFR-2
+  - [x] **R1.T1.1: Update `fmt_visual_length` in `blood/packages/gdtoolkit/formatter.blood` to iterate code points with tab width 4 and add a boundary wrapping test against pinned gdtoolkit 4.8.0**
+- [x] **R1.T2: Fix F2 quiet suppression of no-files message** — covers: F2, FR-8, FR-9
+  - [x] **R1.T2.1: Thread `options.quiet` into `format_human_output` and envelope warnings in `blood/packages/gdtools/format_command.blood` and add human/`--json` `-q` tests**
+- [x] **R1.T3: Fix F3 and F4 documentation inaccuracies** — covers: F3, F4, FR-12, AC-7
+  - [x] **R1.T3.1: Correct default discovery, no-files stdout/stderr routing, and envelope warnings claims in `docs/native-formatter.md` and `docs/cli-contract.md`**
 
