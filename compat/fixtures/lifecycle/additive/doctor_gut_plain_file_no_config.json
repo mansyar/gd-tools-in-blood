@@ -1,0 +1,27 @@
+{
+  "dirs": [".gd-tools"],
+  "files": {
+    "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"LifecycleFixture\"\n\n[autoload]\n\n_GDTCoverage=\"*res://addons/gd-tools-coverage/coverage.gd\"\n",
+    "fake_godot": "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '4.8.0\\n'\n  exit 0\nfi\nexit 0\n",
+    "gd-tools.toml": "[test]\nprefix = \"test_\"\n",
+    ".gitignore": ".gd-tools/\n",
+    "addons/gut": "This is a regular file, not the GUT addon directory.\n",
+    "addons/gd-tools-test/gd_tools_test.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_mock.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_parameter_naming.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_test_context.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_test_runner.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_test_preflight.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_native_coverage.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_snapshot_serializer.gd": "extends Node\n",
+    "addons/gd-tools-test/gd_tools_snapshot_store.gd": "extends Node\n",
+    "addons/gd-tools-coverage/coverage.gd": "extends Node\n",
+    "addons/gd-tools-coverage/coverage_core.gd": "extends Node\n",
+    "addons/gd-tools-editor/plugin.cfg": "[plugin]\nname=\"gd-tools\"\ndescription=\"gd-tools editor plugin\"\nauthor=\"gd-tools\"\nversion=\"0.1.0\"\nscript=\"plugin.gd\"\n",
+    "addons/gd-tools-editor/plugin.gd": "extends EditorPlugin\n",
+    "addons/gd-tools-editor/dock.gd": "extends Control\n",
+    "addons/gd-tools-editor/coverage_overlay.gd": "extends Control\n",
+    "tests/unit/a_test.gd": "\textends\tGutTest\n"
+  },
+  "executables": ["fake_godot"]
+}
