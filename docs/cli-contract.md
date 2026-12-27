@@ -516,12 +516,22 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   normalization; it prints deterministic
   `{command, status, binary, profile, suites, checked, mismatches}` JSON and
   exits nonzero on any mismatch.
+- `compare-native-lifecycle --binary PATH` and `addon-assets --check` enforce
+  the lifecycle oracle vectors and the eleven bundled `.gd` addon files;
+  lifecycle command contracts and native-only divergences are in
+  [`native-lifecycle.md`](native-lifecycle.md).
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
   0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,
   pinned Blood `blood pkg fetch`, builds `gdscriptprobe.main`,
   `lintprobe.main`, `formatprobe.main`, and `gdtools.main`, `manifest --check`,
-  `verify`, `compare-native-parser`, `compare-native-linter`,
-  `compare-native-formatter`, and oracle unit tests).
+  `verify`, all six comparators — `compare-native`, `compare-native-parser`,
+  `compare-native-test-runner`, `compare-native-linter`,
+  `compare-native-formatter`, `compare-native-lifecycle` — `addon-assets
+  --check`, and oracle unit tests). Remote `origin`
+  (`https://github.com/mansyar/gd-tools-in-blood.git`) exists, so live CI/PR
+  execution is exercised through the remote; local Linux verification with
+  pinned Godot 4.8 is the authoritative evidence recorded, and Windows remains
+  `Unverified` (RM-18).
   `compat/` never feeds Python or dependencies into the `linux` job or the
   shipped binary.

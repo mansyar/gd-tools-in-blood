@@ -145,6 +145,8 @@ class NormalizationTests(unittest.TestCase):
                 "temp-paths",
                 "timestamps",
                 "python-version-banner",
+                "lifecycle-python-version",
+                "lifecycle-native-divergences",
             },
         )
         rules[0]["id"] = "mutated"

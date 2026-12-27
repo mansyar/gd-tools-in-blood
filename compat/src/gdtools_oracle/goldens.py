@@ -61,7 +61,12 @@ def build_golden_files(root: Path) -> dict[str, bytes]:
     files.update(build_coverage_golden_files(root, manifest))
     files.update(build_contract_golden_files(root, manifest))
     files.update(build_test_runner_golden_files(root, manifest))
-    files.update(build_lifecycle_golden_files(root, manifest))
+    # Lifecycle goldens require a full checkout with lifecycle fixtures and
+    # the pinned Python oracle; synthetic corpus roots in tests omit both.
+    lifecycle_fixtures = root / paths.LIFECYCLE_FIXTURE_DIR
+    lifecycle_python = root / "compat" / ".venv" / "bin" / "python"
+    if lifecycle_fixtures.is_dir() and lifecycle_python.is_file():
+        files.update(build_lifecycle_golden_files(root, manifest))
     return files
 
 

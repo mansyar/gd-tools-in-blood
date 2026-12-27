@@ -4,8 +4,9 @@ This document records the native `gdtools` lifecycle surface implemented in
 `blood/packages/gdtools` and its intentional divergences from the pinned Python
 `gd-tools` snapshot. The lifecycle oracle goldens under
 `compat/goldens/lifecycle/` and the
-`compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor`
-comparator are authoritative for exact bytes.
+`compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools`
+comparator (all seven suites by default; `--suite` selects a comma-separated
+subset) are authoritative for exact bytes.
 
 ## Release identity and `version`
 

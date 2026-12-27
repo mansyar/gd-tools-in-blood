@@ -448,8 +448,9 @@ asserted for the eleven `.gd` files only (`ADDON_VERSION_RELATIVE_PATHS` covers
 both markers). Real-Godot coverage lives in the integration tests: a
 fresh-project scenario copies the fixture without any `addons/` directory and
 without harness pre-staging, runs `gdtools test`, and asserts both addons are
-deployed byte-identically (FR-6/FR-7). Autoload registration and the lifecycle
-commands remain RM-12; real coverage planning/execution remains RM-10.
+deployed byte-identically (FR-6/FR-7). Autoload registration remains deferred; native lifecycle commands are
+implemented with their own comparator and goldens (see below), and real
+coverage planning/execution remains RM-10.
 
 `compat/fixtures/native_test_project/` is a small deterministic real-Godot
 project fixture. Tests copy it to temporary directories before invoking a
@@ -729,18 +730,29 @@ determinism, and fixture-project discovery on temporary copies.
   `compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe
   blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools`,
   `compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe
-  blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools`, and
+  blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools`,
+  `compat/.venv/bin/python -m gdtools_oracle compare-native --binary
+  blood/.blood/bin/gdtools`,
+  `compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary
+  blood/.blood/bin/gdtools`,
+  `compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary
+  blood/.blood/bin/gdtools`,
+  `compat/.venv/bin/python -m gdtools_oracle addon-assets --check`, and
   `compat/.venv/bin/python -m unittest discover -s compat/tests`.
 
 The `contract` job never feeds Python or `compat/` into the `linux` job, build,
-or binary. The `linux` (Blood) job stays Python-free; parser, linter, and
-formatter parity are enforced in the Linux `contract` job with pinned Blood and
-Python tooling.
+or binary. The `linux` (Blood) job stays Python-free; all six native comparators
+plus `addon-assets --check` are enforced in the Linux `contract` job with pinned
+Blood 0.0.19 and Python tooling.
 
-**Live-CI limitation:** this repository currently has no git remote, so the
-workflow has not executed on GitHub-hosted runners. The workflow file is
-validated locally by YAML parsing and all harness commands it runs are
-verified locally on Linux with Python 3.11 and the pinned oracle environment.
+**CI execution:** remote `origin`
+(`https://github.com/mansyar/gd-tools-in-blood.git`) exists, so live CI/PR
+execution is exercised through the remote. The workflow file is validated
+locally by YAML parsing and all harness commands it runs are verified locally
+on Linux with Python 3.11 and the pinned oracle environment (including the
+real-Godot integration suite with pinned Godot 4.8). No specific live GitHub
+Actions run status is asserted in this document; Windows remains `Unverified`
+under RM-18.
 
 ## Downstream native-parity usage
 
@@ -827,10 +839,11 @@ implementation or runtime dependency. The native implementation lives under
   baseline mismatches fail with structured errors rather than being skipped.
   Structured config errors and human-mode presentation differences are
   intentionally documented divergences.
-- **No live CI yet:** no git remote exists, so GitHub Actions has not run;
-  evidence is local Linux execution plus YAML validation. The `contract` job's
-  Blood build steps mirror the locally verified parser-, linter-, and
-  formatter-parity commands.
+- **CI execution:** remote `origin` exists and live CI/PR execution is
+  exercised through the remote; authoritative evidence recorded here is local
+  Linux execution plus YAML validation, and no specific live GitHub Actions run
+  status is asserted. The `contract` job's Blood build steps mirror all locally
+  verified comparators and `addon-assets --check`.
 - **Linux only:** Linux is the authoritative platform. Windows is unverified
   and deferred under roadmap item RM-18.
 - **Product boundary:** `compat/` and Python are development/CI-only; Blood

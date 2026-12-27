@@ -185,6 +185,7 @@ class CliTests(unittest.TestCase):
                     "coverage",
                     "contract",
                     "test_runner",
+                    "lifecycle",
                 ],
             )
             self.assertGreater(generate_payload["written"], 0)
