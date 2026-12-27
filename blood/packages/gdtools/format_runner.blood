@@ -1,0 +1,638 @@
+namespace gdtools;
+
+/// Deterministic serial format runner result, matching the pinned `FormatResult`
+/// field names and mode-specific population rules.
+pub struct FormatRunResult {
+    pub files_checked: u64,
+    pub files_formatted: u64,
+    pub files_needing_format: u64,
+    pub files_needing_format_paths: Vec<str>,
+    pub files_skipped: u64,
+    pub diffs: Vec<str>
+}
+
+/// Runner outcome plus the skip warnings and verbose lines produced in order.
+priv struct FormatRunOutcome {
+    priv result: FormatRunResult,
+    priv warnings: Vec<str>,
+    priv verbose_lines: Vec<str>
+}
+
+priv enum FormatSourceRead {
+    Read(str),
+    Skip(str)
+}
+
+priv fn empty_format_result() -> FormatRunResult {
+    let paths: Vec<str> = []
+    let diffs: Vec<str> = []
+    FormatRunResult {
+        files_checked: 0,
+        files_formatted: 0,
+        files_needing_format: 0,
+        files_needing_format_paths: paths,
+        files_skipped: 0,
+        diffs: diffs
+    }
+}
+
+/// Read a discovered file as UTF-8 and normalize CRLF/CR to LF before formatting.
+priv fn read_format_source(display_path: str, full_path: str) -> FormatSourceRead needs { std.sys.Fs } {
+    match read_lint_source(display_path.clone(), full_path.clone()) {
+        LintSourceRead.Skip(warning) => FormatSourceRead.Skip(warning),
+        LintSourceRead.Read(text) => {
+            let normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+            FormatSourceRead.Read(normalized)
+        }
+    }
+}
+
+/// Reconstruct the pinned Lark `UnexpectedInput.__str__` detail from a structured
+/// parser diagnostic so skip warnings match Python's `str(e)`.
+priv fn format_expected_block(expected: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("Expected one of: \n\t* ")
+    let i: u64 = 0
+    while i < expected.len() {
+        if i > 0 {
+            out.push_str("\n\t* ")
+        }
+        out.push_str(expected[i].clone())
+        i += 1
+    }
+    out.push_str("\n")
+    out.finish()
+}
+
+/// Lark's `UnexpectedToken.__str__` prints `accepts` (non-underscore terminals)
+/// when populated, falling back to `expected`.
+priv fn format_lark_accepts(expected: Vec<str>) -> Vec<str> {
+    let filtered: Vec<str> = []
+    let i: u64 = 0
+    while i < expected.len() {
+        let name = expected[i].clone()
+        if !name.starts_with("_") {
+            filtered.push(name.clone())
+        }
+        i += 1
+    }
+    if filtered.len() > 0u64 {
+        return filtered
+    }
+    expected.clone()
+}
+
+priv fn format_token_repr(token: gdtoolkit.SyntaxTokenInfo) -> str {
+    "Token('${token.token_type.clone()}', ${python_path_repr(token.value.clone())})"
+}
+
+priv fn format_previous_tokens_block(tokens: Vec<gdtoolkit.SyntaxTokenInfo>) -> str {
+    if tokens.len() == 0 {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    out.push_str("Previous tokens: [")
+    let i: u64 = 0
+    while i < tokens.len() {
+        if i > 0 {
+            out.push_str(", ")
+        }
+        out.push_str(format_token_repr(tokens[i].clone()))
+        i += 1
+    }
+    out.push_str("]\n")
+    out.finish()
+}
+
+priv fn format_syntax_error_message(err: gdtoolkit.SyntaxErrorInfo) -> str {
+    if err.error_kind == "UnexpectedToken" || err.error_kind == "UnexpectedEOF" {
+        let token_text: str = match err.token {
+            .Some(token) => format_token_repr(token.clone()),
+            .None => "Token('<EOF>', '')"
+        }
+        let line: str = if err.error_kind == "UnexpectedEOF" {
+            "-1"
+        } else {
+            match err.line {
+                .Some(value) => "${value}",
+                .None => "?"
+            }
+        }
+        let column: str = if err.error_kind == "UnexpectedEOF" {
+            "-1"
+        } else {
+            match err.column {
+                .Some(value) => "${value}",
+                .None => "?"
+            }
+        }
+        let message = "Unexpected token $token_text at line $line, column $column.\n"
+        message.push(format_expected_block(format_lark_accepts(err.expected.clone())))
+        message.push(format_previous_tokens_block(err.previous_tokens.clone()))
+        return message
+    }
+    if err.error_kind == "UnexpectedCharacters" {
+        let ch: str = err.char ?? "?"
+        let line: str = match err.line {
+            .Some(value) => "${value}",
+            .None => "?"
+        }
+        let column: str = match err.column {
+            .Some(value) => "${value}",
+            .None => "?"
+        }
+        let message = "No terminal matches '${ch}' in the current parser context, at line $line col $column\n\n"
+        message.push(format_expected_block(err.allowed.clone()))
+        message.push(format_previous_tokens_block(err.previous_tokens.clone()))
+        return message
+    }
+    err.message.clone()
+}
+
+/// Python `str(e)` of the pinned safety violation exceptions.
+priv fn format_safety_error_message(result: gdtoolkit.FormatSafetyResult) -> Option<str> {
+    match result {
+        gdtoolkit.FormatSafetyResult.Ok => .None,
+        gdtoolkit.FormatSafetyResult.CommentPersistenceViolation(violation) => .Some(
+            "CommentPersistenceViolation(missing_comment=\"${violation.missing_comment.clone()}\")"
+        ),
+        gdtoolkit.FormatSafetyResult.TreeInvariantViolation(violation) => .Some(
+            "TreeInvariantViolation(diff=\"${violation.diff.clone()}\")"
+        ),
+        gdtoolkit.FormatSafetyResult.FormattingStabilityViolation(violation) => .Some(
+            "FormattingStabilityViolation(diff=\"${violation.diff.clone()}\")"
+        ),
+        gdtoolkit.FormatSafetyResult.SyntaxError { error } => .Some(
+            format_syntax_error_message(error.clone())
+        )
+    }
+}
+
+/// Python `str.splitlines(keepends=True)` over normalized text.
+priv fn diff_splitlines_keepends(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < source.len() {
+        let decoded = std.text.decode_char(source, i)
+        let cp = decoded.c
+        let step = decoded.len
+        let is_boundary = cp == 10u32 || cp == 11u32 || cp == 12u32 || cp == 13u32
+            || cp == 28u32 || cp == 29u32 || cp == 30u32
+            || cp == 133u32 || cp == 8232u32 || cp == 8233u32
+        if is_boundary {
+            let end = if cp == 13u32 && i + step < source.len() && source.byte(i + step) == 10u8 {
+                i + step + 1u64
+            } else {
+                i + step
+            }
+            out.push(source[start..end].clone())
+            i = end
+            start = end
+        } else {
+            i += step
+        }
+    }
+    if start < source.len() {
+        out.push(source[start..source.len()].clone())
+    }
+    out
+}
+
+priv struct DiffMatch {
+    i: u64,
+    j: u64,
+    size: u64
+}
+
+priv struct DiffOpcode {
+    tag: str,
+    i1: u64,
+    i2: u64,
+    j1: u64,
+    j2: u64
+}
+
+/// Faithful port of Python `difflib.SequenceMatcher` (autojunk enabled, no junk
+/// predicate) over lines, producing identical opcode grouping to `unified_diff`.
+priv struct DiffMatcher {
+    a: Vec<str>,
+    b: Vec<str>,
+    b2j: std.Map<str, Vec<u64>>,
+    bpopular: std.Set<str>
+}
+
+priv fn DiffMatcher.new(move a: Vec<str>, move b: Vec<str>) -> DiffMatcher {
+    let b2j = std.Map.new<str, Vec<u64>>()
+    let counts = std.Map.new<str, u64>()
+    let i: u64 = 0
+    while i < b.len() {
+        let key = b[i].clone()
+        let positions: Vec<u64> = match b2j.lookup(key.clone()) {
+            .Some(found) => found,
+            .None => []
+        }
+        let positions = positions
+        positions.push(i)
+        b2j.insert(key.clone(), positions)
+        let count = counts.lookup(key.clone()) ?? 0u64
+        counts.insert(key, count + 1u64)
+        i += 1
+    }
+    let bpopular = std.Set.new<str>()
+    if a.len() >= 0u64 && b.len() >= 200u64 {
+        let ntest = b.len() / 100u64 + 1u64
+        let k: u64 = 0
+        while k < b.len() {
+            let key = b[k].clone()
+            let count = counts.lookup(key.clone()) ?? 0u64
+            if count > ntest && !bpopular.contains(key.clone()) {
+                bpopular.insert(key.clone())
+                b2j.remove(key)
+            }
+            k += 1
+        }
+    }
+    DiffMatcher {
+        a: a,
+        b: b,
+        b2j: b2j,
+        bpopular: bpopular
+    }
+}
+
+priv fn diff_find_longest_match(matcher: DiffMatcher, alo: u64, ahi: u64, blo: u64, bhi: u64) -> DiffMatch {
+    let besti = alo
+    let bestj = blo
+    let bestsize: u64 = 0
+    let j2len = std.Map.new<u64, u64>()
+    let i = alo
+    while i < ahi {
+        let newj2len = std.Map.new<u64, u64>()
+        let positions: Vec<u64> = match matcher.b2j.lookup(matcher.a[i].clone()) {
+            .Some(found) => found,
+            .None => []
+        }
+        let p: u64 = 0
+        while p < positions.len() {
+            let j = positions[p]
+            if j < blo {
+                p += 1
+                continue
+            }
+            if j >= bhi {
+                break
+            }
+            let prev: u64 = if j > 0u64 { j2len.lookup(j - 1u64) ?? 0u64 } else { 0u64 }
+            let k = prev + 1u64
+            newj2len.insert(j, k)
+            if k > bestsize {
+                besti = i + 1u64 - k
+                bestj = j + 1u64 - k
+                bestsize = k
+            }
+            p += 1
+        }
+        j2len = newj2len
+        i += 1
+    }
+    while besti > alo && bestj > blo
+        && !matcher.bpopular.contains(matcher.b[bestj - 1u64].clone())
+        && matcher.a[besti - 1u64] == matcher.b[bestj - 1u64] {
+        besti -= 1u64
+        bestj -= 1u64
+        bestsize += 1u64
+    }
+    while besti + bestsize < ahi && bestj + bestsize < bhi
+        && !matcher.bpopular.contains(matcher.b[bestj + bestsize].clone())
+        && matcher.a[besti + bestsize] == matcher.b[bestj + bestsize] {
+        bestsize += 1u64
+    }
+    while besti > alo && bestj > blo
+        && matcher.bpopular.contains(matcher.b[bestj - 1u64].clone())
+        && matcher.a[besti - 1u64] == matcher.b[bestj - 1u64] {
+        besti -= 1u64
+        bestj -= 1u64
+        bestsize += 1u64
+    }
+    while besti + bestsize < ahi && bestj + bestsize < bhi
+        && matcher.bpopular.contains(matcher.b[bestj + bestsize].clone())
+        && matcher.a[besti + bestsize] == matcher.b[bestj + bestsize] {
+        bestsize += 1u64
+    }
+    DiffMatch { i: besti, j: bestj, size: bestsize }
+}
+
+priv fn diff_match_sort_key(left: DiffMatch, right: DiffMatch) -> std.Ordering {
+    if left.i < right.i { return .Less }
+    if left.i > right.i { return .Greater }
+    if left.j < right.j { return .Less }
+    if left.j > right.j { return .Greater }
+    if left.size < right.size { return .Less }
+    if left.size > right.size { return .Greater }
+    .Equal
+}
+
+priv fn diff_get_matching_blocks(matcher: DiffMatcher) -> Vec<DiffMatch> {
+    let queue: Vec<(u64, u64, u64, u64)> = [(0u64, matcher.a.len(), 0u64, matcher.b.len())]
+    let blocks: Vec<DiffMatch> = []
+    while queue.len() > 0u64 {
+        let item = queue.pop() ?? (0u64, 0u64, 0u64, 0u64)
+        let alo = item.0
+        let ahi = item.1
+        let blo = item.2
+        let bhi = item.3
+        let found = diff_find_longest_match(matcher, alo, ahi, blo, bhi)
+        if found.size > 0u64 {
+            blocks.push(found.clone())
+            if alo < found.i && blo < found.j {
+                queue.push((alo, found.i, blo, found.j))
+            }
+            if found.i + found.size < ahi && found.j + found.size < bhi {
+                queue.push((found.i + found.size, ahi, found.j + found.size, bhi))
+            }
+        }
+    }
+    blocks.sort_by(diff_match_sort_key)
+    let non_adjacent: Vec<DiffMatch> = []
+    let i1 = 0u64
+    let j1 = 0u64
+    let k1: u64 = 0
+    let idx: u64 = 0
+    while idx < blocks.len() {
+        let block = blocks[idx]
+        if i1 + k1 == block.i && j1 + k1 == block.j {
+            k1 += block.size
+        } else {
+            if k1 > 0u64 {
+                non_adjacent.push(DiffMatch { i: i1, j: j1, size: k1 })
+            }
+            i1 = block.i
+            j1 = block.j
+            k1 = block.size
+        }
+        idx += 1
+    }
+    if k1 > 0u64 {
+        non_adjacent.push(DiffMatch { i: i1, j: j1, size: k1 })
+    }
+    non_adjacent.push(DiffMatch { i: matcher.a.len(), j: matcher.b.len(), size: 0u64 })
+    non_adjacent
+}
+
+priv fn diff_get_opcodes(matcher: DiffMatcher) -> Vec<DiffOpcode> {
+    let blocks = diff_get_matching_blocks(matcher.clone())
+    let out: Vec<DiffOpcode> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    let idx: u64 = 0
+    while idx < blocks.len() {
+        let ai = blocks[idx].i
+        let bj = blocks[idx].j
+        let size = blocks[idx].size
+        let tag: str = if i < ai && j < bj {
+            "replace"
+        } else if i < ai {
+            "delete"
+        } else if j < bj {
+            "insert"
+        } else {
+            ""
+        }
+        if tag != "" {
+            out.push(DiffOpcode { tag: tag, i1: i, i2: ai, j1: j, j2: bj })
+        }
+        i = ai + size
+        j = bj + size
+        if size > 0u64 {
+            out.push(DiffOpcode { tag: "equal", i1: ai, i2: i, j1: bj, j2: j })
+        }
+        idx += 1
+    }
+    out
+}
+
+priv fn diff_format_range(start: u64, stop: u64) -> str {
+    let beginning = start + 1u64
+    let length = stop - start
+    if length == 1u64 {
+        return "${beginning}"
+    }
+    if length == 0u64 {
+        return "${beginning - 1u64},0"
+    }
+    "${beginning},${length}"
+}
+
+priv fn diff_push_lines(mut out: std.text.Builder, lines: Vec<str>, tag: str, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        out.push_str(tag)
+        out.push_str(lines[i])
+        i += 1
+    }
+}
+
+/// Exact `difflib.unified_diff(original.splitlines(keepends=True),
+/// formatted.splitlines(keepends=True), fromfile=path, tofile=path)` text.
+pub fn format_unified_diff(original: str, formatted: str, file_path: str) -> str {
+    let a = diff_splitlines_keepends(original)
+    let b = diff_splitlines_keepends(formatted)
+    let matcher = DiffMatcher.new(a.clone(), b.clone())
+    let codes = diff_get_opcodes(matcher)
+    if codes.len() == 0u64 {
+        codes.push(DiffOpcode { tag: "equal", i1: 0u64, i2: 1u64, j1: 0u64, j2: 1u64 })
+    }
+    let n: u64 = 3
+    if codes[0].tag == "equal" {
+        codes[0].i1 = std.num.max(codes[0].i1, codes[0].i2.saturating_sub(n))
+        codes[0].j1 = std.num.max(codes[0].j1, codes[0].j2.saturating_sub(n))
+    }
+    let last = codes.len() - 1u64
+    if codes[last].tag == "equal" {
+        codes[last].i2 = std.num.min(codes[last].i2, codes[last].i1 + n)
+        codes[last].j2 = std.num.min(codes[last].j2, codes[last].j1 + n)
+    }
+    let nn = n + n
+    let groups: Vec<Vec<DiffOpcode>> = []
+    let group: Vec<DiffOpcode> = []
+    let g: u64 = 0
+    while g < codes.len() {
+        let code = codes[g].clone()
+        if code.tag == "equal" && code.i2 - code.i1 > nn {
+            group.push(DiffOpcode {
+                tag: code.tag.clone(),
+                i1: code.i1,
+                i2: std.num.min(code.i2, code.i1 + n),
+                j1: code.j1,
+                j2: std.num.min(code.j2, code.j1 + n)
+            })
+            groups.push(group)
+            group = []
+            let adjusted = DiffOpcode {
+                tag: code.tag.clone(),
+                i1: std.num.max(code.i1, code.i2.saturating_sub(n)),
+                i2: code.i2,
+                j1: std.num.max(code.j1, code.j2.saturating_sub(n)),
+                j2: code.j2
+            }
+            group.push(adjusted)
+        } else {
+            group.push(code)
+        }
+        g += 1
+    }
+    if group.len() > 0u64 && !(group.len() == 1u64 && group[0].tag == "equal") {
+        groups.push(group)
+    }
+    let out = std.text.Builder.new()
+    let gi: u64 = 0
+    while gi < groups.len() {
+        if gi == 0u64 {
+            out.push_str("--- ${file_path}\n")
+            out.push_str("+++ ${file_path}\n")
+        }
+        let current = groups[gi]
+        let first = current[0]
+        let last_op = current[current.len() - 1u64]
+        let range1 = diff_format_range(first.i1, last_op.i2)
+        let range2 = diff_format_range(first.j1, last_op.j2)
+        out.push_str("@@ -${range1} +${range2} @@\n")
+        let ci: u64 = 0
+        while ci < current.len() {
+            let op = current[ci]
+            if op.tag == "equal" {
+                diff_push_lines(mut out, a, " ", op.i1, op.i2)
+            } else {
+                if op.tag == "replace" || op.tag == "delete" {
+                    diff_push_lines(mut out, a, "-", op.i1, op.i2)
+                }
+                if op.tag == "replace" || op.tag == "insert" {
+                    diff_push_lines(mut out, b, "+", op.j1, op.j2)
+                }
+            }
+            ci += 1
+        }
+        gi += 1
+    }
+    out.finish()
+}
+
+/// Process one discovered file in the pinned runner order.
+/// Returns `(warning, changed, diff_str, verbose)`.
+priv fn format_one_file(
+    file_path: str,
+    original: str,
+    max_line_length: u64,
+    check: bool,
+    diff: bool
+) -> (Option<str>, bool, Option<str>, bool) needs { std.sys.Fs } {
+    let formatted: str = match gdtoolkit.format_code(original.clone(), max_line_length, .None, .None, .None) {
+        gdtoolkit.FormatResult.Ok { code } => code.clone(),
+        gdtoolkit.FormatResult.SyntaxError { error } => {
+            return (.Some("Warning: Skipping $file_path: ${format_syntax_error_message(error.clone())}"), false, .None, true)
+        }
+    }
+    if formatted == original {
+        return (.None, false, .None, true)
+    }
+    if check {
+        return (.None, true, .None, true)
+    }
+    let safety = gdtoolkit.check_formatting_safety(
+        original.clone(),
+        formatted.clone(),
+        max_line_length,
+        .None,
+        .None,
+        .None,
+        .None,
+        .None
+    )
+    let violation = format_safety_error_message(safety)
+    if violation is .Some(detail) {
+        return (.Some("Warning: Skipping $file_path: $detail"), false, .None, true)
+    }
+    if diff {
+        let diff_str = format_unified_diff(original.clone(), formatted.clone(), file_path.clone())
+        return (.None, true, .Some(diff_str), true)
+    }
+    let _write_result = try {
+        std.sys.Fs.write(file_path.clone(), std.bytes.of_str(formatted.clone()))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            return (.Some(io_error_warning(file_path, kind)), false, .None, true)
+        }
+    }
+    (.None, true, .None, true)
+}
+
+/// Discover and format `.gd` files serially with pinned mode semantics.
+/// `paths`, `excludes`, `max_line_length`, `check`, and `diff` mirror the pinned
+/// runner; `jobs` and `use_cache` are accepted by the caller after validation
+/// but intentionally do not spawn workers or create a persistent cache.
+pub fn run_format_files(
+    paths: Vec<str>,
+    excludes: Vec<str>,
+    max_line_length: u64,
+    check: bool,
+    diff: bool
+) -> FormatRunOutcome needs { std.sys.Fs } {
+    let gd_files = discover_gd_files_many(paths, .Some(excludes.clone()))
+    let warnings: Vec<str> = []
+    let verbose_lines: Vec<str> = []
+    if gd_files.len() == 0u64 {
+        return FormatRunOutcome {
+            result: empty_format_result(),
+            warnings: warnings,
+            verbose_lines: verbose_lines
+        }
+    }
+    let result = empty_format_result()
+    let files_skipped: u64 = 0
+    let i: u64 = 0
+    while i < gd_files.len() {
+        let file_path = gd_files[i].clone()
+        let full_path = resolve_lint_path(file_path.clone(), current_directory())
+        let outcome: (Option<str>, bool, Option<str>, bool) = match read_format_source(file_path.clone(), full_path) {
+            FormatSourceRead.Skip(warning) => (.Some(warning), false, .None, false),
+            FormatSourceRead.Read(original) => format_one_file(
+                file_path.clone(),
+                original,
+                max_line_length,
+                check,
+                diff
+            )
+        }
+        if outcome.3 {
+            verbose_lines.push("Formatting: ${file_path.clone()}")
+        }
+        if outcome.0 is .Some(warning) {
+            warnings.push(warning.clone())
+            files_skipped += 1u64
+            i += 1
+            continue
+        }
+        if outcome.1 {
+            if check {
+                result.files_needing_format += 1u64
+                result.files_needing_format_paths.push(file_path.clone())
+            } else if diff {
+                if outcome.2 is .Some(diff_str) {
+                    result.diffs.push(diff_str.clone())
+                }
+            } else {
+                result.files_formatted += 1u64
+            }
+        }
+        i += 1
+    }
+    verbose_lines.push("Elapsed: 0.00s")
+    result.files_checked = gd_files.len() - files_skipped
+    result.files_skipped = files_skipped
+    FormatRunOutcome {
+        result: result,
+        warnings: warnings,
+        verbose_lines: verbose_lines
+    }
+}
