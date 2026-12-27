@@ -747,3 +747,159 @@ test "review fixes preserve leading and trailing trivia source order" {
     assert trailing[1].span.start == 9
     assert trailing[2].span.start == 14
 }
+
+test "semicolon expression statements keep indented suite tail context" {
+    let expr = assert_rejected("func f():\n\tpass; g() = 1", .UnexpectedToken)
+    assert diag_token_type(expr) == "EQUAL"
+    assert diag_token_value(expr) == "="
+    assert expr.location.line == 2 && expr.location.column == 12 && expr.location.offset == 21
+    assert expr.expected.len() == 2
+    assert expr.has_expected("_DEDENT")
+    assert expr.has_expected("_NL")
+    assert expr.previous_tokens.len() == 0
+    assert expr.message == "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _DEDENT, _NL."
+
+    let return_expr = assert_rejected("func f():\n\tpass; return g() = 1", .UnexpectedToken)
+    assert diag_token_type(return_expr) == "EQUAL"
+    assert diag_token_value(return_expr) == "="
+    assert return_expr.location.line == 2 && return_expr.location.column == 19 && return_expr.location.offset == 28
+    assert return_expr.expected.len() == 2
+    assert return_expr.has_expected("_DEDENT")
+    assert return_expr.has_expected("_NL")
+    assert return_expr.previous_tokens.len() == 0
+    assert return_expr.message == "Unexpected token Token('EQUAL', '=') at line 2, column 19. Expected one of: _DEDENT, _NL."
+
+    let multi = assert_rejected("func f():\n\tpass; pass; g() = 1", .UnexpectedToken)
+    assert multi.expected.len() == 2
+    assert multi.has_expected("_DEDENT")
+    assert multi.has_expected("_NL")
+
+    let nested_if = assert_rejected("func f():\n\tif x:\n\t\tpass; g() = 1", .UnexpectedToken)
+    assert nested_if.expected.len() == 2
+    assert nested_if.has_expected("_DEDENT")
+    assert nested_if.has_expected("_NL")
+
+    let inline = assert_rejected("func f(): pass; g() = 1", .UnexpectedToken)
+    assert inline.expected.len() == 1
+    assert inline.has_expected("_NL")
+    assert inline.message == "Unexpected token Token('EQUAL', '=') at line 1, column 21. Expected one of: _NL."
+
+    let lambda = assert_rejected("var x = func():\n\tpass; g() = 1", .UnexpectedToken)
+    assert lambda.expected.len() == 1
+    assert lambda.has_expected("_NL")
+    assert lambda.message == "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _NL."
+
+    let nested_if_in_lambda = assert_rejected("var x = func():\n\tif y:\n\t\tpass; g() = 1", .UnexpectedToken)
+    assert nested_if_in_lambda.expected.len() == 2
+    assert nested_if_in_lambda.has_expected("_DEDENT")
+    assert nested_if_in_lambda.has_expected("_NL")
+}
+
+test "semicolon return keyword atoms keep indented suite tail context" {
+    let and_after_semicolon = assert_rejected("func f():\n\tpass; return and", .UnexpectedToken)
+    assert diag_token_type(and_after_semicolon) == "AND"
+    assert diag_token_value(and_after_semicolon) == "and"
+    assert and_after_semicolon.location.line == 2 && and_after_semicolon.location.column == 15 && and_after_semicolon.location.offset == 24
+    assert and_after_semicolon.expected.len() == 2
+    assert and_after_semicolon.has_expected("_DEDENT")
+    assert and_after_semicolon.has_expected("_NL")
+    assert and_after_semicolon.previous_tokens.len() == 0
+    assert and_after_semicolon.message == "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _DEDENT, _NL."
+
+    let first_keyword = assert_rejected("func f():\n\treturn and\n", .UnexpectedToken)
+    assert first_keyword.expected.len() == 2
+    assert first_keyword.has_expected("_DEDENT")
+    assert first_keyword.has_expected("_NL")
+
+    let inline = assert_rejected("func f(): return and\n", .UnexpectedToken)
+    assert inline.expected.len() == 1
+    assert inline.has_expected("_NL")
+    assert inline.message == "Unexpected token Token('AND', 'and') at line 1, column 18. Expected one of: _NL."
+
+    let lambda = assert_rejected("var x = func():\n\tpass; return and", .UnexpectedToken)
+    assert lambda.expected.len() == 1
+    assert lambda.has_expected("_NL")
+    assert lambda.message == "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _NL."
+
+    let nested_if = assert_rejected("func f():\n\tif x:\n\t\tpass; return and", .UnexpectedToken)
+    assert nested_if.expected.len() == 2
+    assert nested_if.has_expected("_DEDENT")
+    assert nested_if.has_expected("_NL")
+}
+
+test "inline lambda empty return before newline expects deferred expression start" {
+    let diag = assert_rejected("var f = func(): return if", .UnexpectedToken)
+    assert diag_token_type(diag) == "_NL"
+    assert diag_token_value(diag) == "\n"
+    assert diag.location.line == 1 && diag.location.column == 26 && diag.location.offset == 25
+    assert diag.expected.len() == 24
+    assert !diag.has_expected("_NL")
+    assert diag.has_expected("AMPERSAND")
+    assert diag.has_expected("AWAIT")
+    assert diag.has_expected("FUNC")
+    assert diag.has_expected("GET")
+    assert diag.has_expected("NAME")
+    assert diag.has_expected("NOT")
+    assert diag.has_expected("SET")
+    assert diag.previous_tokens.len() == 0
+    assert diag.message == "Unexpected token Token('_NL', '\\n') at line 1, column 26. Expected one of: AMPERSAND, AWAIT, BANG, BIN, CIRCUMFLEX, DOLLAR, FUNC, GET, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NOT, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, SET, TILDE."
+}
+
+test "inline lambda empty return before assignment expects expression tail after keyword" {
+    let diag = assert_rejected("var f = func(): return if = 1", .UnexpectedToken)
+    assert diag_token_type(diag) == "EQUAL"
+    assert diag_token_value(diag) == "="
+    assert diag.location.line == 1 && diag.location.column == 27 && diag.location.offset == 26
+    assert diag.expected.len() == 20
+    assert diag.has_expected("_NL")
+    assert diag.has_expected("AMPERSAND")
+    assert diag.has_expected("REGULAR_STRING")
+    assert diag.has_expected("TILDE")
+    assert !diag.has_expected("AWAIT")
+    assert !diag.has_expected("FUNC")
+    assert !diag.has_expected("GET")
+    assert !diag.has_expected("NOT")
+    assert !diag.has_expected("SET")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "IF"
+    assert diag.previous_tokens[0].value == "if"
+    assert diag.message == "Unexpected token Token('EQUAL', '=') at line 1, column 27. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('IF', 'if')."
+}
+
+test "pattern comparison RHS expects oracle comparison operator names" {
+    let diag = assert_rejected("func f():\n\tmatch x:\n\t\t1 < :", .UnexpectedToken)
+    assert diag_token_type(diag) == "COLON"
+    assert diag_token_value(diag) == ":"
+    assert diag.location.line == 3 && diag.location.column == 7 && diag.location.offset == 26
+    assert diag.expected.len() == 20
+    assert diag.has_expected("PLUS")
+    assert diag.has_expected("MINUS")
+    assert diag.has_expected("TILDE")
+    assert !diag.has_expected("BANG")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "LESSTHAN"
+    assert diag.previous_tokens[0].value == "<"
+    assert diag.message == "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LESSTHAN', '<')."
+}
+
+test "pattern attribute dot RHS excludes tilde to match oracle" {
+    let diag = assert_rejected("func f():\n\tmatch x:\n\t\ta. :", .UnexpectedToken)
+    assert diag_token_type(diag) == "COLON"
+    assert diag_token_value(diag) == ":"
+    assert diag.location.line == 3 && diag.location.column == 6 && diag.location.offset == 25
+    assert diag.expected.len() == 17
+    assert !diag.has_expected("TILDE")
+    assert !diag.has_expected("PLUS")
+    assert !diag.has_expected("BANG")
+    assert !diag.has_expected("MINUS")
+    assert diag.previous_tokens.len() == 1
+    assert diag.previous_tokens[0].token_type == "DOT"
+    assert diag.previous_tokens[0].value == "."
+    assert diag.message == "Unexpected token Token('COLON', ':') at line 3, column 6. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, _NL, __ANON_6. Previous tokens: Token('DOT', '.')."
+
+    let dot_after_comparison = assert_rejected("func f():\n\tmatch x:\n\t\t1 < a. :", .UnexpectedToken)
+    assert dot_after_comparison.expected.len() == 17
+    assert !dot_after_comparison.has_expected("TILDE")
+    assert !dot_after_comparison.has_expected("PLUS")
+    assert dot_after_comparison.message == "Unexpected token Token('COLON', ':') at line 3, column 10. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, _NL, __ANON_6. Previous tokens: Token('DOT', '.')."
+}

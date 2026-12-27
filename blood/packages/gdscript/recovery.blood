@@ -104,7 +104,8 @@ pub fn parse_recover_with_options(source: str, options: ParseOptions) -> ParseRe
         diagnostics_truncated: false,
         recovering: true,
         history: [],
-        after_inline_lambda: false
+        after_inline_lambda: false,
+        suite_kind: .InlineOrLambda
     }
     p_begin(mut p, .SourceFile)
     let ok = try {
