@@ -55,7 +55,7 @@ The literal single-shell verification string in the brief (`cd blood && ... && c
 
 ## Primary verification
 
-- Command: `(cd blood && blood check && blood lint --format=compact && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor`
+- Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite version,doctor`
 - Exit code: `0`
-- Result: pass — `ok: check`; zero lint warnings; `320` unit tests passed; build succeeded; `11/11` native lifecycle vectors matched with `0` mismatches.
-- All code and documentation changes are within Phase 2 `Touches`; no Conductor state files or read-only snapshot files were modified.
+- Result: pass — `ok: check`; advice-only lint diagnostics (zero warnings); `320` unit tests passed (`0` failed); build succeeded; `11/11` native lifecycle vectors matched with `0` mismatches (`profile: native`, `status: ok`).
+- Working tree clean at guard time; state/secret violations: none; all changed files are within Phase 2 `Touches` (`docs/native-lifecycle.md` included).
