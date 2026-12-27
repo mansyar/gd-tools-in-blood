@@ -1,0 +1,389 @@
+{
+  "baseline_sha256": "fe979170f4f332a7b8a2afcb9b94fdecbb9e54818d4dff335c9ec5e4138b3815",
+  "binary": ".conductor/evidence/gdscriptprobe",
+  "checked": 7,
+  "compare_diagnostic_vectors": {
+    "binary": "/root/.t3/worktrees/gd-tools-in-blood/t3-71b983dd-a2ec440f70edf084/.conductor/evidence/gdscriptprobe",
+    "checked": 7,
+    "command": "compare-diagnostic-vectors",
+    "mismatches": [
+      {
+        "actual": {
+          "column": 12,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _NL.",
+          "offset": 21,
+          "token": {
+            "type": "EQUAL",
+            "value": "="
+          }
+        },
+        "expected": {
+          "column": 12,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_DEDENT",
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('EQUAL', '=') at line 2, column 12. Expected one of: _DEDENT, _NL.",
+          "offset": 21,
+          "token": {
+            "type": "EQUAL",
+            "value": "="
+          }
+        },
+        "id": "issue1_semicolon_expr",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 19,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('EQUAL', '=') at line 2, column 19. Expected one of: _NL.",
+          "offset": 28,
+          "token": {
+            "type": "EQUAL",
+            "value": "="
+          }
+        },
+        "expected": {
+          "column": 19,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_DEDENT",
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('EQUAL', '=') at line 2, column 19. Expected one of: _DEDENT, _NL.",
+          "offset": 28,
+          "token": {
+            "type": "EQUAL",
+            "value": "="
+          }
+        },
+        "id": "issue1_semicolon_return_expr",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 15,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _NL.",
+          "offset": 24,
+          "token": {
+            "type": "AND",
+            "value": "and"
+          }
+        },
+        "expected": {
+          "column": 15,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_DEDENT",
+            "_NL"
+          ],
+          "line": 2,
+          "message": "Unexpected token Token('AND', 'and') at line 2, column 15. Expected one of: _DEDENT, _NL.",
+          "offset": 24,
+          "token": {
+            "type": "AND",
+            "value": "and"
+          }
+        },
+        "id": "issue2_semicolon_return_and",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 24,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_NL"
+          ],
+          "line": 1,
+          "message": "Unexpected token Token('IF', 'if') at line 1, column 24. Expected one of: _NL.",
+          "offset": 23,
+          "token": {
+            "type": "IF",
+            "value": "if"
+          }
+        },
+        "expected": {
+          "column": 26,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "AWAIT",
+            "BANG",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "FUNC",
+            "GET",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "MINUS",
+            "NAME",
+            "NOT",
+            "NUMBER",
+            "PERCENT",
+            "PLUS",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "SET",
+            "TILDE"
+          ],
+          "line": 1,
+          "message": "Unexpected token Token('_NL', '\\n') at line 1, column 26. Expected one of: AMPERSAND, AWAIT, BANG, BIN, CIRCUMFLEX, DOLLAR, FUNC, GET, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NOT, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, SET, TILDE.",
+          "offset": 25,
+          "token": {
+            "type": "_NL",
+            "value": "\n"
+          }
+        },
+        "id": "issue3_inline_lambda_return_if",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 24,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "_NL"
+          ],
+          "line": 1,
+          "message": "Unexpected token Token('IF', 'if') at line 1, column 24. Expected one of: _NL.",
+          "offset": 23,
+          "token": {
+            "type": "IF",
+            "value": "if"
+          }
+        },
+        "expected": {
+          "column": 27,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "BANG",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "MINUS",
+            "NAME",
+            "NUMBER",
+            "PERCENT",
+            "PLUS",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "TILDE",
+            "_NL"
+          ],
+          "line": 1,
+          "message": "Unexpected token Token('EQUAL', '=') at line 1, column 27. Expected one of: AMPERSAND, BANG, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL. Previous tokens: Token('IF', 'if').",
+          "offset": 26,
+          "previous_tokens": [
+            {
+              "type": "IF",
+              "value": "if"
+            }
+          ],
+          "token": {
+            "type": "EQUAL",
+            "value": "="
+          }
+        },
+        "id": "issue3_inline_lambda_return_if_assign",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 7,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "MINUS",
+            "NAME",
+            "NUMBER",
+            "PERCENT",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "TILDE",
+            "_NL",
+            "__ANON_6"
+          ],
+          "line": 3,
+          "message": "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LESSTHAN', '<').",
+          "offset": 26,
+          "previous_tokens": [
+            {
+              "type": "LESSTHAN",
+              "value": "<"
+            }
+          ],
+          "token": {
+            "type": "COLON",
+            "value": ":"
+          }
+        },
+        "expected": {
+          "column": 7,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "MINUS",
+            "NAME",
+            "NUMBER",
+            "PERCENT",
+            "PLUS",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "TILDE",
+            "_NL",
+            "__ANON_6"
+          ],
+          "line": 3,
+          "message": "Unexpected token Token('COLON', ':') at line 3, column 7. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, MINUS, NAME, NUMBER, PERCENT, PLUS, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('LESSTHAN', '<').",
+          "offset": 26,
+          "previous_tokens": [
+            {
+              "type": "LESSTHAN",
+              "value": "<"
+            }
+          ],
+          "token": {
+            "type": "COLON",
+            "value": ":"
+          }
+        },
+        "id": "issue4_pattern_compare",
+        "surface": "error"
+      },
+      {
+        "actual": {
+          "column": 6,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "NAME",
+            "NUMBER",
+            "PERCENT",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "TILDE",
+            "_NL",
+            "__ANON_6"
+          ],
+          "line": 3,
+          "message": "Unexpected token Token('COLON', ':') at line 3, column 6. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, TILDE, _NL, __ANON_6. Previous tokens: Token('DOT', '.').",
+          "offset": 25,
+          "previous_tokens": [
+            {
+              "type": "DOT",
+              "value": "."
+            }
+          ],
+          "token": {
+            "type": "COLON",
+            "value": ":"
+          }
+        },
+        "expected": {
+          "column": 6,
+          "error_kind": "UnexpectedToken",
+          "expected": [
+            "AMPERSAND",
+            "BIN",
+            "CIRCUMFLEX",
+            "DOLLAR",
+            "HEX",
+            "LBRACE",
+            "LONG_RSTRING",
+            "LONG_STRING",
+            "LPAR",
+            "LSQB",
+            "NAME",
+            "NUMBER",
+            "PERCENT",
+            "REGULAR_RSTRING",
+            "REGULAR_STRING",
+            "_NL",
+            "__ANON_6"
+          ],
+          "line": 3,
+          "message": "Unexpected token Token('COLON', ':') at line 3, column 6. Expected one of: AMPERSAND, BIN, CIRCUMFLEX, DOLLAR, HEX, LBRACE, LONG_RSTRING, LONG_STRING, LPAR, LSQB, NAME, NUMBER, PERCENT, REGULAR_RSTRING, REGULAR_STRING, _NL, __ANON_6. Previous tokens: Token('DOT', '.').",
+          "offset": 25,
+          "previous_tokens": [
+            {
+              "type": "DOT",
+              "value": "."
+            }
+          ],
+          "token": {
+            "type": "COLON",
+            "value": ":"
+          }
+        },
+        "id": "issue4_pattern_dot",
+        "surface": "error"
+      }
+    ],
+    "status": "mismatch"
+  },
+  "compare_native_parser": {
+    "checked": 499,
+    "exit_code": 0,
+    "mismatches": [],
+    "status": "ok"
+  },
+  "mismatch_count": 7
+}

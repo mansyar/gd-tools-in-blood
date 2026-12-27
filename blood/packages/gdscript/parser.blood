@@ -37,6 +37,20 @@ priv struct StreamBuild {
     error: Option<IndentFailure>
 }
 
+/// Explicit statement-suite context for diagnostic expected sets.
+///
+/// Indented non-lambda suites (`_func_body`) can end with `_DEDENT`; inline
+/// suites and lambda bodies cannot. Storing the kind when a suite opens avoids
+/// inferring it from previous tokens, which breaks inside semicolon chains.
+/// Inline lambdas are tracked separately because Lark's contextual lexer lets
+/// operator-like keywords follow an empty `return` and reports the later token.
+@derive(Copy, Eq)
+priv enum StmtSuiteKind {
+    IndentedNonLambda,
+    InlineOrLambda,
+    InlineLambda
+}
+
 /// Recursive-descent parser state.
 priv struct Parser {
     tokens: Vec<ParseToken>,
@@ -56,7 +70,8 @@ priv struct Parser {
     diagnostics_truncated: bool,
     recovering: bool,
     history: Vec<u64>,
-    after_inline_lambda: bool
+    after_inline_lambda: bool,
+    suite_kind: StmtSuiteKind
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +165,8 @@ pub fn parse_strict_with_options(source: str, options: ParseOptions) -> ParseRes
         diagnostics_truncated: false,
         recovering: false,
         history: [],
-        after_inline_lambda: false
+        after_inline_lambda: false,
+        suite_kind: .InlineOrLambda
     }
     p_begin(mut p, .SourceFile)
     let ok = try {
@@ -384,15 +400,36 @@ priv fn expected_expr_tail_const(class_level: bool) -> Vec<str> {
     names
 }
 
-priv fn expected_expr_tail_after_stmt(p: Parser, back: u64) -> Vec<str> {
-    if !p_in_lambda(p) && p.pos >= back {
-        let prev = p.tokens[p.pos - back].token.kind
-        if prev == .Newline || prev == .Indent {
-            return expected_expr_tail_stmt()
-        }
+/// Shared suite-kind context helper: true for indented non-lambda suites, whose
+/// statements may terminate at `_DEDENT` as well as `_NL`.
+priv fn in_indented_non_lambda_suite(p: Parser) -> bool {
+    p.suite_kind == .IndentedNonLambda
+}
+
+/// True for the body of an inline lambda (`func(): ...`), where operator-like
+/// keywords after an empty `return` are lexed before the LALR failure point.
+priv fn in_inline_lambda_suite(p: Parser) -> bool {
+    p.suite_kind == .InlineLambda
+}
+
+/// Suite kind derived from how a suite opens: an indented block is an
+/// `_func_body`; an inline block or lambda body is inline/lambda context.
+priv fn stmt_suite_kind_for(indented: bool) -> StmtSuiteKind {
+    if indented { .IndentedNonLambda } else { .InlineOrLambda }
+}
+
+/// Shared statement-tail expected set from the explicit suite-kind context.
+priv fn expected_stmt_tail(p: Parser) -> Vec<str> {
+    if in_indented_non_lambda_suite(p) {
+        return expected_expr_tail_stmt()
     }
     let names: Vec<str> = ["_NL"]
     names
+}
+
+/// Expected tail for an expression statement, from explicit suite context.
+priv fn expected_expr_tail_after_stmt(p: Parser) -> Vec<str> {
+    expected_stmt_tail(p)
 }
 
 priv fn expected_pattern_dict(with_lpar: bool) -> Vec<str> {
@@ -1164,7 +1201,9 @@ priv fn p_fail_full(
     type_override: Option<str>,
     value_override: Option<str>,
     previous_override: Option<Vec<DiagnosticToken>>,
-    previous_present: bool
+    previous_present: bool,
+    span_override: Option<Span>,
+    location_override: Option<Location>
 ) fails { SyntaxAbort } {
     let sorted = sort_names(expected_names)
     let kind: ParseErrorKind = .UnexpectedToken
@@ -1184,6 +1223,12 @@ priv fn p_fail_full(
         let tok = p.tokens[p.pos].token
         span = tok.span
         loc = tok.location
+        if span_override is .Some(s) {
+            span = s
+        }
+        if location_override is .Some(l) {
+            loc = l
+        }
         let value = p_span_text(p, tok.span)
         let type_name = token_kind_name(tok.kind)
         if type_override is .Some(v) {
@@ -1234,14 +1279,59 @@ priv fn p_fail_expected(mut p: Parser, expected_names: Vec<str>) fails { SyntaxA
     let none_type: Option<str> = .None
     let none_value: Option<str> = .None
     let none_prev: Option<Vec<DiagnosticToken>> = .None
-    p_fail_full(mut p, expected_names, none_type, none_value, none_prev, true)?
+    p_fail_full_default(mut p, expected_names, none_type, none_value, none_prev, true)?
 }
 
 priv fn p_fail_expected_no_prev(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
     let none_type: Option<str> = .None
     let none_value: Option<str> = .None
     let none_prev: Option<Vec<DiagnosticToken>> = .None
-    p_fail_full(mut p, expected_names, none_type, none_value, none_prev, false)?
+    p_fail_full_default(mut p, expected_names, none_type, none_value, none_prev, false)?
+}
+
+priv fn p_fail_full_default(
+    mut p: Parser,
+    expected_names: Vec<str>,
+    type_override: Option<str>,
+    value_override: Option<str>,
+    previous_override: Option<Vec<DiagnosticToken>>,
+    previous_present: bool
+) fails { SyntaxAbort } {
+    let none_span: Option<Span> = .None
+    let none_loc: Option<Location> = .None
+    p_fail_full(mut p, expected_names, type_override, value_override, previous_override, previous_present, none_span, none_loc)?
+}
+
+/// Attribute the indenter's EOF `_NL` to the source newline, matching Lark.
+///
+/// The indenter appends a zero-width `_NL` at EOF with an empty value and
+/// location L(end+1):C1; Lark reports that terminal as the source newline
+/// (`"\n"` or `"\r\n"`) on the preceding line with `pos_in_stream` at EOF.
+priv fn p_fail_inline_lambda_expected_nl(mut p: Parser, expected_names: Vec<str>) fails { SyntaxAbort } {
+    let end = p.source_len
+    let nl_start = end
+    let nl_value = "\n"
+    if end > 0 && p.source.byte(end - 1) == 10 {
+        nl_start = end - 1
+        if nl_start > 0 && p.source.byte(nl_start - 1) == 13 {
+            nl_start -= 1
+            nl_value = "\r\n"
+        }
+    }
+    let nl_line_col = location_at(p.source, nl_start)
+    let end_loc = location_at(p.source, end)
+    let nl_loc = Location {
+        line: nl_line_col.line,
+        column: nl_line_col.column,
+        offset: end_loc.offset,
+        byte_offset: end_loc.byte_offset
+    }
+    let span_override: Option<Span> = .Some(Span { start: end, end: end })
+    let location_override: Option<Location> = .Some(nl_loc)
+    let none_type: Option<str> = .None
+    let value_override: Option<str> = .Some(nl_value)
+    let none_prev: Option<Vec<DiagnosticToken>> = .None
+    p_fail_full(mut p, expected_names, none_type, value_override, none_prev, false, span_override, location_override)?
 }
 
 priv fn p_fail_unexpected(mut p: Parser) fails { SyntaxAbort } {
@@ -1518,7 +1608,7 @@ priv fn parse_single_class_stmt(mut p: Parser) fails { SyntaxAbort } {
         }
         let none_value: Option<str> = .None
         let none_prev: Option<Vec<DiagnosticToken>> = .None
-        p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
+        p_fail_full_default(mut p, expected, type_override, none_value, none_prev, true)?
     }
 }
 
@@ -1606,7 +1696,7 @@ priv fn parse_enum_body(mut p: Parser) fails { SyntaxAbort } {
             }
             let none_value: Option<str> = .None
             let none_prev: Option<Vec<DiagnosticToken>> = .None
-            p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
+            p_fail_full_default(mut p, expected, type_override, none_value, none_prev, true)?
         }
     }
     p_expect(mut p, .RBrace, [.RBrace])?
@@ -1711,7 +1801,7 @@ priv fn parse_var_stmt(mut p: Parser, allow_property: bool, static_prefix: bool)
         }
         let none_value: Option<str> = .None
         let none_prev: Option<Vec<DiagnosticToken>> = .None
-        p_fail_full(mut p, expected, type_override, none_value, none_prev, true)?
+        p_fail_full_default(mut p, expected, type_override, none_value, none_prev, true)?
     }
     if at(p, .Equal) {
         p_advance(mut p)
@@ -2003,7 +2093,7 @@ priv fn parse_func_arg(mut p: Parser) fails { SyntaxAbort } {
         let prevs: Vec<DiagnosticToken> = []
         prevs.push(DiagnosticToken { token_type: "NAME", value: "var" })
         let prev_override: Option<Vec<DiagnosticToken>> = .Some(prevs)
-        p_fail_full(mut p, expected, type_override, none_value, prev_override, true)?
+        p_fail_full_default(mut p, expected, type_override, none_value, prev_override, true)?
     }
     if at(p, .ColonEqual) {
         p_advance(mut p)
@@ -2029,9 +2119,13 @@ priv fn parse_func_arg(mut p: Parser) fails { SyntaxAbort } {
 
 priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .Suite)
-    if at(p, .Newline) {
+    let saved_kind = p.suite_kind
+    let indented = at(p, .Newline)
+    p.suite_kind = stmt_suite_kind_for(indented)
+    if indented {
         p_advance(mut p)
         if !at(p, .Indent) {
+            p.suite_kind = saved_kind
             p_end(mut p)
             return
         }
@@ -2050,6 +2144,7 @@ priv fn parse_func_suite(mut p: Parser) fails { SyntaxAbort } {
     } else {
         parse_func_stmt(mut p)?
     }
+    p.suite_kind = saved_kind
     p_end(mut p)
 }
 
@@ -2109,28 +2204,29 @@ priv fn is_invalid_return_atom_keyword(kind: TokenKind) -> bool {
         || kind == .KeywordOr
 }
 
-priv fn p_in_lambda(p: Parser) -> bool {
-    let i = p.node_stack.len()
-    while i > 0 {
-        let id = p.node_stack[i - 1]
-        if p.nodes[id].kind == .Lambda {
-            return true
-        }
-        i -= 1
-    }
-    false
+/// Expected set for an invalid keyword atom in a `return` expression, from
+/// the same explicit suite-kind context as expression statements.
+priv fn expected_return_keyword_error(p: Parser) -> Vec<str> {
+    expected_stmt_tail(p)
 }
 
-priv fn expected_return_keyword_error(p: Parser) -> Vec<str> {
-    let indented = !p_in_lambda(p) && p.pos >= 2
-        && (p.tokens[p.pos - 2].token.kind == .Newline
-            || p.tokens[p.pos - 2].token.kind == .Indent)
-    if indented {
-        let names: Vec<str> = ["_DEDENT", "_NL"]
-        return names
-    }
-    let names: Vec<str> = ["_NL"]
+/// Expression-start set after an operator-like keyword in an inline lambda
+/// `return` (no `_NL`; contextual lexer includes `AWAIT`, `FUNC`, `GET`,
+/// `NOT`, `SET` in this state).
+priv fn expected_inline_lambda_return_expr() -> Vec<str> {
+    let names: Vec<str> = [
+        "AMPERSAND", "AWAIT", "BANG", "BIN", "CIRCUMFLEX", "DOLLAR", "FUNC",
+        "GET", "HEX", "LBRACE", "LONG_RSTRING", "LONG_STRING", "LPAR", "LSQB",
+        "MINUS", "NAME", "NOT", "NUMBER", "PERCENT", "PLUS",
+        "REGULAR_RSTRING", "REGULAR_STRING", "SET", "TILDE"
+    ]
     names
+}
+
+/// Operator-like keywords that the inline-lambda contextual lexer can accept
+/// after an empty `return`, deferring the diagnostic to the following token.
+priv fn is_inline_lambda_return_operator(kind: TokenKind) -> bool {
+    kind == .KeywordIf || kind == .KeywordAnd || kind == .KeywordOr || kind == .KeywordIn
 }
 
 priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
@@ -2140,11 +2236,24 @@ priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
         p_begin(mut p, .ReturnStmt)
         p_advance(mut p)
         if is_invalid_return_atom_keyword(p.peek_kind()) {
+            if in_inline_lambda_suite(p) && is_inline_lambda_return_operator(p.peek_kind()) {
+                // Lark reduces `return_stmt: RETURN` on this keyword and only
+                // fails on the following token: `_NL` expects an asless
+                // expression start, while other non-expression tokens expect
+                // the regular expression start with the keyword as previous.
+                p_advance(mut p)
+                if at(p, .Newline) {
+                    let expected = expected_inline_lambda_return_expr()
+                    p_fail_inline_lambda_expected_nl(mut p, expected)?
+                }
+                let expected = expected_expr_start()
+                p_fail_expected(mut p, expected)?
+            }
             let expected = expected_return_keyword_error(p)
             p_fail_expected_no_prev(mut p, expected)?
         }
         if !is_stmt_end(p) {
-            let expected = expected_expr_tail_after_stmt(p, 2)
+            let expected = expected_expr_tail_after_stmt(p)
             parse_expr(mut p, expected)?
         }
         p_end(mut p)
@@ -2166,7 +2275,7 @@ priv fn parse_single_func_stmt(mut p: Parser) fails { SyntaxAbort } {
         p_end(mut p)
     } else {
         p_begin(mut p, .ExprStmt)
-        let expected = expected_expr_tail_after_stmt(p, 1)
+        let expected = expected_expr_tail_after_stmt(p)
         parse_expr(mut p, expected)?
         p_end(mut p)
     }
@@ -2448,7 +2557,7 @@ priv fn parse_pratt(mut p: Parser, min_prec: u64) fails { SyntaxAbort } {
                 let prev_override: Option<Vec<DiagnosticToken>> = .Some(prevs)
                 let none_type: Option<str> = .None
                 let none_value: Option<str> = .None
-                p_fail_full(mut p, expected, none_type, none_value, prev_override, true)?
+                p_fail_full_default(mut p, expected, none_type, none_value, prev_override, true)?
             }
             p_end(mut p)
             continue
@@ -2725,6 +2834,7 @@ priv fn parse_dict_colon_entry(mut p: Parser) fails { SyntaxAbort } {
 
 priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
     p_begin(mut p, .Lambda)
+    let saved_kind = p.suite_kind
     p_expect(mut p, .KeywordFunc, [.KeywordFunc])?
     if is_contextual_name_kind(p.peek_kind()) {
         p_advance(mut p)
@@ -2735,7 +2845,9 @@ priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
         parse_type_hint(mut p)?
     }
     p_expect(mut p, .Colon, [.Colon])?
-    if at(p, .Newline) {
+    let indented = at(p, .Newline)
+    p.suite_kind = if indented { .InlineOrLambda } else { .InlineLambda }
+    if indented {
         p_advance(mut p)
         p_expect(mut p, .Indent, [.Indent])?
         let count: u64 = 0
@@ -2762,6 +2874,7 @@ priv fn parse_lambda(mut p: Parser) fails { SyntaxAbort } {
             parse_simple_func_stmt(mut p)?
         }
     }
+    p.suite_kind = saved_kind
     p_end(mut p)
 }
 
@@ -2774,6 +2887,8 @@ priv struct PatternAtomContext {
     at_element_start: bool,
     allow_bang: bool,
     allow_minus: bool,
+    allow_plus: bool,
+    allow_tilde: bool,
     in_list: bool,
     in_dict: bool
 }
@@ -2783,16 +2898,25 @@ priv fn pattern_element_context(in_list: bool, in_dict: bool) -> PatternAtomCont
         at_element_start: true,
         allow_bang: true,
         allow_minus: true,
+        allow_plus: false,
+        allow_tilde: true,
         in_list: in_list,
         in_dict: in_dict
     }
 }
 
-priv fn pattern_operator_context(allow_bang: bool, allow_minus: bool) -> PatternAtomContext {
+priv fn pattern_operator_context(
+    allow_bang: bool,
+    allow_minus: bool,
+    allow_plus: bool,
+    allow_tilde: bool
+) -> PatternAtomContext {
     PatternAtomContext {
         at_element_start: false,
         allow_bang: allow_bang,
         allow_minus: allow_minus,
+        allow_plus: allow_plus,
+        allow_tilde: allow_tilde,
         in_list: false,
         in_dict: false
     }
@@ -2802,14 +2926,21 @@ priv fn expected_pattern_atom(ctx: PatternAtomContext) -> Vec<str> {
     let names: Vec<str> = [
         "AMPERSAND", "BIN", "CIRCUMFLEX", "DOLLAR", "HEX", "LBRACE",
         "LONG_RSTRING", "LONG_STRING", "LPAR", "LSQB", "NAME", "NUMBER",
-        "PERCENT", "REGULAR_RSTRING", "REGULAR_STRING", "TILDE", "_NL",
-        "__ANON_6"
+        "PERCENT", "REGULAR_RSTRING", "REGULAR_STRING", "_NL", "__ANON_6"
     ]
     if ctx.allow_bang {
         names.push("BANG")
     }
     if ctx.allow_minus {
         names.push("MINUS")
+    }
+    // Lark's shared _comp_op state merges the pattern grammar with the
+    // expression grammar, whose unary "+" leaks into comparison RHS sets.
+    if ctx.allow_plus {
+        names.push("PLUS")
+    }
+    if ctx.allow_tilde {
+        names.push("TILDE")
     }
     if ctx.at_element_start && ctx.in_list {
         names.push("RSQB")
@@ -2872,17 +3003,17 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
     if at(p, .KeywordNot) || at(p, .Bang) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 4, pattern_operator_context(true, true))?
+        parse_pattern_pratt(mut p, 4, pattern_operator_context(true, true, false, true))?
         p_end(mut p)
     } else if at(p, .Minus) || at(p, .Plus) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, true))?
+        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, true, false, true))?
         p_end(mut p)
     } else if at(p, .Tilde) {
         p_begin(mut p, .UnaryExpr)
         p_advance(mut p)
-        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, false))?
+        parse_pattern_pratt(mut p, 12, pattern_operator_context(false, false, false, true))?
         p_end(mut p)
     } else {
         parse_pattern_postfix(mut p, ctx)?
@@ -2892,9 +3023,9 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
         if at(p, .KeywordIf) && 1 >= min_prec {
             p_wrap_open(mut p, mark, .TernaryExpr)
             p_advance(mut p)
-            parse_pattern_pratt(mut p, 2, pattern_operator_context(true, true))?
+            parse_pattern_pratt(mut p, 2, pattern_operator_context(true, true, false, true))?
             p_expect(mut p, .KeywordElse, [.KeywordElse])?
-            parse_pattern_pratt(mut p, 1, pattern_operator_context(true, true))?
+            parse_pattern_pratt(mut p, 1, pattern_operator_context(true, true, false, true))?
             p_end(mut p)
             continue
         }
@@ -2913,7 +3044,12 @@ priv fn parse_pattern_pratt(mut p: Parser, min_prec: u64, ctx: PatternAtomContex
         p_advance(mut p)
         let allow_bang = kind == .KeywordOr || kind == .PipePipe
             || kind == .KeywordAnd || kind == .AmpAmp
-        parse_pattern_pratt(mut p, prec + 1, pattern_operator_context(allow_bang, true))?
+        let allow_plus = is_comparison_kind(kind)
+        parse_pattern_pratt(
+            mut p,
+            prec + 1,
+            pattern_operator_context(allow_bang, true, allow_plus, true)
+        )?
         p_end(mut p)
     }
     p_leave(mut p)
@@ -2925,7 +3061,8 @@ priv fn parse_pattern_postfix(mut p: Parser, ctx: PatternAtomContext) fails { Sy
     while at(p, .Dot) {
         p_wrap_open(mut p, mark, .PatternElement)
         p_advance(mut p)
-        parse_pattern_call(mut p, pattern_operator_context(false, false))?
+        // attr_pattern's RHS is call_pattern, which cannot begin with "~".
+        parse_pattern_call(mut p, pattern_operator_context(false, false, false, false))?
         p_end(mut p)
     }
 }

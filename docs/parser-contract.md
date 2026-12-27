@@ -280,6 +280,18 @@ Diagnostic field/message rules (matching
   the native conversion matches the oracle `TYPE_HINT` unexpected-token record).
 - Accepted inputs emit no diagnostics. The 487-file corpus expects 461 accepted
   and 26 rejected; the 12 declared edge inputs expect 5 accepted and 7 rejected.
+- Strict diagnostic parity for the four residual review findings (GitHub issues
+  #1–#4, F12–F15) is verified against exact pinned-oracle records in
+  `compat/fixtures/parser/diagnostic_vectors.json` and the additive `.gd`
+  fixtures under `compat/fixtures/parser/vectors/`, without changing the
+  499-check baseline: explicit `StmtSuiteKind` context separates indented
+  non-lambda suites from inline/lambda suites for semicolon expression and
+  `return` keyword diagnostics; inline lambda empty-return failures defer to
+  the oracle's failure token and expected set; `PatternAtomContext` carries
+  comparison-operator (`allow_plus`) and attribute-dot (`allow_tilde`)
+  dimensions so pattern expected sets match Lark's contextual-lexer states.
+  `compat/.venv/bin/python -m unittest discover -s compat/tests -k parser`
+  checks all seven exact diagnostic vectors.
 
 ## Recovery, error nodes, and synchronization
 
@@ -463,6 +475,7 @@ compat/.venv/bin/python -m gdtools_oracle verify
 compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe
 compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m unittest discover -s compat/tests
+compat/.venv/bin/python -m unittest discover -s compat/tests -k parser
 ```
 
 CI `.github/workflows/ci.yml` keeps the `linux` Blood job Python-free (`blood
