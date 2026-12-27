@@ -113,7 +113,7 @@ Review fixes are appended by `conductor-review` as:
 - **Covers:** review findings
 - **Touches:** ...
 - **Verification:** ...
-- **Status:** verified
+- **Status:** pending
 
 - [ ] **R1.T1: Resolve `finding ID`** — covers: `finding ID`
 -->
