@@ -27,7 +27,7 @@
 
 <!--
 **Result:** verified
-**Checkpoint:** b6a59ca
+**Checkpoint:** bab3463
 **Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/phase-1.md
 -->
 
@@ -36,17 +36,23 @@
 - **Goal:** Native doctor matches the pinned oracle for F11/F12 and all edge cases, with direct Blood unit tests and a green lifecycle comparator.
 - **Depends on:** Phase 1
 - **Covers:** FR-1, FR-2, FR-3, FR-5, AC-1, AC-2, AC-3, AC-4, AC-5
-- **Touches:** `blood/packages/gdtools/doctor.blood`, `blood/packages/gdtools/*_tests.blood`
+- **Touches:** `blood/packages/gdtools/doctor.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/fixtures/lifecycle/additive/doctor_legacy_gut_vectors.json` (single-field red→green toggle `expect_native_mismatches: false` only)
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests -k doctor_legacy_gut`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Fix `doctor_has_gut_extends` for arbitrary whitespace** — covers: FR-1, AC-1, AC-3
-  - [ ] **P2.T1.1: Implement multiline `^\s*extends\s+GutTest(?:\s|$)` semantics in `doctor.blood:250-262`**
-- [ ] **P2.T2: Fix `doctor_legacy_gut_check` to use directory-kind for `addons/gut`** — covers: FR-2, FR-3, AC-2, AC-3
-  - [ ] **P2.T2.1: Replace `doctor_file_exists` with a directory-kind predicate at `doctor.blood:315` without changing other checks or `doctor --fix`**
-- [ ] **P2.T3: Add Blood unit tests and verify green comparator** — covers: FR-5, AC-4, AC-5
-  - [ ] **P2.T3.1: Add direct unit cases for both functions plus CRLF/tab/multiline/plain-file/missing-dir edges**
-  - [ ] **P2.T3.2: Run static, unit, build and `compare-native-lifecycle` gate and record checkpoint**
+- [x] **P2.T1: Fix `doctor_has_gut_extends` for arbitrary whitespace** — covers: FR-1, AC-1, AC-3
+  - [x] **P2.T1.1: Implement multiline `^\s*extends\s+GutTest(?:\s|$)` semantics in `doctor.blood:250-262`**
+- [x] **P2.T2: Fix `doctor_legacy_gut_check` to use directory-kind for `addons/gut`** — covers: FR-2, FR-3, AC-2, AC-3
+  - [x] **P2.T2.1: Replace `doctor_file_exists` with a directory-kind predicate at `doctor.blood:315` without changing other checks or `doctor --fix`**
+- [x] **P2.T3: Add Blood unit tests and verify green comparator** — covers: FR-5, AC-4, AC-5
+  - [x] **P2.T3.1: Add direct unit cases for both functions plus CRLF/tab/multiline/plain-file/missing-dir edges**
+  - [x] **P2.T3.2: Run static, unit, build and `compare-native-lifecycle` gate and record checkpoint**
+
+<!--
+**Result:** verified
+**Checkpoint:** fec031c
+**Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/phase-2.md
+-->
 
 <!--
 Review fixes are appended by `conductor-review` as:
