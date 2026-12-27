@@ -254,8 +254,9 @@ Exact serialization (`envelope.blood`):
   `schema_version, command, ok, exit_code, data, warnings, errors`, terminated
   by a single `\n`.
 - `schema_version` is `1`. `ok` is `exit_code == 0`. `warnings` is an array of
-  strings (currently always `[]` in root envelopes; validate path warnings live
-  in `data.path_warnings`). `errors` is an array of
+  strings (empty for most root envelopes; `format` populates it with
+  `No .gd files found.` when no files are discovered and root `-q` is not set;
+  validate path warnings live in `data.path_warnings`). `errors` is an array of
   `{"code": ..., "message": ..., "hint": ...}` (`hint` is `null` when absent).
 - `data` is `{}` when there is no payload.
 
@@ -298,9 +299,11 @@ is active.
 
 `format` root-`--json` data key order on a completed run is `files_checked,
 files_formatted, files_needing_format, files_needing_format_paths,
-files_skipped, diffs, check, diff`. `No .gd files found.` appears in envelope
-`warnings` and on stderr. Human diagnostics and exceptions to stderr when
-root `--json` is active; skip warnings always go to stderr.
+files_skipped, diffs, check, diff`. When no files are discovered,
+`No .gd files found.` is written to stdout in human mode, and under root
+`--json` to stderr plus envelope `warnings`; root `-q` suppresses both the
+message and the envelope warning. Other human diagnostics and exceptions go
+to stderr when root `--json` is active; skip warnings always go to stderr.
 
 ## Discovery and exclusion contract
 

@@ -146,3 +146,19 @@ test "phase2 idempotence matrix" {
         i += 1
     }
 }
+
+// Pinned gdtoolkit 4.8.0 measures lines with
+// `len(line.replace("\t", "    "))` in Unicode code points, not UTF-8 bytes.
+test "phase2 wrapping boundary counts unicode code points not utf8 bytes" {
+    // "\tprint(\"ééééé\", \"ééééé\")" is 27 code points / 37 UTF-8 bytes.
+    let two_byte = "func f():\n\tprint(\"ééééé\", \"ééééé\")\n"
+    assert phase2_expect_ok(format_code(two_byte, 27, .None, .None, .None)) == two_byte
+    assert phase2_expect_ok(format_code(two_byte, 26, .None, .None, .None))
+        == "func f():\n\tprint(\n\t\t\"ééééé\", \"ééééé\"\n\t)\n"
+
+    // "\tprint(\"😀😀😀\", \"😀😀😀\")" is 23 code points / 41 UTF-8 bytes / 29 UTF-16 units.
+    let four_byte = "func f():\n\tprint(\"😀😀😀\", \"😀😀😀\")\n"
+    assert phase2_expect_ok(format_code(four_byte, 23, .None, .None, .None)) == four_byte
+    assert phase2_expect_ok(format_code(four_byte, 22, .None, .None, .None))
+        == "func f():\n\tprint(\n\t\t\"😀😀😀\", \"😀😀😀\"\n\t)\n"
+}

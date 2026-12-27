@@ -427,17 +427,16 @@ priv fn fmt_join_strings(items: Vec<str>, separator: str) -> str {
     out.finish()
 }
 
-/// Visual width of leading indentation (each tab counts as 4 columns).
+/// Visual width of a line in Unicode code points (each tab counts as 4
+/// columns), matching Python's `len(line.replace("\t", "    "))`.
 priv fn fmt_visual_length(text: str) -> u64 {
     let width: u64 = 0
-    let i = 0
-    while i < text.len() {
-        if text.byte(i) == 9 {
+    for c: u32 in text.chars() {
+        if c == 9 {
             width += 4
         } else {
             width += 1
         }
-        i += 1
     }
     width
 }

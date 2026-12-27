@@ -62,9 +62,10 @@ Command-local options:
 | `--help` | Print command-local usage. |
 
 Default mode formats files in place (UTF-8, LF line endings; CRLF and CR in
-inputs are normalized to LF). With no `PATHS`, discovery starts at the current
-directory using `format.exclude`. Discovery uses the same GDScript file
-discovery rules as the linter.
+inputs are normalized to LF). With no `PATHS`, discovery starts at the project
+root when it is known, otherwise at the current directory, using
+`format.exclude`. Discovery uses the same GDScript file discovery rules as the
+linter.
 
 For each file, a syntax error or a safety-check violation produces a warning on
 stderr (`Warning: Skipping <path>: <message>`) and increments `files_skipped`.
@@ -75,8 +76,11 @@ checks and emits `--- <path>` / `+++ <path>` unified diffs (3 lines of context)
 without writing files. Human diff output renders tabs as three spaces; the
 `data.diffs` JSON field preserves raw tabs.
 
-If no `.gd` files are found, `No .gd files found.` is written to stderr and
-included in envelope `warnings`.
+If no `.gd` files are found, `No .gd files found.` is written to stdout in
+human mode. Under root `--json`, it is written to stderr and included in
+envelope `warnings`. The root `-q` / `--quiet` flag suppresses this message
+and the envelope warning (skip warnings for individual files are still written
+to stderr).
 
 ### Data payload and exit codes
 

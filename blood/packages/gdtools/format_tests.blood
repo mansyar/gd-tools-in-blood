@@ -349,49 +349,57 @@ test "format human output covers all pinned messages and exit codes" {
     provide { std.sys.Stdio.Capture } {
         let empty = format_result(0u64, 0u64, 0u64, [], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(empty, false, false, false) == 0u8
+        assert format_human_output(empty, false, false, false, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "No .gd files found.\n"
 
         let all_skipped = format_result(0u64, 0u64, 0u64, [], 1u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(all_skipped, false, false, false) == 1u8
+        assert format_human_output(all_skipped, false, false, false, false) == 1u8
         assert std.sys.Stdio.Capture.stdout_text()? == ""
 
         let mismatch = format_result(2u64, 0u64, 1u64, ["b.gd"], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(mismatch, true, false, false) == 1u8
+        assert format_human_output(mismatch, true, false, false, false) == 1u8
         assert std.sys.Stdio.Capture.stdout_text()? == "b.gd\n1 file(s) need formatting, 2 files checked\n"
 
         let check_clean = format_result(1u64, 0u64, 0u64, [], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(check_clean, true, false, false) == 0u8
+        assert format_human_output(check_clean, true, false, false, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 1 file(s) are formatted.\n"
 
         let with_diff = format_result(1u64, 0u64, 0u64, [], 0u64, ["-   pass\n+\tpass\n"])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(with_diff, false, true, false) == 0u8
+        assert format_human_output(with_diff, false, true, false, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "-   pass\n+   pass\n\n"
 
         let diff_clean = format_result(3u64, 0u64, 0u64, [], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(diff_clean, false, true, false) == 0u8
+        assert format_human_output(diff_clean, false, true, false, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 3 file(s) already formatted.\n"
 
         let wrote = format_result(2u64, 1u64, 0u64, [], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(wrote, false, false, false) == 0u8
+        assert format_human_output(wrote, false, false, false, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "Formatted 1 of 2 file(s), 2 files checked\n"
 
         let clean = format_result(2u64, 0u64, 0u64, [], 0u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(clean, false, false, true) == 0u8
+        assert format_human_output(clean, false, false, true, false) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()? == "[OK] All 2 file(s) already formatted.\n"
 
         let skipped = format_result(2u64, 0u64, 0u64, [], 1u64, [])
         std.sys.Stdio.Capture.clear_stdout()
-        assert format_human_output(skipped, false, false, false) == 1u8
+        assert format_human_output(skipped, false, false, false, false) == 1u8
         assert std.sys.Stdio.Capture.stdout_text()? == "[OK] All 2 file(s) already formatted.\n"
+
+        // -q suppresses the no-files informational line in human mode.
+        std.sys.Stdio.Capture.clear_stdout()
+        assert format_human_output(empty, false, false, false, true) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        std.sys.Stdio.Capture.clear_stderr()
+        assert format_human_output(empty, false, false, true, true) == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
 
@@ -491,5 +499,43 @@ test "format json no-files warning appears in envelope and diagnostics stay on s
         let stderr = std.sys.Stdio.Capture.stderr_text()?
         assert stdout == "{\"schema_version\": 1, \"command\": \"format\", \"ok\": true, \"exit_code\": 0, \"data\": {\"files_checked\": 0, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": false, \"diff\": false}, \"warnings\": [\"No .gd files found.\"], \"errors\": []}\n"
         assert stderr == "No .gd files found.\n"
+    }
+}
+
+test "format -q suppresses no-files message and envelope warning but keeps skip warnings" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtquiet")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let project = tmp.join("project")?
+        format_write(project.clone(), "project.godot", "config_version=5\n")?
+        let empty = tmp.join("empty")?
+        std.sys.Fs.make_dir_all(empty.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let human = run_cli(format_argv(["-p", project.clone(), "-q", "format", empty.clone()]))
+        assert human == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let json = run_cli(format_argv(["-p", project.clone(), "-q", "--json", "format", empty.clone()]))
+        assert json == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"format\", \"ok\": true, \"exit_code\": 0, \"data\": {\"files_checked\": 0, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": false, \"diff\": false}, \"warnings\": [], \"errors\": []}\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        // Skip warnings use click.echo(err=True) upstream, so -q does not suppress them.
+        format_write(empty.clone(), "bad.gd", "extends Node\n\nfunc ():\n\tpass\n")?
+        let bad = std.path.join(empty.clone(), "bad.gd")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let skipped = run_cli(format_argv(["-p", project.clone(), "-q", "format", bad.clone()]))
+        assert skipped == 1u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.text.starts_with(
+            std.sys.Stdio.Capture.stderr_text()?,
+            "Warning: Skipping $bad: Unexpected token Token('LPAR', '(') at line 3, column 6.\n"
+        )
     }
 }

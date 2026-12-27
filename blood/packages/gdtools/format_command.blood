@@ -234,15 +234,19 @@ priv fn format_human_line(root_json: bool, text: str) needs { std.sys.Stdio } {
 }
 
 /// Render the pinned human report and return its exit code.
+/// `-q` suppresses the informational "No .gd files found." line.
 pub fn format_human_output(
     result: FormatRunResult,
     check: bool,
     diff: bool,
-    root_json: bool
+    root_json: bool,
+    quiet: bool
 ) -> u8 needs { std.sys.Stdio } {
     let has_skipped = result.files_skipped > 0u64
     if result.files_checked == 0u64 && !has_skipped {
-        format_human_line(root_json, "No .gd files found.")
+        if !quiet {
+            format_human_line(root_json, "No .gd files found.")
+        }
         return 0
     }
     if result.files_checked == 0u64 {
@@ -378,12 +382,13 @@ pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.
         outcome.result.clone(),
         options.check,
         options.diff,
-        options.root_json
+        options.root_json,
+        options.quiet
     )
     if options.root_json {
         let data = format_data_json(outcome.result.clone(), options.check, options.diff)
         let warnings: Vec<str> = []
-        if outcome.result.files_checked == 0u64 && outcome.result.files_skipped == 0u64 {
+        if !options.quiet && outcome.result.files_checked == 0u64 && outcome.result.files_skipped == 0u64 {
             warnings.push("No .gd files found.")
         }
         let errors: Vec<EnvelopeError> = []
