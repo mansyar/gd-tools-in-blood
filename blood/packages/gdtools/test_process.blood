@@ -140,7 +140,12 @@ priv fn process_entry_named(entries: [ProcessEnvEntry], name: str) -> bool {
 /// keys replaced by `set_keys`; `set_keys` entries are appended last. The
 /// result is the `NAME=value` form `std.sys.Command` expects.
 priv fn process_child_env(remove_keys: Vec<str>, set_keys: Vec<ProcessEnvEntry>) -> Vec<str> needs { std.sys.Env } {
-    let inherited = std.sys.Env.vars()
+    return process_child_env_from(std.sys.Env.vars(), remove_keys, set_keys)
+}
+
+/// Pure form of `process_child_env` for parallel workers, where `std.sys.Env`
+/// cannot cross a task boundary.
+priv fn process_child_env_from(inherited: Vec<(str, str)>, remove_keys: Vec<str>, set_keys: Vec<ProcessEnvEntry>) -> Vec<str> {
     let entries: Vec<str> = []
     let i: u64 = 0
     while i < inherited.len() {
@@ -344,6 +349,87 @@ priv fn process_run_captured(
         captured_err = output.stderr.clone()
     }
     return process_outcome(outcome_status, captured_out, captured_err, timed_out, interrupted)
+}
+
+/// Captures one process without installing a signal watcher. Used by parallel
+/// workers, where the non-shareable `std.sys.Signals` service cannot cross a
+/// task boundary; the run-level supervisor checks interrupts between waves.
+priv fn process_run_captured_parallel(
+    program: str,
+    args: Vec<str>,
+    cwd: Option<str>,
+    env: Vec<str>,
+    timeout_ns: u64
+) -> ProcessOutcome needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program.clone())
+    let i: u64 = 0
+    while i < args.len() {
+        std.sys.arg(mut cmd, args[i].clone())
+        i = i + 1
+    }
+    if cwd is .Some(dir) {
+        std.sys.in_dir(mut cmd, dir.clone())
+    }
+    cmd.env = Option.Some(env.clone())
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            fail std.sys.IoError { kind: kind, path: path }
+        }
+    }
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    let started = std.sys.Clock.now()
+    let slice = process_poll_slice_ns()
+    let timed_out = false
+    let finished = false
+    let status: Option<std.sys.Exit> = Option.None
+    while !finished {
+        let waited: Option<std.sys.Exit> = try {
+            std.sys.IoChild.wait_within(mut child, slice)?
+        } catch {
+            std.sys.IoError { .. } => Option.None
+        }
+        if waited is .Some(ended) {
+            status = Option.Some(ended)
+            finished = true
+        } else if std.sys.Clock.now() - started >= timeout_ns {
+            timed_out = true
+            finished = true
+        }
+    }
+    let outcome_status = match status {
+        Option.Some(exit) => exit,
+        Option.None => std.sys.Exit.Unknown
+    }
+    let captured_out = ""
+    let captured_err = ""
+    if timed_out {
+        process_signal_term(pid)
+        process_sleep_ms(process_term_grace_ns() / 1_000_000)
+        let out_buffer = std.bytes.Bytes.new()
+        let err_buffer = std.bytes.Bytes.new()
+        let out_read: u64 = try {
+            std.sys.IoChild.read_stdout_within(mut child, mut out_buffer, process_term_grace_ns())?
+        } catch {
+            std.sys.IoError { .. } => 0
+        }
+        let err_read: u64 = try {
+            std.sys.IoChild.read_stderr_within(mut child, mut err_buffer, process_term_grace_ns())?
+        } catch {
+            std.sys.IoError { .. } => 0
+        }
+        let _ = out_read
+        let _ = err_read
+        captured_out = std.bytes.Bytes.into_str_lossy(move out_buffer)
+        captured_err = std.bytes.Bytes.into_str_lossy(move err_buffer)
+        std.sys.IoChild.abort(move child)
+    } else {
+        let output = std.sys.IoChild.close(move child)?
+        captured_out = output.stdout.clone()
+        captured_err = output.stderr.clone()
+    }
+    return process_outcome(outcome_status, captured_out, captured_err, timed_out, false)
 }
 
 /// Sleeps for `ms` milliseconds; a small helper for tests and backoff.

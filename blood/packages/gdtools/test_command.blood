@@ -244,8 +244,32 @@ priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio
 }
 
 /// Human report lines for one finished run (no artifact index is published).
-priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool) -> Vec<str> {
-    return native_human_result_lines(summary.clone(), Option.None, details.clone(), executed.clone().stdout, executed.clone().stderr, false, 0, json_mode)
+priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool, compact: bool, durations: Option<i64>) -> Vec<str> {
+    let limit: Option<u64> = .None
+    if durations is .Some(value) && value >= 0 {
+        limit = .Some(value.to_u64())
+    }
+    return native_human_result_lines(summary.clone(), Option.None, details.clone(), executed.clone().stdout, executed.clone().stderr, compact, limit, json_mode)
+}
+
+/// Fail-fast warning printed after the report when dispatch stopped early.
+priv fn test_fail_fast_warning(fail_fast: Option<std.json.Value>) -> Option<str> {
+    if fail_fast is .None {
+        return .None
+    }
+    let parsed: Option<(str, i64, i64)> = try {
+        let info = fail_fast.clone().unwrap_or(std.json.object().finish())
+        let trigger = protocol_str_value(protocol_field(info.clone(), "trigger")?, "trigger")?
+        let skipped = protocol_i64_value(protocol_field(info.clone(), "skipped")?, "skipped")?
+        let planned = protocol_i64_value(protocol_field(info.clone(), "planned")?, "planned")?
+        Option.Some((trigger, skipped, planned))
+    } catch {
+        ProtocolError { .. } => .None
+    }
+    if parsed is .Some(values) {
+        return .Some("Stopped early: fail-fast after suite ${values.0} (${values.1} of ${values.2} suites skipped)")
+    }
+    return .None
 }
 
 /// Oracle text for a failing run.
@@ -393,7 +417,7 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
 
 /// Execute the pipeline: addon sync, discovery, import, preflight, suites,
 /// aggregation, the JUnit report and the result report.
-priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     // Addon auto-sync (FR-13): a documented divergence from upstream `test`.
     // The runner's coverage collector preloads the coverage addon, so both
     // managed addons are synced before the Godot import step.
@@ -482,11 +506,12 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         let detail = preflight.clone().result.error.unwrap_or("Godot integration preflight failed")
         return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
     }
-    // Sequential suite execution (FR-9, FR-10, FR-17).
+    // Parallel suite execution (FR-2, FR-3, FR-5, FR-9, FR-17).
     let suites = native_merge_preflight_suites(preflight.clone().result.suites, discovered.clone())
     let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds, "0")
+    let exec = native_execution_options(options.clone().parallel, options.clone().exitfirst, options.clone().strict_orphans ?? false, options.clone().isolate == .Some("suite"))
     let executed = try {
-        native_run_suites(suites.clone(), ctx.clone())?
+        native_run_suites_with(suites.clone(), ctx.clone(), exec.clone())?
     } catch {
         NativeInterruptError { message } => {
             return test_interrupt_failure(root_json, message.clone())
@@ -510,8 +535,13 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     // Report (FR-15, FR-16). Infrastructure outranks a test failure, and the
     // oracle renders the report before the infrastructure failure.
+    let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, options.clone().durations)
+    let fast_warning = test_fail_fast_warning(executed.clone().fail_fast)
+    if fast_warning is .Some(text) {
+        report_lines.push(text.clone())
+    }
     if native_run_status_text(executed.clone().status) == "error" {
-        test_write_lines(test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json), root_json)
+        test_write_lines(report_lines.clone(), root_json)
         let detail = test_infrastructure_detail(details.clone())
         test_error_line(detail.clone())
         if root_json {
@@ -521,7 +551,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         return 2
     }
     let exit_code = test_run_exit_code(executed.clone().status, settings.clone().no_exit_code)
-    test_write_lines(test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json), root_json)
+    test_write_lines(report_lines.clone(), root_json)
     let failure_raised = summary.clone().failed > 0 && !settings.clone().no_exit_code
     if failure_raised {
         test_error_line(test_failure_message(summary.clone()))
@@ -538,7 +568,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
 }
 
 /// Options are parsed: resolve the project and execute the pipeline.
-priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let root_json = options.clone().root_json
     match test_setup(root_json, options.clone()) {
         TestSetupOutcome.Failed { code } => code,
@@ -554,6 +584,8 @@ priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, q
             0
         }
         TestParseOutcome.Failure { failure, root_json: failure_json } => test_parse_failure(failure_json, failure.clone()),
-        TestParseOutcome.Parsed { options } => run_test_pipeline(options.clone())
+        TestParseOutcome.Parsed { options } => provide { std.tasks.Tasks.Deterministic } {
+            run_test_pipeline(options.clone())
+        }
     }
 }

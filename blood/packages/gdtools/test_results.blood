@@ -834,13 +834,162 @@ priv fn native_human_summary_line(summary: NativeResultSummary) -> str {
     return "Tests: ${summary.total} total, ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${std.text.fmt_f64_fixed(summary.duration, 2)}s"
 }
 
+/// Repeats `text` `count` times, used to draw the oracle's box-drawing tables.
+priv fn native_repeat(text: str, count: u64) -> str {
+    return std.text.repeat(text.clone(), count)
+}
+
+/// Pads `text` with trailing spaces up to `width` characters.
+priv fn native_pad_right(text: str, width: u64) -> str {
+    let out = text.clone()
+    while out.len() < width {
+        out.push(" ")
+    }
+    return out
+}
+
+/// Pads `text` with leading spaces up to `width` characters.
+priv fn native_pad_left(text: str, width: u64) -> str {
+    let pad = std.text.Builder.new()
+    let remaining = width
+    if remaining > text.len() {
+        let spaces = remaining - text.len()
+        let i: u64 = 0
+        while i < spaces {
+            pad.push_str(" ")
+            i = i + 1
+        }
+    }
+    pad.push_str(text.clone())
+    return pad.finish()
+}
+
+/// One Rich-style table: centered title, heavy head and light body borders.
+priv struct NativeTableSpec {
+    priv title: str,
+    priv headers: Vec<str>,
+    priv rows: Vec<Vec<str>>,
+    priv right_aligned: Vec<bool>
+}
+
+/// Renders `spec` with the exact box-drawing layout used by the oracle's
+/// `output.print_table` (`box.HEAVY_HEAD`).
+priv fn native_render_table(spec: NativeTableSpec) -> Vec<str> {
+    let lines: Vec<str> = []
+    let headers = spec.clone().headers
+    let rows = spec.clone().rows
+    let right = spec.clone().right_aligned
+    let widths: Vec<u64> = []
+    let col: u64 = 0
+    while col < headers.len() {
+        let width = headers[col].clone().len() + 2
+        let r: u64 = 0
+        while r < rows.len() {
+            let cell_len = rows[r][col].clone().len() + 2
+            if cell_len > width {
+                width = cell_len
+            }
+            r = r + 1
+        }
+        widths.push(width)
+        col = col + 1
+    }
+    let total: u64 = 0
+    let w: u64 = 0
+    while w < widths.len() {
+        total = total + widths[w]
+        w = w + 1
+    }
+    total = total + widths.len() + 1
+    let title = spec.clone().title
+    let left = 0
+    if total > title.len() {
+        left = (total - title.len()) / 2
+    }
+    let right_spaces = 0
+    if total > title.len() + left {
+        right_spaces = total - title.len() - left
+    }
+    lines.push("${native_repeat(" ", left)}${title.clone()}${native_repeat(" ", right_spaces)}")
+    let top = std.text.Builder.new()
+    let mid = std.text.Builder.new()
+    let bottom = std.text.Builder.new()
+    top.push_str("┏")
+    mid.push_str("┡")
+    bottom.push_str("└")
+    let c: u64 = 0
+    while c < widths.len() {
+        if c > 0 {
+            top.push_str("┳")
+            mid.push_str("╇")
+            bottom.push_str("┴")
+        }
+        top.push_str(native_repeat("━", widths[c]))
+        mid.push_str(native_repeat("━", widths[c]))
+        bottom.push_str(native_repeat("─", widths[c]))
+        c = c + 1
+    }
+    top.push_str("┓")
+    mid.push_str("┩")
+    bottom.push_str("┘")
+    lines.push(top.finish())
+    let head = std.text.Builder.new()
+    head.push_str("┃")
+    let hc: u64 = 0
+    while hc < headers.len() {
+        if hc > 0 {
+            head.push_str("┃")
+        }
+        let inner = widths[hc] - 2
+        head.push_str(" ${native_pad_right(headers[hc].clone(), inner)} ")
+        hc = hc + 1
+    }
+    head.push_str("┃")
+    lines.push(head.finish())
+    lines.push(mid.finish())
+    let r: u64 = 0
+    while r < rows.len() {
+        let body = std.text.Builder.new()
+        body.push_str("│")
+        let bc: u64 = 0
+        while bc < widths.len() {
+            if bc > 0 {
+                body.push_str("│")
+            }
+            let inner = widths[bc] - 2
+            let cell = rows[r][bc].clone()
+            if right[bc] {
+                body.push_str(" ${native_pad_left(cell, inner)} ")
+            } else {
+                body.push_str(" ${native_pad_right(cell, inner)} ")
+            }
+            bc = bc + 1
+        }
+        body.push_str("│")
+        lines.push(body.finish())
+        r = r + 1
+    }
+    lines.push(bottom.finish())
+    return lines
+}
+
 /// Human-readable summary table lines.
 priv fn native_human_table_lines(summary: NativeResultSummary) -> Vec<str> {
-    let lines: Vec<str> = []
-    lines.push("Test Results")
-    lines.push("Total  Passed  Failed  Skipped  Duration")
-    lines.push("${summary.total}      ${summary.passed}       ${summary.failed}       ${summary.skipped}        ${std.text.fmt_f64_fixed(summary.duration, 2)}s")
-    return lines
+    let headers: Vec<str> = ["Total", "Passed", "Failed", "Skipped", "Duration"]
+    let rows: Vec<Vec<str>> = [[
+        "${summary.total}",
+        "${summary.passed}",
+        "${summary.failed}",
+        "${summary.skipped}",
+        "${std.text.fmt_f64_fixed(summary.duration, 2)}s"
+    ]]
+    let right: Vec<bool> = [true, true, true, true, true]
+    return native_render_table(NativeTableSpec {
+        title: "Test Results",
+        headers: headers,
+        rows: rows,
+        right_aligned: right
+    })
 }
 
 /// Details sorted by descending duration.
@@ -866,25 +1015,37 @@ priv fn native_sorted_by_duration(details: Vec<NativeResultDetail>) -> Vec<Nativ
 }
 
 /// Slowest-test table lines (empty when disabled or no tests ran).
-priv fn native_durations_lines(details: Vec<NativeResultDetail>, limit: u64) -> Vec<str> {
+/// `limit = 0` lists every executed test; `.None` disables the report.
+priv fn native_durations_lines(details: Vec<NativeResultDetail>, limit: Option<u64>) -> Vec<str> {
     let lines: Vec<str> = []
-    if limit == 0 || details.len() == 0 {
+    if limit is .None || details.len() == 0 {
         return lines
     }
     let sorted = native_sorted_by_duration(details.clone())
     let keep = sorted.len()
-    if keep > limit {
-        keep = limit
+    if limit is .Some(n) && n > 0 && keep > n {
+        keep = n
     }
-    lines.push("Slowest Tests")
-    lines.push("Status  Suite  Test  Duration")
+    let headers: Vec<str> = ["Status", "Suite", "Test", "Duration"]
+    let rows: Vec<Vec<str>> = []
     let i: u64 = 0
     while i < keep {
         let detail = sorted[i].clone()
-        lines.push("${native_detail_bucket(detail.clone())}  ${detail.suite.clone()}  ${detail.name.clone()}  ${std.text.fmt_f64_fixed(detail.duration, 2)}s")
+        rows.push([
+            native_detail_bucket(detail.clone()),
+            detail.suite.clone(),
+            detail.name.clone(),
+            "${std.text.fmt_f64_fixed(detail.duration, 2)}s"
+        ])
         i = i + 1
     }
-    return lines
+    let right: Vec<bool> = [false, false, false, true]
+    return native_render_table(NativeTableSpec {
+        title: "Slowest Tests",
+        headers: headers,
+        rows: rows,
+        right_aligned: right
+    })
 }
 
 /// Details that passed only after a retry, in result order.
@@ -922,7 +1083,7 @@ priv fn native_flaky_lines(details: Vec<NativeResultDetail>) -> Vec<str> {
 /// The oracle suppresses the summary table in JSON mode and prints the Godot
 /// stream sections only when they captured something; the flaky panel and the
 /// `[OK] ` success prefix are part of the report in both modes.
-priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: u64, json_mode: bool) -> Vec<str> {
+priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: Option<u64>, json_mode: bool) -> Vec<str> {
     let lines: Vec<str> = []
     if compact {
         lines.push(native_human_summary_line(summary.clone()))
@@ -944,11 +1105,13 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
         f = f + 1
     }
     if summary.failed == 0 {
-        let durations = native_durations_lines(details.clone(), duration_limit)
-        let d: u64 = 0
-        while d < durations.len() {
-            lines.push(durations[d].clone())
-            d = d + 1
+        if !json_mode {
+            let durations = native_durations_lines(details.clone(), duration_limit)
+            let d: u64 = 0
+            while d < durations.len() {
+                lines.push(durations[d].clone())
+                d = d + 1
+            }
         }
         if summary.skipped > 0 {
             lines.push("[OK] All ${summary.passed} test(s) passed, ${summary.skipped} skipped.")
@@ -963,6 +1126,14 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
         while c < failures.len() {
             lines.push(native_format_compact_failure(failures[c].clone()))
             c = c + 1
+        }
+        if !json_mode {
+            let compact_durations = native_durations_lines(details.clone(), duration_limit)
+            let cd: u64 = 0
+            while cd < compact_durations.len() {
+                lines.push(compact_durations[cd].clone())
+                cd = cd + 1
+            }
         }
     } else {
         let i: u64 = 0
@@ -986,11 +1157,13 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
         if godot_stderr.len() > 0 {
             lines.push("\n--- Godot stderr ---\n${native_truncate_output(godot_stderr.clone())}")
         }
-        let durations = native_durations_lines(details.clone(), duration_limit)
-        let d: u64 = 0
-        while d < durations.len() {
-            lines.push(durations[d].clone())
-            d = d + 1
+        if !json_mode {
+            let durations = native_durations_lines(details.clone(), duration_limit)
+            let d: u64 = 0
+            while d < durations.len() {
+                lines.push(durations[d].clone())
+                d = d + 1
+            }
         }
     }
     lines.push("${summary.failed} failed, ${summary.passed} passed, ${summary.skipped} skipped")
