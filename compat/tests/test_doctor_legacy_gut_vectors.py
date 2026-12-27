@@ -5,8 +5,9 @@ The vectors live in
 materialized fixtures in ``compat/fixtures/lifecycle/additive/``. They
 are additive: the committed 37-vector lifecycle baseline stays byte-stable and
 ``compare-native-lifecycle`` continues to guard it. During Phase 1 the native
-binary is expected to mismatch the new vectors (red proof); ``expect_native_mismatches``
-flips to ``false`` once the native doctor reaches exact oracle parity.
+binary is expected to mismatch the new vectors (red proof);
+``expect_native_mismatches`` flips to ``false`` once the native doctor reaches
+exact oracle parity.
 """
 
 from __future__ import annotations
@@ -100,8 +101,19 @@ def load_vector_document(root: Path | None = None) -> dict[str, Any]:
 
 
 def load_fixture(root: Path, name: str) -> dict[str, Any]:
-    """Load one lifecycle fixture by name."""
-    path = root / "compat" / "fixtures" / "lifecycle" / "additive" / f"{name}.json"
+    """Load one additive lifecycle fixture by name.
+
+    Args:
+        root: Repository root containing ``compat/fixtures``.
+        name: Additive fixture stem, without the ``.json`` suffix.
+
+    Returns:
+        The parsed fixture document as a dictionary.
+    """
+    path = (
+        root / "compat" / "fixtures" / "lifecycle" / "additive"
+        / f"{name}.json"
+    )
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -118,8 +130,15 @@ def capture_vector(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Capture one vector against the pinned Python oracle CLI.
 
-    Returns the normalized oracle capture and the exact ``Legacy GUT`` check
-    record from the ``--json doctor`` envelope.
+    Args:
+        root: Repository root containing the oracle venv and fixtures.
+        vector: Vector specification with ``argv`` and optional ``env``.
+        fixture: Materialized fixture document for the vector.
+        temp_base: Temporary base directory for normalization.
+
+    Returns:
+        A tuple of the normalized oracle capture and the exact ``Legacy GUT``
+        check record from the ``--json doctor`` envelope.
     """
     work = temp_base / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -174,7 +193,10 @@ def build_vector_document(root: Path) -> dict[str, Any]:
         }
         with tempfile.TemporaryDirectory(prefix="gdtools-doctor-gut-") as tmp:
             capture, check = capture_vector(
-                root, vector, load_fixture(root, spec["fixture"]), Path(tmp).resolve()
+                root,
+                vector,
+                load_fixture(root, spec["fixture"]),
+                Path(tmp).resolve(),
             )
         vectors.append(
             {**vector, "expected_check": check, "capture": capture}
@@ -197,7 +219,17 @@ def compare_vectors(
     *,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
-    """Run the lifecycle comparison harness over explicit additive vectors."""
+    """Run the lifecycle comparison harness over explicit additive vectors.
+
+    Args:
+        binary: Path to the native ``gdtools`` binary under test.
+        vectors: Vector documents to run against the binary.
+        fixtures: Fixture documents keyed by fixture name.
+        timeout: Per-vector subprocess timeout in seconds.
+
+    Returns:
+        A report dictionary with status, binary, checked count, and mismatches.
+    """
     mismatches: list[dict[str, Any]] = []
     for vector in vectors:
         expected = apply_lifecycle_expectations(
@@ -225,7 +257,16 @@ def compare_doctor_legacy_gut_vectors(
     *,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
-    """Compare the native binary against the additive oracle vectors."""
+    """Compare the native binary against the additive oracle vectors.
+
+    Args:
+        binary: Path to the native ``gdtools`` binary under test.
+        root: Repository root, defaulting to the installed oracle root.
+        timeout: Per-vector subprocess timeout in seconds.
+
+    Returns:
+        The comparison report from :func:`compare_vectors`.
+    """
     base = root if root is not None else repository_root()
     document = load_vector_document(base)
     vectors = document["vectors"]

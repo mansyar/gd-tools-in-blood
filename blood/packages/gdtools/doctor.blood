@@ -58,14 +58,16 @@ priv fn doctor_file_exists(path: str) -> bool needs { std.sys.Fs } {
     present
 }
 
-/// True when `path` exists and is a directory, mirroring Python `Path.is_dir()`.
+/// True when `path` exists and is a directory after following symlinks.
+/// Mirrors Python `Path.is_dir()`: stat succeeds even when `opendir` is denied.
 priv fn doctor_is_dir(path: str) -> bool needs { std.sys.Fs } {
-    let _entries = try {
-        std.sys.Fs.list(path.clone())?
+    let result = try {
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        stat.kind == std.sys.FileKind.Dir
     } catch {
-        std.sys.IoError { .. } => return false
+        std.sys.IoError { .. } => false
     }
-    true
+    result
 }
 
 /// Read a text file, returning `None` when it is missing or unreadable.
@@ -264,7 +266,8 @@ priv fn doctor_gut_space_len(text: str, at: u64) -> u64 {
     }
     let b = text.byte(at)
     if b < 128u8 {
-        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8 {
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+            || b == 28u8 || b == 29u8 || b == 30u8 || b == 31u8 {
             return 1
         }
         return 0
