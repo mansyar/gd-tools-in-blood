@@ -9,4 +9,4 @@
 - [x] **Track: Deploy coverage addon dependency for the native test runner engine preload** — [20261224-deploy-coverage-addon-preload](./archive/20261224-deploy-coverage-addon-preload/index.md) — bug — high
 - [x] **Track: Implement native linter with pinned gdtoolkit parity** — [20261224-native-linter](./archive/20261224-native-linter/index.md) — feature — high
 - [x] **Track: Implement native formatter with byte parity and safety gates** — [20261226-native-formatter](./archive/20261226-native-formatter/index.md) — feature — high
-- [ ] **Track: Native lifecycle commands, version, and doctor contract** — [20261227-native-lifecycle-version-doctor](./tracks/20261227-native-lifecycle-version-doctor/index.md) — feature — high
+- [~] **Track: Native lifecycle commands, version, and doctor contract** — [20261227-native-lifecycle-version-doctor](./tracks/20261227-native-lifecycle-version-doctor/index.md) — feature — high
