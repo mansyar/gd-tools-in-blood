@@ -13,21 +13,21 @@
 - **Depends on:** none
 - **Covers:** FR-4, FR-5, AC-1, AC-2, AC-3, AC-4
 - **Touches:** `compat/fixtures/lifecycle/`, `compat/goldens/lifecycle/`, `compat/tests/`
-- **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools` (expected red on new vectors only; mismatch list recorded in `verification/phase-1.md`)
-- **Status:** pending
+- **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests -k doctor_legacy_gut` (37-vector comparator stays green; additive comparator records red proof on new vectors only in `verification/phase-1.md`)
+- **Status:** verified
 
-- [ ] **P1.T1: Add additive lifecycle fixtures for F11 and F12** — covers: FR-4
-  - [ ] **P1.T1.1: Add `extends   GutTest` and whitespace/tab/CRLF/multiline suite variants without altering existing fixtures**
-  - [ ] **P1.T1.2: Add a fixture with a plain file at `addons/gut` and no `addons/gut/` directory, plus missing-directory edge**
-- [ ] **P1.T2: Extend lifecycle vectors and regenerate goldens from pinned oracle** — covers: FR-4, AC-1, AC-2, AC-3
-  - [ ] **P1.T2.1: Register new vectors in the lifecycle vector manifest and regenerate baselines with `manifest --check` and `verify`**
-  - [ ] **P1.T2.2: Assert the existing 37 lifecycle vectors and goldens are byte-identical**
-- [ ] **P1.T3: Capture red comparator proof** — covers: FR-5, AC-1, AC-2
-  - [ ] **P1.T3.1: Run `compare-native-lifecycle --binary blood/.blood/bin/gdtools` and record mismatches limited to the new F11/F12 vectors in `verification/phase-1.md`**
+- [x] **P1.T1: Add additive lifecycle fixtures for F11 and F12** — covers: FR-4
+  - [x] **P1.T1.1: Add `extends   GutTest` and whitespace/tab/CRLF/multiline suite variants without altering existing fixtures**
+  - [x] **P1.T1.2: Add a fixture with a plain file at `addons/gut` and no `addons/gut/` directory, plus missing-directory edge**
+- [x] **P1.T2: Add additive lifecycle vector document from pinned oracle** — covers: FR-4, AC-1, AC-2, AC-3
+  - [x] **P1.T2.1: Register new additive vectors in `compat/fixtures/lifecycle/additive/doctor_legacy_gut_vectors.json` with exact oracle checks; confirm `manifest --check` and `verify` pass with zero golden changes**
+  - [x] **P1.T2.2: Assert the existing 37 lifecycle vectors and goldens are byte-identical**
+- [x] **P1.T3: Capture red comparator proof** — covers: FR-5, AC-1, AC-2
+  - [x] **P1.T3.1: Run the additive comparator (`-k doctor_legacy_gut`) plus `compare-native-lifecycle --binary blood/.blood/bin/gdtools` and record additive mismatches limited to the new F11/F12 vectors in `verification/phase-1.md`**
 
 <!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** b6a59ca
 **Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/phase-1.md
 -->
 
@@ -37,7 +37,7 @@
 - **Depends on:** Phase 1
 - **Covers:** FR-1, FR-2, FR-3, FR-5, AC-1, AC-2, AC-3, AC-4, AC-5
 - **Touches:** `blood/packages/gdtools/doctor.blood`, `blood/packages/gdtools/*_tests.blood`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests -k doctor_legacy_gut`
 - **Status:** pending
 
 - [ ] **P2.T1: Fix `doctor_has_gut_extends` for arbitrary whitespace** — covers: FR-1, AC-1, AC-3
