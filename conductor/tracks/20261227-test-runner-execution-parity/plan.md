@@ -56,13 +56,16 @@
 - **Covers:** FR-2, FR-3, FR-5, FR-6, FR-7, FR-9, NFR-1, NFR-2, AC-2, AC-3, AC-5, AC-6, AC-8
 - **Touches:** `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_process.blood`, `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_preflight.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** aa1db6c
+- **Evidence:** conductor/tracks/20261227-test-runner-execution-parity/verification/phase-3.md
 
-- [ ] **P3.T1: Implement worker sizing, batch planning and isolation** — covers: FR-2, AC-2
-  - [ ] **P3.T1.1: Default `min(cpu_count, ceil(suites / 12))` and explicit `--parallel` cap**
-  - [ ] **P3.T1.2: Consecutive ≤ 12 batch-eligible chunks, singletons, `--isolate=suite`**
-- [ ] **P3.T2: Implement concurrent dispatch, env vars, retry, exitfirst and timeouts** — covers: FR-3, NFR-2, AC-3
-- [ ] **P3.T3: Implement deterministic merge, `--durations` and `--compact` + additive vectors** — covers: FR-5, FR-6, FR-7, FR-9, AC-5, AC-6
+- [x] **P3.T1: Implement worker sizing, batch planning and isolation** — covers: FR-2, AC-2
+  - [x] **P3.T1.1: Default `min(cpu_count, ceil(suites / 12))` and explicit `--parallel` cap**
+  - [x] **P3.T1.2: Consecutive ≤ 12 batch-eligible chunks, singletons, `--isolate=suite`**
+- [x] **P3.T2: Implement concurrent dispatch, env vars, retry, exitfirst and timeouts** — covers: FR-3, NFR-2, AC-3
+- [x] **P3.T3: Implement deterministic merge, `--durations` and `--compact` + additive vectors** — covers: FR-5, FR-6, FR-7, FR-9, AC-5, AC-6
 
 ## Phase 4: Preflight/Import Caches & `--no-cache`
 
