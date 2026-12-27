@@ -125,10 +125,13 @@ Review fixes are appended by `conductor-review` as:
 - **Covers:** F1, F2, F3, F4, F5, F6, F7
 - **Touches:** `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_orchestrator_tests.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_preflight.blood`, `blood/packages/gdtools/test_preflight_tests.blood`, `compat/tests/test_test_runner_additive_vectors.py`, `conductor/tracks/20261227-test-runner-execution-parity/verification/integrated.md`, `conductor/tracks/20261227-test-runner-execution-parity/verification/phase-3.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `f620bc6`
+- **Evidence:** `conductor/tracks/20261227-test-runner-execution-parity/verification/phase-R1.md`
 
-- [ ] **R1.T1: Resolve F1 (unattributed worker entries)** — covers: F1, FR-3, FR-7
-- [ ] **R1.T2: Resolve F2 (worker slot from effective workers) and F6 (dead context field)** — covers: F2, F6, FR-3, AC-3
-- [ ] **R1.T3: Resolve F3 (AC-2 worker/batch sizing unit tests and evidence)** — covers: F3, FR-2, AC-2
-- [ ] **R1.T4: Resolve F4 (non-UTF-8 `.gd` import-cache digest)** — covers: F4, FR-4, NFR-3, AC-4
-- [ ] **R1.T5: Resolve F5 and F7 (stale comments/docstring)** — covers: F5, F7, FR-9, FR-10
+- [x] **R1.T1: Resolve F1 (unattributed worker entries)** — covers: F1, FR-3, FR-7
+- [x] **R1.T2: Resolve F2 (worker slot from effective workers) and F6 (dead context field)** — covers: F2, F6, FR-3, AC-3
+- [x] **R1.T3: Resolve F3 (AC-2 worker/batch sizing unit tests and evidence)** — covers: F3, FR-2, AC-2
+- [x] **R1.T4: Resolve F4 (non-UTF-8 `.gd` import-cache digest)** — covers: F4, FR-4, NFR-3, AC-4
+- [x] **R1.T5: Resolve F5 and F7 (stale comments/docstring)** — covers: F5, F7, FR-9, FR-10
