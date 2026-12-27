@@ -61,11 +61,14 @@
   `blood/packages/gdtools/addons.blood`,
   `blood/packages/gdtools/addons_manager.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite init,addons`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e0c3df7..26a422f (no-squash fallback: primary state commit 1e87230 in range)
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-3.md
 
-- [ ] **P3.T1: Implement `init --non-interactive` scaffolding** — covers: FR-3, AC-4
-- [ ] **P3.T2: Implement `addons`, `status`, and `update` with backups** — covers: FR-4, AC-5
-- [ ] **P3.T3: Wire `_GDTCoverage` autoload registration into init** — covers: FR-8, AC-9
+- [x] **P3.T1: Implement `init --non-interactive` scaffolding** — covers: FR-3, AC-4
+- [x] **P3.T2: Implement `addons`, `status`, and `update` with backups** — covers: FR-4, AC-5
+- [x] **P3.T3: Wire `_GDTCoverage` autoload registration into init** — covers: FR-8, AC-9
 
 ## Phase 4: Clean, install-hooks, and completion
 
