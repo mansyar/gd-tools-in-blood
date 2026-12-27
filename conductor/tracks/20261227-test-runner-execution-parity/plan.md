@@ -36,13 +36,16 @@
 - **Covers:** FR-1, FR-8, AC-1, AC-9
 - **Touches:** `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation_tests.blood`, `blood/packages/gdtools/test_command_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 2f76088
+- **Evidence:** conductor/tracks/20261227-test-runner-execution-parity/verification/phase-2.md
 
-- [ ] **P2.T1: Parse new options and update `test` help text** — covers: FR-1
-  - [ ] **P2.T1.1: Implement bare/value/`=` forms, `--strict-orphans`/`--no-strict-orphans`, `-x`**
-  - [ ] **P2.T1.2: Implement `--parallel` (1–32) and `--durations` (≥ 0) range validation**
-- [ ] **P2.T2: Implement stage-aligned declarative flag validation table** — covers: FR-8, AC-9
-- [ ] **P2.T3: Add Blood unit tests for every new parse/validation path** — covers: FR-1, FR-8, AC-1
+- [x] **P2.T1: Parse new options and update `test` help text** — covers: FR-1
+  - [x] **P2.T1.1: Implement bare/value/`=` forms, `--strict-orphans`/`--no-strict-orphans`, `-x`**
+  - [x] **P2.T1.2: Implement `--parallel` (1–32) and `--durations` (≥ 0) range validation**
+- [x] **P2.T2: Implement stage-aligned declarative flag validation table** — covers: FR-8, AC-9
+- [x] **P2.T3: Add Blood unit tests for every new parse/validation path** — covers: FR-1, FR-8, AC-1
 
 ## Phase 3: Parallel Workers, Batching & Output Modes
 
