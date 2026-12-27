@@ -1,0 +1,404 @@
+namespace gdtoolkit;
+
+// Comment gathering, persistence, and `# gdformat: off/on` region restoration.
+// Mirrors pinned `formatter/comments.py` and the postprocessing passes in
+// `formatter/formatter.py`. Comments come from the lossless lexer stream, which
+// preserves the exact `#...` text, 1-based line, and 1-based character column.
+
+/// One comment in source order, mirroring the pinned `COMMENT` terminal.
+pub struct FmtComment {
+    pub line: u64,
+    pub column: u64,
+    pub value: str,
+}
+
+pub struct FmtCommentMaps {
+    pub standalone: Vec<Option<str>>,
+    pub inline: Vec<Option<str>>,
+}
+
+@derive(Copy)
+pub struct FmtRegion {
+    pub begin: u64,
+    pub end: u64,
+}
+
+/// Right-strip trailing whitespace, matching Python's `str.rstrip()` on
+/// comment text (notably CR in CRLF sources).
+pub fn fmt_rstrip(move text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let b = text.byte(end - 1)
+        if b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12 {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    text[0..end].clone()
+}
+
+/// Gather all comment trivia from a CST or, when absent, from lexing `code`.
+pub fn fmt_gather_comments(code: str, comment_parse_tree: Option<gdscript.Cst>) -> Vec<FmtComment> {
+    let items = match comment_parse_tree {
+        .Some(cst) => cst.leaves,
+        .None => gdscript.lex(code).items
+    }
+    let out: Vec<FmtComment> = []
+    let i = 0
+    while i < items.len() {
+        match items[i] {
+            gdscript.LexItem.Trivia(trivia) => {
+                if trivia.kind == .Comment && trivia.span.end <= code.len() {
+                    let value = fmt_rstrip(code[trivia.span.start..trivia.span.end].clone())
+                    out.push(FmtComment {
+                        line: trivia.location.line,
+                        column: trivia.location.column,
+                        value: value,
+                    })
+                }
+            }
+            gdscript.LexItem.Token(_) => {}
+        }
+        i += 1
+    }
+    out
+}
+
+/// Byte offset of character index `chars` in `line` (stopping at end of line).
+priv fn fmt_char_byte_offset(line: str, chars: u64) -> u64 {
+    let pos: u64 = 0
+    let seen: u64 = 0
+    while pos < line.len() && seen < chars {
+        let b = line.byte(pos)
+        let width = if b < 128 {
+            1
+        } else if b < 224 {
+            2
+        } else if b < 240 {
+            3
+        } else {
+            4
+        }
+        pos = pos + width
+        if pos > line.len() {
+            pos = line.len()
+        }
+        seen += 1
+    }
+    pos
+}
+
+fn fmt_has_non_whitespace(text: str) -> bool {
+    let i = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b != 32 && b != 9 && b != 13 && b != 11 && b != 12 {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// Build 1-based standalone/inline comment maps aligned with source lines.
+/// `map[0]` is `.None`, matching pinned `comments.py` list indexing.
+pub fn fmt_gather_comment_maps(
+    code: str,
+    comment_parse_tree: Option<gdscript.Cst>,
+) -> FmtCommentMaps {
+    let comments = fmt_gather_comments(code.clone(), comment_parse_tree)
+    let lines = code.lines()
+    let standalone: Vec<Option<str>> = [.None]
+    let inline: Vec<Option<str>> = [.None]
+    let c_idx: u64 = 0
+    let i = 0
+    while i < lines.len() {
+        let line_no = i + 1
+        let found: Option<FmtComment> = .None
+        while c_idx < comments.len() && comments[c_idx].line <= line_no {
+            if comments[c_idx].line == line_no {
+                found = .Some(comments[c_idx].clone())
+            }
+            c_idx += 1
+        }
+        match found {
+            .Some(comment) => {
+                let prefix_end = fmt_char_byte_offset(lines[i], comment.column - 1)
+                let prefix = lines[i][0..prefix_end].clone()
+                if fmt_has_non_whitespace(prefix) {
+                    inline.push(.Some(comment.value))
+                    standalone.push(.None)
+                } else {
+                    standalone.push(.Some(comment.value))
+                    inline.push(.None)
+                }
+            }
+            .None => {
+                standalone.push(.None)
+                inline.push(.None)
+            }
+        }
+        i += 1
+    }
+    FmtCommentMaps { standalone: standalone, inline: inline }
+}
+
+/// Longer of the leading indent runs of `line_a` and `line_b`, where the
+/// indent character is `indent_char` (tab or space).
+fn fmt_greater_indent(line_a: str, line_b: str, indent_char: str) -> str {
+    let a = fmt_leading_char_run(line_a, indent_char)
+    let b = fmt_leading_char_run(line_b, indent_char)
+    if a.len() > b.len() {
+        a
+    } else {
+        b
+    }
+}
+
+fn fmt_leading_char_run(line: str, indent_char: str) -> str {
+    let i = 0
+    while i < line.len() {
+        if line[i..i + 1].clone() == indent_char {
+            i += 1
+        } else {
+            break
+        }
+    }
+    line[0..i].clone()
+}
+
+/// Attach inline comments to the last formatted line originating at their
+/// source line, with the pinned two-space offset. Mirrors `_add_inline_comments`.
+pub fn fmt_add_inline_comments(lines: Vec<FmtLine>, comments: Vec<Option<str>>) -> Vec<FmtLine> {
+    let remaining = comments.clone()
+    let reversed: Vec<FmtLine> = []
+    let i = lines.len()
+    while i > 0 {
+        let entry = lines[i - 1]
+        match entry.source_line {
+            .None => reversed.push(entry.clone()),
+            .Some(line_no) => {
+                let start = line_no
+                if start <= remaining.len() {
+                    let text = entry.text.clone()
+                    let j = start
+                    while j < remaining.len() {
+                        match remaining[j] {
+                            .Some(comment) => {
+                                text.push("  ")
+                                text.push(comment)
+                            }
+                            .None => {}
+                        }
+                        j += 1
+                    }
+                    reversed.push(fmt_line(line_no, text))
+                } else {
+                    reversed.push(entry.clone())
+                }
+                let keep = start
+                if keep < remaining.len() {
+                    remaining = fmt_take_options(remaining, keep)
+                }
+            }
+        }
+        i -= 1
+    }
+    fmt_reverse_lines(reversed)
+}
+
+/// Insert standalone comments before their following formatted source line,
+/// choosing the greater indent of that line and the previously appended line.
+/// Mirrors `_add_standalone_comments`.
+pub fn fmt_add_standalone_comments(
+    lines: Vec<FmtLine>,
+    standalone: Vec<Option<str>>,
+    indent_char: str,
+) -> Vec<FmtLine> {
+    let remaining = standalone.clone()
+    let reversed: Vec<FmtLine> = []
+    let inside_expression = false
+    let last_expression_line: u64 = 0
+    let i = lines.len()
+    while i > 0 {
+        let entry = lines[i - 1]
+        match entry.source_line {
+            .None => {
+                reversed.push(entry.clone())
+                inside_expression = false
+            }
+            .Some(line_no) => {
+                if !inside_expression {
+                    reversed.push(entry.clone())
+                    inside_expression = true
+                    last_expression_line = line_no
+                } else {
+                    let begin = line_no
+                    let end = last_expression_line
+                    let comments: Vec<Option<str>> = []
+                    if begin < remaining.len() {
+                        let limit = end
+                        if limit > remaining.len() {
+                            limit = remaining.len()
+                        }
+                        let j = begin
+                        while j < limit {
+                            comments.push(remaining[j].clone())
+                            j += 1
+                        }
+                        remaining = fmt_take_options(remaining, begin)
+                    }
+                    let prev_text = if reversed.len() > 0 {
+                        reversed[reversed.len() - 1].text.clone()
+                    } else {
+                        ""
+                    }
+                    let indent = fmt_greater_indent(entry.text, prev_text, indent_char)
+                    let j = comments.len()
+                    while j > 0 {
+                        match comments[j - 1] {
+                            .Some(comment) => {
+                                let b = std.text.Builder.new()
+                                b.push_str(indent)
+                                b.push_str(comment)
+                                reversed.push(fmt_blank_line_with_text(b.finish()))
+                            }
+                            .None => {}
+                        }
+                        j -= 1
+                    }
+                    reversed.push(entry.clone())
+                }
+            }
+        }
+        i -= 1
+    }
+    fmt_reverse_lines(reversed)
+}
+
+fn fmt_take_options(items: Vec<Option<str>>, count: u64) -> Vec<Option<str>> {
+    let out: Vec<Option<str>> = []
+    let i = 0
+    while i < count && i < items.len() {
+        out.push(items[i].clone())
+        i += 1
+    }
+    out
+}
+
+fn fmt_reverse_lines(lines: Vec<FmtLine>) -> Vec<FmtLine> {
+    let out: Vec<FmtLine> = []
+    let i = lines.len()
+    while i > 0 {
+        out.push(lines[i - 1].clone())
+        i -= 1
+    }
+    out
+}
+
+/// Recognize `# gdformat: off` / `# gdformat: on` markers on a trimmed line.
+fn fmt_marker_kind(line: str) -> str {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("#") {
+        return ""
+    }
+    let body = trimmed[1..trimmed.len()].clone().trim()
+    if body.len() < 8 || !body.starts_with("gdformat") {
+        return ""
+    }
+    let after = body[8..body.len()].clone().trim()
+    if !after.starts_with(":") {
+        return ""
+    }
+    let tail = after[1..after.len()].clone().trim()
+    if tail == "off" {
+        "off"
+    } else if tail == "on" {
+        "on"
+    } else {
+        ""
+    }
+}
+
+/// 0-based half-open line ranges between `# gdformat: off` and `# gdformat: on`.
+/// An unclosed `off` extends to the end of `lines`.
+pub fn fmt_find_unformatted_regions(lines: Vec<str>) -> Vec<FmtRegion> {
+    let regions: Vec<FmtRegion> = []
+    let region_begin: Option<u64> = .None
+    let i = 0
+    while i < lines.len() {
+        let kind = fmt_marker_kind(lines[i])
+        match region_begin {
+            .None => {
+                if kind == "off" {
+                    region_begin = .Some(i + 1)
+                }
+            }
+            .Some(begin) => {
+                if kind == "on" {
+                    regions.push(FmtRegion { begin: begin, end: i })
+                    region_begin = .None
+                }
+            }
+        }
+        i += 1
+    }
+    match region_begin {
+        .Some(begin) => regions.push(FmtRegion { begin: begin, end: lines.len() }),
+        .None => {}
+    }
+    regions
+}
+
+/// Replace formatted lines inside `off/on` regions with their exact original
+/// source lines, matching `_restore_unformatted_regions`.
+pub fn fmt_restore_unformatted_regions(
+    formatted_lines: Vec<str>,
+    code_lines: Vec<str>,
+) -> Vec<str> {
+    let original_regions = fmt_find_unformatted_regions(code_lines.clone())
+    let sentinel_end: u64 = formatted_lines.len()
+    let markers: Vec<str> = []
+    let i: u64 = 0
+    while i + 1 < sentinel_end {
+        markers.push(formatted_lines[i].clone())
+        i += 1
+    }
+    let formatted_regions = fmt_find_unformatted_regions(markers)
+    let lines = formatted_lines.clone()
+    let count = original_regions.len()
+    if formatted_regions.len() < count {
+        return lines
+    }
+    let k = count
+    while k > 0 {
+        let orig = original_regions[k - 1]
+        let fmt_region = formatted_regions[k - 1]
+        let replacement: Vec<str> = []
+        let j = orig.begin
+        while j < orig.end && j < code_lines.len() {
+            replacement.push(code_lines[j].clone())
+            j += 1
+        }
+        let out: Vec<str> = []
+        let j = 0
+        while j < fmt_region.begin && j < lines.len() {
+            out.push(lines[j].clone())
+            j += 1
+        }
+        let j = 0
+        while j < replacement.len() {
+            out.push(replacement[j].clone())
+            j += 1
+        }
+        let j = fmt_region.end
+        while j < lines.len() {
+            out.push(lines[j].clone())
+            j += 1
+        }
+        lines = out
+        k -= 1
+    }
+    lines
+}

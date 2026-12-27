@@ -1,0 +1,360 @@
+namespace gdtoolkit;
+
+// Phase 2 safety gates. Mirrors `safety_checks.py` and `exceptions.py` with
+// typed results instead of exceptions: comment persistence, loosened
+// tree-invariant comparison, and formatting stability. Nothing mutates its
+// input strings or CSTs.
+
+pub struct CommentPersistenceViolation {
+    pub missing_comment: str,
+}
+
+pub struct TreeInvariantViolation {
+    pub diff: str,
+}
+
+pub struct FormattingStabilityViolation {
+    pub diff: str,
+}
+
+pub enum FormatSafetyResult {
+    Ok,
+    CommentPersistenceViolation(CommentPersistenceViolation),
+    TreeInvariantViolation(TreeInvariantViolation),
+    FormattingStabilityViolation(FormattingStabilityViolation),
+    SyntaxError { error: SyntaxErrorInfo },
+}
+
+/// Run all three safety checks in pinned order. Returns `Ok` when `given_code`
+/// equals `formatted_code`, matching the early return in `__init__.py`.
+pub fn check_formatting_safety(
+    given_code: str,
+    formatted_code: str,
+    max_line_length: u64,
+    spaces_for_indent: Option<u64>,
+    parse_tree: Option<gdscript.Cst>,
+    formatted_parse_tree: Option<gdscript.Cst>,
+    comment_parse_tree: Option<gdscript.Cst>,
+    formatted_comment_parse_tree: Option<gdscript.Cst>,
+) -> FormatSafetyResult {
+    if given_code == formatted_code {
+        return FormatSafetyResult.Ok
+    }
+    let formatted_cst = match formatted_parse_tree {
+        .Some(tree) => tree.clone(),
+        .None => {
+            let parsed = gdscript.parse_strict(formatted_code)
+            if !parsed.ok {
+                if parsed.diagnostics.len() > 0 {
+                    return FormatSafetyResult.SyntaxError {
+                        error: fmt_error_from_diagnostic(parsed.diagnostics[0])
+                    }
+                }
+                return FormatSafetyResult.SyntaxError {
+                    error: fmt_tree_invariant_error("formatted code parse failed")
+                }
+            }
+            parsed.cst
+        }
+    }
+    match fmt_check_comment_persistence(
+        given_code,
+        formatted_code,
+        comment_parse_tree,
+        formatted_comment_parse_tree,
+    ) {
+        .Some(violation) => return FormatSafetyResult.CommentPersistenceViolation(violation),
+        .None => {}
+    }
+    let given_cst = match parse_tree {
+        .Some(tree) => tree.clone(),
+        .None => {
+            let parsed = gdscript.parse_strict(given_code)
+            if !parsed.ok {
+                if parsed.diagnostics.len() > 0 {
+                    return FormatSafetyResult.SyntaxError {
+                        error: fmt_error_from_diagnostic(parsed.diagnostics[0])
+                    }
+                }
+                return FormatSafetyResult.SyntaxError {
+                    error: fmt_tree_invariant_error("given code parse failed")
+                }
+            }
+            parsed.cst
+        }
+    }
+    let given_view = FmtView.new(given_code.clone(), given_cst)
+    let formatted_view = FmtView.new(formatted_code.clone(), formatted_cst.clone())
+    match fmt_check_tree_invariant(given_view, formatted_view) {
+        .Some(violation) => return FormatSafetyResult.TreeInvariantViolation(violation),
+        .None => {}
+    }
+    match fmt_check_formatting_stability(
+        formatted_code,
+        max_line_length,
+        spaces_for_indent,
+        formatted_parse_tree,
+        formatted_comment_parse_tree,
+    ) {
+        .Some(violation) => return FormatSafetyResult.FormattingStabilityViolation(violation),
+        .None => FormatSafetyResult.Ok,
+    }
+}
+
+/// Convenience default: 100 columns, tab indentation, no pre-parsed trees.
+pub fn check_formatting_safety_default(given_code: str, formatted_code: str) -> FormatSafetyResult {
+    check_formatting_safety(given_code, formatted_code, 100, .None, .None, .None, .None, .None)
+}
+
+/// Verify every original comment survives in the formatted comment stream,
+/// mirroring `safety_checks.py::check_comment_persistence`.
+pub fn fmt_check_comment_persistence(
+    given_code: str,
+    formatted_code: str,
+    given_comment_parse_tree: Option<gdscript.Cst>,
+    formatted_comment_parse_tree: Option<gdscript.Cst>,
+) -> Option<CommentPersistenceViolation> {
+    let original = fmt_gather_comments(given_code.clone(), given_comment_parse_tree)
+    let after = fmt_gather_comments(formatted_code.clone(), formatted_comment_parse_tree)
+    let i = 0
+    while i < original.len() {
+        let comment = original[i].value
+        let kept = false
+        let j = 0
+        while j < after.len() {
+            if after[j].value.contains(comment) {
+                kept = true
+                break
+            }
+            j += 1
+        }
+        if !kept {
+            return .Some(CommentPersistenceViolation { missing_comment: comment.clone() })
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Compare loosened CSTs of the given and formatted code, mirroring
+/// `safety_checks.py::check_tree_invariant` with `LoosenTreeTransformer`.
+pub fn fmt_check_tree_invariant(
+    given_view: FmtView,
+    formatted_view: FmtView,
+) -> Option<TreeInvariantViolation> {
+    let given_lines = fmt_loosen_tree_lines(given_view, given_view.cst.root, 0)
+    let formatted_lines = fmt_loosen_tree_lines(formatted_view, formatted_view.cst.root, 0)
+    let before = fmt_join_strings(given_lines, "\n")
+    let after = fmt_join_strings(formatted_lines, "\n")
+    if before == after {
+        return .None
+    }
+    .Some(TreeInvariantViolation { diff: fmt_unified_diff(before, after) })
+}
+
+/// Reformat the already-formatted code and compare byte-for-byte, mirroring
+/// `safety_checks.py::check_formatting_stability`.
+pub fn fmt_check_formatting_stability(
+    formatted_code: str,
+    max_line_length: u64,
+    spaces_for_indent: Option<u64>,
+    parse_tree: Option<gdscript.Cst>,
+    comment_parse_tree: Option<gdscript.Cst>,
+) -> Option<FormattingStabilityViolation> {
+    let again = match format_code(
+        formatted_code.clone(),
+        max_line_length,
+        spaces_for_indent,
+        parse_tree,
+        comment_parse_tree,
+    ) {
+        FormatResult.Ok { code } => code,
+        FormatResult.SyntaxError { error } => {
+            return .Some(FormattingStabilityViolation {
+                diff: "reformatted code parse failed: ${error.message}",
+            })
+        }
+    }
+    if again == formatted_code {
+        return .None
+    }
+    .Some(FormattingStabilityViolation { diff: fmt_unified_diff(formatted_code, again) })
+}
+
+/// Flatten a CST node into indentation-prefixed lines after applying pinned
+/// loosenings: drop `par_expr`, merge `-NUMBER`, normalize strings, drop
+/// annotations/property bodies at class/root scope, and ignore commas.
+pub fn fmt_loosen_tree_lines(view: FmtView, id: u64, depth: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    match fmt_node_kind(view, id) {
+        .Some(.ParenExpr) => {
+            let inner = fmt_first_node_child(view, id)
+            match inner {
+                .Some(child) => return fmt_loosen_tree_lines(view, child, depth),
+                .None => return out,
+            }
+        }
+        .Some(.UnaryExpr) => {
+            let tokens = fmt_direct_tokens(view, id)
+            if tokens.len() == 2
+                && fmt_token_text(view, tokens[0]) == "-"
+                && tokens[1].kind == .Number
+            {
+                out.push("${fmt_indent(depth)}NUMBER -${fmt_token_text(view, tokens[1])}")
+                return out
+            }
+        }
+        _ => {}
+    }
+    let kind = fmt_cst_kind_name(view, id)
+    out.push("${fmt_indent(depth)}${kind}")
+    let children = fmt_direct_children(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                let nested_kind = fmt_node_kind(view, nested)
+                let skip = (kind == "SourceFile" || kind == "ClassDef")
+                    && (nested_kind is .Some(.Annotation) || nested_kind is .Some(.PropertyBody))
+                if !skip {
+                    let lines = fmt_loosen_tree_lines(view, nested, depth + 1)
+                    let j = 0
+                    while j < lines.len() {
+                        out.push(lines[j].clone())
+                        j += 1
+                    }
+                }
+            }
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(token) => {
+                        if !token.synthetic && token.kind != .Comma {
+                            out.push("${fmt_indent(depth + 1)}${fmt_normalize_literal(token, fmt_token_text(view, token))}")
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+fn fmt_indent(depth: u64) -> str {
+    fmt_repeat("  ", depth)
+}
+
+/// Human-readable CST kind tag for loosened-tree diffs.
+fn fmt_cst_kind_name(view: FmtView, id: u64) -> str {
+    match fmt_node_kind(view, id) {
+        .Some(.SourceFile) => "start",
+        .Some(.SimpleStmt) => "simple_stmt",
+        .Some(.Annotation) => "annotation",
+        .Some(.AnnotationArgs) => "annotation_args",
+        .Some(.ClassDef) => "class_def",
+        .Some(.EnumDecl) => "enum_stmt",
+        .Some(.EnumBody) => "enum_body",
+        .Some(.EnumElement) => "enum_element",
+        .Some(.SignalDecl) => "signal_stmt",
+        .Some(.SignalArg) => "signal_arg",
+        .Some(.ExtendsDecl) => "extends_stmt",
+        .Some(.ExtendsTarget) => "extends_target",
+        .Some(.ClassNameDecl) => "classname_stmt",
+        .Some(.VarDecl) => "var_stmt",
+        .Some(.ConstDecl) => "const_stmt",
+        .Some(.PropertyBody) => "property_body_def",
+        .Some(.PropertyDelegate) => "property_delegate",
+        .Some(.PropertyAccessor) => "property_accessor",
+        .Some(.FuncDef) => "func_def",
+        .Some(.FuncHeader) => "func_header",
+        .Some(.FuncArgs) => "func_args",
+        .Some(.FuncArg) => "func_arg",
+        .Some(.TypeHint) => "type_hint",
+        .Some(.Lambda) => "lambda",
+        .Some(.Suite) => "suite",
+        .Some(.PassStmt) => "pass_stmt",
+        .Some(.ReturnStmt) => "return_stmt",
+        .Some(.BreakStmt) => "break_stmt",
+        .Some(.BreakpointStmt) => "breakpoint_stmt",
+        .Some(.ContinueStmt) => "continue_stmt",
+        .Some(.ExprStmt) => "expr_stmt",
+        .Some(.DocstringStmt) => "docstr_stmt",
+        .Some(.IfStmt) => "if_stmt",
+        .Some(.IfBranch) => "if_branch",
+        .Some(.ElifBranch) => "elif_branch",
+        .Some(.ElseBranch) => "else_branch",
+        .Some(.WhileStmt) => "while_stmt",
+        .Some(.ForStmt) => "for_stmt",
+        .Some(.MatchStmt) => "match_stmt",
+        .Some(.MatchBranch) => "match_branch",
+        .Some(.Pattern) => "pattern",
+        .Some(.PatternList) => "pattern_list",
+        .Some(.ArrayPattern) => "array_pattern",
+        .Some(.DictPattern) => "dict_pattern",
+        .Some(.PatternElement) => "pattern_element",
+        .Some(.AssignmentExpr) => "assnmnt_expr",
+        .Some(.TernaryExpr) => "test_expr",
+        .Some(.BinaryExpr) => "binary_expr",
+        .Some(.UnaryExpr) => "unary_expr",
+        .Some(.AwaitExpr) => "await_expr",
+        .Some(.TypeCastExpr) => "type_test",
+        .Some(.TypeTestExpr) => "type_test",
+        .Some(.CallExpr) => "call_expr",
+        .Some(.AttrExpr) => "attr_expr",
+        .Some(.SubscriptExpr) => "subscr_expr",
+        .Some(.ParenExpr) => "par_expr",
+        .Some(.ArrayExpr) => "array",
+        .Some(.DictExpr) => "dict",
+        .Some(.DictEntry) => "dict_element",
+        .Some(.NameExpr) => "name_expr",
+        .Some(.LiteralExpr) => "literal_expr",
+        .Some(.NodePathExpr) => "node_path",
+        .Some(.StringNameExpr) => "string_name",
+        .Some(.Error) => "error",
+        .None => "unknown",
+    }
+}
+
+/// Compact unified diff of two strings, used for both tree-invariant and
+/// stability violation details.
+pub fn fmt_unified_diff(before: str, after: str) -> str {
+    let a = before.lines()
+    let b = after.lines()
+    let prefix = 0
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
+        prefix += 1
+    }
+    let a_end = a.len()
+    let b_end = b.len()
+    while a_end > prefix && b_end > prefix && a[a_end - 1] == b[b_end - 1] {
+        a_end -= 1
+        b_end -= 1
+    }
+    let out: Vec<str> = ["--- given", "+++ formatted"]
+    let start = if prefix > 3 { prefix - 3 } else { 0 }
+    let a_ctx_end = if a_end + 3 < a.len() { a_end + 3 } else { a.len() }
+    let b_ctx_end = if b_end + 3 < b.len() { b_end + 3 } else { b.len() }
+    out.push("@@ -${start + 1},${a_ctx_end - start} +${start + 1},${b_ctx_end - start} @@")
+    let i = start
+    while i < prefix {
+        out.push(" ${a[i]}")
+        i += 1
+    }
+    let i = prefix
+    while i < a_end {
+        out.push("-${a[i]}")
+        i += 1
+    }
+    let i = prefix
+    while i < b_end {
+        out.push("+${b[i]}")
+        i += 1
+    }
+    let i = a_end
+    while i < a_ctx_end {
+        out.push(" ${a[i]}")
+        i += 1
+    }
+    fmt_join_strings(out, "\n")
+}

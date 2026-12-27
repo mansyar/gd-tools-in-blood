@@ -138,16 +138,10 @@ pub fn fmt_expr_str(view: FmtView, id: u64) -> str {
     fmt_expr_raw(view, fmt_strip_parens(view, id))
 }
 
-/// Render a type hint node (`NAME[.NAME]*[[NAME[, NAME]]]`) canonically.
+/// Render a type hint node verbatim from source, mirroring pinned `TYPE_HINT`
+/// tokens whose internal spacing (e.g. `Dictionary[String, int]`) is preserved.
 pub fn fmt_type_hint_str(view: FmtView, id: u64) -> str {
-    let out = std.text.Builder.new()
-    let tokens = fmt_direct_tokens(view, id)
-    let i = 0
-    while i < tokens.len() {
-        out.push_str(fmt_token_text(view, tokens[i]))
-        i += 1
-    }
-    out.finish()
+    fmt_node_text(view, id).trim()
 }
 
 /// Render an annotation node (`@name[(args)]`).
@@ -761,17 +755,20 @@ priv fn fmt_call_args_str(view: FmtView, id: u64) -> str {
     fmt_join(items, ", ")
 }
 
-/// Render a `Pattern` node (single pattern expression).
+/// Render a `Pattern` node, which may hold a comma-separated pattern sequence
+/// (`1, 2:` in a match branch), mirroring pinned `list_pattern`.
 pub fn fmt_pattern_str(view: FmtView, id: u64) -> str {
     let children = fmt_direct_children(view, id)
-    if children.len() > 0 {
-        match children[0] {
-            gdscript.CstChild.Node(nested) => fmt_expr_raw(view, nested),
-            gdscript.CstChild.Leaf(leaf) => fmt_atom_token_str(view, leaf)
+    let items: Vec<str> = []
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => items.push(fmt_expr_raw(view, nested)),
+            gdscript.CstChild.Leaf(_) => {}
         }
-    } else {
-        ""
+        i += 1
     }
+    fmt_join(items, ", ")
 }
 
 /// Render a `PatternList` node (`p1, p2`).

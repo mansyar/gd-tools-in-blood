@@ -88,16 +88,44 @@ pub fn fmt_node_span(view: FmtView, id: u64) -> gdscript.Span {
     }
 }
 
+/// First/last real token spans of a node. CST node spans include leading
+/// trivia (such as comments), while pinned `get_line`/`get_end_line` derive
+/// from tokens; using the token spans keeps source-line attribution exact.
+fn fmt_first_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
+    let tokens = fmt_subtree_tokens(view, id)
+    if tokens.len() == 0 {
+        return .None
+    }
+    .Some(tokens[0].span)
+}
+
+fn fmt_last_token_span(view: FmtView, id: u64) -> Option<gdscript.Span> {
+    let tokens = fmt_subtree_tokens(view, id)
+    if tokens.len() == 0 {
+        return .None
+    }
+    .Some(tokens[tokens.len() - 1].span)
+}
+
 pub fn fmt_node_line(view: FmtView, id: u64) -> u64 {
-    fmt_span_line(view, fmt_node_span(view, id))
+    match fmt_first_token_span(view, id) {
+        .Some(span) => fmt_span_line(view, span),
+        .None => fmt_span_line(view, fmt_node_span(view, id)),
+    }
 }
 
 pub fn fmt_node_end_line(view: FmtView, id: u64) -> u64 {
-    fmt_span_end_line(view, fmt_node_span(view, id))
+    match fmt_last_token_span(view, id) {
+        .Some(span) => fmt_span_end_line(view, span),
+        .None => fmt_span_end_line(view, fmt_node_span(view, id)),
+    }
 }
 
 pub fn fmt_node_column(view: FmtView, id: u64) -> u64 {
-    gdscript.location_at(view.source, fmt_node_span(view, id).start).column
+    match fmt_first_token_span(view, id) {
+        .Some(span) => gdscript.location_at(view.source, span.start).column,
+        .None => gdscript.location_at(view.source, fmt_node_span(view, id).start).column,
+    }
 }
 
 pub fn fmt_node_kind(view: FmtView, id: u64) -> Option<gdscript.CstNodeKind> {
@@ -309,7 +337,9 @@ pub fn fmt_statement_name(view: FmtView, id: u64) -> str {
     match fmt_node_kind(view, id) {
         .Some(.ClassDef) => "class_def",
         .Some(.FuncDef) => {
-            if fmt_has_direct_token(view, id, .KeywordStatic) {
+            if fmt_first_child_node(view, id, .Suite) is .None {
+                "abstract_func_def"
+            } else if fmt_has_direct_token(view, id, .KeywordStatic) {
                 "static_func_def"
             } else {
                 "func_def"

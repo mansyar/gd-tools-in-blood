@@ -11,12 +11,14 @@ pub struct FmtContext {
     pub indent_string: str,
     pub previously_processed_line_number: u64,
     pub annotations: Vec<str>,
-    pub standalone_comments: Vec<str>,
-    pub inline_comments: Vec<str>,
+    pub annotation_lines: Vec<u64>,
+    pub standalone_comments: Vec<Option<str>>,
+    pub inline_comments: Vec<Option<str>>,
 }
 
 /// Dispatch level for statement formatting: class statements and function
 /// statements share several handlers and differ for `var`/`annotation`.
+@derive(Copy)
 pub enum FmtStmtLevel {
     Class,
     Func,
@@ -26,7 +28,6 @@ pub fn FmtContext.new(
     max_line_length: u64,
     move single_indent_string: str,
 ) -> FmtContext {
-    let comments: Vec<str> = []
     let annotations: Vec<str> = []
     FmtContext {
         indent: 0,
@@ -36,12 +37,15 @@ pub fn FmtContext.new(
         indent_string: "",
         previously_processed_line_number: 0,
         annotations: annotations,
-        standalone_comments: comments,
+        annotation_lines: [],
+        standalone_comments: [],
         inline_comments: [],
     }
 }
 
 /// Child context for a nested suite starting after source line `begin_line`.
+/// Comment maps are shared with the parent because the pinned `Context` passes
+/// the same lists into every child context.
 pub fn fmt_child_context(ctx: FmtContext, begin_line: u64) -> FmtContext {
     let b = std.text.Builder.new()
     b.push_str(ctx.indent_string)
@@ -55,8 +59,9 @@ pub fn fmt_child_context(ctx: FmtContext, begin_line: u64) -> FmtContext {
         indent_string: b.finish(),
         previously_processed_line_number: begin_line,
         annotations: annotations,
-        standalone_comments: [],
-        inline_comments: [],
+        annotation_lines: [],
+        standalone_comments: ctx.standalone_comments.clone(),
+        inline_comments: ctx.inline_comments.clone(),
     }
 }
 
@@ -90,6 +95,10 @@ pub fn fmt_blank_line() -> FmtLine {
     FmtLine { source_line: .None, text: "" }
 }
 
+pub fn fmt_blank_line_with_text(move text: str) -> FmtLine {
+    FmtLine { source_line: .None, text: text }
+}
+
 pub fn fmt_lines_to_str(lines: Vec<FmtLine>) -> str {
     let b = std.text.Builder.new()
     let i = 0
@@ -98,6 +107,29 @@ pub fn fmt_lines_to_str(lines: Vec<FmtLine>) -> str {
             b.push_str("\n")
         }
         b.push_str(lines[i].text)
+        i += 1
+    }
+    b.finish()
+}
+
+pub fn fmt_lines_to_vec_str(lines: Vec<FmtLine>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = 0
+    while i < lines.len() {
+        out.push(lines[i].text.clone())
+        i += 1
+    }
+    out
+}
+
+pub fn fmt_join_lines(lines: Vec<str>) -> str {
+    let b = std.text.Builder.new()
+    let i = 0
+    while i < lines.len() {
+        if i > 0 {
+            b.push_str("\n")
+        }
+        b.push_str(lines[i])
         i += 1
     }
     b.finish()

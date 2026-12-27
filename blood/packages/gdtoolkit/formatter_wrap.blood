@@ -1,0 +1,1287 @@
+namespace gdtoolkit;
+
+// Phase 2 continuation layout for expressions, mirroring pinned
+// `gdtoolkit/formatter/expression.py`. Every line carries a source line number
+// so inline comments and `# gdformat: off/on` regions attach in the same order
+// as the pinned formatter.
+
+/// One segment of a flattened attribute/subscription/call chain.
+pub enum FmtChainSegment {
+    Attr {
+        name: str,
+        line: u64,
+        end_line: u64,
+    },
+    Call {
+        name: str,
+        line: u64,
+        end_line: u64,
+        args: Vec<u64>,
+        trailing: bool,
+    },
+    Subscript {
+        expr: u64,
+        line: u64,
+        end_line: u64,
+    },
+    PlainCall {
+        callee: u64,
+        line: u64,
+        end_line: u64,
+        args: Vec<u64>,
+        trailing: bool,
+    },
+}
+
+pub struct FmtChain {
+    pub head: u64,
+    pub segments: Vec<FmtChainSegment>,
+}
+
+/// Format a standalone expression inside `ec`, stripping redundant outer
+/// parentheses unless standalone comments require keeping them.
+/// Format an expression with prefix/suffix placement and continuation wrapping.
+pub fn fmt_format_expr_lines(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    prefix: str,
+    prefix_line: u64,
+    suffix: str,
+    suffix_line: u64,
+) -> FmtResultLines {
+    let ec = FmtExpressionContext {
+        prefix_string: prefix.clone(),
+        prefix_line: prefix_line,
+        suffix_string: suffix.clone(),
+        suffix_line: suffix_line,
+    }
+    fmt_format_expression(view, ctx, id, ec)
+}
+
+pub fn fmt_format_expression(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let stripped = fmt_strip_parens(view, id)
+    if stripped != id && fmt_has_standalone_comments(view, ctx, id) {
+        return fmt_wrap_parenthesized(view, ctx, id, stripped, ec, fmt_node_end_line(view, id))
+    }
+    let result = fmt_format_concrete_expression(view, ctx, stripped, ec)
+    FmtResultLines {
+        lines: result.lines,
+        end_line: fmt_max(fmt_node_end_line(view, id), ec.suffix_line),
+    }
+}
+
+/// Format a concrete CST expression node in `ec`.
+pub fn fmt_format_concrete_expression(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    if fmt_is_foldable(view, id) {
+        let single = fmt_single_line(view, ctx, id, ec)
+        let force = fmt_forces_multiline(view, ctx, id)
+        if force || fmt_visual_length(single.lines[0].text) > ctx.max_line_length {
+            return fmt_foldable_to_multiple_lines(view, ctx, id, ec)
+        }
+        return single
+    }
+    fmt_single_line(view, ctx, id, ec)
+}
+
+/// Single-line canonical rendering with prefix/suffix placement.
+pub fn fmt_single_line(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let b = std.text.Builder.new()
+    b.push_str(ctx.indent_string)
+    b.push_str(ec.prefix_string)
+    b.push_str(fmt_expr_str(view, id))
+    b.push_str(ec.suffix_string)
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(ec.prefix_line, b.finish()))
+    FmtResultLines {
+        lines: lines,
+        end_line: fmt_max(fmt_node_end_line(view, id), ec.suffix_line),
+    }
+}
+
+/// Pinned `is_foldable`: leaf-like expressions stay on a single line; multiline
+/// strings are treated as foldable so their embedded newlines are preserved.
+pub fn fmt_is_foldable(view: FmtView, id: u64) -> bool {
+    match fmt_node_kind(view, id) {
+        .Some(.NameExpr) => false,
+        .Some(.NodePathExpr) => false,
+        .Some(.StringNameExpr) => false,
+        .Some(.SignalArg) => false,
+        .Some(.PatternElement) => false,
+        .Some(.LiteralExpr) => fmt_is_multiline_string(view, id),
+        _ => true,
+    }
+}
+
+/// Pinned `is_expression_forcing_multiple_lines`: trailing commas, multiline
+/// strings, standalone comments inside the expression, and multistatement
+/// lambdas force continuation layout even when the single line fits.
+pub fn fmt_forces_multiline(view: FmtView, ctx: FmtContext, id: u64) -> bool {
+    if fmt_has_trailing_comma(view, id) || fmt_is_multiline_string(view, id) {
+        return true
+    }
+    if fmt_has_standalone_comments(view, ctx, id) {
+        return true
+    }
+    let children = children_of(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if fmt_forces_multiline(view, ctx, nested) {
+                    return true
+                }
+            }
+            gdscript.CstChild.Leaf(leaf) => {
+                if fmt_leaf_token(view, leaf) is .Some(token)
+                    && !token.synthetic
+                    && fmt_token_text(view, token).contains("\n")
+                {
+                    return true
+                }
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn fmt_has_standalone_comments(view: FmtView, ctx: FmtContext, id: u64) -> bool {
+    let begin = fmt_node_line(view, id)
+    let end = fmt_node_end_line(view, id)
+    let line = begin
+    while line <= end && line < ctx.standalone_comments.len() {
+        if ctx.standalone_comments[line] is .Some(_) {
+            return true
+        }
+        line += 1
+    }
+    false
+}
+
+pub fn fmt_is_multiline_string(view: FmtView, id: u64) -> bool {
+    if fmt_node_kind(view, id) is .Some(.LiteralExpr) {
+        let tokens = fmt_direct_tokens(view, id)
+        let i = 0
+        while i < tokens.len() {
+            let text = fmt_token_text(view, tokens[i])
+            if text.contains("\n") {
+                return true
+            }
+            i += 1
+        }
+    }
+    false
+}
+
+/// Whether the final direct child of `id` is a comma leaf preceded by a leaf
+/// (pinned `is_trailing_comma`), or a comma child in a delimited list.
+pub fn fmt_has_trailing_comma(view: FmtView, id: u64) -> bool {
+    let children = children_of(view, id)
+    if children.len() == 0 {
+        return false
+    }
+    let i = children.len()
+    while i > 0 {
+        i -= 1
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(token) => {
+                        if token.kind == .Comma {
+                            return i > 1
+                        }
+                        if token.kind == .RBracket
+                            || token.kind == .RParen
+                            || token.kind == .RBrace
+                        {
+                            continue
+                        }
+                        return false
+                    }
+                    .None => return false,
+                }
+            }
+            gdscript.CstChild.Node(_) => return false,
+        }
+    }
+    false
+}
+
+pub fn fmt_max(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+/// Dispatch a foldable expression to its pinned multi-line handler.
+pub fn fmt_foldable_to_multiple_lines(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    match fmt_node_kind(view, id) {
+        .Some(.CallExpr) | .Some(.AttrExpr) | .Some(.SubscriptExpr) => {
+            let single_width = fmt_visual_length(fmt_single_line(view, ctx, id, ec).lines[0].text)
+            if single_width > ctx.max_line_length {
+                let chain = fmt_peel_chain(view, id)
+                if chain.segments.len() > 0 {
+                    return fmt_wrap_dot_chain(view, ctx, id, chain, ec)
+                }
+            }
+            if fmt_node_kind(view, id) is .Some(.CallExpr) {
+                return fmt_wrap_call(view, ctx, id, ec)
+            }
+            fmt_single_line(view, ctx, id, ec)
+        }
+        .Some(.ArrayExpr) => fmt_wrap_delimited(view, ctx, id, "[", "]", ec),
+        .Some(.DictExpr) => fmt_wrap_delimited(view, ctx, id, "{", "}", ec),
+        .Some(.EnumBody) => fmt_wrap_delimited(view, ctx, id, "{", "}", ec),
+        .Some(.FuncArgs) => fmt_wrap_delimited(view, ctx, id, "(", ")", ec),
+        .Some(.AnnotationArgs) => fmt_wrap_delimited(view, ctx, id, "(", ")", ec),
+        .Some(.PatternList) | .Some(.ArrayPattern) => {
+            fmt_wrap_delimited(view, ctx, id, "[", "]", ec)
+        }
+        .Some(.DictPattern) => fmt_wrap_delimited(view, ctx, id, "{", "}", ec),
+        .Some(.DictEntry) => fmt_wrap_kv_pair(view, ctx, id, ec),
+        .Some(.AssignmentExpr)
+        | .Some(.BinaryExpr)
+        | .Some(.TernaryExpr)
+        | .Some(.TypeCastExpr)
+        | .Some(.TypeTestExpr) => fmt_wrap_operator_chain(view, ctx, id, ec),
+        .Some(.UnaryExpr) | .Some(.AwaitExpr) => fmt_wrap_prefix_operator(view, ctx, id, ec),
+        .Some(.ParenExpr) => fmt_wrap_parenthesized(view, ctx, id, id, ec, fmt_node_end_line(view, id)),
+        .Some(.Annotation) => fmt_wrap_annotation(view, ctx, id, ec),
+        .Some(.Lambda) => fmt_wrap_lambda(view, ctx, id, ec),
+        .Some(.Pattern) => fmt_wrap_pattern(view, ctx, id, ec),
+        _ => fmt_single_line(view, ctx, id, ec),
+    }
+}
+
+/// Wrap a delimited comma-separated list: arrays, dicts, args, enum bodies.
+pub fn fmt_wrap_delimited(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    open: str,
+    close: str,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    prefix.push_str(open)
+    let suffix = std.text.Builder.new()
+    suffix.push_str(close)
+    suffix.push_str(ec.suffix_string)
+    let new_ec = FmtExpressionContext {
+        prefix_string: prefix.finish(),
+        prefix_line: ec.prefix_line,
+        suffix_string: suffix.finish(),
+        suffix_line: fmt_node_end_line(view, id),
+    }
+    let items = fmt_direct_node_ids(view, id)
+    fmt_wrap_comma_list(view, ctx, items, fmt_has_trailing_comma(view, id), new_ec)
+}
+
+/// Emit header, comma-separated items in a child context, and footer.
+pub fn fmt_wrap_comma_list(
+    view: FmtView,
+    ctx: FmtContext,
+    items: Vec<u64>,
+    trailing: bool,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    if items.len() == 0 {
+        let empty: Vec<FmtLine> = []
+        empty.push(fmt_line(ec.prefix_line, "${ctx.indent_string}${ec.prefix_string}${ec.suffix_string}"))
+        return FmtResultLines { lines: empty, end_line: ec.suffix_line }
+    }
+    let child_ctx = fmt_child_context(ctx, ec.prefix_line)
+    let header = std.text.Builder.new()
+    header.push_str(ctx.indent_string)
+    header.push_str(ec.prefix_string)
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(ec.prefix_line, header.finish()))
+    let inner = fmt_args_str(view, items, trailing)
+    let inner_fits = !inner.is_empty()
+        && fmt_visual_length("${child_ctx.indent_string}${inner}") <= ctx.max_line_length
+    let forced = false
+    let i = 0
+    while i < items.len() {
+        if fmt_forces_multiline(view, ctx, items[i]) {
+            forced = true
+        }
+        i += 1
+    }
+    if inner_fits && !forced {
+        lines.push(fmt_line(ec.prefix_line, "${child_ctx.indent_string}${inner}"))
+        let footer_text = "${ctx.indent_string}${ec.suffix_string}"
+        lines.push(fmt_line(ec.suffix_line, footer_text))
+        return FmtResultLines { lines: lines, end_line: ec.suffix_line }
+    }
+    let i = 0
+    while i < items.len() {
+        let suffix = if i != items.len() - 1 || trailing { "," } else { "" }
+        let item_ec = FmtExpressionContext {
+            prefix_string: "",
+            prefix_line: fmt_node_line(view, items[i]),
+            suffix_string: suffix,
+            suffix_line: fmt_node_end_line(view, items[i]),
+        }
+        let item_lines = fmt_format_expression(view, child_ctx, items[i], item_ec)
+        let j = 0
+        while j < item_lines.lines.len() {
+            lines.push(item_lines.lines[j].clone())
+            j += 1
+        }
+        i += 1
+    }
+    let footer = std.text.Builder.new()
+    footer.push_str(ctx.indent_string)
+    footer.push_str(ec.suffix_string)
+    lines.push(fmt_line(ec.suffix_line, footer.finish()))
+    FmtResultLines { lines: lines, end_line: ec.suffix_line }
+}
+
+/// Wrap `callee(args...)` using pinned `_format_call_expression_to_multiple_lines`.
+pub fn fmt_wrap_call(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let children = children_of(view, id)
+    let callee = fmt_first_node_child(view, id)
+    let args: Vec<u64> = []
+    let started = false
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if started {
+                    args.push(nested)
+                }
+            }
+            gdscript.CstChild.Leaf(leaf) => {
+                if fmt_leaf_token(view, leaf) is .Some(token) && token.kind == .LParen {
+                    started = true
+                }
+            }
+        }
+        i += 1
+    }
+    if args.len() == 0 {
+        let b = std.text.Builder.new()
+        b.push_str(ctx.indent_string)
+        b.push_str(ec.prefix_string)
+        match callee {
+            .Some(node) => b.push_str(fmt_expr_str(view, node)),
+            .None => {}
+        }
+        b.push_str("()")
+        b.push_str(ec.suffix_string)
+        let lines: Vec<FmtLine> = []
+        lines.push(fmt_line(ec.prefix_line, b.finish()))
+        return FmtResultLines {
+            lines: lines,
+            end_line: fmt_max(fmt_node_end_line(view, id), ec.suffix_line),
+        }
+    }
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    match callee {
+        .Some(node) => prefix.push_str(fmt_expr_str(view, node)),
+        .None => {}
+    }
+    prefix.push_str("(")
+    let suffix = std.text.Builder.new()
+    suffix.push_str(")")
+    suffix.push_str(ec.suffix_string)
+    let new_ec = FmtExpressionContext {
+        prefix_string: prefix.finish(),
+        prefix_line: match callee {
+            .Some(node) => fmt_node_line(view, node),
+            .None => ec.prefix_line,
+        },
+        suffix_string: suffix.finish(),
+        suffix_line: fmt_node_end_line(view, id),
+    }
+    fmt_wrap_comma_list(view, ctx, args, fmt_has_trailing_comma(view, id), new_ec)
+}
+
+/// Wrap a dictionary entry or key-value pattern.
+pub fn fmt_wrap_kv_pair(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let key = fmt_first_node_child(view, id)
+    let value = fmt_second_node_child(view, id)
+    let separator = if fmt_find_direct_token(view, id, .Colon) is .Some(_) {
+        ":"
+    } else {
+        " ="
+    }
+    let lines: Vec<FmtLine> = []
+    match key {
+        .Some(k) => {
+            let key_ec = FmtExpressionContext {
+                prefix_string: ec.prefix_string.clone(),
+                prefix_line: ec.prefix_line,
+                suffix_string: separator,
+                suffix_line: ec.suffix_line,
+            }
+            let key_lines = fmt_format_expression(view, ctx, k, key_ec)
+            let i = 0
+            while i < key_lines.lines.len() {
+                lines.push(key_lines.lines[i].clone())
+                i += 1
+            }
+        }
+        .None => {}
+    }
+    match value {
+        .Some(v) => {
+            let value_ec = FmtExpressionContext {
+                prefix_string: "",
+                prefix_line: fmt_node_line(view, v),
+                suffix_string: ec.suffix_string.clone(),
+                suffix_line: ec.suffix_line,
+            }
+            let value_lines = fmt_format_expression(view, ctx, v, value_ec)
+            let i = 0
+            while i < value_lines.lines.len() {
+                lines.push(value_lines.lines[i].clone())
+                i += 1
+            }
+        }
+        .None => {}
+    }
+    FmtResultLines {
+        lines: lines,
+        end_line: fmt_max(fmt_node_end_line(view, id), ec.suffix_line),
+    }
+}
+
+/// Wrap an operator chain (binary/assignment/ternary/cast operators), matching
+/// pinned `_format_operator_chain_based_expression_to_multiple_lines`.
+/// Flattened operator chain: operands and the operator between each adjacent
+/// pair of operands, mirroring pinned Lark's flat `and_test`/`comparison`/etc.
+pub struct FmtOpChain {
+    pub operands: Vec<u64>,
+    pub ops: Vec<str>,
+}
+
+fn chain_kind(view: FmtView, id: u64) -> gdscript.CstNodeKind {
+    match fmt_node_kind(view, id) {
+        .Some(kind) => kind,
+        .None => gdscript.CstNodeKind.Error,
+    }
+}
+
+fn same_chain_level(view: FmtView, top: u64, child: u64) -> bool {
+    if chain_kind(view, top) != chain_kind(view, child) {
+        return false
+    }
+    if chain_kind(view, top) is .BinaryExpr {
+        let a = fmt_operator_token_kind(view, top)
+        let b = fmt_operator_token_kind(view, child)
+        match a {
+            .Some(ka) => match b {
+                .Some(kb) => ka == kb,
+                .None => false,
+            },
+            .None => false,
+        }
+    } else {
+        true
+    }
+}
+
+/// First operator token kind of a binary/assignment/cast expression.
+fn fmt_operator_token_kind(view: FmtView, id: u64) -> Option<gdscript.TokenKind> {
+    let children = children_of(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(token) => {
+                        if !token.synthetic
+                            && token.kind != .LParen
+                            && token.kind != .RParen
+                            && token.kind != .Comma
+                        {
+                            return .Some(token.kind)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Collect operands and operators in source order, flattening same-level
+/// nested chains.
+pub fn fmt_collect_op_chain(view: FmtView, id: u64, move chain: FmtOpChain) -> FmtOpChain {
+    let children = children_of(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if same_chain_level(view, id, nested) {
+                    chain = fmt_collect_op_chain(view, nested, move chain)
+                } else {
+                    chain.operands.push(nested)
+                }
+            }
+            gdscript.CstChild.Leaf(leaf) => {
+                match fmt_leaf_token(view, leaf) {
+                    .Some(token) => {
+                        if !token.synthetic
+                            && token.kind != .LParen
+                            && token.kind != .RParen
+                            && token.kind != .Comma
+                            && token.kind != .Colon
+                        {
+                            chain.ops.push(fmt_token_text(view, token))
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        i += 1
+    }
+    chain
+}
+
+/// Render a flattened chain on one line using pinned operator padding rules.
+fn fmt_chain_single_line(view: FmtView, chain: FmtOpChain) -> str {
+    let out = std.text.Builder.new()
+    let i = 0
+    while i < chain.operands.len() {
+        if i > 0 && i - 1 < chain.ops.len() {
+            let op = chain.ops[i - 1]
+            if !op_prefix_str_is_dot(op) {
+                out.push_str(" ")
+            }
+            out.push_str(op)
+            out.push_str(" ")
+        }
+        out.push_str(fmt_expr_str(view, chain.operands[i]))
+        i += 1
+    }
+    out.finish()
+}
+
+/// Wrap an operator chain: emit a single line when it fits inside the child
+/// context, otherwise break between operators inside parentheses as pinned
+/// `_format_operator_chain_based_expression_to_multiple_lines` does.
+pub fn fmt_wrap_operator_chain(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let inside_par = (ec.prefix_string.ends_with("(") && ec.suffix_string.starts_with(")"))
+        || (ec.prefix_string.ends_with("[") && ec.suffix_string.starts_with("]"))
+    let lpar = if inside_par { "" } else { "(" }
+    let rpar = if inside_par { "" } else { ")" }
+    let chain = fmt_collect_op_chain(view, id, move FmtOpChain { operands: [], ops: [] })
+    let child_ctx = fmt_child_context(ctx, ec.prefix_line)
+    let single = "${child_ctx.indent_string}${ec.prefix_string}${lpar}${fmt_chain_single_line(view, chain)}${rpar}${ec.suffix_string}"
+    let chain_fits = !fmt_forces_multiline(view, ctx, id)
+        && fmt_visual_length(single) <= ctx.max_line_length
+        && !fmt_chain_operands_multiline(view, child_ctx, chain)
+    let header = std.text.Builder.new()
+    header.push_str(ctx.indent_string)
+    header.push_str(ec.prefix_string)
+    header.push_str(lpar)
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(ec.prefix_line, header.finish()))
+    if chain_fits {
+        lines.push(fmt_line(ec.prefix_line, single))
+        let end = fmt_max(fmt_node_end_line(view, id), ec.suffix_line)
+        let footer_text = "${ctx.indent_string}${rpar}${ec.suffix_string}"
+        lines.push(fmt_line(end, footer_text))
+        return FmtResultLines { lines: lines, end_line: end }
+    }
+    let i = 0
+    while i < chain.operands.len() {
+        let op_prefix = if i == 0 {
+            ""
+        } else {
+            let op = chain.ops[i - 1]
+            if op_prefix_str_is_dot(op) { op.clone() } else { "${op} " }
+        }
+        let node = chain.operands[i]
+        let item_ec = FmtExpressionContext {
+            prefix_string: op_prefix,
+            prefix_line: fmt_node_line(view, node),
+            suffix_string: "",
+            suffix_line: fmt_node_end_line(view, node),
+        }
+        let item_lines = fmt_format_concrete_expression(view, child_ctx, node, item_ec)
+        let j = 0
+        while j < item_lines.lines.len() {
+            lines.push(item_lines.lines[j].clone())
+            j += 1
+        }
+        i += 1
+    }
+    let last_end = if chain.operands.len() > 0 {
+        fmt_max(fmt_node_end_line(view, chain.operands[chain.operands.len() - 1]), ec.suffix_line)
+    } else {
+        ec.suffix_line
+    }
+    let closing_line = if inside_par { last_end } else { fmt_max(last_end, ec.suffix_line) }
+    let footer = std.text.Builder.new()
+    footer.push_str(ctx.indent_string)
+    footer.push_str(rpar)
+    footer.push_str(ec.suffix_string)
+    lines.push(fmt_line(closing_line, footer.finish()))
+    FmtResultLines { lines: lines, end_line: closing_line }
+}
+
+/// Whether any operand of a flattened chain would itself require multiple
+/// lines in the child context.
+fn fmt_chain_operands_multiline(view: FmtView, ctx: FmtContext, chain: FmtOpChain) -> bool {
+    let i = 0
+    while i < chain.operands.len() {
+        let node = chain.operands[i]
+        let single = "${ctx.indent_string}${fmt_expr_str(view, node)}"
+        if fmt_forces_multiline(view, ctx, node) || fmt_visual_length(single) > ctx.max_line_length {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn op_prefix_str_is_dot(op: str) -> bool {
+    op.starts_with(".")
+}
+
+/// Append operator tokens to the prefix and format the operand, as pinned for
+/// unary/await/not expressions.
+pub fn fmt_wrap_prefix_operator(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    let children = children_of(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Leaf(leaf) => {
+                if fmt_leaf_token(view, leaf) is .Some(token) && !token.synthetic {
+                    prefix.push_str(fmt_token_text(view, token))
+                    prefix.push_str(" ")
+                }
+            }
+            gdscript.CstChild.Node(_) => {}
+        }
+        i += 1
+    }
+    let new_ec = FmtExpressionContext {
+        prefix_string: prefix.finish(),
+        prefix_line: ec.prefix_line,
+        suffix_string: ec.suffix_string.clone(),
+        suffix_line: ec.suffix_line,
+    }
+    match fmt_first_node_child(view, id) {
+        .Some(operand) => fmt_format_concrete_expression(view, ctx, operand, new_ec),
+        .None => fmt_single_line(view, ctx, id, ec),
+    }
+}
+
+/// Flatten an attribute/subscription/call chain into head plus ordered segments.
+/// Recursion appends segments on the way back up, producing source order.
+pub fn fmt_peel_chain(view: FmtView, id: u64) -> FmtChain {
+    match fmt_node_kind(view, id) {
+        .Some(.CallExpr) => {
+            let callee = fmt_first_node_child(view, id)
+            let args = fmt_call_arg_nodes(view, id)
+            let trailing = fmt_has_trailing_comma(view, id)
+            let end_line = fmt_node_end_line(view, id)
+            match callee {
+                .Some(c) => {
+                    if fmt_node_kind(view, c) is .Some(.AttrExpr) {
+                        let base = fmt_first_node_child(view, c)
+                        let rest = match base {
+                            .Some(b) => fmt_peel_chain(view, b),
+                            .None => FmtChain { head: c, segments: [] },
+                        }
+                        rest.segments.push(.Call {
+                            name: fmt_last_attr_name(view, c),
+                            line: fmt_last_attr_line(view, c),
+                            end_line: end_line,
+                            args: args,
+                            trailing: trailing,
+                        })
+                        FmtChain { head: rest.head, segments: rest.segments }
+                    } else if fmt_node_kind(view, c) is .Some(.CallExpr)
+                        || fmt_node_kind(view, c) is .Some(.SubscriptExpr)
+                    {
+                        let rest = fmt_peel_chain(view, c)
+                        rest.segments.push(.PlainCall {
+                            callee: c,
+                            line: fmt_node_line(view, c),
+                            end_line: end_line,
+                            args: args,
+                            trailing: trailing,
+                        })
+                        FmtChain { head: rest.head, segments: rest.segments }
+                    } else {
+                        // A direct call on a head token is itself the chain head.
+                        FmtChain { head: id, segments: [] }
+                    }
+                }
+                .None => FmtChain { head: id, segments: [] },
+            }
+        }
+        .Some(.AttrExpr) => {
+            let base = fmt_first_node_child(view, id)
+            let rest = match base {
+                .Some(b) => fmt_peel_chain(view, b),
+                .None => FmtChain { head: id, segments: [] },
+            }
+            rest.segments.push(.Attr {
+                name: fmt_last_attr_name(view, id),
+                line: fmt_last_attr_line(view, id),
+                end_line: fmt_node_end_line(view, id),
+            })
+            FmtChain { head: rest.head, segments: rest.segments }
+        }
+        .Some(.SubscriptExpr) => {
+            let base = fmt_first_node_child(view, id)
+            let rest = match base {
+                .Some(b) => fmt_peel_chain(view, b),
+                .None => FmtChain { head: id, segments: [] },
+            }
+            match fmt_second_node_child(view, id) {
+                .Some(subscript) => rest.segments.push(.Subscript {
+                    expr: subscript,
+                    line: fmt_node_line(view, subscript),
+                    end_line: fmt_node_end_line(view, id),
+                }),
+                .None => {}
+            }
+            FmtChain { head: rest.head, segments: rest.segments }
+        }
+        _ => FmtChain { head: id, segments: [] },
+    }
+}
+
+/// Wrap dot chains: first try the pinned bottom-up layout (only the final
+/// call/subscript breaks); otherwise fall back to operator-chain wrapping.
+pub fn fmt_wrap_dot_chain(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    chain: FmtChain,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    if chain.segments.len() == 0 {
+        return fmt_single_line(view, ctx, id, ec)
+    }
+    let bottom_up = fmt_wrap_dot_chain_bottom_up(view, ctx, chain, ec)
+    let all_fit = true
+    let i = 0
+    while i < bottom_up.lines.len() {
+        if fmt_visual_length(bottom_up.lines[i].text) > ctx.max_line_length {
+            all_fit = false
+        }
+        i += 1
+    }
+    if all_fit {
+        return bottom_up
+    }
+    fmt_wrap_dot_chain_operator_style(view, ctx, id, chain, ec)
+}
+
+/// Keep the prefix of the chain on one line and wrap only the final call or
+/// subscript, matching pinned `_format_dot_chain_to_multiple_lines_bottom_up`.
+pub fn fmt_wrap_dot_chain_bottom_up(
+    view: FmtView,
+    ctx: FmtContext,
+    chain: FmtChain,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let last = chain.segments.len() - 1
+    let child_ctx = fmt_child_context(ctx, ec.prefix_line)
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    prefix.push_str(fmt_expr_str(view, chain.head))
+    let i = 0
+    while i < last {
+        match chain.segments[i] {
+            .Attr { name, .. } => {
+                prefix.push_str(".")
+                prefix.push_str(name)
+            }
+            .Call { name, args, trailing, .. } => {
+                prefix.push_str(".")
+                prefix.push_str(name)
+                prefix.push_str("(")
+                prefix.push_str(fmt_args_str(view, args, trailing))
+                prefix.push_str(")")
+            }
+            .PlainCall { callee, args, trailing, .. } => {
+                prefix.push_str(fmt_expr_str(view, callee))
+                prefix.push_str("(")
+                prefix.push_str(fmt_args_str(view, args, trailing))
+                prefix.push_str(")")
+            }
+            .Subscript { expr, .. } => {
+                prefix.push_str("[")
+                prefix.push_str(fmt_expr_str(view, expr))
+                prefix.push_str("]")
+            }
+        }
+        i += 1
+    }
+    match chain.segments[last] {
+        .Call { name, line, end_line, args, trailing } => {
+            prefix.push_str(".")
+            prefix.push_str(name)
+            prefix.push_str("(")
+            let suffix = std.text.Builder.new()
+            suffix.push_str(")")
+            suffix.push_str(ec.suffix_string)
+            let new_ec = FmtExpressionContext {
+                prefix_string: prefix.finish(),
+                prefix_line: line,
+                suffix_string: suffix.finish(),
+                suffix_line: fmt_max(end_line, ec.suffix_line),
+            }
+            fmt_wrap_comma_list(view, ctx, args, trailing, new_ec)
+        }
+        .PlainCall { callee, line, end_line, args, trailing } => {
+            prefix.push_str(fmt_expr_str(view, callee))
+            prefix.push_str("(")
+            let suffix = std.text.Builder.new()
+            suffix.push_str(")")
+            suffix.push_str(ec.suffix_string)
+            let new_ec = FmtExpressionContext {
+                prefix_string: prefix.finish(),
+                prefix_line: line,
+                suffix_string: suffix.finish(),
+                suffix_line: fmt_max(end_line, ec.suffix_line),
+            }
+            fmt_wrap_comma_list(view, ctx, args, trailing, new_ec)
+        }
+        .Subscript { expr, line, end_line } => {
+            prefix.push_str("[")
+            let suffix = std.text.Builder.new()
+            suffix.push_str("]")
+            suffix.push_str(ec.suffix_string)
+            let new_ec = FmtExpressionContext {
+                prefix_string: prefix.finish(),
+                prefix_line: line,
+                suffix_string: suffix.finish(),
+                suffix_line: fmt_max(end_line, ec.suffix_line),
+            }
+            fmt_format_concrete_expression(view, child_ctx, expr, new_ec)
+        }
+        .Attr { .. } => fmt_single_line(view, ctx, chain.head, ec),
+    }
+}
+
+/// Fallback for chains that do not fit bottom-up: pinned operator-chain wrap.
+pub fn fmt_wrap_dot_chain_operator_style(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    chain: FmtChain,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let inside_par = (ec.prefix_string.ends_with("(") && ec.suffix_string.starts_with(")"))
+        || (ec.prefix_string.ends_with("[") && ec.suffix_string.starts_with("]"))
+    let child_ctx = fmt_child_context(ctx, ec.prefix_line)
+    let header = std.text.Builder.new()
+    header.push_str(ctx.indent_string)
+    header.push_str(ec.prefix_string)
+    if !inside_par {
+        header.push_str("(")
+    }
+    let lines: Vec<FmtLine> = []
+    lines.push(fmt_line(ec.prefix_line, header.finish()))
+    let first_ec = FmtExpressionContext {
+        prefix_string: "",
+        prefix_line: fmt_node_line(view, chain.head),
+        suffix_string: "",
+        suffix_line: fmt_node_end_line(view, chain.head),
+    }
+    let first_lines = fmt_format_concrete_expression(view, child_ctx, chain.head, first_ec)
+    let j = 0
+    while j < first_lines.lines.len() {
+        lines.push(first_lines.lines[j].clone())
+        j += 1
+    }
+    let last_end = fmt_node_end_line(view, chain.head)
+    let i = 0
+    while i < chain.segments.len() {
+        match chain.segments[i] {
+            .Attr { name, line, end_line } => {
+                lines.push(fmt_line(line, "${child_ctx.indent_string}. ${name}"))
+                last_end = end_line
+            }
+            .Call { name, line, end_line, args, trailing } => {
+                if args.len() == 0 {
+                    lines.push(fmt_line(line, "${child_ctx.indent_string}. ${name}()"))
+                } else {
+                    let prefix = std.text.Builder.new()
+                    prefix.push_str(". ")
+                    prefix.push_str(name)
+                    prefix.push_str("(")
+                    let suffix = std.text.Builder.new()
+                    suffix.push_str(")")
+                    let call_ec = FmtExpressionContext {
+                        prefix_string: prefix.finish(),
+                        prefix_line: line,
+                        suffix_string: suffix.finish(),
+                        suffix_line: end_line,
+                    }
+                    let call_lines = fmt_wrap_comma_list(view, child_ctx, args, trailing, call_ec)
+                    let j = 0
+                    while j < call_lines.lines.len() {
+                        lines.push(call_lines.lines[j].clone())
+                        j += 1
+                    }
+                }
+                last_end = end_line
+            }
+            .PlainCall { callee, line, end_line, args, trailing } => {
+                if args.len() == 0 {
+                    lines.push(fmt_line(line, "${child_ctx.indent_string}${fmt_expr_str(view, callee)}()"))
+                } else {
+                    let prefix = std.text.Builder.new()
+                    prefix.push_str(fmt_expr_str(view, callee))
+                    prefix.push_str("(")
+                    let suffix = std.text.Builder.new()
+                    suffix.push_str(")")
+                    let call_ec = FmtExpressionContext {
+                        prefix_string: prefix.finish(),
+                        prefix_line: line,
+                        suffix_string: suffix.finish(),
+                        suffix_line: end_line,
+                    }
+                    let call_lines = fmt_wrap_comma_list(view, child_ctx, args, trailing, call_ec)
+                    let j = 0
+                    while j < call_lines.lines.len() {
+                        lines.push(call_lines.lines[j].clone())
+                        j += 1
+                    }
+                }
+                last_end = end_line
+            }
+            .Subscript { expr, line, end_line } => {
+                let expr_ec = FmtExpressionContext {
+                    prefix_string: "[",
+                    prefix_line: line,
+                    suffix_string: "]",
+                    suffix_line: end_line,
+                }
+                let expr_lines = fmt_format_expression(view, child_ctx, expr, expr_ec)
+                let j = 0
+                while j < expr_lines.lines.len() {
+                    lines.push(expr_lines.lines[j].clone())
+                    j += 1
+                }
+                last_end = end_line
+            }
+        }
+        i += 1
+    }
+    let closing_line = fmt_max(last_end, ec.suffix_line)
+    let footer = std.text.Builder.new()
+    footer.push_str(ctx.indent_string)
+    if !inside_par {
+        footer.push_str(")")
+    }
+    footer.push_str(ec.suffix_string)
+    lines.push(fmt_line(closing_line, footer.finish()))
+    FmtResultLines { lines: lines, end_line: closing_line }
+}
+
+/// Preserve parentheses around an expression when standalone comments live
+/// between the expression and the closing parenthesis.
+pub fn fmt_wrap_parenthesized(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    inner: u64,
+    ec: FmtExpressionContext,
+    end_line: u64,
+) -> FmtResultLines {
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    prefix.push_str("(")
+    let suffix = std.text.Builder.new()
+    suffix.push_str(")")
+    suffix.push_str(ec.suffix_string)
+    let inner_ec = FmtExpressionContext {
+        prefix_string: prefix.finish(),
+        prefix_line: ec.prefix_line,
+        suffix_string: suffix.finish(),
+        suffix_line: end_line,
+    }
+    let stripped = fmt_strip_parens(view, inner)
+    let child_ctx = fmt_child_context(ctx, ec.prefix_line)
+    if fmt_is_foldable(view, stripped) {
+        return fmt_foldable_to_multiple_lines(view, child_ctx, stripped, inner_ec)
+    }
+    fmt_single_line(view, child_ctx, stripped, inner_ec)
+}
+
+/// Standalone annotation with optional wrapped arguments.
+pub fn fmt_wrap_annotation(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let name = fmt_annotation_name(fmt_annotation_str(view, id))
+    let args = fmt_first_child_node(view, id, .AnnotationArgs)
+    match args {
+        .Some(arg_node) => {
+            let prefix = std.text.Builder.new()
+            prefix.push_str("@")
+            prefix.push_str(name)
+            let new_ec = FmtExpressionContext {
+                prefix_string: prefix.finish(),
+                prefix_line: fmt_node_line(view, id),
+                suffix_string: "",
+                suffix_line: fmt_node_end_line(view, id),
+            }
+            fmt_format_concrete_expression(view, ctx, arg_node, new_ec)
+        }
+        .None => fmt_simple_line(view, ctx, fmt_node_line(view, id), "@${name}"),
+    }
+}
+
+/// Multi-line lambda header plus block body, matching
+/// `_format_lambda_to_multiple_lines`.
+pub fn fmt_wrap_lambda(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let header_ec = FmtExpressionContext {
+        prefix_string: ec.prefix_string.clone(),
+        prefix_line: ec.prefix_line,
+        suffix_string: "",
+        suffix_line: ec.suffix_line,
+    }
+    let header = fmt_wrap_lambda_header(view, ctx, id, header_ec)
+    let children = fmt_node_children(view, id)
+    let child_ctx = fmt_child_context(ctx, fmt_node_end_line(view, id))
+    let stmts: Vec<u64> = []
+    let i = 1
+    while i < children.len() {
+        stmts.push(children[i])
+        i += 1
+    }
+    let body = if stmts.len() > 0 {
+        fmt_format_block(view, mut child_ctx, stmts, .Func, false)
+    } else {
+        FmtResultLines { lines: [], end_line: ec.suffix_line }
+    }
+    let lines: Vec<FmtLine> = []
+    let j = 0
+    while j < header.lines.len() {
+        lines.push(header.lines[j].clone())
+        j += 1
+    }
+    let j: u64 = 0
+    while j + 1 < body.lines.len() {
+        lines.push(body.lines[j].clone())
+        j += 1
+    }
+    if body.lines.len() > 0 {
+        let last = body.lines[body.lines.len() - 1]
+        let b = std.text.Builder.new()
+        b.push_str(last.text)
+        b.push_str(ec.suffix_string)
+        let last_line = match last.source_line {
+            .Some(n) => n,
+            .None => ec.suffix_line,
+        }
+        lines.push(fmt_line(last_line, b.finish()))
+    }
+    FmtResultLines {
+        lines: lines,
+        end_line: fmt_max(body.end_line, ec.suffix_line),
+    }
+}
+
+/// Format the lambda `func [name](args)[ -> type]:` header.
+pub fn fmt_wrap_lambda_header(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let prefix = std.text.Builder.new()
+    prefix.push_str(ec.prefix_string)
+    prefix.push_str("func ")
+    let tokens = fmt_real_tokens(view, id)
+    let has_name = tokens.len() > 0 && (tokens[0].kind == .Name || is_contextual_name_token(tokens[0].kind))
+    if has_name {
+        prefix.push_str(fmt_token_text(view, tokens[0]))
+        prefix.push_str(" ")
+    }
+    let suffix = std.text.Builder.new()
+    suffix.push_str(":")
+    suffix.push_str(ec.suffix_string)
+    let args = fmt_first_child_node(view, id, .FuncArgs)
+    match args {
+        .Some(arg_node) => {
+            let new_ec = FmtExpressionContext {
+                prefix_string: prefix.finish(),
+                prefix_line: ec.prefix_line,
+                suffix_string: suffix.finish(),
+                suffix_line: fmt_node_end_line(view, id),
+            }
+            fmt_format_concrete_expression(view, ctx, arg_node, new_ec)
+        }
+        .None => fmt_single_line(view, ctx, id, ec),
+    }
+}
+
+/// Fallback for pattern nodes that are not simple leaf tokens.
+pub fn fmt_wrap_pattern(
+    view: FmtView,
+    ctx: FmtContext,
+    id: u64,
+    ec: FmtExpressionContext,
+) -> FmtResultLines {
+    let children = fmt_node_children(view, id)
+    if children.len() > 1 {
+        return fmt_wrap_operator_chain(view, ctx, id, ec)
+    }
+    fmt_single_line(view, ctx, id, ec)
+}
+
+pub fn fmt_first_node_child(view: FmtView, id: u64) -> Option<u64> {
+    let children = children_of(view, id)
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => return .Some(nested),
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn fmt_second_node_child(view: FmtView, id: u64) -> Option<u64> {
+    let children = children_of(view, id)
+    let seen = false
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if seen {
+                    return .Some(nested)
+                }
+                seen = true
+            }
+            gdscript.CstChild.Leaf(_) => {}
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn fmt_call_arg_nodes(view: FmtView, id: u64) -> Vec<u64> {
+    let children = children_of(view, id)
+    let items: Vec<u64> = []
+    let started = false
+    let i = 0
+    while i < children.len() {
+        match children[i] {
+            gdscript.CstChild.Node(nested) => {
+                if started {
+                    items.push(nested)
+                }
+            }
+            gdscript.CstChild.Leaf(leaf) => {
+                if fmt_leaf_token(view, leaf) is .Some(token) && token.kind == .LParen {
+                    started = true
+                }
+            }
+        }
+        i += 1
+    }
+    items
+}
+
+pub fn fmt_args_str(view: FmtView, args: Vec<u64>, trailing: bool) -> str {
+    let items: Vec<str> = []
+    let i = 0
+    while i < args.len() {
+        items.push(fmt_expr_str(view, args[i]))
+        i += 1
+    }
+    let out = fmt_join_strings(items, ", ")
+    if trailing && !out.is_empty() {
+        "${out},"
+    } else {
+        out
+    }
+}
+
+fn fmt_last_attr_name(view: FmtView, id: u64) -> str {
+    let tokens = fmt_direct_tokens(view, id)
+    let last = ""
+    let i = 0
+    while i < tokens.len() {
+        let token = tokens[i]
+        if !token.synthetic && token.kind != .Dot {
+            last = fmt_token_text(view, token)
+        }
+        i += 1
+    }
+    last
+}
+
+fn fmt_last_attr_line(view: FmtView, id: u64) -> u64 {
+    let tokens = fmt_direct_tokens(view, id)
+    let last = fmt_node_line(view, id)
+    let i = 0
+    while i < tokens.len() {
+        let token = tokens[i]
+        if !token.synthetic && token.kind != .Dot {
+            last = token.location.line
+        }
+        i += 1
+    }
+    last
+}
