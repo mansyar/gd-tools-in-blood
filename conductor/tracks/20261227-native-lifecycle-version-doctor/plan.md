@@ -82,11 +82,14 @@
   `blood/packages/gdtools/pre_commit.blood`,
   `blood/packages/gdtools/completion.blood`, `docs/cli-contract.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools --suite clean,install-hooks,completion`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** ca73cd8
+- **Evidence:** conductor/tracks/20261227-native-lifecycle-version-doctor/verification/phase-4.md
 
-- [ ] **P4.T1: Implement `clean` inventory, target flags, and `REMOVED_COVERAGE_FILES` cleanup** — covers: FR-5, FR-8, AC-6, AC-9
-- [ ] **P4.T2: Implement idempotent `install-hooks`** — covers: FR-6, AC-7
-- [ ] **P4.T3: Implement `completion` for four shells** — covers: FR-7, AC-8
+- [x] **P4.T1: Implement `clean` inventory, target flags, and `REMOVED_COVERAGE_FILES` cleanup** — covers: FR-5, FR-8, AC-6, AC-9
+- [x] **P4.T2: Implement idempotent `install-hooks`** — covers: FR-6, AC-7
+- [x] **P4.T3: Implement `completion` for four shells** — covers: FR-7, AC-8
 
 ## Phase 5: CI enforcement, integration, and documentation reconciliation
 
