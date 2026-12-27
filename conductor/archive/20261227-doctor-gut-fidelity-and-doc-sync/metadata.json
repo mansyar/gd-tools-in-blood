@@ -2,13 +2,13 @@
   "id": "20261227-doctor-gut-fidelity-and-doc-sync",
   "title": "Doctor legacy-GUT fidelity and live doc sync",
   "type": "bug",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "medium",
   "depends_on": [
     "20261227-native-lifecycle-version-doctor"
   ],
   "created_at": "2026-12-27T14:16:49Z",
-  "updated_at": "2026-12-27T23:55:00Z",
+  "updated_at": "2026-12-28T00:05:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261227-doctor-gut-fidelity-and-doc-sync",
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 1,
   "doc_sync": "none",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/12",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-28T00:05:00Z",
+  "archive_path": "conductor/archive/20261227-doctor-gut-fidelity-and-doc-sync"
 }
