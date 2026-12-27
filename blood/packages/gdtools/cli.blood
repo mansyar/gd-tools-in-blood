@@ -854,6 +854,12 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             if cmd == "doctor" {
                 return run_doctor_command(root_json, proj, tail)
             }
+            if cmd == "init" {
+                return run_init_command(root_json, proj, tail)
+            }
+            if cmd == "addons" {
+                return run_addons_command(root_json, proj, tail)
+            }
             let message = "No such command '$cmd'."
             if root_json {
                 write_stderr("Error: $message\n")

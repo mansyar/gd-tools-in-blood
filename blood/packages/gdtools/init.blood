@@ -1,0 +1,362 @@
+// Deterministic, non-interactive `init` scaffolding.
+//
+// The file layout, action list, and summary text follow the pinned Python
+// oracle byte-for-byte. Written version markers use the native 0.1.0
+// release version and no timestamps, random IDs, or absolute temp paths
+// are emitted in stdout/stderr.
+namespace gdtools;
+
+/// Configuration error raised while resolving `--skill-dir` or `AGENTS.md`.
+priv enum InitError {
+    Message(str)
+}
+
+/// Render a command-level failure with the shared envelope contract.
+priv fn init_failure(root_json: bool, code: str, exit_code: u8, message: str) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), message.clone(), .None)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("init", exit_code, "", [], errors)))
+    }
+    exit_code
+}
+
+/// Render the human `init` summary on stderr.
+priv fn init_summary(actions: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("\ngd-tools init complete!\n\nActions taken:\n")
+    for i in 0..actions.len() {
+        out.push_str("  - ${actions[i]}\n")
+    }
+    out.push_str("\nNext steps:\n")
+    out.push_str("  - Run gd-tools test to execute tests\n")
+    out.push_str("  - Run gd-tools lint to check code style\n")
+    out.push_str("  - Run gd-tools format to format GDScript files\n")
+    out.finish()
+}
+
+/// Validate that `skill_dir` is a relative path staying inside `root`.
+priv fn init_resolve_skill_dir(root: str, skill_dir: str) -> str needs { std.sys.Fs } fails { InitError } {
+    if skill_dir.is_empty() {
+        fail InitError.Message("--skill-dir must not be empty")
+    }
+    if skill_dir == "." || skill_dir == "/" || skill_dir.ends_with("/..") || skill_dir.starts_with("../") {
+        fail InitError.Message("--skill-dir '$skill_dir' must be a project-relative directory inside the project root")
+    }
+    let normalized_root = std.path.normalize(root.clone())
+    let joined = std.path.normalize(std.path.join(normalized_root.clone(), skill_dir.clone()))
+    if !joined.starts_with("${normalized_root}/") {
+        fail InitError.Message("--skill-dir '$skill_dir' escapes the project root")
+    }
+    if path_is_file(joined.clone()) {
+        fail InitError.Message("--skill-dir '$skill_dir' resolves to a file, not a directory")
+    }
+    joined
+}
+
+/// Create or update the managed `AGENTS.md` block, preserving custom text.
+priv fn init_upsert_agents_md(root: str) -> str needs { std.sys.Fs } fails { InitError } {
+    let path = std.path.join(root.clone(), "AGENTS.md")
+    let existing = doctor_read_text(path.clone())
+    if existing is .None {
+        let _Ok = try {
+            std.sys.write_text(path.clone(), agents_managed_block())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail InitError.Message("Could not write '${path.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+        return path.clone()
+    }
+    let text = existing.unwrap_or("")
+    let start_count = text.split(agents_md_marker_start()).len() - 1
+    let end_count = text.split(agents_md_marker_end()).len() - 1
+    let new_text: str = ""
+    if start_count == 0 && end_count == 0 {
+        if text.is_empty() {
+            new_text = "${agents_managed_block()}\n"
+        } else if text.ends_with("\n\n") {
+            new_text = "$text${agents_managed_block()}\n"
+        } else if text.ends_with("\n") {
+            new_text = "$text\n${agents_managed_block()}\n"
+        } else {
+            new_text = "$text\n\n${agents_managed_block()}\n"
+        }
+    } else if start_count == 1 && end_count == 1 {
+        let start_idx = try {
+            text.find(agents_md_marker_start())?
+        } catch {
+            NotFound => fail InitError.Message("AGENTS.md has malformed gd-tools markers; leaving the file untouched")
+        }
+        let end_idx = try {
+            text.find(agents_md_marker_end())?
+        } catch {
+            NotFound => fail InitError.Message("AGENTS.md has malformed gd-tools markers; leaving the file untouched")
+        }
+        if start_idx > end_idx {
+            fail InitError.Message("AGENTS.md has malformed gd-tools markers (end marker before start marker); leaving the file untouched")
+        }
+        let builder = std.text.Builder.new()
+        builder.push_str(text[0..start_idx].clone())
+        builder.push_str(agents_managed_block())
+        builder.push_str(text[end_idx + agents_md_marker_end().len()..text.len()].clone())
+        new_text = builder.finish()
+    } else {
+        fail InitError.Message("AGENTS.md has malformed gd-tools markers ($start_count start / $end_count end); leaving the file untouched")
+    }
+    if new_text != text {
+        let _Ok = try {
+            std.sys.write_text(path.clone(), new_text)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail InitError.Message("Could not write '${path.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    path.clone()
+}
+
+/// Install the bundled `SKILL.md`, backing up a customized existing file.
+priv fn init_install_agent_skill(root: str, skill_dir: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { InitError } {
+    let _Ok = try {
+        std.sys.Fs.make_dir_all(skill_dir.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail InitError.Message("Could not create skill directory '${skill_dir.clone()}': ${std.sys.IoKind.message(kind)}")
+    }
+    let target = std.path.join(skill_dir.clone(), "SKILL.md")
+    let content = bundled_agent_skill_content()
+    let existing = doctor_read_text(target.clone())
+    if existing is .Some(value) {
+        if value == content {
+            return target.clone()
+        }
+        let backups = std.path.join(skill_dir.clone(), ".backups")
+        let _Ok = try {
+            std.sys.Fs.make_dir_all(backups.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail InitError.Message("Could not create backup directory '${backups.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+        let backup = std.path.join(backups.clone(), "SKILL.md.bak")
+        let _Ok = try {
+            std.sys.Fs.copy_file(target.clone(), backup.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail InitError.Message("Could not back up '${target.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+        let _unused = write_stderr("Warning: SKILL.md was modified. Backed up to ${backup.clone()} before overwriting.\n")
+    }
+    let _Ok = try {
+        std.sys.write_text(target.clone(), content)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail InitError.Message("Could not write '${target.clone()}': ${std.sys.IoKind.message(kind)}")
+    }
+    target.clone()
+}
+
+/// Ensure `.gd-tools/` exists and `.gitignore` mentions it.
+priv fn init_ensure_data_dir(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data_dir = std.path.join(root.clone(), ".gd-tools")
+    if !doctor_file_exists(data_dir.clone()) {
+        std.sys.Fs.make_dir_all(data_dir.clone())?
+    }
+    let ignore_path = std.path.join(root.clone(), ".gitignore")
+    let existing = doctor_read_text(ignore_path.clone()).unwrap_or("")
+    let lines = existing.lines()
+    let has_entry = false
+    for i in 0..lines.len() {
+        if std.text.trim(lines[i].clone()) == ".gd-tools/" {
+            has_entry = true
+        }
+    }
+    if !has_entry {
+        let content = if existing.is_empty() {
+            ".gd-tools/\n"
+        } else if existing.ends_with("\n\n") {
+            "$existing.gd-tools/\n"
+        } else if existing.ends_with("\n") {
+            "$existing\n.gd-tools/\n"
+        } else {
+            "$existing\n\n.gd-tools/\n"
+        }
+        std.sys.write_text(ignore_path, content)?
+    }
+    true
+}
+
+/// Parse `init` options; return `None` when parsing succeeded.
+priv fn init_parse_options(args: Vec<str>) -> Option<InitOptions> {
+    let non_interactive = false
+    let no_agent_setup = false
+    let register_autoload = false
+    let skill_dir = ".agents/skills/gd-tools"
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--non-interactive" {
+            non_interactive = true
+        } else if arg == "--no-agent-setup" {
+            no_agent_setup = true
+        } else if arg == "--register-autoload" {
+            register_autoload = true
+        } else if arg == "--skill-dir" {
+            if i + 1 >= args.len() {
+                return .None
+            }
+            i = i + 1
+            skill_dir = args[i].clone()
+        } else if arg.starts_with("--skill-dir=") {
+            skill_dir = arg[12..arg.len()].clone()
+        } else {
+            return .None
+        }
+        i = i + 1
+    }
+    .Some(InitOptions { non_interactive: non_interactive, no_agent_setup: no_agent_setup, register_autoload: register_autoload, skill_dir: skill_dir })
+}
+
+/// Parsed `init` flags.
+priv struct InitOptions {
+    priv non_interactive: bool,
+    priv no_agent_setup: bool,
+    priv register_autoload: bool,
+    priv skill_dir: str
+}
+
+/// Dispatch the `init` command with already-parsed root options.
+pub fn run_init_command(root_json: bool, explicit: Option<str>, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = init_parse_options(args.clone())
+    if parsed is .None {
+        let bad = if args.len() > 0 { args[0].clone() } else { "init" }
+        return init_failure(root_json, "NoSuchOption", 2, "No such option '$bad'.")
+    }
+    let opts = parsed.unwrap_or(InitOptions { non_interactive: false, no_agent_setup: false, register_autoload: false, skill_dir: ".agents/skills/gd-tools" })
+
+    let root = try {
+        find_project_root(explicit.clone(), .None)?
+    } catch {
+        ConfigError.Message(msg) => return init_failure(root_json, "ConfigError", 2, msg.clone())
+    }
+    let config = config_or_default(root.clone())
+    let _godot = try {
+        find_godot(config.godot.clone())?
+    } catch {
+        GodotError.Message { .. } => GodotInfo { path: "", version: "", is_valid: false }
+    }
+
+    let agent_setup = !opts.no_agent_setup
+    let agents_md: Option<str> = .None
+    let skill_path: Option<str> = .None
+    if agent_setup {
+        let resolved_skill_dir = try {
+            init_resolve_skill_dir(root.clone(), opts.skill_dir.clone())?
+        } catch {
+            InitError.Message(msg) => return init_failure(root_json, "ConfigError", 2, msg.clone())
+        }
+        let _agents_file = try {
+            init_upsert_agents_md(root.clone())?
+        } catch {
+            InitError.Message(msg) => return init_failure(root_json, "ConfigError", 2, msg.clone())
+        }
+        let _skill_file = try {
+            init_install_agent_skill(root.clone(), resolved_skill_dir)?
+        } catch {
+            InitError.Message(msg) => return init_failure(root_json, "ConfigError", 2, msg.clone())
+        }
+        agents_md = .Some("AGENTS.md")
+        skill_path = .Some("${opts.skill_dir.clone()}/SKILL.md")
+    }
+
+    let actions: Vec<str> = []
+    if agent_setup {
+        actions.push("Set up agent onboarding scaffolding (AGENTS.md and gd-tools skill)")
+    }
+
+    let test_result = try {
+        install_native_test_addon(root.clone())?
+    } catch {
+        AddonError.Message(msg) => return init_failure(root_json, "CommandError", 1, msg.clone())
+    }
+    let _test_result = test_result
+    actions.push("Deployed native test addon")
+
+    let coverage_result = try {
+        install_coverage_addon(root.clone())?
+    } catch {
+        AddonError.Message(msg) => return init_failure(root_json, "CommandError", 1, msg.clone())
+    }
+    let _coverage_result = coverage_result
+    actions.push("Deployed coverage addon")
+    actions.push("Wrote addon version file (v${release_version()})")
+
+    if opts.register_autoload {
+        let _registered = try {
+            init_register_coverage_autoload(root.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => return init_failure(root_json, "ConfigError", 2, "Could not register _GDTCoverage autoload: ${std.sys.IoKind.message(kind)}")
+        }
+        actions.push("Registered _GDTCoverage autoload")
+    }
+
+    let editor_result = try {
+        install_managed_addon(root.clone(), "addons/gd-tools-editor", bundled_editor_plugin_assets(), bundled_editor_plugin_version())?
+    } catch {
+        AddonError.Message(msg) => return init_failure(root_json, "CommandError", 1, msg.clone())
+    }
+    let _editor_result = editor_result
+    actions.push("Deployed editor plugin addon")
+
+    let config_path = std.path.join(root.clone(), "gd-tools.toml")
+    if !doctor_file_exists(config_path.clone()) {
+        let _Ok = try {
+            std.sys.write_text(config_path.clone(), format_config_toml(config.clone()))?
+        } catch {
+            std.sys.IoError { kind, .. } => return init_failure(root_json, "ConfigError", 2, "Could not write '${config_path.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    actions.push("Ensured gd-tools.toml exists")
+
+    let lint_path = std.path.join(root.clone(), "gdlintrc")
+    let lint_dot = std.path.join(root.clone(), ".gdlintrc")
+    if !doctor_file_exists(lint_path.clone()) && !doctor_file_exists(lint_dot.clone()) {
+        let _Ok = try {
+            std.sys.write_text(lint_path.clone(), doctor_gdlintrc_content(config.clone()))?
+        } catch {
+            std.sys.IoError { kind, .. } => return init_failure(root_json, "ConfigError", 2, "Could not write '${lint_path.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    let format_path = std.path.join(root.clone(), "gdformatrc")
+    let format_dot = std.path.join(root.clone(), ".gdformatrc")
+    if !doctor_file_exists(format_path.clone()) && !doctor_file_exists(format_dot.clone()) {
+        let _Ok = try {
+            std.sys.write_text(format_path.clone(), doctor_gdformatrc_content(config.clone()))?
+        } catch {
+            std.sys.IoError { kind, .. } => return init_failure(root_json, "ConfigError", 2, "Could not write '${format_path.clone()}': ${std.sys.IoKind.message(kind)}")
+        }
+    }
+    actions.push("Generated gdlintrc and gdformatrc")
+
+    let _ensured = try {
+        init_ensure_data_dir(root.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => return init_failure(root_json, "ConfigError", 2, "Could not create .gd-tools/: ${std.sys.IoKind.message(kind)}")
+    }
+    actions.push("Created .gd-tools/ directory")
+
+    let _unused = write_stderr(init_summary(actions))
+    if root_json {
+        let agents_field: str = "null"
+        if agents_md is .Some(value) {
+            agents_field = json_escape(value.clone())
+            agents_field = "\"${agents_field}\""
+        }
+        let skill_field: str = "null"
+        if skill_path is .Some(value) {
+            skill_field = json_escape(value.clone())
+            skill_field = "\"${skill_field}\""
+        }
+        let data = "{\"initialized\": true, \"non_interactive\": ${opts.non_interactive}, \"agent_setup\": ${agent_setup}, \"agents_md\": ${agents_field}, \"skill_path\": ${skill_field}}"
+        let _unused = write_stdout(serialize_envelope(build_envelope("init", 0, data, [], [])))
+    }
+    0
+}
+
+/// Idempotent `_GDTCoverage` autoload registration helper for initialization
+/// flows; delegates to the shared implementation in `doctor.blood`.
+pub fn init_register_coverage_autoload(root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    register_coverage_autoload(root.clone())?
+}
