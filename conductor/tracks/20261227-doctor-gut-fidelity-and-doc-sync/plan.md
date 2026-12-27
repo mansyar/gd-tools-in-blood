@@ -1,0 +1,81 @@
+# `Doctor legacy-GUT fidelity and live doc sync` — Implementation Plan
+
+> **Branch:** `fix/20261227-doctor-gut-fidelity-and-doc-sync`
+> **Base:** `main` @ `33a9695bcaf1956ef5be408426a0b6124295ec30`
+>
+> Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
+> Only the primary agent writes this file. Phase subagents report results and the
+> primary records them.
+
+## Phase 1: Additive regression vectors and red proof
+
+- **Goal:** Additive lifecycle fixtures/vectors pin F11/F12 and oracle-equivalent whitespace/directory-kind edges; the existing 37 vectors stay byte-stable; comparator red proof is recorded before any product-code fix.
+- **Depends on:** none
+- **Covers:** FR-4, FR-5, AC-1, AC-2, AC-3, AC-4
+- **Touches:** `compat/fixtures/lifecycle/`, `compat/goldens/lifecycle/`, `compat/tests/`
+- **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools` (expected red on new vectors only; mismatch list recorded in `verification/phase-1.md`)
+- **Status:** pending
+
+- [ ] **P1.T1: Add additive lifecycle fixtures for F11 and F12** — covers: FR-4
+  - [ ] **P1.T1.1: Add `extends   GutTest` and whitespace/tab/CRLF/multiline suite variants without altering existing fixtures**
+  - [ ] **P1.T1.2: Add a fixture with a plain file at `addons/gut` and no `addons/gut/` directory, plus missing-directory edge**
+- [ ] **P1.T2: Extend lifecycle vectors and regenerate goldens from pinned oracle** — covers: FR-4, AC-1, AC-2, AC-3
+  - [ ] **P1.T2.1: Register new vectors in the lifecycle vector manifest and regenerate baselines with `manifest --check` and `verify`**
+  - [ ] **P1.T2.2: Assert the existing 37 lifecycle vectors and goldens are byte-identical**
+- [ ] **P1.T3: Capture red comparator proof** — covers: FR-5, AC-1, AC-2
+  - [ ] **P1.T3.1: Run `compare-native-lifecycle --binary blood/.blood/bin/gdtools` and record mismatches limited to the new F11/F12 vectors in `verification/phase-1.md`**
+
+<!--
+**Result:** verified
+**Checkpoint:** <short-sha>
+**Evidence:** conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/phase-1.md
+-->
+
+## Phase 2: Doctor legacy-GUT fidelity fixes
+
+- **Goal:** Native doctor matches the pinned oracle for F11/F12 and all edge cases, with direct Blood unit tests and a green lifecycle comparator.
+- **Depends on:** Phase 1
+- **Covers:** FR-1, FR-2, FR-3, FR-5, AC-1, AC-2, AC-3, AC-4, AC-5
+- **Touches:** `blood/packages/gdtools/doctor.blood`, `blood/packages/gdtools/*_tests.blood`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools`
+- **Status:** pending
+
+- [ ] **P2.T1: Fix `doctor_has_gut_extends` for arbitrary whitespace** — covers: FR-1, AC-1, AC-3
+  - [ ] **P2.T1.1: Implement multiline `^\s*extends\s+GutTest(?:\s|$)` semantics in `doctor.blood:250-262`**
+- [ ] **P2.T2: Fix `doctor_legacy_gut_check` to use directory-kind for `addons/gut`** — covers: FR-2, FR-3, AC-2, AC-3
+  - [ ] **P2.T2.1: Replace `doctor_file_exists` with a directory-kind predicate at `doctor.blood:315` without changing other checks or `doctor --fix`**
+- [ ] **P2.T3: Add Blood unit tests and verify green comparator** — covers: FR-5, AC-4, AC-5
+  - [ ] **P2.T3.1: Add direct unit cases for both functions plus CRLF/tab/multiline/plain-file/missing-dir edges**
+  - [ ] **P2.T3.2: Run static, unit, build and `compare-native-lifecycle` gate and record checkpoint**
+
+<!--
+Review fixes are appended by `conductor-review` as:
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings ...
+- **Depends on:** Phase 2
+- **Covers:** review findings
+- **Touches:** ...
+- **Verification:** ...
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve <finding ID>** — covers: <finding ID>
+-->
+
+## Phase 3: Doc sync, full contract gate and roadmap retirement
+
+- **Goal:** Live docs reconciled, full CI-equivalent comparator/integration gate green, and RM-31 retirement supported by committed evidence.
+- **Depends on:** Phase 2
+- **Covers:** FR-6, FR-7, FR-8, NFR-1, NFR-2, NFR-3, AC-6, AC-7, AC-8
+- **Touches:** `conductor/tech-stack.md`, `README.md`, `docs/native-lifecycle.md`, `conductor/tracks/20261227-doctor-gut-fidelity-and-doc-sync/verification/integrated.md`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build lintprobe.main -o .blood/bin/lintprobe && blood build formatprobe.main -o .blood/bin/formatprobe && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
+- **Status:** pending
+
+- [ ] **P3.T1: Reconcile live docs** — covers: FR-6, AC-7
+  - [ ] **P3.T1.1: Correct outdated formatter/coverage, style-guide, and status-note claims in `conductor/tech-stack.md` and the remaining-scope claim in `README.md`**
+  - [ ] **P3.T1.2: Add a legacy-GUT fidelity note to `docs/native-lifecycle.md`; leave archived reviews immutable**
+- [ ] **P3.T2: Run full CI-equivalent verification and record evidence** — covers: FR-7, NFR-1, NFR-2, AC-6, AC-8
+  - [ ] **P3.T2.1: Execute every command in the Phase 3 verification gate and write `verification/integrated.md` with outputs and checkout boundaries**
+- [ ] **P3.T3: Record RM-31 retirement linkage** — covers: FR-8, NFR-3
+  - [ ] **P3.T3.1: Note the RM-31 retirement handoff to `conductor-roadmap` and confirm no new review findings**
