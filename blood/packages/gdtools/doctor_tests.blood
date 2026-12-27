@@ -1,5 +1,18 @@
 namespace gdtools;
 
+/// Forwarding `Fs` layer that denies `list` on one directory while leaving
+/// stat-follow metadata intact, simulating `opendir` EACCES on an unreadable
+/// directory even when the test runner has root privileges.
+layer Gdtools.UnreadableDirFs(move blocked: str): std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir == blocked {
+            fail std.sys.io(std.sys.IoKind.Denied, dir)
+        }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
 test "doctor check JSON preserves key order" {
     let check = doctor_check("Autoload", true, "_GDTCoverage autoload is registered", "", "critical")
     assert doctor_check_json(check) == r##"{"name": "Autoload", "passed": true, "message": "_GDTCoverage autoload is registered", "fix_hint": "", "severity": "critical"}"##
@@ -74,4 +87,126 @@ test "doctor fix payload preserves ordered keys" {
     let remaining: Vec<DoctorCheck> = []
     let errors: Vec<str> = []
     assert doctor_fix_data_json(result, fixed, remaining, errors) == r##"{"all_passed": true, "checks": [{"name": "Autoload", "passed": true, "message": "ok", "fix_hint": "", "severity": "critical"}], "passed": 1, "total": 1, "fix": true, "fixed": ["gd-tools.toml"], "fixed_checks": [{"name": "gd-tools.toml", "action": "Created gd-tools.toml"}], "remaining": [], "remaining_checks": [], "errors": []}"##
+}
+
+test "doctor has gut extends matches arbitrary whitespace at line anchors" {
+    assert doctor_has_gut_extends("extends GutTest\n")
+    assert doctor_has_gut_extends("extends   GutTest\n")
+    assert doctor_has_gut_extends("\textends\tGutTest # comment\n")
+    assert doctor_has_gut_extends("extends GutTest\r\nvar x = 1\r\n")
+    assert doctor_has_gut_extends("extends\n\tGutTest\n")
+    assert doctor_has_gut_extends("extends GutTest")
+    assert doctor_has_gut_extends("# header\n  extends \t GutTest\n")
+    assert !doctor_has_gut_extends("extends GutTestHelper\n")
+    assert !doctor_has_gut_extends("extendsGutTest\n")
+    assert !doctor_has_gut_extends("extends Node\nvar s = \"extends GutTest\"\n")
+    assert !doctor_has_gut_extends("")
+}
+
+test "doctor has gut extends matches U+001C through U+001F control whitespace" {
+    let ws28: Vec<u8> = b"\x1c"
+    let ws29: Vec<u8> = b"\x1d"
+    let ws30: Vec<u8> = b"\x1e"
+    let ws31: Vec<u8> = b"\x1f"
+    let nul: Vec<u8> = b"\x00"
+    let esc: Vec<u8> = b"\x1b"
+    let c28 = std.text.from_utf8(ws28)?
+    let c29 = std.text.from_utf8(ws29)?
+    let c30 = std.text.from_utf8(ws30)?
+    let c31 = std.text.from_utf8(ws31)?
+    let c0 = std.text.from_utf8(nul)?
+    let c27 = std.text.from_utf8(esc)?
+    assert doctor_gut_space_len("$c28", 0) == 1
+    assert doctor_gut_space_len("$c29", 0) == 1
+    assert doctor_gut_space_len("$c30", 0) == 1
+    assert doctor_gut_space_len("$c31", 0) == 1
+    assert doctor_gut_space_len("$c0", 0) == 0
+    assert doctor_gut_space_len("$c27", 0) == 0
+    assert doctor_has_gut_extends("${c28}extends GutTest")
+    assert doctor_has_gut_extends("extends${c28}GutTest")
+    assert doctor_has_gut_extends("${c29}extends GutTest")
+    assert doctor_has_gut_extends("extends${c30}GutTest")
+    assert doctor_has_gut_extends("extends${c31}GutTest")
+    assert doctor_has_gut_extends("extends${c28}${c31}GutTest\t")
+    assert !doctor_has_gut_extends("${c0}extends GutTest")
+    assert !doctor_has_gut_extends("extends${c27}GutTest")
+}
+
+test "doctor legacy GUT check requires addons/gut to be a directory" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-legacydir")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "addons"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "tests/unit"))?
+        std.sys.write_text(std.path.join(root.clone(), "addons/gut"), "regular file\n")?
+        std.sys.write_text(std.path.join(root.clone(), ".gutconfig.json"), "{}")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/a_test.gd"), "extends   GutTest\n")?
+        let dirs: Vec<str> = ["tests"]
+        let expected_fix = "Run `gd-tools migrate` to move suites to the native runtime, or remove the artifacts. See docs/gut-migration.md."
+        let plain = doctor_legacy_gut_check(root.clone(), dirs.clone())
+        assert plain.passed
+        assert plain.name == "Legacy GUT"
+        assert plain.severity == "warning"
+        assert plain.fix_hint == expected_fix
+        assert plain.message == "Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): .gutconfig.json; GutTest suites: tests/unit/a_test.gd"
+
+        std.sys.Fs.remove(std.path.join(root.clone(), "addons/gut"))?
+        let missing = doctor_legacy_gut_check(root.clone(), dirs.clone())
+        assert missing.message == plain.message
+
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "addons/gut"))?
+        let directory = doctor_legacy_gut_check(root.clone(), dirs.clone())
+        assert directory.message == "Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): addons/gut (GUT addon); .gutconfig.json; GutTest suites: tests/unit/a_test.gd"
+    }
+}
+
+test "doctor legacy GUT check sorts and caps whitespace-detected suites" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-legacysuites")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "addons/gut"))?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "tests/unit"))?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/a_multi_space_test.gd"), "extends   GutTest\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/b_leading_tab_test.gd"), "\textends\tGutTest # comment\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/c_crlf_test.gd"), "extends GutTest\r\nvar x = 1\r\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/d_multiline_test.gd"), "extends\n\tGutTest\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/e_helper_test.gd"), "extends GutTestHelper\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/f_no_space_test.gd"), "extendsGutTest\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/g_trailing_ws_test.gd"), "extends\tGutTest\t\n")?
+        std.sys.write_text(std.path.join(root.clone(), "tests/unit/h_line_eof_test.gd"), "extends GutTest")?
+        let dirs: Vec<str> = ["tests"]
+        let check = doctor_legacy_gut_check(root.clone(), dirs)
+        assert check.passed
+        assert check.severity == "warning"
+        assert check.message == "Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): addons/gut (GUT addon); GutTest suites: tests/unit/a_multi_space_test.gd, tests/unit/b_leading_tab_test.gd, tests/unit/c_crlf_test.gd, tests/unit/d_multiline_test.gd, tests/unit/g_trailing_ws_test.gd (+1 more)"
+    }
+}
+
+test "doctor is dir follows symlinks and survives denied directory listing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/addons/gut")?
+        std.sys.Fs.make_dir_all("/work/addons/real_dir")?
+        std.sys.Fs.symlink("/work/addons/real_dir", "/work/addons/link_dir")?
+        std.sys.write_text("/work/addons/gut_file", "regular file\n")?
+        std.sys.Fs.symlink("/work/addons/gut_file", "/work/addons/link_file")?
+        assert doctor_is_dir("/work/addons/gut")
+        assert doctor_is_dir("/work/addons/link_dir")
+        assert !doctor_is_dir("/work/addons/gut_file")
+        assert !doctor_is_dir("/work/addons/link_file")
+        assert !doctor_is_dir("/work/addons/missing")
+    }
+    provide { std.sys.MemFs, Gdtools.UnreadableDirFs("/work/addons/gut") } {
+        std.sys.Fs.make_dir_all("/work/addons/gut")?
+        std.sys.write_text("/work/addons/gut/plugin.cfg", "x")?
+        std.sys.write_text("/work/.gutconfig.json", "{}")?
+        let dirs: Vec<str> = ["tests"]
+        let check = doctor_legacy_gut_check("/work", dirs)
+        assert check.passed
+        assert check.severity == "warning"
+        assert check.message == "Legacy GUT artifacts found (unused since the v0.6.0 bridge removal): addons/gut (GUT addon); .gutconfig.json"
+    }
 }

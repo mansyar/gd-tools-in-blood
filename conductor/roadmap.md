@@ -1,6 +1,6 @@
 # Conductor Roadmap
 
-<!-- next-rm-id: 30 -->
+<!-- next-rm-id: 32 -->
 
 > Planned and future work. The roadmap stores **intent** — ordering, priority,
 > and dependencies — not live state. `conductor-status` joins every entry whose
@@ -21,17 +21,14 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-10 | Implement native coverage planner, runtime integration, and reports | feature | high | RM-3, RM-4, RM-5, RM-6, RM-9 | — | user |
-| RM-11 | Implement watch mode and combined check workflow | feature | high | RM-4, RM-7, RM-8, RM-9, RM-10 | — | user |
-| RM-12 | Implement project lifecycle commands and version/doctor contract | feature | high | RM-2, RM-3, RM-4 | — | user |
-| RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | chore | high | RM-7, RM-8, RM-11, RM-12 | — | user |
+| RM-9 | Complete native test-runner execution and flag parity (RM-9a) | feature | high | 20261224-native-test-runner-vertical-slice | — | user |
+| RM-30 | Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b) | feature | high | 20261227-test-runner-execution-parity | — | user |
+| RM-10 | Implement native coverage planner, runtime integration, and reports | feature | high | 20261223-gdtoolkit-compatibility-oracle-harness, 20261223-shared-cli-contract, 20261224-native-test-runner-vertical-slice, 20261223-lossless-gdscript-parser, 20261227-test-runner-execution-parity, RM-30 | — | user |
+| RM-11 | Implement watch mode and combined check workflow | feature | high | 20261223-shared-cli-contract, 20261224-native-linter, 20261226-native-formatter, 20261227-test-runner-execution-parity, RM-30, RM-10 | — | user |
+| RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | chore | high | 20261224-native-linter, 20261226-native-formatter, RM-11, 20261227-native-lifecycle-version-doctor | — | user |
 | RM-19 | Escape non-printable Unicode in Python-style repr parity | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 | RM-21 | Decide raw directory traversal order support for discovery | chore | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
-| RM-22 | Fix semicolon statement expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
-| RM-23 | Fix semicolon return-keyword expected-set parity in GDScript parser | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
-| RM-24 | Match oracle inline-lambda return-keyword failure diagnostics | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
-| RM-25 | Complete context-sensitive pattern-atom expected sets | bug | medium | 20261223-lossless-gdscript-parser | — | review:20261223-lossless-gdscript-parser |
 | RM-28 | Add persistent lint cache and parallel worker execution | feature | medium | 20261224-native-linter | — | implement:20261224-native-linter |
 | RM-29 | Add persistent format cache and parallel worker execution | feature | medium | 20261226-native-formatter | — | implement:20261226-native-formatter |
 
@@ -49,3 +46,4 @@
 
 | id | title | reason |
 | --- | --- | --- |
+| RM-31 | Fix doctor legacy GUT check to require a directory rather than a file | Fixed in 20261227-doctor-gut-fidelity-and-doc-sync via `doctor_is_dir` and green additive vector `doctor_legacy_gut_plain_file` (checkpoint `fec031c`) |

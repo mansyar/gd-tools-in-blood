@@ -12,3 +12,4 @@
 - [x] **Track: Parser expected-set parity (issues #1–#4)** — [20261227-parser-expected-set-parity](./archive/20261227-parser-expected-set-parity/index.md) — bug — high
 - [x] **Track: Native lifecycle commands, version, and doctor contract** — [20261227-native-lifecycle-version-doctor](./archive/20261227-native-lifecycle-version-doctor/index.md) — feature — high
 - [x] **Track: Test-runner execution and flag parity (RM-9a)** — [20261227-test-runner-execution-parity](./archive/20261227-test-runner-execution-parity/index.md) — feature — high
+- [x] **Track: Doctor legacy-GUT fidelity and live doc sync** — [20261227-doctor-gut-fidelity-and-doc-sync](./archive/20261227-doctor-gut-fidelity-and-doc-sync/index.md) — bug — medium
