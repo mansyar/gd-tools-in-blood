@@ -462,6 +462,32 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     if discovered.len() == 0 {
         return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
     }
+    // Shard selection (FR-4, AC-4): select from the discovery plan order before
+    // import, preflight, random ordering, and worker batching.
+    let total_discovered = discovered.len()
+    let shard_info: Option<str> = .None
+    let shard_empty: Option<str> = .None
+    if options.clone().shard is .Some((shard, total_shards)) {
+        discovered = native_select_shard(discovered.clone(), shard, total_shards)
+        if discovered.len() == 0 {
+            shard_empty = .Some("--shard ${shard}/${total_shards}: no suites assigned to this shard; nothing to run.")
+        } else {
+            shard_info = .Some("Running shard ${shard}/${total_shards} (${discovered.len()} of ${total_discovered} suites).")
+        }
+    }
+    if shard_info is .Some(info) {
+        test_write_lines([info.clone()], root_json)
+        sync_warnings.push(info.clone())
+    }
+    if shard_empty is .Some(empty) {
+        test_write_lines([empty.clone()], root_json)
+        sync_warnings.push(empty.clone())
+        let empty_details: Vec<NativeResultDetail> = []
+        let empty_summary = native_result_summary(empty_details.clone())
+        let data = native_result_payload_json(empty_summary, Option.Some(test_junit_path(options.clone().junit_xml, root.clone())), Option.None, Option.None, empty_details)
+        write_stdout(serialize_envelope(build_envelope("test", 0, data, sync_warnings.clone(), [])))
+        return 0
+    }
     // Project import (FR-7): a completed nonzero exit is not fatal on its own.
     // An interrupt during the import must stop the run before the run directory
     // is created, on the shared interrupt path (FR-17).
@@ -499,10 +525,28 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         let detail = preflight.clone().result.error.unwrap_or("Godot integration preflight failed")
         return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
     }
+    // Random ordering (FR-5, NFR-1, AC-5): one `random.Random(seed)` stream over
+    // the preflight-resolved suites, then over each suite's methods, so a
+    // `--seed` value replays the exact execution order.
+    let merged = native_merge_preflight_suites(preflight.clone().result.suites, discovered.clone())
+    let effective_seed: Option<i64> = .None
+    let suites = merged.clone()
+    if settings.clone().random_order {
+        let seed = native_resolve_seed(settings.clone().seed)
+        effective_seed = .Some(seed)
+        suites = native_apply_random_order(merged.clone(), seed)
+    }
     // Parallel suite execution (FR-2, FR-3, FR-5, FR-9, FR-17).
-    let suites = native_merge_preflight_suites(preflight.clone().result.suites, discovered.clone())
     let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds)
-    let exec = native_execution_options(options.clone().parallel, options.clone().exitfirst, options.clone().strict_orphans ?? false, options.clone().isolate == .Some("suite"))
+    let exec = native_execution_options(
+        options.clone().parallel,
+        options.clone().exitfirst,
+        options.clone().strict_orphans ?? false,
+        options.clone().isolate == .Some("suite"),
+        settings.clone().snapshot_check,
+        settings.clone().snapshot_update,
+        effective_seed
+    )
     let executed = try {
         native_run_suites_with(suites.clone(), ctx.clone(), exec.clone())?
     } catch {
@@ -529,6 +573,9 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     // Report (FR-15, FR-16). Infrastructure outranks a test failure, and the
     // oracle renders the report before the infrastructure failure.
     let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, options.clone().durations)
+    if effective_seed is .Some(seed) {
+        report_lines.push("Random order: seed ${seed} (replay with --seed ${seed})")
+    }
     let fast_warning = test_fail_fast_warning(executed.clone().fail_fast)
     if fast_warning is .Some(text) {
         report_lines.push(text.clone())

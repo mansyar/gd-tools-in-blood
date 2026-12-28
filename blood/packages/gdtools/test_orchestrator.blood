@@ -44,16 +44,30 @@ priv struct NativeExecutionOptions {
     priv exitfirst: bool,
     priv strict_orphans: bool,
     priv isolate_suite: bool,
+    priv snapshot_check: bool,
+    priv snapshot_update: bool,
+    priv random_seed: Option<i64>,
     priv effective_workers: u64
 }
 
 /// Builds execution options.
-priv fn native_execution_options(parallel: Option<i64>, exitfirst: bool, strict_orphans: bool, isolate_suite: bool) -> NativeExecutionOptions {
+priv fn native_execution_options(
+    parallel: Option<i64>,
+    exitfirst: bool,
+    strict_orphans: bool,
+    isolate_suite: bool,
+    snapshot_check: bool,
+    snapshot_update: bool,
+    random_seed: Option<i64>
+) -> NativeExecutionOptions {
     return NativeExecutionOptions {
         parallel: parallel,
         exitfirst: exitfirst,
         strict_orphans: strict_orphans,
         isolate_suite: isolate_suite,
+        snapshot_check: snapshot_check,
+        snapshot_update: snapshot_update,
+        random_seed: random_seed,
         effective_workers: 1
     }
 }
@@ -62,7 +76,7 @@ priv fn native_execution_options(parallel: Option<i64>, exitfirst: bool, strict_
 /// Suites are isolated so the single-suite shell fixtures receive
 /// `GD_TOOLS_SUITE_NAME` and exercise one process per suite.
 priv fn native_default_execution_options() -> NativeExecutionOptions {
-    return native_execution_options(.None, false, false, true)
+    return native_execution_options(.None, false, false, true, false, false, .None)
 }
 
 /// One planned worker item: either a single suite or a consecutive batch.
@@ -210,9 +224,11 @@ priv fn native_suite_argv(ctx: NativeRunContext, suite: NativeSuite, log_path: s
 
 /// Environment for one suite or batch worker run.
 ///
-/// Snapshot switches are inert and cleared. `GD_TOOLS_STRICT_ORPHANS` is set
-/// only when `--strict-orphans` was requested; `GD_TOOLS_SUITE_NAME` is set
-/// only for isolated suite processes (batches unset it so one worker cannot
+/// Inherited snapshot switches are dropped so update/check modes cannot leak
+/// across runs; `GD_TOOLS_SNAPSHOT_UPDATE=1` and `GD_TOOLS_SNAPSHOT_CHECK=1`
+/// are set only when the effective settings request them. `GD_TOOLS_STRICT_ORPHANS`
+/// is set only when `--strict-orphans` was requested; `GD_TOOLS_SUITE_NAME` is
+/// set only for isolated suite processes (batches unset it so one worker cannot
 /// claim a single suite's name).
 priv fn native_suite_env(
     ctx: NativeRunContext,
@@ -243,6 +259,12 @@ priv fn native_suite_env(
     }
     if exec.strict_orphans {
         entries.push(process_env_entry("GD_TOOLS_STRICT_ORPHANS", "1"))
+    }
+    if exec.snapshot_update {
+        entries.push(process_env_entry("GD_TOOLS_SNAPSHOT_UPDATE", "1"))
+    }
+    if exec.snapshot_check {
+        entries.push(process_env_entry("GD_TOOLS_SNAPSHOT_CHECK", "1"))
     }
     return process_child_env_from(inherited, remove_keys, entries)
 }

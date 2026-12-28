@@ -378,3 +378,141 @@ test "native discovery reports invalid UTF-8 and unreadable files cleanly" {
         disc_check_bool(native_error_text(missing) == "")
     }
 }
+
+/// Plan-order shard assignment checks use synthetic discovery results so the
+/// index arithmetic is verified independently of filesystem ordering.
+priv fn native_shard_fixture(count: u64) -> Vec<DiscoveredSuite> {
+    let suites: Vec<DiscoveredSuite> = []
+    let i: u64 = 0
+    while i < count {
+        suites.push(DiscoveredSuite {
+            name: "s${i}",
+            path: "res://test/s${i}.gd",
+            runtime: "native",
+            isolated: false,
+            integration_declared: false,
+            integration: .None,
+            tags: [],
+            tests: []
+        })
+        i = i + 1
+    }
+    return suites
+}
+
+priv fn native_shard_names(suites: Vec<DiscoveredSuite>) -> str {
+    let names: Vec<str> = []
+    for suite in suites.clone() {
+        let name = suite.clone().name
+        names.push(name)
+    }
+    return std.text.join(names, ",")
+}
+
+test "native shard selection follows plan order before ordering" {
+    let nine = native_shard_fixture(9)
+    disc_check_str(
+        native_shard_names(native_select_shard(nine.clone(), 2, 4)),
+        "s1,s5"
+    )
+    disc_check_str(
+        native_shard_names(native_select_shard(nine.clone(), 1, 4)),
+        "s0,s4,s8"
+    )
+    disc_check_str(
+        native_shard_names(native_select_shard(nine.clone(), 4, 4)),
+        "s3,s7"
+    )
+    disc_check_str(
+        native_shard_names(native_select_shard(nine.clone(), 1, 1)),
+        "s0,s1,s2,s3,s4,s5,s6,s7,s8"
+    )
+    disc_check_eq(native_select_shard(native_shard_fixture(5), 6, 6).len(), 0)
+}
+
+priv fn native_order_fixture() -> Vec<NativeSuite> {
+    let suites: Vec<NativeSuite> = []
+    let i: u64 = 0
+    while i < 5 {
+        let tests: Vec<NativeTest> = []
+        let j: u64 = 0
+        while j < 3 {
+            tests.push(NativeTest {
+                name: "t${i}_${j}",
+                tags: [],
+                timeout_seconds: 5.0,
+                retries: 0,
+                integration: .None,
+                parameters: .None
+            })
+            j = j + 1
+        }
+        suites.push(NativeSuite {
+            name: "s${i}",
+            path: "res://test/s${i}.gd",
+            tests: tests,
+            tags: [],
+            integration: .None,
+            runtime: NativeRuntimeMode.Native,
+            isolated: false,
+            integration_declared: false
+        })
+        i = i + 1
+    }
+    return suites
+}
+
+priv fn native_order_signature(suites: Vec<NativeSuite>) -> str {
+    let parts: Vec<str> = []
+    for suite in suites.clone() {
+        let names: Vec<str> = []
+        for item in suite.clone().tests {
+            let name = item.clone().name
+            names.push(name)
+        }
+        parts.push("${suite.clone().name}:${std.text.join(names, ",")}")
+    }
+    return std.text.join(parts, "|")
+}
+
+test "native random order replicates CPython random.Random shuffle stream" {
+    let fixture = native_order_fixture()
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 42)),
+        "s3:t3_1,t3_2,t3_0|s1:t1_1,t1_2,t1_0|s2:t2_1,t2_0,t2_2|s4:t4_0,t4_1,t4_2|s0:t0_1,t0_2,t0_0"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 0)),
+        "s2:t2_0,t2_1,t2_2|s1:t1_0,t1_2,t1_1|s0:t0_0,t0_2,t0_1|s4:t4_1,t4_0,t4_2|s3:t3_1,t3_0,t3_2"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 7)),
+        "s4:t4_1,t4_2,t4_0|s0:t0_2,t0_0,t0_1|s3:t3_1,t3_0,t3_2|s1:t1_1,t1_2,t1_0|s2:t2_0,t2_2,t2_1"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 12345)),
+        "s4:t4_2,t4_1,t4_0|s2:t2_0,t2_1,t2_2|s1:t1_2,t1_1,t1_0|s0:t0_2,t0_1,t0_0|s3:t3_2,t3_0,t3_1"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 4294967297)),
+        "s2:t2_1,t2_0,t2_2|s4:t4_1,t4_0,t4_2|s0:t0_1,t0_0,t0_2|s3:t3_1,t3_0,t3_2|s1:t1_0,t1_2,t1_1"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), -1)),
+        "s2:t2_0,t2_2,t2_1|s3:t3_0,t3_2,t3_1|s4:t4_1,t4_2,t4_0|s0:t0_2,t0_0,t0_1|s1:t1_0,t1_2,t1_1"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 4611686018427387904)),
+        "s0:t0_2,t0_0,t0_1|s2:t2_1,t2_0,t2_2|s4:t4_2,t4_0,t4_1|s3:t3_1,t3_0,t3_2|s1:t1_1,t1_2,t1_0"
+    )
+    disc_check_str(
+        native_order_signature(native_apply_random_order(fixture.clone(), 42)),
+        native_order_signature(native_apply_random_order(fixture.clone(), 42))
+    )
+    provide { std.sys.SystemEnv, std.sys.Clock.Live } {
+        disc_check_eq(native_resolve_seed(Option.Some(42)), 42)
+        disc_check_eq(native_resolve_seed(Option.Some(0)), 0)
+        let generated = native_resolve_seed(.None)
+        disc_check_bool(generated >= 0 && generated < 2147483648)
+    }
+}
