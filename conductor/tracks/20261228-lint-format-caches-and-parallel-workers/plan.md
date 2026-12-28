@@ -85,18 +85,16 @@
 - **Covers:** FR-1, FR-8, FR-9, NFR-2, NFR-3, NFR-4, AC-7, AC-8, AC-9
 - **Touches:** `blood/packages/gdtools/clean.blood`, `blood/packages/gdtools/cli_tests.blood`, `compat/fixtures/lint_format_cache/`, `compat/goldens/lint_format_cache/`, `compat/tests/test_lint_format_cache_vectors.py`, `docs/cli-contract.md`, `docs/native-linter.md`, `docs/native-formatter.md`, `conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P4.T1: Verify clean cache parity and additive vectors** — covers: FR-1, FR-8, AC-7, AC-8
-  - [ ] **P4.T1.1:** `clean --cache`/`--all` inventory and removal of `.gd-tools/cache` (`tool_cache`) unchanged
-  - [ ] **P4.T1.2:** Additive opt-in vectors for cold, warm, `touch`, content/config/`max_line_length` change, `--no-cache`, `--fix`, `--jobs 1/4`, `clean --cache`, corrupt/read-only store
-  - [ ] **P4.T1.3:** Keep `compat/src/gdtools_oracle/*` and `gd-tools/` untouched; preserve frozen baseline inputs
-- [ ] **P4.T2: Sync docs and record integrated evidence** — covers: FR-9, NFR-2..4, AC-8, AC-9
-  - [ ] **P4.T2.1:** Remove RM-28/RM-29 serial/no-cache divergences from `docs/cli-contract.md`, `docs/native-linter.md`, `docs/native-formatter.md`; document cache layout, invalidation, worker thresholds, and fail-open behavior
-  - [ ] **P4.T2.2:** Record full verification output in `verification/integrated.md` and confirm touch boundary excludes RM-9b files
+- [x] **P4.T1: Verify clean cache parity and additive vectors** — covers: FR-1, FR-8, AC-7, AC-8
+  - [x] **P4.T1.1:** `clean --cache`/`--all` inventory and removal of `.gd-tools/cache` (`tool_cache`) unchanged
+  - [x] **P4.T1.2:** Additive opt-in vectors for cold, warm, `touch`, content/config/`max_line_length` change, `--no-cache`, `--fix`, `--jobs 1/4`, `clean --cache`, corrupt/read-only store
+  - [x] **P4.T1.3:** Keep `compat/src/gdtools_oracle/*` and `gd-tools/` untouched; preserve frozen baseline inputs
+- [x] **P4.T2: Sync docs and record integrated evidence** — covers: FR-9, NFR-2..4, AC-8, AC-9
+  - [x] **P4.T2.1:** Remove RM-28/RM-29 serial/no-cache divergences from `docs/cli-contract.md`, `docs/native-linter.md`, `docs/native-formatter.md`; document cache layout, invalidation, worker thresholds, and fail-open behavior
+  - [x] **P4.T2.2:** Record full verification output in `verification/integrated.md` and confirm touch boundary excludes RM-9b files
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
-**Evidence:** conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/integrated.md
--->
+**Checkpoint:** acc576d
+**Evidence:** conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/phase-4.md

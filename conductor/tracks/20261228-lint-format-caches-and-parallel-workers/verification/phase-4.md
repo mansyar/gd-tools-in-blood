@@ -86,3 +86,16 @@ Harness normalizations (documented divergences only): oracle commands are pinned
 - Probes `gdscriptprobe`, `lintprobe`, and `formatprobe` were built before the comparator commands.
 - The full verification chain exceeded the 600-second foreground shell window while completing `unittest discover -s compat/tests`; it continued synchronously to completion without starting another copy.
 - `verification/integrated.md` is owned by the primary agent and is written during the integrated-verification gate after the phase-4 squash.
+
+## Primary verification
+
+- Independently re-ran the exact Phase 4 verification chain from the phase brief at `acc576d` (squash of `2dc2b2c`, `adee328`, `5cb232c`): **exit 0**.
+- Static: `blood check` `ok: check`; `blood lint` advisory-only baseline notes, exit 0, zero warnings in touched files.
+- Unit: `blood test` `ok listed=0 picked=374 executed=167 passed=374 failed=0 skipped=0 refused=0 cached=207`.
+- Build: `ok: built gdtools.main -> .blood/bin/gdtools`.
+- Oracle: `manifest --check` `"status": "ok"` (`total: 487`); `verify` 482/482; `compare-native` 98/98; `compare-native-parser` 499/499; `compare-native-linter` 994/994; `compare-native-formatter` 490/490; `compare-native-test-runner` 20/20; `compare-native-lifecycle` 37/37; `addon-assets --check` `"status": "ok"` — all `mismatches: []`.
+- Compat tests: `Ran 160 tests in 586.649s`, `OK (skipped=17)`, including the 4 additive `test_lint_format_cache_vectors` tests over 18 scenarios/18 pinned oracle goldens.
+- Touch boundary: `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle` exit 0.
+- `phase_guard.py --phase 4 --reported-commits 2dc2b2c,adee328,5cb232c` passed with `can_squash: true`, clean tree, no state/secret or out-of-scope violations; subagent's `integrated.md` was removed from the squash because it is primary-owned at the integrated-verification gate, and its findings were preserved in `phase-4.md`.
+- Correction to the Commands table above: `manifest --check` checked 487 corpus files (the frozen 20-vector baseline manifest intact is covered by `unittest discover`).
+- Accepted deviations: none in Phase 4; inherited Blood 0.0.19 dispatch equivalents from Phases 2–3 documented above.
