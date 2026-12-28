@@ -77,15 +77,19 @@
 - **Goal:** Publish the full upstream artifact layout and index with realized paths, seed, flaky/fail-fast/omitted metadata, incomplete-on-interrupt handling, retention pruning, and JSON/JUnit/human output parity.
 - **Depends on:** Phase 3
 - **Covers:** FR-7, FR-8, FR-9, NFR-1, NFR-2, AC-7, AC-8, AC-9
-- **Touches:** `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_io.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`
+- **Touches:** `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_io.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`, `compat/fixtures/test_runner/`, `compat/tests/`, `compat/src/gdtools_oracle/test_runner_baselines.py`
+- **Primary note:** `compat/fixtures/test_runner/` and `compat/tests/` added so the phase can retire the 4 `cli_rm9a_deferred_*` specs that still assert `NoSuchOption` for now-supported RM-9b flags and regenerate opt-in additive vectors. User-approved second minimal oracle edit: add `compat/src/gdtools_oracle/test_runner_baselines.py` to retire the stale `cli_test_flag_shard_unknown` vector and regenerate `compat/goldens/test_runner/baseline.json`; all other `compat/src/gdtools_oracle/*` files and `gd-tools/` remain untouched.
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** db15b26
+- **Evidence:** conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/phase-4.md
 
-- [ ] **P4.T1: Implement SAFE_RUN_ID run identity, `.gdtools-run` marker, and realized artifact layout** — covers: FR-7, AC-7
-- [ ] **P4.T2: Publish `artifacts.json` with statuses, seed, flaky/fail-fast/omitted metadata, interrupt handling, and retention pruning** — covers: FR-8, NFR-1, AC-7, AC-8
-  - [ ] **P4.T2.1: Include realized `preflight/*` and `native/suite-%04d.*` paths (including `.events.ndjson`)**
-  - [ ] **P4.T2.2: Publish `status="incomplete"` with exact interrupt line; prune only marked direct child dirs**
-- [ ] **P4.T3: Wire JSON `artifact_index_path`, `Run artifacts:` line, and JUnit `artifact_index` property with unit/live tests** — covers: FR-9, NFR-2, AC-9
+- [x] **P4.T1: Implement SAFE_RUN_ID run identity, `.gdtools-run` marker, and realized artifact layout** — covers: FR-7, AC-7
+- [x] **P4.T2: Publish `artifacts.json` with statuses, seed, flaky/fail-fast/omitted metadata, interrupt handling, and retention pruning** — covers: FR-8, NFR-1, AC-7, AC-8
+  - [x] **P4.T2.1: Include realized `preflight/*` and `native/suite-%04d.*` paths (including `.events.ndjson`)**
+  - [x] **P4.T2.2: Publish `status="incomplete"` with exact interrupt line; prune only marked direct child dirs**
+- [x] **P4.T3: Wire JSON `artifact_index_path`, `Run artifacts:` line, and JUnit `artifact_index` property with unit/live tests** — covers: FR-9, NFR-2, AC-9
 
 ## Phase 5: Integrated Verification & Doc Sync
 
