@@ -14,15 +14,19 @@
 - **Covers:** FR-11, NFR-2, AC-10
 - **Touches:** `compat/goldens/test_runner/`, `compat/fixtures/test_runner/`, `compat/tests/`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** ba0f720
+- **Evidence:** conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/phase-1.md
+- **Accepted deviation (user-approved 2026-12-28):** the 12-line retirement of the 7 artifact-index `divergence` annotations in `compat/src/gdtools_oracle/test_runner_baselines.py` (precedent `c207587`); NFR-2/NFR-4/AC-11 relaxed to allow this specific oracle-source edit.
 
-- [ ] **P1.T1: Regenerate pinned test-runner baseline to exact upstream parity** — covers: FR-11, AC-10
-  - [ ] **P1.T1.1: Clear the artifact-index divergence annotation from the 7 affected vectors and regenerate `compat/goldens/test_runner/baseline.json`**
-  - [ ] **P1.T1.2: Verify unchanged 20 vector inputs and exact upstream stdout/stderr/expected-files/JUnit expectations**
-- [ ] **P1.T2: Add opt-in `cli_rm9b_*` additive vectors and fixtures** — covers: FR-11, AC-10
-  - [ ] **P1.T2.1: Cover `--shard` valid/invalid forms, `--random-order`/`--no-random-order`, `--seed` (including 0), and snapshot flags**
-  - [ ] **P1.T2.2: Cover artifact index publication, JUnit `artifact_index`, flaky detection, and config fallback cases**
-- [ ] **P1.T3: Record red `compare-native-test-runner` proof and comparator tests** — covers: FR-11, NFR-2, AC-10
+- [x] **P1.T1: Regenerate pinned test-runner baseline to exact upstream parity** — covers: FR-11, AC-10
+  - [x] **P1.T1.1: Clear the artifact-index divergence annotation from the 7 affected vectors and regenerate `compat/goldens/test_runner/baseline.json`**
+  - [x] **P1.T1.2: Verify unchanged 20 vector inputs and exact upstream stdout/stderr/expected-files/JUnit expectations**
+- [x] **P1.T2: Add opt-in `cli_rm9b_*` additive vectors and fixtures** — covers: FR-11, AC-10
+  - [x] **P1.T2.1: Cover `--shard` valid/invalid forms, `--random-order`/`--no-random-order`, `--seed` (including 0), and snapshot flags**
+  - [x] **P1.T2.2: Cover artifact index publication, JUnit `artifact_index`, flaky detection, and config fallback cases**
+- [x] **P1.T3: Record red `compare-native-test-runner` proof and comparator tests** — covers: FR-11, NFR-2, AC-10
 
 ## Phase 2: RM-9b CLI Flags, Validation & Config Resolution
 
@@ -81,7 +85,7 @@
 - **Depends on:** Phase 4
 - **Covers:** FR-11, NFR-2, NFR-3, NFR-4, NFR-5, AC-10, AC-11, AC-12
 - **Touches:** `docs/native-test-runner.md`, `docs/cli-contract.md`, `conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/integrated.md`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle ':!compat/src/gdtools_oracle/test_runner_baselines.py'`
 - **Status:** pending
 
 - [ ] **P5.T1: Run full static, unit, build, contract, additive, and live Godot verification** — covers: NFR-3, NFR-5, AC-10, AC-11
