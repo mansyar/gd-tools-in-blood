@@ -35,25 +35,23 @@
 - **Covers:** FR-2, FR-4, FR-5, FR-6, FR-7, NFR-1, NFR-2, NFR-5, AC-1, AC-2, AC-4, AC-5, AC-6, AC-7
 - **Touches:** `blood/packages/gdtools/lint_command.blood`, `blood/packages/gdtools/lint_runner.blood`, `blood/packages/gdtools/lint_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P2.T1: Implement lint issue-list cache and invalidation** — covers: FR-2, FR-4
-  - [ ] **P2.T1.1:** Normalized whole-config SHA-256 (set-valued YAML normalized independent of hash seed), tool versions, schema `1`, canonical path, `mtime_ns`, `size`, `sha256`, serialized issues
-  - [ ] **P2.T1.2:** Stat fast hit, sha256 fallback on `touch`, rebind hydrated issues to invocation display path, rewrite only on miss
-  - [ ] **P2.T1.3:** Bypass reads and writes on `--no-cache`, `lint --fix`, or `lint.cache = false`
-- [ ] **P2.T2: Implement threshold-gated parallel lint dispatch** — covers: FR-5, FR-6, FR-7, NFR-5
-  - [ ] **P2.T2.1:** CLI `-j/--jobs` over `lint.jobs` over `min(8, cpu_count or 1)`; keep `BadParameter` exit-2 validation
-  - [ ] **P2.T2.2:** Resolve cache hits before dispatch; pool only when `jobs > 1`, uncached files `>= 4`, and total uncached bytes `>= 32768`; chunk work and serialize non-thread-safe parser calls
-  - [ ] **P2.T2.3:** Aggregate issues, warnings, `--report-format`, human text, and exit codes in deterministic discovery order
-- [ ] **P2.T3: Add lint cache and worker unit tests** — covers: FR-2, NFR-1, AC-1, AC-2, AC-6
-  - [ ] **P2.T3.1:** Cold/warm/touch/content-change/config-change/schema-change equivalence to `--no-cache`
-  - [ ] **P2.T3.2:** `--jobs 1` vs `--jobs 4` byte-identical output; `--fix` and `--no-cache` bypass; fail-open on corrupt store
+- [x] **P2.T1: Implement lint issue-list cache and invalidation** — covers: FR-2, FR-4
+  - [x] **P2.T1.1:** Normalized whole-config SHA-256 (set-valued YAML normalized independent of hash seed), tool versions, schema `1`, canonical path, `mtime_ns`, `size`, `sha256`, serialized issues
+  - [x] **P2.T1.2:** Stat fast hit, sha256 fallback on `touch`, rebind hydrated issues to invocation display path, rewrite only on miss
+  - [x] **P2.T1.3:** Bypass reads and writes on `--no-cache`, `lint --fix`, or `lint.cache = false`
+- [x] **P2.T2: Implement threshold-gated parallel lint dispatch** — covers: FR-5, FR-6, FR-7, NFR-5
+  - [x] **P2.T2.1:** CLI `-j/--jobs` over `lint.jobs` over `min(8, cpu_count or 1)`; keep `BadParameter` exit-2 validation
+  - [x] **P2.T2.2:** Resolve cache hits before dispatch; pool only when `jobs > 1`, uncached files `>= 4`, and total uncached bytes `>= 32768`; chunk work and serialize non-thread-safe parser calls
+  - [x] **P2.T2.3:** Aggregate issues, warnings, `--report-format`, human text, and exit codes in deterministic discovery order
+- [x] **P2.T3: Add lint cache and worker unit tests** — covers: FR-2, NFR-1, AC-1, AC-2, AC-6
+  - [x] **P2.T3.1:** Cold/warm/touch/content-change/config-change/schema-change equivalence to `--no-cache`
+  - [x] **P2.T3.2:** `--jobs 1` vs `--jobs 4` byte-identical output; `--fix` and `--no-cache` bypass; fail-open on corrupt store
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** 005de2c
 **Evidence:** conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/phase-2.md
--->
 
 ## Phase 3: Format persistent cache and parallel workers
 

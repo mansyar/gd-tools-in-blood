@@ -61,4 +61,4 @@
 
 - Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
 - Exit code: `0`
-- Result: **pass**
+- Result: **pass** — independently re-run by the primary agent at `d457ce0` with a clean working tree. `blood check` ok; `blood lint` advisory-only (exit 0); `blood test` `ok listed=0 picked=367 executed=161 passed=367 failed=0 skipped=0 refused=0 cached=206`; `blood build gdtools.main -o .blood/bin/gdtools` ok; `compare-native-linter` 994/994 and `compare-native` 98/98 with zero mismatches. Phase guard confirmed clean tree, no state/secret violations, no files outside `Touches`, evidence present, and `can_squash: true`. Reported deviations are accepted as smallest safe equivalents under the Blood 0.0.19 capability model (deterministic bounded fibers with serialized parser, fixed cap 8, staged stale stat for touch tests); all CLI/parity acceptance criteria pass.
