@@ -34,8 +34,9 @@
 - **Depends on:** Phase 1
 - **Covers:** FR-1, FR-2, FR-3, FR-10, NFR-6, AC-1, AC-2, AC-3
 - **Touches:** `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation_tests.blood`, `blood/packages/gdtools/test_command_tests.blood`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
 - **Status:** pending
+- **Primary note:** full `compare-native-test-runner` is deferred to Phase 4/5 because the 7 regenerated baseline vectors require Phase 4 artifact-index publication before they can pass; Phase 1 records the red comparator proof.
 
 - [ ] **P2.T1: Parse RM-9b options, `--seed` range, and `--shard` form with exact upstream help and errors** — covers: FR-1, AC-1
   - [ ] **P2.T1.1: Add `--shard`, `--random-order/--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update` and exact help strings**
@@ -52,8 +53,9 @@
 - **Depends on:** Phase 2
 - **Covers:** FR-4, FR-5, FR-6, NFR-1, AC-4, AC-5, AC-6
 - **Touches:** `blood/packages/gdtools/test_discovery.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_process.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
 - **Status:** pending
+- **Primary note:** full `compare-native-test-runner` (normal and `GDTOOLS_NATIVE_COMPARE=1`) and live Godot 4.8 `unittest discover -s compat/tests` are deferred to Phase 4/5, where artifact-index publication makes the regenerated baseline and additive vectors pass.
 
 - [ ] **P3.T1: Implement plan-order shard selection before ordering and batching** — covers: FR-4, AC-4
   - [ ] **P3.T1.1: Assign suite `i` to shard `(i % N) + 1`; print exact empty-shard message and return zeroed passed result**
