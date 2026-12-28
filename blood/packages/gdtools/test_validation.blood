@@ -63,20 +63,21 @@ priv struct TestFlagValidation {
     priv warnings: Vec<str>
 }
 
-/// Construct a flag state from parsed `test` options; deferred flags stay false
-/// because the option parser rejects them as unknown options.
+/// Construct a flag state from parsed `test` options. Only `--watch` is
+/// recognized by the parser (to surface the PRE_CONFIG `--shard`/`--watch`
+/// rule); the remaining RM-10/RM-11 flags stay false here.
 priv fn test_flag_state_from_options(options: TestCommandOptions) -> TestFlagState {
     TestFlagState {
         paths: options.paths.clone(),
         coverage: false,
         min_coverage: false,
         show_uncovered: false,
-        watch: false,
+        watch: options.watch,
         changed: false,
         base: false,
-        shard: false,
-        snapshot_check: false,
-        snapshot_update: false
+        shard: options.shard is .Some(_),
+        snapshot_check: options.snapshot_check,
+        snapshot_update: options.snapshot_update
     }
 }
 
@@ -282,7 +283,14 @@ priv struct EffectiveTestSettings {
     priv suite: Option<str>,
     priv tests: Vec<str>,
     priv junit_xml: Option<str>,
-    priv no_exit_code: bool
+    priv no_exit_code: bool,
+    priv parallel: Option<i64>,
+    priv durations: Option<i64>,
+    priv strict_orphans: bool,
+    priv random_order: bool,
+    priv seed: Option<i64>,
+    priv snapshot_check: bool,
+    priv snapshot_update: bool
 }
 
 /// The exact human-readable GUT migration message for `--runtime gut`.
@@ -333,14 +341,13 @@ priv fn validate_runtime_selection(cli_runtime: Option<str>, config_runtime: str
     "native"
 }
 
-/// Validate numeric CLI options and compute effective settings.
+/// Validate numeric CLI options and compute effective execution settings.
 ///
-/// Config `test.prefix`/`test.suffix` and the RM-9a execution settings
-/// (`parallel`, `durations`, `strict_orphans`) plus deferred fields
-/// (`random_order`, `seed`, `snapshot_check`) are accepted by the config
-/// model but do not change these inputs; RM-9a settings are consumed by
-/// the execution pipeline from `TestCommandOptions`.
-priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOptions) -> EffectiveTestSettings fails { TestValidationError } {
+/// Precedence is CLI > `[test]` config > default. `seed` uses `is not None`
+/// so `--seed 0` is honored; omitting `--random-order`/`--no-random-order`
+/// enables ordering when config enables it or an effective seed exists.
+/// `CI=true` implies snapshot checking unless `--snapshot-update` wins.
+priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOptions, ci_value: str) -> EffectiveTestSettings fails { TestValidationError } {
     let runtime = validate_runtime_selection(options.runtime.clone(), config.r#test.runtime.clone())?
     let process_timeout = 300
     if options.timeout is .Some(value) {
@@ -368,6 +375,31 @@ priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOp
     } else {
         tags = config.r#test.tags.clone()
     }
+    let effective_parallel = match options.parallel {
+        .Some(chosen) => Option.Some(chosen),
+        .None => config.r#test.parallel
+    }
+    let effective_durations = match options.durations {
+        .Some(chosen) => Option.Some(chosen),
+        .None => config.r#test.durations
+    }
+    let effective_strict_orphans = match options.strict_orphans {
+        .Some(chosen) => chosen,
+        .None => config.r#test.strict_orphans
+    }
+    let effective_seed = match options.seed {
+        .Some(chosen) => Option.Some(chosen),
+        .None => config.r#test.seed
+    }
+    let effective_random_order = match options.random_order {
+        .Some(chosen) => chosen,
+        .None => config.r#test.random_order || effective_seed is .Some(_)
+    }
+    let effective_snapshot_check = options.snapshot_check || config.r#test.snapshot_check
+        || std.text.ascii_lower_str(std.text.trim(ci_value)) == "true"
+    if options.snapshot_update {
+        effective_snapshot_check = false
+    }
     EffectiveTestSettings {
         runtime: runtime,
         process_timeout_seconds: process_timeout,
@@ -378,6 +410,13 @@ priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOp
         suite: options.suite.clone(),
         tests: options.tests.clone(),
         junit_xml: options.junit_xml.clone(),
-        no_exit_code: options.no_exit_code
+        no_exit_code: options.no_exit_code,
+        parallel: effective_parallel,
+        durations: effective_durations,
+        strict_orphans: effective_strict_orphans,
+        random_order: effective_random_order,
+        seed: effective_seed,
+        snapshot_check: effective_snapshot_check,
+        snapshot_update: options.snapshot_update
     }
 }

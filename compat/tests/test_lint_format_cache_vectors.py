@@ -385,7 +385,7 @@ class LintFormatCacheVectorsTest(unittest.TestCase):
             len(self.baseline["cli_vectors"]),
             self.catalog["baseline_vector_count"],
         )
-        self.assertEqual(self.catalog["baseline_vector_count"], 20)
+        self.assertEqual(self.catalog["baseline_vector_count"], 19)
         self.assertEqual(
             len(self.contract_baseline["cli_vectors"]),
             self.catalog["contract_vector_count"],

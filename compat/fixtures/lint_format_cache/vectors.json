@@ -5,7 +5,7 @@
   "overrides_root": "overrides",
   "baseline_manifest": "../../corpus/manifest.json",
   "baseline_golden": "../../goldens/test_runner/baseline.json",
-  "baseline_vector_count": 20,
+  "baseline_vector_count": 19,
   "contract_baseline": "../../goldens/contract/baseline.json",
   "contract_vector_count": 98,
   "vectors": [

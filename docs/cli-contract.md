@@ -75,6 +75,8 @@ Command-local options:
   `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
   `--no-exit-code`, `--no-cache`, `-x/--exitfirst`,
   `--strict-orphans/--no-strict-orphans`, `--isolate [suite]`, `--compact`,
+  `--snapshot-check`, `--snapshot-update`, `--shard TEXT`,
+  `--random-order/--no-random-order`, `--seed INTEGER RANGE [x>=0]`,
   `--help`. See [`native-test-runner.md`](native-test-runner.md) for the full
   `test` contract.
 - `clean`: `--coverage`, `--artifacts`, `--baselines`, `--cache`, `--snapshots`,
@@ -188,12 +190,12 @@ Sections and defaults:
 | `test` | `timeout_seconds` | `5.0` | Number > 0. |
 | `test` | `retries` | `0` | Integer >= 0. |
 | `test` | `tags` | `[]` | String list. |
-| `test` | `parallel` | `None` | Optional integer 1–32; accepted/validated but does not feed execution (RM-9a worker cap comes from `--parallel`; see [`native-test-runner.md`](native-test-runner.md), divergence 13). |
-| `test` | `durations` | `None` | Optional integer >= 0; accepted/validated but does not feed execution (RM-9a slowest-N table comes from `--durations`). |
-| `test` | `random_order` | `false` | Boolean; accepted/validated, inert. |
-| `test` | `seed` | `None` | Optional integer >= 0; accepted/validated, inert. |
-| `test` | `strict_orphans` | `false` | Boolean; accepted/validated but does not feed execution (RM-9a orphan handling comes from `--strict-orphans`/`--no-strict-orphans`). |
-| `test` | `snapshot_check` | `false` | Boolean. |
+| `test` | `parallel` | `None` | Optional integer 1–32; effective worker cap uses CLI `--parallel` > config > default (see [`native-test-runner.md`](native-test-runner.md)). |
+| `test` | `durations` | `None` | Optional integer >= 0; slowest-N table uses CLI `--durations` > config > default (disabled by default). |
+| `test` | `random_order` | `false` | Boolean; ordering is enabled by `--random-order`, this field, or an effective seed; `--no-random-order` overrides. |
+| `test` | `seed` | `None` | Optional integer >= 0 (`is not None` so `0` is legal); effective seed uses CLI `--seed` > config > generated 31-bit seed, recorded in `artifacts.json` and replayable. |
+| `test` | `strict_orphans` | `false` | Boolean; effective orphan handling uses CLI `--strict-orphans`/`--no-strict-orphans` > config > warning-only. |
+| `test` | `snapshot_check` | `false` | Boolean; effective check mode is `snapshot_check or CI=true`, forced `false` under `--snapshot-update`; propagated to worker env. |
 | `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native lint discovery. |
 | `lint` | `jobs` | `None` | Optional integer >= 1; sets the worker count when `-j/--jobs` is omitted (default capped at 8). |
 | `lint` | `cache` | `true` | Boolean; enables the persistent lint cache in `.gd-tools/cache/lint`. |
@@ -418,7 +420,8 @@ oracle suite (see divergences below for the remaining deferred surface).
   `compare-native-lifecycle`. Interactive ANSI styling and standalone
   `gdlint` executable are intentionally not implemented (see
   [`native-linter.md`](native-linter.md)); the `test` command's implemented
-  RM-9a flags and remaining deferred flags/surface are listed in
+  RM-9a/RM-9b flags, config fallback, ordering, snapshot env, and artifact index
+  alongside the remaining RM-10/RM-11 deferred flags are listed in
   [`native-test-runner.md`](native-test-runner.md).
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
@@ -502,11 +505,14 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   (exit code, `exact` stdout/stderr, expected files) are compared byte-exact
   after documented temp-path normalization; `exit_only` human surfaces compare
   exit code only.
-- `compare-native-test-runner --binary PATH` runs the committed deterministic
-  test-runner vectors (CLI/JSON payloads, JUnit bytes, and addon file hashes)
-  against a supplied executable using a stdlib-only fake Godot. It prints the
-  same `{command, status, binary, checked, mismatches}` JSON shape and exits
-  nonzero on mismatch or a missing/non-executable binary. Real-Godot behavior is
+- `compare-native-test-runner --binary PATH` runs the 19 committed deterministic
+  pinned test-runner vectors (CLI/JSON payloads, JUnit bytes, and addon file
+  hashes) against a supplied executable using a stdlib-only fake Godot. It
+  prints the same `{command, status, binary, checked, mismatches}` JSON shape
+  and exits nonzero on mismatch or a missing/non-executable binary. The 72
+  additive vectors (38 RM-9a + 38 RM-9b) are opt-in and run via
+  `GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -p 'test_test_runner_additive_vectors.py' -k test_compare_native_runner_all_vectors`
+  (which also checks the 19 pinned baselines). Real-Godot behavior is
   exercised separately by the integration tests under `compat/tests/` against
   `compat/fixtures/native_test_project/` and the pinned Godot 4.8 binary
   (`GODOT_BIN`). See [`native-test-runner.md`](native-test-runner.md).

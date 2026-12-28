@@ -435,7 +435,17 @@ class NativeTestRunnerIntegrationTests(unittest.TestCase):
         self.assertNotIn("Compile Error", result.stderr)
         self.assertNotIn("Failed to compile dep", result.stderr)
         self.assertIsNone(data["coverage_data_path"])
-        self.assertIsNone(data["artifact_index_path"])
+        artifact_index = data["artifact_index_path"]
+        self.assertIsNotNone(artifact_index)
+        self.assertRegex(
+            artifact_index,
+            r"/\.gd-tools/artifacts/[0-9a-f]{32}/artifacts\.json$",
+        )
+        self.assertTrue(Path(artifact_index).is_file())
+        self.assertIn(
+            f'<property name="artifact_index" value="{artifact_index}" />',
+            self.junit_text(),
+        )
         self.assertEqual(
             envelope["errors"][0]["message"], f"{data['failed']} test(s) failed"
         )
