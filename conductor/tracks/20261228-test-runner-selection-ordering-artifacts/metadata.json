@@ -21,8 +21,8 @@
     "tasks_done": 31
   },
   "last_checkpoint": "f4f4bc9",
-  "review_verdict": null,
-  "review_rounds": 0,
+  "review_verdict": "BLOCK",
+  "review_rounds": 1,
   "doc_sync": "none",
   "pr_url": null,
   "reverted_at": null,
