@@ -330,6 +330,24 @@ priv fn format_load_config(
     }
 }
 
+/// Job precedence: `--jobs`/`-j` > `format.jobs` > `min(8, cpu_count or 1)`.
+/// Blood has no libc CPU count inside `Host`, so the cap of 8 is used directly.
+priv fn format_effective_jobs(options: FormatCommandOptions, gd_config: GdToolsConfig) -> u64 {
+    let jobs = FORMAT_MAX_DEFAULT_JOBS
+    if gd_config.format.jobs is .Some(configured) && configured > 0i64 {
+        jobs = configured.to_u64()
+    }
+    if options.jobs is .Some(requested) {
+        jobs = requested.to_u64()
+    }
+    jobs
+}
+
+/// Clean-result cache is disabled by `--no-cache` or `format.cache = false`.
+priv fn format_use_cache(options: FormatCommandOptions, gd_config: GdToolsConfig) -> bool {
+    !options.no_cache && gd_config.format.cache
+}
+
 pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if options.check && options.diff {
         write_stderr("Error: --check and --diff are mutually exclusive\n")
@@ -339,6 +357,11 @@ pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.
         }
         return 2
     }
+    let project_resolved = resolve_lint_project(options.project.clone())
+    if project_resolved.1 is .Some(message) {
+        return format_config_failure(options.root_json, message.clone())
+    }
+    let project_root = project_resolved.0
     let loaded = format_load_config(options.project.clone())
     if loaded.1 is .Some(message) {
         return format_config_failure(options.root_json, message.clone())
@@ -348,14 +371,25 @@ pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.
     if cfg is .Some(config) {
         gd_config = config.clone()
     }
+    let jobs = format_effective_jobs(options, gd_config.clone())
+    let use_cache = format_use_cache(options, gd_config.clone())
+    let cache_root = if project_root is .Some(root_path) {
+        root_path.clone()
+    } else {
+        ""
+    }
+    let run_options = FormatRunOptions {
+        jobs: jobs,
+        use_cache: use_cache,
+        cache_root: cache_root
+    }
     let paths = options.paths
     let run_paths: Vec<str> = if paths.len() == 0u64 {
-        let root = try {
-            find_project_root(Option.None, Option.None)?
-        } catch {
-            ConfigError.Message(_) => "."
+        if project_root is .Some(root_path) {
+            [root_path.clone()]
+        } else {
+            ["."]
         }
-        [root]
     } else {
         paths.clone()
     }
@@ -364,7 +398,8 @@ pub fn run_format_pipeline(options: FormatCommandOptions) -> u8 needs { std.sys.
         gd_config.format.exclude.clone(),
         gd_config.format.max_line_length.to_u64(),
         options.check,
-        options.diff
+        options.diff,
+        run_options
     )
     let i: u64 = 0
     while i < outcome.warnings.len() {

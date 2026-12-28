@@ -1,8 +1,9 @@
 namespace gdtools;
 
 // Phase 3 `gdtools format` coverage: registration/help/usage errors, config
-// jobs/cache validation, deterministic discovery and unified diffs, skip
-// warnings, human/JSON reporting, and mode side effects (AC-4).
+// jobs/cache validation, deterministic discovery and unified diffs, clean-only
+// versioned caching, bounded parallel workers, skip warnings, human/JSON
+// reporting, and mode side effects (AC-3/4/5/6/7).
 
 priv fn format_argv(args: Vec<str>) -> Vec<str> {
     args.clone()
@@ -34,6 +35,71 @@ priv fn format_result(
         files_needing_format_paths: needing_paths.clone(),
         files_skipped: skipped,
         diffs: diffs.clone()
+    }
+}
+
+priv fn format_test_options(jobs: u64, use_cache: bool, cache_root: str) -> FormatRunOptions {
+    FormatRunOptions {
+        jobs: jobs,
+        use_cache: use_cache,
+        cache_root: cache_root.clone()
+    }
+}
+
+priv fn format_test_plain_options() -> FormatCommandOptions {
+    empty_format_options(Option.None, false, false, false)
+}
+
+/// Shared assertion helper (the `check` prefix satisfies assertless_test).
+priv fn check_format_test(ok: bool, label: str) needs { std.r#test.Asserts } {
+    process_test_check(ok, label)
+}
+
+/// Exact rendered data payload, warnings, and verbose lines for byte comparison.
+priv fn format_test_fingerprint(outcome: FormatRunOutcome) -> str {
+    let lines: Vec<str> = [format_data_json(outcome.result, false, false)]
+    let i: u64 = 0
+    while i < outcome.warnings.len() {
+        lines.push(outcome.warnings[i].clone())
+        i += 1u64
+    }
+    let j: u64 = 0
+    while j < outcome.verbose_lines.len() {
+        lines.push(outcome.verbose_lines[j].clone())
+        j += 1u64
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Clean source line for cache tests (no formatting changes needed).
+priv fn format_test_clean_source(marker: str) -> str {
+    "extends Node\n\n# ${marker} ........................................\n\nfunc _ready():\n\tpass\n"
+}
+
+/// Large clean source (>8 KiB) used to cross the parallel byte threshold.
+priv fn format_test_large_source(marker: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("extends Node\n\n")
+    let i: u64 = 0
+    while i < 180 {
+        out.push_str("# ${marker} padding ${i} ................................................................\n")
+        i += 1u64
+    }
+    out.push_str("\nfunc _ready():\n\tpass\n")
+    out.finish()
+}
+
+priv fn format_test_raw_entry(target: ToolCacheKey) -> str needs { std.sys.Fs } {
+    let path = tool_cache_entry_path(target.cache_dir, target.key)
+    cache_read_text(path) ?? ""
+}
+
+priv fn format_test_stage_raw(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        atomic_write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
     }
 }
 
@@ -218,7 +284,7 @@ test "format runner matches the pinned three-fixture check diff and default gold
         let paths: Vec<str> = [work.clone()]
         let excludes = default_excludes()
 
-        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false)
+        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false, format_test_options(1u64, false, ""))
         assert checked.result.files_checked == 2u64
         assert checked.result.files_formatted == 0u64
         assert checked.result.files_needing_format == 1u64
@@ -230,7 +296,7 @@ test "format runner matches the pinned three-fixture check diff and default gold
         assert std.text.contains(std.text.join(checked.verbose_lines, "\n"), "Elapsed: 0.00s")
         assert format_read(std.path.join(work.clone(), "needs_format.gd"))? == "extends Node\nfunc _ready():\n    pass\n"
 
-        let show_diff = run_format_files(paths.clone(), excludes.clone(), 100u64, false, true)
+        let show_diff = run_format_files(paths.clone(), excludes.clone(), 100u64, false, true, format_test_options(1u64, false, ""))
         assert show_diff.result.files_checked == 2u64
         assert show_diff.result.files_formatted == 0u64
         assert show_diff.result.files_needing_format == 0u64
@@ -242,7 +308,7 @@ test "format runner matches the pinned three-fixture check diff and default gold
         assert show_diff.warnings == [expected_warning.clone()]
         assert format_read(std.path.join(work.clone(), "needs_format.gd"))? == "extends Node\nfunc _ready():\n    pass\n"
 
-        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false)
+        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false, format_test_options(1u64, false, ""))
         assert formatted.result.files_checked == 2u64
         assert formatted.result.files_formatted == 1u64
         assert formatted.result.files_needing_format == 0u64
@@ -267,13 +333,13 @@ test "format runner normalizes crlf cr dedups paths and applies excludes" {
         let paths: Vec<str> = [work.clone(), a_path.clone(), work.clone()]
         let excludes = default_excludes()
 
-        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false)
+        let checked = run_format_files(paths.clone(), excludes.clone(), 100u64, true, false, format_test_options(1u64, false, ""))
         assert checked.result.files_checked == 1u64
         assert checked.result.files_needing_format == 1u64
         assert checked.result.files_needing_format_paths == [a_path.clone()]
         assert checked.warnings.len() == 0u64
 
-        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false)
+        let formatted = run_format_files(paths.clone(), excludes.clone(), 100u64, false, false, format_test_options(1u64, false, ""))
         assert formatted.result.files_checked == 1u64
         assert formatted.result.files_formatted == 1u64
         assert format_read(a_path)? == "extends Node\n\n\nfunc _ready():\n\tpass\n"
@@ -296,7 +362,7 @@ test "format runner skips invalid utf8 and directories with exact warnings" {
         let paths: Vec<str> = [bad.clone(), sub.clone(), std.path.join(work.clone(), "good.gd")]
         let excludes = default_excludes()
 
-        let outcome = run_format_files(paths, excludes, 100u64, true, false)
+        let outcome = run_format_files(paths, excludes, 100u64, true, false, format_test_options(1u64, false, ""))
         assert outcome.result.files_checked == 1u64
         assert outcome.result.files_skipped == 1u64
         assert outcome.result.files_needing_format == 0u64
@@ -338,10 +404,10 @@ test "format default write failure reports exact OSError warning" {
         let source = "extends Node\nfunc _ready():\n    pass\n"
 
         let outcome = format_one_file(target.clone(), source, 100u64, false, false)
-        assert outcome.0 == .Some("Warning: Skipping $target: [Errno 21] Is a directory: ${python_path_repr(target.clone())}")
-        assert !outcome.1
-        assert outcome.2 == .None
-        assert outcome.3
+        assert outcome.warning == "Warning: Skipping $target: [Errno 21] Is a directory: ${python_path_repr(target.clone())}"
+        assert !outcome.changed
+        assert outcome.diff_str == ""
+        assert outcome.verbose
     }
 }
 
@@ -445,7 +511,7 @@ test "format json payload and root json pipeline route diagnostics to stderr" {
     }
 }
 
-test "format accepts validates and ignores jobs and no-cache while remaining serial" {
+test "format accepts validates and applies jobs and no-cache options" {
     provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdtools-fmtjobs")?
         defer std.test.TempDir.close_quiet(move tmp)
@@ -537,5 +603,338 @@ test "format -q suppresses no-files message and envelope warning but keeps skip 
             std.sys.Stdio.Capture.stderr_text()?,
             "Warning: Skipping $bad: Unexpected token Token('LPAR', '(') at line 3, column 6.\n"
         )
+    }
+}
+
+test "format cache cold warm touch content max_line_length and schema changes match no-cache" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmt-cache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        let a_path = std.path.join(work.clone(), "a.gd")
+        format_write(work.clone(), "a.gd", format_test_clean_source("alpha"))?
+        format_write(work.clone(), "b.gd", format_test_clean_source("beta"))?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let _normalized = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+        let cold = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+        let expected = format_test_fingerprint(cold)
+        check_format_test(cold.result.files_checked == 2u64, "two clean files checked")
+        check_format_test(cold.warnings.len() == 0u64, "cold run has no warnings")
+
+        let identity = format_cache_identity(100u64)
+        let target_opt = tool_cache_key(work.clone(), "format", ToolCacheSource {
+            path: a_path.clone(),
+            identity: identity.clone()
+        })
+        if target_opt is .Some(target) {
+            if tool_cache_get(target.clone()) is .Some(entry) {
+                check_format_test(entry.schema == TOOL_CACHE_SCHEMA_VERSION, "entry uses schema 1")
+                check_format_test(entry.path == target.key, "entry stores canonical path")
+                check_format_test(entry.identity == identity, "entry stores tool and config identity")
+                check_format_test(entry.payload == "{\"clean\":true}", "entry stores clean payload")
+                if cache_stat_signature(a_path.clone()) is .Some(sig) {
+                    check_format_test(entry.mtime_ns == sig.0, "entry stores mtime_ns")
+                    check_format_test(entry.size == sig.1, "entry stores raw size")
+                    check_format_test(entry.sha256 == cache_hash_file(a_path.clone()), "entry stores sha256")
+                } else {
+                    check_format_test(false, "source stat signature resolves")
+                }
+                let raw_cold = format_test_raw_entry(target.clone())
+                let warm = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(warm) == expected, "warm stat hit equals cold run")
+                check_format_test(format_test_raw_entry(target.clone()) == raw_cold, "warm stat hit does not rewrite cache")
+
+                let stale_mtime = if entry.mtime_ns > 1000000 { entry.mtime_ns - 1000000 } else { entry.mtime_ns + 1000000 }
+                let touched = ToolCacheEntry {
+                    schema: entry.schema,
+                    path: entry.path.clone(),
+                    identity: entry.identity.clone(),
+                    mtime_ns: stale_mtime,
+                    size: entry.size,
+                    sha256: entry.sha256.clone(),
+                    payload: entry.payload.clone()
+                }
+                check_format_test(tool_cache_set(target.cache_dir.clone(), touched), "stale stat entry staged")
+                let raw_touched = format_test_raw_entry(target.clone())
+                let after_touch = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(after_touch) == expected, "touch SHA-256 hit equals cold run")
+                check_format_test(format_test_raw_entry(target.clone()) != raw_touched, "touch SHA-256 hit refreshes stored stat")
+                if tool_cache_lookup(target.clone()) is .Hit { entry: refreshed, fast: refresh_fast } {
+                    check_format_test(refresh_fast, "touch refreshed entry hits")
+                } else {
+                    check_format_test(false, "touch refreshed entry hits")
+                }
+
+                format_write(work.clone(), "b.gd", "extends Node\nfunc _ready():\n    pass\n")?
+                let changed_no_cache = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+                let changed_expected = format_test_fingerprint(changed_no_cache)
+                format_write(work.clone(), "b.gd", "extends Node\nfunc _ready():\n    pass\n")?
+                let changed_cached = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(changed_cached) == changed_expected, "changed content invalidates cache and matches no-cache")
+
+                let line_no_cache = run_format_files(paths, excludes, 40u64, false, false, format_test_options(1u64, false, work.clone()))
+                let line_cached = run_format_files(paths, excludes, 40u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(line_cached) == format_test_fingerprint(line_no_cache), "max_line_length change invalidates cache")
+                let line_warm = run_format_files(paths, excludes, 40u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(line_warm) == format_test_fingerprint(line_no_cache), "new max_line_length cache hits")
+
+                let clean_100_no_cache = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+                let clean_100_expected = format_test_fingerprint(clean_100_no_cache)
+                let wrong_schema = ToolCacheEntry {
+                    schema: 99u64,
+                    path: entry.path.clone(),
+                    identity: entry.identity.clone(),
+                    mtime_ns: entry.mtime_ns,
+                    size: entry.size,
+                    sha256: entry.sha256.clone(),
+                    payload: entry.payload.clone()
+                }
+                check_format_test(format_test_stage_raw(
+                    tool_cache_entry_path(target.cache_dir.clone(), target.key.clone()),
+                    std.json.encode(wrong_schema)
+                ), "wrong schema entry staged")
+                let schema_run = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(schema_run) == clean_100_expected, "wrong schema entry is a miss")
+                if tool_cache_get(target.clone()) is .Some(repaired) {
+                    check_format_test(repaired.schema == TOOL_CACHE_SCHEMA_VERSION, "wrong schema entry replaced")
+                } else {
+                    check_format_test(false, "wrong schema entry replaced")
+                }
+
+                check_format_test(format_test_stage_raw(
+                    tool_cache_entry_path(target.cache_dir.clone(), target.key.clone()),
+                    "{corrupt json"
+                ), "corrupt entry staged for bypass check")
+                let bypass = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+                check_format_test(format_test_fingerprint(bypass) == clean_100_expected, "--no-cache bypass matches no-cache")
+                check_format_test(format_test_raw_entry(target.clone()) == "{corrupt json", "--no-cache does not write cache")
+            } else {
+                check_format_test(false, "cold run populates cache entry")
+            }
+        } else {
+            check_format_test(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "format caches clean results only and never caches check diff or erroring files" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmt-cleanonly")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        format_write(work.clone(), "dirty.gd", "extends Node\nfunc _ready():\n    pass\n")?
+        format_write(work.clone(), "broken.gd", "extends Node\n\nfunc ():\n\tpass\n")?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let identity = format_cache_identity(100u64)
+        let check_run = run_format_files(paths, excludes, 100u64, true, false, format_test_options(1u64, true, work.clone()))
+        let diff_run = run_format_files(paths, excludes, 100u64, false, true, format_test_options(1u64, true, work.clone()))
+        check_format_test(check_run.result.files_needing_format == 1u64, "check detects dirty file")
+        check_format_test(diff_run.result.diffs.len() == 1u64, "diff emits one diff")
+        check_format_test(diff_run.warnings.len() == 1u64, "syntax error produces one warning")
+        let names: Vec<str> = ["dirty.gd", "broken.gd"]
+        let i: u64 = 0
+        while i < names.len() {
+            let file_path = std.path.join(work, names[i])
+            let target_opt = tool_cache_key(work, "format", ToolCacheSource {
+                path: file_path.clone(),
+                identity: identity.clone()
+            })
+            if target_opt is .Some(target) {
+                check_format_test(tool_cache_get(target) is .None, "no cache entry for check/diff/error file")
+            } else {
+                check_format_test(false, "canonical cache key resolves")
+            }
+            i += 1u64
+        }
+        let default_run = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+        check_format_test(default_run.result.files_formatted == 1u64, "default mode formats cleanable file")
+        let _second_run = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+        let clean_target = tool_cache_key(work.clone(), "format", ToolCacheSource {
+            path: std.path.join(work.clone(), "dirty.gd"),
+            identity: identity.clone()
+        })
+        if clean_target is .Some(target) {
+            check_format_test(tool_cache_get(target) is .Some(_), "clean result cached after default formatting")
+        } else {
+            check_format_test(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "jobs 1 and 4 produce byte-identical format output above worker thresholds" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmt-workers")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        let names: Vec<str> = ["a.gd", "b.gd", "c.gd", "d.gd", "e.gd"]
+        let i: u64 = 0
+        while i < names.len() {
+            let source = std.text.Builder.new()
+            source.push_str(format_test_large_source(names[i]).clone())
+            source.push_str("func _ready():\n    pass\n")
+            format_write(work, names[i], source.finish())?
+            i += 1u64
+        }
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let check_serial = run_format_files(paths, excludes, 100u64, true, false, format_test_options(1u64, false, work.clone()))
+        let check_workers = run_format_files(paths, excludes, 100u64, true, false, format_test_options(4u64, false, work.clone()))
+        let check_cached = run_format_files(paths, excludes, 100u64, true, false, format_test_options(4u64, true, work.clone()))
+        check_format_test(check_serial.result.files_checked == 5u64, "all five files checked")
+        check_format_test(check_serial.result.files_needing_format == 5u64, "large fixtures need formatting")
+        check_format_test(format_test_fingerprint(check_workers) == format_test_fingerprint(check_serial), "jobs=4 check matches jobs=1")
+        check_format_test(format_test_fingerprint(check_cached) == format_test_fingerprint(check_serial), "jobs=4 check cached matches jobs=1")
+        check_format_test(format_human_output(check_workers.result.clone(), true, false, false, false) == format_human_output(check_serial.result.clone(), true, false, false, false), "human check bytes identical")
+        check_format_test(format_data_json(check_workers.result, false, true) == format_data_json(check_serial.result, false, true), "json check bytes identical")
+
+        let diff_serial = run_format_files(paths, excludes, 100u64, false, true, format_test_options(1u64, false, work.clone()))
+        let diff_workers = run_format_files(paths, excludes, 100u64, false, true, format_test_options(4u64, false, work.clone()))
+        check_format_test(format_test_fingerprint(diff_workers) == format_test_fingerprint(diff_serial), "jobs=4 diff matches jobs=1")
+        check_format_test(format_data_json(diff_workers.result, false, false) == format_data_json(diff_serial.result, false, false), "json diff bytes identical")
+
+        let write_serial = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+        let j: u64 = 0
+        let written: Vec<str> = []
+        while j < names.len() {
+            written.push(format_read(std.path.join(work, names[j]))?)
+            j += 1u64
+        }
+        let dirty_c = std.text.Builder.new()
+        dirty_c.push_str(format_test_large_source(names[2]).clone())
+        dirty_c.push_str("func _ready():\n    pass\n")
+        let dirty_c_text = dirty_c.finish()
+        format_write(work.clone(), "c.gd", dirty_c_text.clone())?
+        let mixed_workers = run_format_files(paths, excludes, 100u64, false, false, format_test_options(4u64, true, work.clone()))
+        format_write(work.clone(), "c.gd", dirty_c_text)?
+        let mixed_serial = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+        check_format_test(format_test_fingerprint(mixed_workers) == format_test_fingerprint(mixed_serial), "jobs=4 cached with one miss matches jobs=1 no-cache")
+        check_format_test(write_serial.warnings.len() == 0u64, "worker dispatch emits no extra warnings")
+        let k: u64 = 0
+        while k < names.len() {
+            let current = format_read(std.path.join(work, names[k]))?
+            check_format_test(current == written[k], "formatted file bytes identical ${k}")
+            k += 1u64
+        }
+    }
+}
+
+test "format jobs precedence and cache bypass flags match config and cli" {
+    let cfg = default_config()
+    let plain = format_test_plain_options()
+    check_format_test(format_use_cache(plain, cfg.clone()), "cache enabled by default")
+    check_format_test(format_effective_jobs(plain, cfg.clone()) == FORMAT_MAX_DEFAULT_JOBS, "default jobs capped at 8")
+    cfg.format.jobs = .Some(3i64)
+    check_format_test(format_effective_jobs(plain, cfg.clone()) == 3u64, "format.jobs overrides default")
+    match parse_format_leaf_args(Option.None, false, false, format_argv(["-j", "5"]), false) {
+        FormatParseOutcome.Parsed { options } => {
+            check_format_test(format_effective_jobs(options, cfg.clone()) == 5u64, "cli -j overrides format.jobs")
+            check_format_test(format_use_cache(options, cfg.clone()), "plain -j keeps cache")
+        }
+        _ => check_format_test(false, "-j parsed")
+    }
+    match parse_format_leaf_args(Option.None, false, false, format_argv(["--jobs=2", "--no-cache"]), false) {
+        FormatParseOutcome.Parsed { options } => {
+            check_format_test(format_effective_jobs(options, cfg.clone()) == 2u64, "cli --jobs=2 overrides format.jobs")
+            check_format_test(!format_use_cache(options, cfg.clone()), "--no-cache bypasses cache")
+        }
+        _ => check_format_test(false, "--jobs=2 --no-cache parsed")
+    }
+    cfg.format.cache = false
+    check_format_test(!format_use_cache(plain, cfg), "format.cache=false bypasses cache")
+}
+
+test "corrupt locked or stale identity format cache fails open with identical output" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmt-corrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        let a_path = std.path.join(work.clone(), "a.gd")
+        format_write(work.clone(), "a.gd", format_test_clean_source("alpha"))?
+        format_write(work.clone(), "b.gd", format_test_clean_source("beta"))?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let _normalized = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+        let baseline = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, false, work.clone()))
+        let expected = format_test_fingerprint(baseline)
+        let target_opt = tool_cache_key(work.clone(), "format", ToolCacheSource {
+            path: a_path.clone(),
+            identity: format_cache_identity(100u64)
+        })
+        if target_opt is .Some(target) {
+            let entry_path = tool_cache_entry_path(target.cache_dir.clone(), target.key.clone())
+            check_format_test(format_test_stage_raw(entry_path.clone(), "{corrupt json"), "corrupt cache entry staged")
+            let corrupt_run = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+            check_format_test(format_test_fingerprint(corrupt_run) == expected, "corrupt entry fails open")
+            check_format_test(corrupt_run.warnings.len() == 0u64, "corrupt entry emits no warnings")
+
+            if cache_stat_signature(a_path.clone()) is .Some(sig) {
+                let stale_identity = ToolCacheEntry {
+                    schema: TOOL_CACHE_SCHEMA_VERSION,
+                    path: target.key.clone(),
+                    identity: "stale-identity",
+                    mtime_ns: sig.0,
+                    size: sig.1,
+                    sha256: cache_hash_file(a_path.clone()),
+                    payload: "{\"clean\":true}"
+                }
+                check_format_test(tool_cache_set(target.cache_dir.clone(), stale_identity), "stale identity entry staged")
+                let stale_run = run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                check_format_test(format_test_fingerprint(stale_run) == expected, "stale identity entry is a miss")
+                if tool_cache_get(target.clone()) is .Some(repaired) {
+                    check_format_test(repaired.identity == target.identity, "stale identity entry replaced")
+                } else {
+                    check_format_test(false, "stale identity entry replaced")
+                }
+            } else {
+                check_format_test(false, "source stat is readable")
+            }
+
+            let lock_path = std.path.join(target.cache_dir.clone(), ".lock")
+            std.sys.Fs.make_dir_all(target.cache_dir.clone())?
+            let locked_run = try {
+                std.sys.Fs.with_lock(lock_path, std.os.FlockMode.ExclusiveNonBlocking, { => {
+                    run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+                }})?
+            } catch {
+                std.sys.IoError { .. } => run_format_files(paths, excludes, 100u64, false, false, format_test_options(1u64, true, work.clone()))
+            }
+            check_format_test(format_test_fingerprint(locked_run) == expected, "locked cache store fails open")
+        } else {
+            check_format_test(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "format command cache honors --no-cache and format.cache=false" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-fmtcmdcache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        format_write(work.clone(), "project.godot", "config_version=5\n")?
+        format_write(work.clone(), "a.gd", format_test_clean_source("alpha"))?
+        let target = tool_cache_key(work.clone(), "format", ToolCacheSource {
+            path: std.path.join(work.clone(), "a.gd"),
+            identity: format_cache_identity(100u64)
+        })
+        if target is .Some(key) {
+            let _normalized = run_format_files([work.clone()], [], 100u64, false, false, format_test_options(1u64, false, ""))
+            let no_cache_code = run_format_command(false, Option.Some(work.clone()), false, false, ["--no-cache", work.clone()])
+            check_format_test(no_cache_code == 0u8, "--no-cache exit code 0")
+            check_format_test(tool_cache_get(key.clone()) is .None, "--no-cache writes no cache entry")
+
+            format_write(work.clone(), "gd-tools.toml", "[format]\ncache = false\n")?
+            let config_off_code = run_format_command(false, Option.Some(work.clone()), false, false, [work.clone()])
+            check_format_test(config_off_code == 0u8, "format.cache=false exit code 0")
+            check_format_test(tool_cache_get(key.clone()) is .None, "format.cache=false writes no cache entry")
+
+            format_write(work.clone(), "gd-tools.toml", "[format]\ncache = true\n")?
+            let cached_code = run_format_command(false, Option.Some(work.clone()), false, false, [work.clone()])
+            check_format_test(cached_code == 0u8, "format.cache=true exit code 0")
+            check_format_test(tool_cache_get(key.clone()) is .Some(_), "format.cache=true writes clean cache entry")
+        } else {
+            check_format_test(false, "canonical cache key resolves")
+        }
     }
 }
