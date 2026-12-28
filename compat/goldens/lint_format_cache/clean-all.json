@@ -1,0 +1,15 @@
+{
+  "scenario": "clean-all",
+  "steps": {
+    "clean_all": {
+      "exit_code": 0,
+      "stderr": "  .gd-tools/coverage: nothing to remove\n  .gd-tools/artifacts: nothing to remove\n  .gd-tools/native: nothing to remove\n[OK] removed .gd-tools/cache (<bytes> freed)\n  .gd-tools/snapshots: nothing to remove\n<bytes> freed\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"clean\", \"ok\": true, \"exit_code\": 0, \"data\": {\"targets\": [{\"name\": \"coverage\", \"path\": \"<WORK>/.gd-tools/coverage\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"artifacts\", \"path\": \"<WORK>/.gd-tools/artifacts\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"baselines\", \"path\": \"<WORK>/.gd-tools/coverage/baseline.json\", \"status\": \"subsumed\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"cache\", \"path\": \"<WORK>/.gd-tools/native\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"tool_cache\", \"path\": \"<WORK>/.gd-tools/cache\", \"status\": \"removed\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"snapshots\", \"path\": \"<WORK>/.gd-tools/snapshots\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}], \"freed_bytes\": \"<bytes>\", \"failed\": false, \"inventory\": false, \"dry_run\": false}, \"warnings\": [], \"errors\": []}\n"
+    },
+    "lint_cold": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

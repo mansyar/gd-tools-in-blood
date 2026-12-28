@@ -1,0 +1,219 @@
+{
+  "schema_version": 1,
+  "description": "Opt-in additive contract vectors for persistent lint/format caches and parallel workers. These vectors never alter the frozen baseline corpus.",
+  "fixture_root": "project",
+  "overrides_root": "overrides",
+  "baseline_manifest": "../../corpus/manifest.json",
+  "baseline_golden": "../../goldens/test_runner/baseline.json",
+  "baseline_vector_count": 20,
+  "contract_baseline": "../../goldens/contract/baseline.json",
+  "contract_vector_count": 98,
+  "vectors": [
+    {
+      "id": "lint-cold-warm",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "-j", "1", "scripts"]},
+        {"name": "warm", "argv": ["--json", "lint", "--report-format", "json", "-j", "1", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "warm", "snapshot": "same", "tool": "lint"}
+      ]
+    },
+    {
+      "id": "lint-touch",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "after_touch", "action": "touch", "path": "scripts/cache_00.gd", "delta": 3600, "argv": ["--json", "lint", "--report-format", "json", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "after_touch", "refreshed": {"tool": "lint", "path": "scripts/cache_00.gd"}}
+      ]
+    },
+    {
+      "id": "lint-content-change",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "after_edit", "action": "copy", "from": "overrides/cache_00.lint_issue.gd", "to": "scripts/cache_00.gd", "argv": ["--json", "lint", "--report-format", "json", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "after_edit", "entries": {"lint": 6}}
+      ]
+    },
+    {
+      "id": "lint-config-change",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "strict", "action": "copy", "from": "overrides/gdlintrc.strict", "to": "gdlintrc", "argv": ["--json", "lint", "--report-format", "json", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "strict", "entries": {"lint": 6}}
+      ]
+    },
+    {
+      "id": "lint-no-cache",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "no_cache", "argv": ["--json", "lint", "--report-format", "json", "--no-cache", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "no_cache", "snapshot": "same", "tool": "lint"}
+      ]
+    },
+    {
+      "id": "lint-fix-bypass",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "fix", "argv": ["--json", "lint", "--report-format", "json", "--fix", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "fix", "snapshot": "same", "tool": "lint"}
+      ]
+    },
+    {
+      "id": "lint-jobs-1-4",
+      "steps": [
+        {"name": "jobs1", "argv": ["--json", "lint", "--report-format", "json", "-j", "1", "scripts"]},
+        {"name": "jobs4", "argv": ["--json", "lint", "--report-format", "json", "--jobs", "4", "scripts"]},
+        {"name": "jobs4_warm", "argv": ["--json", "lint", "--report-format", "json", "-j", "4", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "jobs1", "entries": {"lint": 6}},
+        {"step": "jobs4", "snapshot": "same", "tool": "lint"},
+        {"step": "jobs4_warm", "snapshot": "same", "tool": "lint"}
+      ]
+    },
+    {
+      "id": "format-cold-warm",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "format", "--check", "-j", "1", "scripts"]},
+        {"name": "warm", "argv": ["--json", "format", "--check", "-j", "1", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"format": 6}},
+        {"step": "warm", "snapshot": "same", "tool": "format"}
+      ]
+    },
+    {
+      "id": "format-touch",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "after_touch", "action": "touch", "path": "scripts/cache_00.gd", "delta": 3600, "argv": ["--json", "format", "--check", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"format": 6}},
+        {"step": "after_touch", "refreshed": {"tool": "format", "path": "scripts/cache_00.gd"}}
+      ]
+    },
+    {
+      "id": "format-content-change",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "unformatted", "action": "copy", "from": "overrides/cache_00.unformatted.gd", "to": "scripts/cache_00.gd", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "format_write", "argv": ["--json", "format", "scripts"]},
+        {"name": "check_again", "argv": ["--json", "format", "--check", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"format": 6}},
+        {"step": "check_again", "entries": {"format": 6}}
+      ]
+    },
+    {
+      "id": "format-max-line-length-change",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "width80", "action": "copy", "from": "overrides/gd-tools.toml.width80", "to": "gd-tools.toml", "argv": ["--json", "format", "--check", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"format": 6}},
+        {"step": "width80", "entries": {"format": 6}}
+      ]
+    },
+    {
+      "id": "format-no-cache",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "no_cache", "argv": ["--json", "format", "--check", "--no-cache", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"format": 6}},
+        {"step": "no_cache", "snapshot": "same", "tool": "format"}
+      ]
+    },
+    {
+      "id": "format-jobs-1-4",
+      "steps": [
+        {"name": "jobs1", "argv": ["--json", "format", "--check", "-j", "1", "scripts"]},
+        {"name": "jobs4", "argv": ["--json", "format", "--check", "--jobs", "4", "scripts"]},
+        {"name": "jobs4_warm", "argv": ["--json", "format", "--check", "-j", "4", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "jobs1", "entries": {"format": 6}},
+        {"step": "jobs4", "snapshot": "same", "tool": "format"},
+        {"step": "jobs4_warm", "snapshot": "same", "tool": "format"}
+      ]
+    },
+    {
+      "id": "config-cache-false",
+      "steps": [
+        {"name": "disabled", "action": "copy", "from": "overrides/gd-tools.toml.nocache", "to": "gd-tools.toml", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "disabled_format", "argv": ["--json", "format", "--check", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "disabled", "entries": {"lint": 0}},
+        {"step": "disabled_format", "entries": {"format": 0}}
+      ]
+    },
+    {
+      "id": "clean-cache",
+      "steps": [
+        {"name": "lint_cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "format_cold", "argv": ["--json", "format", "--check", "scripts"]},
+        {"name": "sentinel", "action": "write", "path": ".gd-tools/cache/sentinel.dat", "content": "cache sentinel\n"},
+        {"name": "clean_cache", "argv": ["--json", "clean", "--cache"], "expect_cache_removed": true},
+        {"name": "clean_cache_again", "argv": ["--json", "clean", "--cache"], "expect_cache_removed": true}
+      ],
+      "native_expect": [
+        {"step": "clean_cache", "entries": {"lint": 0, "format": 0}},
+        {"step": "clean_cache_again", "entries": {"lint": 0, "format": 0}}
+      ]
+    },
+    {
+      "id": "clean-all",
+      "steps": [
+        {"name": "lint_cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "sentinel", "action": "write", "path": ".gd-tools/cache/sentinel.dat", "content": "cache sentinel\n"},
+        {"name": "clean_all", "argv": ["--json", "clean", "--all"], "expect_cache_removed": true}
+      ],
+      "native_expect": [
+        {"step": "clean_all", "entries": {"lint": 0}}
+      ]
+    },
+    {
+      "id": "corrupt-cache",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "corrupt", "action": "corrupt", "tool": "lint", "argv": ["--json", "lint", "--report-format", "json", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}},
+        {"step": "corrupt", "entries": {"lint": 6}}
+      ]
+    },
+    {
+      "id": "readonly-cache",
+      "steps": [
+        {"name": "cold", "argv": ["--json", "lint", "--report-format", "json", "scripts"]},
+        {"name": "readonly", "action": "readonly", "tool": "lint", "argv": ["--json", "lint", "--report-format", "json", "scripts"]}
+      ],
+      "native_expect": [
+        {"step": "cold", "entries": {"lint": 6}}
+      ]
+    }
+  ]
+}

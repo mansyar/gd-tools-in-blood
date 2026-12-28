@@ -1,0 +1,25 @@
+{
+  "scenario": "format-content-change",
+  "steps": {
+    "check_again": {
+      "exit_code": 0,
+      "stderr": "[OK] All 6 file(s) are formatted.\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": true, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "cold": {
+      "exit_code": 0,
+      "stderr": "[OK] All 6 file(s) are formatted.\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": true, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "format_write": {
+      "exit_code": 0,
+      "stderr": "Formatted 1 of 6 file(s), 6 files checked\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": false, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 1, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "unformatted": {
+      "exit_code": 1,
+      "stderr": "scripts/cache_00.gd\n1 file(s) need formatting, 6 files checked\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": true, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 0, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"scripts/cache_00.gd\"], \"files_skipped\": 0}, \"errors\": [{\"code\": \"CommandError\", \"hint\": null, \"message\": \"Command 'format' exited with status 1.\"}], \"exit_code\": 1, \"ok\": false, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

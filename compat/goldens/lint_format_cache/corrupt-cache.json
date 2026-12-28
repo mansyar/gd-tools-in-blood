@@ -1,0 +1,15 @@
+{
+  "scenario": "corrupt-cache",
+  "steps": {
+    "cold": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "corrupt": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

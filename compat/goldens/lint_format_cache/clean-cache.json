@@ -1,0 +1,25 @@
+{
+  "scenario": "clean-cache",
+  "steps": {
+    "clean_cache": {
+      "exit_code": 0,
+      "stderr": "  .gd-tools/native: nothing to remove\n[OK] removed .gd-tools/cache (<bytes> freed)\n<bytes> freed\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"clean\", \"ok\": true, \"exit_code\": 0, \"data\": {\"targets\": [{\"name\": \"cache\", \"path\": \"<WORK>/.gd-tools/native\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"tool_cache\", \"path\": \"<WORK>/.gd-tools/cache\", \"status\": \"removed\", \"freed_bytes\": \"<bytes>\", \"error\": null}], \"freed_bytes\": \"<bytes>\", \"failed\": false, \"inventory\": false, \"dry_run\": false}, \"warnings\": [], \"errors\": []}\n"
+    },
+    "clean_cache_again": {
+      "exit_code": 0,
+      "stderr": "  .gd-tools/native: nothing to remove\n  .gd-tools/cache: nothing to remove\nnothing to remove\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"clean\", \"ok\": true, \"exit_code\": 0, \"data\": {\"targets\": [{\"name\": \"cache\", \"path\": \"<WORK>/.gd-tools/native\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}, {\"name\": \"tool_cache\", \"path\": \"<WORK>/.gd-tools/cache\", \"status\": \"nothing\", \"freed_bytes\": \"<bytes>\", \"error\": null}], \"freed_bytes\": \"<bytes>\", \"failed\": false, \"inventory\": false, \"dry_run\": false}, \"warnings\": [], \"errors\": []}\n"
+    },
+    "format_cold": {
+      "exit_code": 0,
+      "stderr": "[OK] All 6 file(s) are formatted.\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": true, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "lint_cold": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

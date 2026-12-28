@@ -1,0 +1,15 @@
+{
+  "scenario": "config-cache-false",
+  "steps": {
+    "disabled": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "disabled_format": {
+      "exit_code": 0,
+      "stderr": "[OK] All 6 file(s) are formatted.\n",
+      "stdout": "{\"command\": \"format\", \"data\": {\"check\": true, \"diff\": false, \"diffs\": [], \"files_checked\": 6, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

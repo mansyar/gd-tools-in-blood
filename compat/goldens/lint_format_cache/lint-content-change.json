@@ -1,0 +1,15 @@
+{
+  "scenario": "lint-content-change",
+  "steps": {
+    "after_edit": {
+      "exit_code": 1,
+      "stderr": "{\"errors\": [{\"column\": 6, \"file\": \"scripts/cache_00.gd\", \"line\": 7, \"message\": \"unused variable 'unused_local'\", \"rule\": \"unused-variable\", \"severity\": \"error\"}], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 1, \"errors\": [{\"column\": 6, \"file\": \"scripts/cache_00.gd\", \"line\": 7, \"message\": \"unused variable 'unused_local'\", \"rule\": \"unused-variable\", \"severity\": \"error\"}], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [{\"code\": \"CommandError\", \"hint\": null, \"message\": \"Command 'lint' exited with status 1.\"}], \"exit_code\": 1, \"ok\": false, \"schema_version\": 1, \"warnings\": []}\n"
+    },
+    "cold": {
+      "exit_code": 0,
+      "stderr": "{\"errors\": [], \"files_checked\": 6, \"warnings\": []}\n",
+      "stdout": "{\"command\": \"lint\", \"data\": {\"error_count\": 0, \"errors\": [], \"files_checked\": 6, \"warning_count\": 0, \"warnings\": []}, \"errors\": [], \"exit_code\": 0, \"ok\": true, \"schema_version\": 1, \"warnings\": []}\n"
+    }
+  }
+}

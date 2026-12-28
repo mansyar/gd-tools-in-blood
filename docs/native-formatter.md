@@ -48,8 +48,8 @@ surrounding code is formatted. Unclosed `off` regions extend to end of file.
 | --- | --- | --- |
 | `format.exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | Directory names skipped during discovery |
 | `format.max_line_length` | `100` | Line wrap column passed to `format_code` |
-| `format.jobs` | `None` | Accepted and validated as integer `>= 1`; execution is serial |
-| `format.cache` | `true` | Accepted and validated as boolean; no cache is read or written |
+| `format.jobs` | `None` | Optional integer `>= 1`; sets the worker cap when `-j/--jobs` is omitted (capped at 8) |
+| `format.cache` | `true` | Boolean; enables the persistent format cache in `.gd-tools/cache/format` |
 
 Command-local options:
 
@@ -57,8 +57,8 @@ Command-local options:
 | --- | --- |
 | `--check` | Check only; never write. Exit 1 when files need formatting or were skipped. Conflicts with `--diff`. |
 | `--diff` | Print unified diffs; never write. Exit 1 when files were skipped. Conflicts with `--check`. |
-| `-j, --jobs INTEGER RANGE [x>=1]` | Accepted and validated; execution remains serial. Overrides `format.jobs`. |
-| `--no-cache` | Accepted; no cache is read or written regardless. |
+| `-j, --jobs INTEGER RANGE [x>=1]` | Integer `>= 1`; overrides `format.jobs` and caps the worker count at 8. |
+| `--no-cache` | Disable reading and writing the persistent format cache for this invocation. |
 | `--help` | Print command-local usage. |
 
 Default mode formats files in place (UTF-8, LF line endings; CRLF and CR in
@@ -136,10 +136,24 @@ canonical structured errors (26 `UnexpectedToken` plus 1 pinned `IndexError` on
 
 ## Intentional divergences and follow-up debt
 
-- **Serial execution, no persistent cache.** `--jobs`, `--no-cache`,
-  `format.jobs`, and `format.cache` are accepted and validated, but no worker
-  processes are spawned, no `.gd-tools` cache file is created, and no cache is
-  read. Parallel workers and a persistent cache are deferred follow-up work.
+- **Schema-1 JSON cache store and deterministic workers.** A persistent
+  formatter cache lives under `.gd-tools/cache/format/` with schema-1 JSON
+  entries named `<sha256(canonical_key)>.json` plus `.lock` sidecars. Each
+  entry binds the canonical resolved path, a config/tool-version identity
+  (schema version, tool version, `gdtoolkit` version, format mode,
+  `max_line_length`), `mtime_ns`, `size`, `sha256`, and the formatted result.
+  A matching `(mtime_ns, size)` is a fast hit that avoids reading source; a
+  mismatch falls back to comparing the file's SHA-256 digest and refreshes the
+  stored stat/digest/payload when content matches. Corrupt, locked, or read-only
+  cache stores fail open by formatting normally. `--no-cache` and
+  `format.cache = false` disable cache reads and writes; `clean --cache` /
+  `clean --all` remove `.gd-tools/cache` along with `.gd-tools/native`.
+  Bounded parallel dispatch activates only when `jobs > 1` (from `-j/--jobs`
+  or `format.jobs`, capped at 8) and the uncached set has at least 4 files and
+  at least 32768 bytes; dispatch uses deterministic bounded fibers with
+  serialized parser calls. The upstream SQLite store and completion-ordered
+  process-pool results are not byte-identical, while cache semantics and
+  deterministic ordering match.
 - **Structured config errors.** Invalid TOML/configuration produces clean
   `ConfigError` envelopes and `Error: Invalid TOML in ...` /
   `Error: Invalid configuration in ...` messages without reproducing Python's

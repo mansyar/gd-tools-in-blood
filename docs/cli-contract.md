@@ -58,12 +58,14 @@ Command-local options:
 - `config schema`: `-o/--output PATH`, `--help`.
 - `lint`: `PATHS...`, `--report-format [text|json|github-actions|sarif]`,
   `--fix` (accepted read-only warning), `--lint-config PATH`,
-  `-j/--jobs INTEGER` (integer >= 1, validated; execution stays serial),
-  `--no-cache`, `--help`. See [`native-linter.md`](native-linter.md) for the
-  full `lint` contract (config/gdlintrc resolution, rules/directives, report
-  formats, envelopes, errors).
+  `-j/--jobs INTEGER` (integer >= 1, validated; overrides `lint.jobs` and caps
+  worker count at 8), `--no-cache`, `--help`. See
+  [`native-linter.md`](native-linter.md) for the full `lint` contract
+  (config/gdlintrc resolution, rules/directives, cache, parallel workers,
+  report formats, envelopes, errors).
 - `format`: `PATHS...`, `--check`, `--diff`, `-j/--jobs INTEGER RANGE [x>=1]`
-  (integer >= 1, validated; execution stays serial), `--no-cache`, `--help`.
+  (integer >= 1, validated; overrides `format.jobs` and caps worker count at
+  8), `--no-cache`, `--help`.
   `--check` and `--diff` are mutually exclusive (exit 2). See
   [`native-formatter.md`](native-formatter.md) for the full `format` contract
   (`format.exclude`, `format.max_line_length`, safety checks, warnings, diffs,
@@ -77,8 +79,9 @@ Command-local options:
   `test` contract.
 - `clean`: `--coverage`, `--artifacts`, `--baselines`, `--cache`, `--snapshots`,
   `--all`, `--dry-run`, `-v/--verbose`, `--help`. With no target flag it prints
-  an inventory of `.gd-tools/` and deletes nothing; `--cache` also covers
-  `.gd-tools/cache` (`tool_cache`), and `--baselines` is subsumed by
+  an inventory of `.gd-tools/` and deletes nothing; `--cache` removes both
+  `.gd-tools/native` (`cache`) and `.gd-tools/cache` (`tool_cache`), and
+  `--baselines` is subsumed by
   `--coverage`/`--all`. `--coverage` also backs up and removes the legacy
   `pre_run_hook.gd`/`post_run_hook.gd` coverage files (FR-8). Removal is
   strictly scoped to `.gd-tools/`; inventory and `--dry-run` never mutate the
@@ -192,12 +195,12 @@ Sections and defaults:
 | `test` | `strict_orphans` | `false` | Boolean; accepted/validated but does not feed execution (RM-9a orphan handling comes from `--strict-orphans`/`--no-strict-orphans`). |
 | `test` | `snapshot_check` | `false` | Boolean. |
 | `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native lint discovery. |
-| `lint` | `jobs` | `None` | Optional integer >= 1; accepted/validated, execution is serial. |
-| `lint` | `cache` | `true` | Boolean; accepted/validated, no persistent lint cache is implemented. |
+| `lint` | `jobs` | `None` | Optional integer >= 1; sets the worker cap when `-j/--jobs` is omitted (capped at 8). |
+| `lint` | `cache` | `true` | Boolean; enables the persistent lint cache in `.gd-tools/cache/lint`. |
 | `format` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native format discovery. |
 | `format` | `max_line_length` | `100` | Integer; line wrap column passed to `gdtoolkit.format_code`. |
-| `format` | `jobs` | `None` | Optional integer >= 1; accepted/validated, execution is serial. |
-| `format` | `cache` | `true` | Boolean; accepted/validated, no persistent format cache is implemented. |
+| `format` | `jobs` | `None` | Optional integer >= 1; sets the worker cap when `-j/--jobs` is omitted (capped at 8). |
+| `format` | `cache` | `true` | Boolean; enables the persistent format cache in `.gd-tools/cache/format`. |
 | `coverage` | `enabled` | `false` | Boolean. |
 | `coverage` | `min_percent` | `0` | Integer 0–100. |
 | `coverage` | `format` | `"html"` | One of `html`, `lcov`, `cobertura`, `text`, `json`, `github-actions`. |
@@ -412,25 +415,27 @@ oracle suite (see divergences below for the remaining deferred surface).
   this is a documented compatibility mapping (debt F8 / RM-28), not a claim
   that root help lists every implemented command. Root help text is not
   byte-compared for lifecycle commands, while lifecycle behavior is verified by
-  `compare-native-lifecycle`. The
-  linter's persistent cache hits, parallel worker scheduling, interactive ANSI
-  styling, and standalone `gdlint` executable are intentionally not implemented
-  (see [`native-linter.md`](native-linter.md)); the `test` command's implemented
+  `compare-native-lifecycle`. Interactive ANSI styling and standalone
+  `gdlint` executable are intentionally not implemented (see
+  [`native-linter.md`](native-linter.md)); the `test` command's implemented
   RM-9a flags and remaining deferred flags/surface are listed in
   [`native-test-runner.md`](native-test-runner.md).
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
   byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
-  strict; execution is deterministic serial and accepts `--jobs`/`--no-cache`/
-  `lint.jobs`/`lint.cache` without a persistent cache or parallel workers;
-  `--fix` only emits the pinned read-only warning.
+  strict; persistent caching and bounded parallel dispatch follow the upstream
+  contract using schema-1 JSON cache entries under `.gd-tools/cache/lint`
+  rather than the upstream SQLite store, with deterministic bounded-fiber
+  ordering in place of completion-ordered process-pool results; `--fix` only
+  emits the pinned read-only warning and bypasses the cache.
 - **Formatter divergences.** `format` uses a pure-Blood engine
   (`gdtoolkit.format_code` plus the three `check_formatting_safety` gates) with
-  `# gdformat: off/on` restoration. Execution is deterministic serial with no
-  persistent cache or worker side effects while `--jobs`, `--no-cache`,
-  `format.jobs`, and `format.cache` are accepted and validated. Invalid TOML /
-  config produces clean structured `ConfigError` output without Python TOML
-  parser detail. There is no standalone `gdformat` binary and no indent
+  `# gdformat: off/on` restoration. Persistent caching and bounded parallel
+  dispatch use schema-1 JSON entries under `.gd-tools/cache/format` rather than
+  the upstream SQLite store, with deterministic bounded-fiber ordering in place
+  of completion-ordered process-pool results. Invalid TOML / config produces
+  clean structured `ConfigError` output without Python TOML parser detail.
+  There is no standalone `gdformat` binary and no indent
   CLI/config surface (`spaces_for_indent` is API-only). ANSI styling,
   human-mode usage/help blocks, root `--json` help command lists, Python startup
   addon warnings, and cache-file creation may differ, while JSON envelopes,
