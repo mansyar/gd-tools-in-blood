@@ -9,8 +9,8 @@ namespace gdtools;
 // workers, aggregation, the JUnit report, then the human or JSON report. The
 // documented divergences are the addon auto-sync before the import, the
 // unpublished artifact index (`artifact_index_path` is always null), the
-// rejection of the deferred RM-9b/RM-10/RM-11 flags, and the non-byte-exact
-// human table.
+// rejection of the deferred RM-10/RM-11 flags, and the non-byte-exact human
+// table.
 // ---------------------------------------------------------------------------
 
 /// Exit code for an interrupted run.
@@ -391,8 +391,9 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     if post_config is .Some(code) {
         return TestSetupOutcome.Failed { code: code }
     }
+    let ci_value = std.sys.Env.var("CI") ?? ""
     let settings = try {
-        resolve_effective_settings(config.clone(), options.clone())?
+        resolve_effective_settings(config.clone(), options.clone(), ci_value.clone())?
     } catch {
         TestValidationError { code, message, exit_code } => {
             return TestSetupOutcome.Failed { code: test_validation_failure(root_json, code.clone(), message.clone(), exit_code) }
