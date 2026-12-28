@@ -189,7 +189,7 @@ Options:
   --fix                           Accepted for compatibility; gdlint is
                                   read-only.
   --lint-config PATH              Path to a gdlint configuration file.
-  -j, --jobs INTEGER              Worker count (at least 1, capped at 8;
+  -j, --jobs INTEGER              Worker count (at least 1; default capped at 8;
                                   overrides lint.jobs).
   --no-cache                      Disable the lint result cache.
   --help                          Show this message and exit.
@@ -211,8 +211,9 @@ Option behavior:
 - `--lint-config PATH` selects the explicit config described above. Missing
   values are `BadOptionUsage` (exit 2).
 - `-j/--jobs INTEGER` must be an integer `>= 1`; otherwise `BadParameter`
-  (exit 2). It overrides `lint.jobs` from `gd-tools.toml` and caps the worker
-  count at 8. Bounded parallel dispatch activates only when `jobs > 1` and the
+  (exit 2). It overrides `lint.jobs` from `gd-tools.toml` (whose default is
+  capped at 8; an explicit `-j/--jobs` value may dispatch up to the uncached
+  file count). Bounded parallel dispatch activates only when `jobs > 1` and the
   uncached set has at least 4 files and at least 32768 bytes; otherwise files
   are processed serially. Dispatch uses deterministic bounded fibers with
   serialized parser calls, so result ordering is deterministic discovery order

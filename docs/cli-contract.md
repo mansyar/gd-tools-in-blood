@@ -58,14 +58,14 @@ Command-local options:
 - `config schema`: `-o/--output PATH`, `--help`.
 - `lint`: `PATHS...`, `--report-format [text|json|github-actions|sarif]`,
   `--fix` (accepted read-only warning), `--lint-config PATH`,
-  `-j/--jobs INTEGER` (integer >= 1, validated; overrides `lint.jobs` and caps
-  worker count at 8), `--no-cache`, `--help`. See
+  `-j/--jobs INTEGER` (integer >= 1, validated; overrides `lint.jobs`, whose
+  default is capped at 8), `--no-cache`, `--help`. See
   [`native-linter.md`](native-linter.md) for the full `lint` contract
   (config/gdlintrc resolution, rules/directives, cache, parallel workers,
   report formats, envelopes, errors).
 - `format`: `PATHS...`, `--check`, `--diff`, `-j/--jobs INTEGER RANGE [x>=1]`
-  (integer >= 1, validated; overrides `format.jobs` and caps worker count at
-  8), `--no-cache`, `--help`.
+  (integer >= 1, validated; overrides `format.jobs`, whose default is capped
+  at 8), `--no-cache`, `--help`.
   `--check` and `--diff` are mutually exclusive (exit 2). See
   [`native-formatter.md`](native-formatter.md) for the full `format` contract
   (`format.exclude`, `format.max_line_length`, safety checks, warnings, diffs,
@@ -195,11 +195,11 @@ Sections and defaults:
 | `test` | `strict_orphans` | `false` | Boolean; accepted/validated but does not feed execution (RM-9a orphan handling comes from `--strict-orphans`/`--no-strict-orphans`). |
 | `test` | `snapshot_check` | `false` | Boolean. |
 | `lint` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native lint discovery. |
-| `lint` | `jobs` | `None` | Optional integer >= 1; sets the worker cap when `-j/--jobs` is omitted (capped at 8). |
+| `lint` | `jobs` | `None` | Optional integer >= 1; sets the worker count when `-j/--jobs` is omitted (default capped at 8). |
 | `lint` | `cache` | `true` | Boolean; enables the persistent lint cache in `.gd-tools/cache/lint`. |
 | `format` | `exclude` | `["addons", ".godot", ".gd-tools", ".git"]` | String list; applied by native format discovery. |
 | `format` | `max_line_length` | `100` | Integer; line wrap column passed to `gdtoolkit.format_code`. |
-| `format` | `jobs` | `None` | Optional integer >= 1; sets the worker cap when `-j/--jobs` is omitted (capped at 8). |
+| `format` | `jobs` | `None` | Optional integer >= 1; sets the worker count when `-j/--jobs` is omitted (default capped at 8). |
 | `format` | `cache` | `true` | Boolean; enables the persistent format cache in `.gd-tools/cache/format`. |
 | `coverage` | `enabled` | `false` | Boolean. |
 | `coverage` | `min_percent` | `0` | Integer 0–100. |
