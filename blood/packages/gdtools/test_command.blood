@@ -24,10 +24,23 @@ priv fn test_infrastructure_message() -> str {
     return "Native test runtime encountered an infrastructure error"
 }
 
-/// Run id for one native run; a monotonic clock reading, unique per process.
+/// 32-lowercase-hex run id matching `uuid.uuid4().hex` shape, unique per run.
+///
+/// BLAKE3 over the monotonic and wall clocks gives the oracle's `[0-9a-f]{32}`
+/// identifier without widening the CLI capability ceiling with `std.sys.Random`.
 priv fn test_run_id() -> str needs { std.sys.Clock } {
-    let stamp = std.sys.Clock.now()
-    return "native-${stamp}"
+    let text = "${std.sys.Clock.now()}-${std.time.wall_ns()}"
+    let digest = std.hash.blake3(std.bytes.of_str(text).view_of())
+    let hex = "0123456789abcdef"
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < 16 {
+        let byte = digest[i]
+        out.push_str_range(hex, (byte / 16u8).to_u64(), 1)
+        out.push_str_range(hex, (byte % 16u8).to_u64(), 1)
+        i = i + 1
+    }
+    return out.finish()
 }
 
 /// Run directory for one run: `<project_root>/.gd-tools/artifacts/<run_id>`.
@@ -110,6 +123,24 @@ priv fn test_interrupt_failure(root_json: bool, message: str) -> u8 needs { std.
         write_stdout(single_failure_envelope("test", test_interrupt_exit_code(), native_error_payload_json("interrupted"), entry))
     }
     return test_interrupt_exit_code()
+}
+
+/// Mark an interrupted run as incomplete in its artifact index, then report
+/// the interrupt. A richer index already written by the orchestrator is kept.
+priv fn test_report_interrupted_run(layout: NativeArtifactLayout, seed: Option<i64>, root_json: bool, message: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let exists = std.sys.Fs.exists(layout.index_path.clone()) ?? false
+    if !exists {
+        let published: Option<str> = try {
+            Option.Some(native_publish_artifact_index(layout.clone(), "incomplete", [], [], native_preflight_paths(layout.clone()), [], [], seed, [])?)
+        } catch {
+            ArtifactPublishError { .. } => .None
+        }
+        if published is .None {
+            write_stderr("Could not mark interrupted artifacts incomplete at ${layout.index_path.clone()}\n")
+        }
+    }
+    write_stderr("Run interrupted: artifacts marked incomplete at ${layout.run_dir.clone()}\n")
+    return test_interrupt_failure(root_json, message.clone())
 }
 
 /// Failure raised by the `test` argument parser itself.
@@ -244,13 +275,13 @@ priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio
     }
 }
 
-/// Human report lines for one finished run (no artifact index is published).
-priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool, compact: bool, durations: Option<i64>) -> Vec<str> {
+/// Human report lines for one finished run.
+priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool, compact: bool, durations: Option<i64>, artifact_index_path: Option<str>) -> Vec<str> {
     let limit: Option<u64> = .None
     if durations is .Some(value) && value >= 0 {
         limit = .Some(value.to_u64())
     }
-    return native_human_result_lines(summary.clone(), Option.None, details.clone(), executed.clone().stdout, executed.clone().stderr, compact, limit, json_mode)
+    return native_human_result_lines(summary.clone(), artifact_index_path, details.clone(), executed.clone().stdout, executed.clone().stderr, compact, limit, json_mode)
 }
 
 /// Fail-fast warning printed after the report when dispatch stopped early.
@@ -501,9 +532,24 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             return test_interrupt_failure(root_json, message.clone())
         }
     }
-    // Protocol v4 preflight (FR-8).
+    // Run identity and artifact layout (FR-7, AC-7): claim the run directory
+    // before any artifact is produced so retention can recognize the run.
     let run_id = test_run_id()
-    let run_dir = test_run_dir(root.clone(), run_id.clone())
+    let layout = try {
+        native_artifact_layout_create(root.clone(), run_id.clone())?
+    } catch {
+        ArtifactPublishError { message } => {
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+        }
+    }
+    let _marker = try {
+        native_mark_run_started(layout.clone())?
+    } catch {
+        ArtifactPublishError { .. } => {
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not create the native run directory at ${layout.run_dir.clone()}", 2)
+        }
+    }
+    // Protocol v4 preflight (FR-8).
     let manifest = NativeManifest {
         protocol_version: native_protocol_version(),
         project_root: root.clone(),
@@ -512,13 +558,21 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
     }
     let preflight = try {
-        native_run_preflight_cached(root.clone(), manifest.clone(), godot.clone().path, godot.clone().version, run_dir.clone(), std.path.join(root.clone(), ".gd-tools/native/preflight-cache"), settings.clone().process_timeout_seconds, !options.clone().no_cache)?
+        native_run_preflight_cached(root.clone(), manifest.clone(), godot.clone().path, godot.clone().version, layout.preflight_dir.clone(), std.path.join(root.clone(), ".gd-tools/native/preflight-cache"), settings.clone().process_timeout_seconds, !options.clone().no_cache)?
     } catch {
         PreflightError { message, .. } => {
+            let published: Option<str> = try {
+                Option.Some(native_publish_artifact_index(layout.clone(), "error", [], [], native_preflight_paths(layout.clone()), [], [], .None, [])?)
+            } catch {
+                ArtifactPublishError { .. } => .None
+            }
+            if published is .None {
+                write_stderr("Could not publish the native artifact index after preflight failure\n")
+            }
             return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
         },
         NativeInterruptError { message } => {
-            return test_interrupt_failure(root_json, message.clone())
+            return test_report_interrupted_run(layout.clone(), .None, root_json, message.clone())
         }
     }
     if native_preflight_status_text(preflight.clone().result.status) != "ok" {
@@ -537,7 +591,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         suites = native_apply_random_order(merged.clone(), seed)
     }
     // Parallel suite execution (FR-2, FR-3, FR-5, FR-9, FR-17).
-    let ctx = native_run_context(root.clone(), godot.clone().path, run_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds)
+    let ctx = native_run_context_with_layout(root.clone(), godot.clone().path, layout.native_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds, layout.clone())
     let exec = native_execution_options(
         options.clone().parallel,
         options.clone().exitfirst,
@@ -551,10 +605,11 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         native_run_suites_with(suites.clone(), ctx.clone(), exec.clone())?
     } catch {
         NativeInterruptError { message } => {
-            return test_interrupt_failure(root_json, message.clone())
+            return test_report_interrupted_run(layout.clone(), effective_seed, root_json, message.clone())
         }
     }
     // Aggregation and the JUnit report (FR-11, FR-14).
+    let index_path = executed.clone().artifact_index_path ?? layout.index_path.clone()
     let details: Vec<NativeResultDetail> = []
     for outcome in executed.clone().tests {
         details.push(native_result_detail_from_test(outcome))
@@ -562,7 +617,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     let summary = native_result_summary(details.clone())
     let junit_path = test_junit_path(options.clone().junit_xml, root.clone())
     let junit_failure: Option<str> = try {
-        native_write_junit_xml(junit_path.clone(), details.clone(), summary.clone().duration, Option.None)?
+        native_write_junit_xml(junit_path.clone(), details.clone(), summary.clone().duration, Option.Some(index_path.clone()))?
         .None
     } catch {
         std.sys.IoError { kind, path } => .Some("${path.clone()}: ${std.sys.IoKind.message(kind)}")
@@ -572,7 +627,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     // Report (FR-15, FR-16). Infrastructure outranks a test failure, and the
     // oracle renders the report before the infrastructure failure.
-    let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, options.clone().durations)
+    let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, options.clone().durations, Option.Some(index_path.clone()))
     if effective_seed is .Some(seed) {
         report_lines.push("Random order: seed ${seed} (replay with --seed ${seed})")
     }
@@ -601,7 +656,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         if failure_raised {
             errors.push(envelope_error("TestFailureError", test_failure_message(summary.clone()), Option.None))
         }
-        let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), Option.None, Option.None, details.clone())
+        let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), Option.None, Option.Some(index_path.clone()), details.clone())
         write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync_warnings.clone(), errors.clone())))
     }
     return exit_code

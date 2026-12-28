@@ -512,30 +512,6 @@ def _additive_specs() -> tuple[dict[str, Any], ...]:
             "--watch",
         ),
         _deferred_spec(
-            "cli_rm9a_deferred_shard",
-            ["--json", "test", "--shard=1/2"],
-            "--shard is deferred to RM-9b and rejected as unknown.",
-            "--shard",
-        ),
-        _deferred_spec(
-            "cli_rm9a_deferred_random_order",
-            ["--json", "test", "--random-order"],
-            "--random-order is deferred to RM-9b and rejected as unknown.",
-            "--random-order",
-        ),
-        _deferred_spec(
-            "cli_rm9a_deferred_seed",
-            ["--json", "test", "--seed=7"],
-            "--seed is deferred to RM-9b and rejected as unknown.",
-            "--seed",
-        ),
-        _deferred_spec(
-            "cli_rm9a_deferred_snapshot_check",
-            ["--json", "test", "--snapshot-check"],
-            "--snapshot-check is deferred to RM-9b and rejected as unknown.",
-            "--snapshot-check",
-        ),
-        _deferred_spec(
             "cli_rm9a_deferred_changed",
             ["--json", "test", "--changed"],
             "--changed is deferred to RM-11 and rejected as unknown.",
@@ -885,10 +861,10 @@ class AdditiveOracleVectorTests(unittest.TestCase):
         )
 
     def test_existing_baseline_vectors_are_byte_stable(self) -> None:
-        """The pinned 20 baseline vectors stay intact and schema-compatible."""
+        """The pinned 19 baseline vectors stay intact and schema-compatible."""
         self.assertEqual(self.baseline["schema_version"],
                          TEST_RUNNER_SCHEMA_VERSION)
-        self.assertEqual(len(self.baseline["cli_vectors"]), 20)
+        self.assertEqual(len(self.baseline["cli_vectors"]), 19)
         self.assertEqual(
             self.baseline["summary"]["cli_vectors"],
             len(self.baseline["cli_vectors"]),
@@ -953,7 +929,7 @@ class AdditiveOracleVectorTests(unittest.TestCase):
             if specs[vector["id"]]["category"] == "flag_validation"
             and "native_expected" in specs[vector["id"]]
         ]
-        self.assertGreaterEqual(len(deferred), 5)
+        self.assertEqual(len(deferred), 3)
         for vector in deferred:
             expected = specs[vector["id"]]["native_expected"]
             self.assertEqual(vector["expected"], expected)
@@ -968,16 +944,16 @@ class AdditiveOracleVectorTests(unittest.TestCase):
                 expected["stderr"].removeprefix("Error: ").rstrip("\n"),
             )
         # The authored rejection format matches the pinned baseline's
-        # remaining deferred unknown-option vectors (--base, --watch, --shard);
+        # remaining deferred unknown-option vectors (--base, --watch);
         # the two legacy --parallel/--compact divergences were retired when
-        # those flags landed in RM-9a.
+        # those flags landed in RM-9a, and --shard was retired with RM-9b.
         baseline_deferred = [
             vector for vector in self.baseline["cli_vectors"]
             if vector["expected"]["stderr"].startswith(
                 "Error: No such option '"
             )
         ]
-        self.assertEqual(len(baseline_deferred), 3)
+        self.assertEqual(len(baseline_deferred), 2)
         for vector in baseline_deferred:
             self.assertEqual(vector["expected"]["exit_code"], 2)
             self.assertTrue(
@@ -1207,7 +1183,7 @@ class NativeRedProofRecorderTests(unittest.TestCase):
             proof["rm9b_total"],
             len(proof["rm9b_red_ids"]) + len(proof["rm9b_green_ids"]),
         )
-        self.assertEqual(proof["baseline"]["checked"], 20)
+        self.assertEqual(proof["baseline"]["checked"], 19)
         self.assertTrue((root / PROOF_REPORT).is_file())
 
 

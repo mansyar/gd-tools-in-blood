@@ -80,6 +80,20 @@ test "run dirs and junit paths follow the documented layout" {
     }
 }
 
+test "run ids are 32 lowercase hex characters" {
+    provide { std.sys.Clock.Live } {
+        let id = test_run_id()
+        cmd_check_eq(id.clone().len(), 32)
+        cmd_check_bool(native_valid_run_id(id.clone()))
+        let i: u64 = 0
+        while i < id.len() {
+            let b = std.text.byte(id, i)
+            cmd_check_bool((b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8))
+            i = i + 1
+        }
+    }
+}
+
 test "exit codes map run statuses and honour --no-exit-code" {
     cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, false), 0);
     cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, true), 0);

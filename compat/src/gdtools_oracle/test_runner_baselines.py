@@ -496,16 +496,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "native_expected": _native_unknown_option("--watch"),
         },
         {
-            "id": "cli_test_flag_shard_unknown",
-            "category": "flag_validation",
-            "description": "--shard is deferred and rejected as an unknown option.",
-            "fixture": _project_fixture(),
-            "cwd": "project",
-            "argv": ["--json", "test", "--shard", "0/2"],
-            "compare": pass_exact,
-            "native_expected": _native_unknown_option("--shard"),
-        },
-        {
             "id": "cli_test_flag_parallel_unknown",
             "category": "flag_validation",
             "description": (

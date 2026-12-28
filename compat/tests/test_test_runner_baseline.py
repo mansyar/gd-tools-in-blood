@@ -119,7 +119,6 @@ class TestRunnerBaselineTests(unittest.TestCase):
         deferred_flags = (
             "cli_test_flag_base_unknown",
             "cli_test_flag_watch_unknown",
-            "cli_test_flag_shard_unknown",
         )
         for vector_id in deferred_flags:
             with self.subTest(vector_id=vector_id):
