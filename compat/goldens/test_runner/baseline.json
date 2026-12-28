@@ -56,14 +56,13 @@
       },
       "cwd": "project",
       "description": "Passing native run emits a JSON envelope and JUnit XML.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 0,
-        "stderr": "[OK] All 2 test(s) passed.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
       },
       "expected_files": {
-        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
+        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><properties><property name=\"artifact_index\" value=\"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\" /></properties><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
       },
       "fixture": {
         "dirs": [],
@@ -92,11 +91,10 @@
       },
       "cwd": "project",
       "description": "Failing native run reports a compact failure shape.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 1,
-        "stderr": "✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\nError: 1 test(s) failed\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 1, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": [{\"code\": \"TestFailureError\", \"message\": \"1 test(s) failed\", \"hint\": null}]}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\nError: 1 test(s) failed\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 1, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": [{\"code\": \"TestFailureError\", \"message\": \"1 test(s) failed\", \"hint\": null}]}\n"
       },
       "fixture": {
         "dirs": [],
@@ -127,14 +125,13 @@
       },
       "cwd": "project",
       "description": "Skipped and flaky tests map to JSON and JUnit properties.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 0,
-        "stderr": "Flaky tests (1):\n  SkipFlakySuite.test_flaky passed on attempt 2\n    first attempt fails\n[OK] All 1 test(s) passed, 1 skipped.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 1, \"failed\": 0, \"skipped\": 1, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\nFlaky tests (1):\n  SkipFlakySuite.test_flaky passed on attempt 2\n    first attempt fails\n[OK] All 1 test(s) passed, 1 skipped.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 1, \"failed\": 0, \"skipped\": 1, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
       },
       "expected_files": {
-        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"1\" time=\"0.020000\"><testcase classname=\"SkipFlakySuite\" name=\"test_skipped\" time=\"0.010000\"><skipped message=\"no network in sandbox\" /></testcase><testcase classname=\"SkipFlakySuite\" name=\"test_flaky\" time=\"0.010000\"><properties><property name=\"flaky\" value=\"true\" /><property name=\"attempts\" value=\"2\" /></properties></testcase></testsuite></testsuites>"
+        "project/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"1\" time=\"0.020000\"><properties><property name=\"artifact_index\" value=\"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\" /></properties><testcase classname=\"SkipFlakySuite\" name=\"test_skipped\" time=\"0.010000\"><skipped message=\"no network in sandbox\" /></testcase><testcase classname=\"SkipFlakySuite\" name=\"test_flaky\" time=\"0.010000\"><properties><property name=\"flaky\" value=\"true\" /><property name=\"attempts\" value=\"2\" /></properties></testcase></testsuite></testsuites>"
       },
       "fixture": {
         "dirs": [],
@@ -164,11 +161,10 @@
       },
       "cwd": "project",
       "description": "--no-exit-code keeps exit 0 while reporting failed tests.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 0,
-        "stderr": "✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": []}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n✗ FailSuite.test_fail: expected 2, got 1\nDiagnostics: {\"actual\": \"1\", \"expected\": \"2\"}\n1 failed, 1 passed, 0 skipped\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"failed\", \"total\": 2, \"passed\": 1, \"failed\": 1, \"skipped\": 0, \"duration\": 0.03, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": [{\"suite\": \"FailSuite\", \"test\": \"test_fail\", \"message\": \"expected 2, got 1\", \"snippet\": \"expected 2, got 1\"}]}, \"warnings\": [], \"errors\": []}\n"
       },
       "fixture": {
         "dirs": [],
@@ -199,11 +195,10 @@
       },
       "cwd": "project",
       "description": "Exact --suite filter selects one suite.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 0,
-        "stderr": "[OK] All 2 test(s) passed.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
       },
       "fixture": {
         "dirs": [],
@@ -495,10 +490,9 @@
       },
       "cwd": "project",
       "description": "A suite-level engine error exits 2 with a zeroed payload.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 2,
-        "stderr": "✗ ErrorSuite.test_one: runner exploded\n1 failed, 0 passed, 0 skipped\nError: runner exploded\n",
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n✗ ErrorSuite.test_one: runner exploded\n1 failed, 0 passed, 0 skipped\nError: runner exploded\n",
         "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {\"status\": \"error\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": []}, \"warnings\": [], \"errors\": [{\"code\": \"GdToolsError\", \"message\": \"runner exploded\", \"hint\": null}]}\n"
       },
       "fixture": {
@@ -692,14 +686,13 @@
       },
       "cwd": "project",
       "description": "test syncs the native addon and writes the default JUnit report.",
-      "divergence": "the artifact index is never published: `artifact_index_path` stays null, no `Run artifacts:` line is printed, and the JUnit report omits the `artifact_index` property (RM-9)",
       "expected": {
         "exit_code": 0,
-        "stderr": "[OK] All 2 test(s) passed.\n",
-        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": null, \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
+        "stderr": "Run artifacts: <TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\n[OK] All 2 test(s) passed.\n",
+        "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": true, \"exit_code\": 0, \"data\": {\"status\": \"passed\", \"total\": 2, \"passed\": 2, \"failed\": 0, \"skipped\": 0, \"duration\": 0.02, \"junit_xml_path\": \"<TEMP_DIR>/work/project/.gd-tools/results.xml\", \"coverage_data_path\": null, \"artifact_index_path\": \"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\", \"failures\": []}, \"warnings\": [], \"errors\": []}\n"
       },
       "expected_files": {
-        "project/.gd-tools/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
+        "project/.gd-tools/results.xml": "<?xml version='1.0' encoding='utf-8'?>\n<testsuites><testsuite name=\"gd-tools-native\" tests=\"2\" failures=\"0\" skipped=\"0\" time=\"0.020000\"><properties><property name=\"artifact_index\" value=\"<TEMP_DIR>/work/project/.gd-tools/artifacts/<RUN_ID>/artifacts.json\" /></properties><testcase classname=\"PassSuite\" name=\"test_one\" time=\"0.010000\" /><testcase classname=\"PassSuite\" name=\"test_two\" time=\"0.010000\" /></testsuite></testsuites>"
       },
       "fixture": {
         "dirs": [],

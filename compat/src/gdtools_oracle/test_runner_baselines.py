@@ -271,11 +271,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
         files={"project/test/skip_suite.gd": skip_suite},
     )
     pass_exact = {"stdout": "exact", "stderr": "exact"}
-    artifact_divergence = (
-        "the artifact index is never published: `artifact_index_path` stays "
-        "null, no `Run artifacts:` line is printed, and the JUnit report "
-        "omits the `artifact_index` property (RM-9)"
-    )
     return (
         {
             "id": "cli_test_json_pass_junit",
@@ -293,7 +288,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             ],
             "compare": pass_exact,
             "expected_files": ["project/results.xml"],
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_json_fail",
@@ -305,7 +299,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test"],
             "compare": pass_exact,
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_json_skip_flaky_junit",
@@ -323,7 +316,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             ],
             "compare": pass_exact,
             "expected_files": ["project/results.xml"],
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_no_exit_code_failure",
@@ -335,7 +327,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test", "--no-exit-code"],
             "compare": pass_exact,
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_suite_filter",
@@ -345,7 +336,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test", "--suite", "PassSuite"],
             "compare": pass_exact,
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_tag_filter_no_match",
@@ -484,7 +474,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "cwd": "project",
             "argv": ["--json", "test"],
             "compare": pass_exact,
-            "divergence": artifact_divergence,
         },
         {
             "id": "cli_test_flag_base_unknown",
@@ -552,7 +541,6 @@ def _cli_vector_specs() -> tuple[dict[str, Any], ...]:
             "argv": ["--json", "test"],
             "compare": pass_exact,
             "expected_files": ["project/.gd-tools/results.xml"],
-            "divergence": artifact_divergence,
             "verify_addon": True,
         },
     )
