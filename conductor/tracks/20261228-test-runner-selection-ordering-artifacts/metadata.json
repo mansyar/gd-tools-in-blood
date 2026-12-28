@@ -2,13 +2,13 @@
   "id": "20261228-test-runner-selection-ordering-artifacts",
   "title": "Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261227-test-runner-execution-parity"
   ],
   "created_at": "2026-12-28T06:50:38Z",
-  "updated_at": "2026-12-28T06:50:38Z",
+  "updated_at": "2026-12-28T07:36:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20261228-test-runner-selection-ordering-artifacts",
