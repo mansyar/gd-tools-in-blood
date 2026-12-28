@@ -1,6 +1,7 @@
 namespace gdtools;
 
 /// A single lint finding rendered by every report format.
+@derive(std.Json)
 pub struct LintIssue {
     pub file: str,
     pub line: u64,
@@ -10,7 +11,7 @@ pub struct LintIssue {
     pub severity: str
 }
 
-/// Aggregated result of one deterministic serial lint run.
+/// Aggregated result of one deterministic lint run.
 pub struct LintRunResult {
     pub files_checked: u64,
     pub errors: Vec<LintIssue>,
@@ -33,6 +34,45 @@ priv enum LintSourceRead {
 priv struct LintRunOutcome {
     priv result: LintRunResult,
     priv warnings: Vec<str>
+}
+
+/// Schema of every persisted lint issue-list cache entry.
+priv const LINT_CACHE_SCHEMA_VERSION: u64 = 1
+
+/// Upper bound on default lint workers, matching upstream's min(8, cpu_count).
+priv const LINT_MAX_DEFAULT_JOBS: u64 = 8
+
+/// Minimum count of uncached files before dispatching to worker chunks.
+priv const LINT_MIN_FILES_FOR_WORKERS: u64 = 4
+
+/// Minimum total uncached bytes before dispatching to worker chunks.
+priv const LINT_MIN_BYTES_FOR_WORKERS: u64 = 32768
+
+/// Runtime options shared by one lint run.
+priv struct LintRunOptions {
+    pub jobs: u64,
+    pub use_cache: bool,
+    pub cache_root: str
+}
+
+/// Outcome of linting or skipping one discovered file.
+priv struct LintFileOutcome {
+    priv issues: Vec<LintIssue>,
+    priv warning: str,
+    priv counted: bool
+}
+
+/// Already-read source for one uncached file, dispatched to a worker chunk.
+priv struct LintWorkItem {
+    priv display_path: str,
+    priv source: str
+}
+
+/// Per-file cache resolution and optional work for one discovered file.
+priv struct LintPreparedFile {
+    priv outcome: Option<LintFileOutcome>,
+    priv work: Option<LintWorkItem>,
+    priv target: Option<ToolCacheKey>
 }
 
 priv fn resolve_lint_path(path: str, cwd: str) -> str {
@@ -492,49 +532,384 @@ priv fn syntax_error_issue(file: str, error: gdtoolkit.SyntaxErrorInfo) -> LintI
     }
 }
 
-/// Lint discovered files in discovery order, serially. Unreadable and
-/// non-UTF-8 files are skipped with a warning and are not counted as checked.
+/// Append one canonical field to the whole-config hash input.
+priv fn push_lint_hash_field(mut out: std.text.Builder, name: str, value: str) {
+    out.push_str(name)
+    out.push_str("=")
+    out.push_str(value)
+    out.push_str("\n")
+}
+
+/// Stable SHA-256 of the whole resolved gdlint config. Set-valued entries
+/// (`disable`, `excluded_directories`) are sorted so the hash is independent
+/// of YAML insertion order and hash seeds, while ordered lists stay ordered.
+priv fn lint_config_hash(config: gdtoolkit.LintConfig) -> str {
+    let out = std.text.Builder.new()
+    let disable = config.disable.clone()
+    disable.sort()
+    push_lint_hash_field(mut out, "disable", std.json.encode(disable))
+    push_lint_hash_field(mut out, "function_name", std.json.encode(config.function_name.clone()))
+    push_lint_hash_field(mut out, "class_name", std.json.encode(config.class_name.clone()))
+    push_lint_hash_field(mut out, "sub_class_name", std.json.encode(config.sub_class_name.clone()))
+    push_lint_hash_field(mut out, "signal_name", std.json.encode(config.signal_name.clone()))
+    push_lint_hash_field(mut out, "class_variable_name", std.json.encode(config.class_variable_name.clone()))
+    push_lint_hash_field(mut out, "class_load_variable_name", std.json.encode(config.class_load_variable_name.clone()))
+    push_lint_hash_field(mut out, "function_variable_name", std.json.encode(config.function_variable_name.clone()))
+    push_lint_hash_field(mut out, "function_preload_variable_name", std.json.encode(config.function_preload_variable_name.clone()))
+    push_lint_hash_field(mut out, "function_argument_name", std.json.encode(config.function_argument_name.clone()))
+    push_lint_hash_field(mut out, "loop_variable_name", std.json.encode(config.loop_variable_name.clone()))
+    push_lint_hash_field(mut out, "enum_name", std.json.encode(config.enum_name.clone()))
+    push_lint_hash_field(mut out, "enum_element_name", std.json.encode(config.enum_element_name.clone()))
+    push_lint_hash_field(mut out, "constant_name", std.json.encode(config.constant_name.clone()))
+    push_lint_hash_field(mut out, "load_constant_name", std.json.encode(config.load_constant_name.clone()))
+    push_lint_hash_field(mut out, "duplicated_load", std.json.encode(config.duplicated_load))
+    push_lint_hash_field(mut out, "expression_not_assigned", std.json.encode(config.expression_not_assigned))
+    push_lint_hash_field(mut out, "unnecessary_pass", std.json.encode(config.unnecessary_pass))
+    push_lint_hash_field(mut out, "unused_argument", std.json.encode(config.unused_argument))
+    push_lint_hash_field(mut out, "unused_variable", std.json.encode(config.unused_variable))
+    push_lint_hash_field(mut out, "comparison_with_itself", std.json.encode(config.comparison_with_itself))
+    push_lint_hash_field(mut out, "class_definitions_order", std.json.encode(config.class_definitions_order.clone()))
+    push_lint_hash_field(mut out, "max_returns", std.json.encode(config.max_returns))
+    push_lint_hash_field(mut out, "max_public_methods", std.json.encode(config.max_public_methods))
+    push_lint_hash_field(mut out, "function_arguments_number", std.json.encode(config.function_arguments_number))
+    push_lint_hash_field(mut out, "max_file_lines", std.json.encode(config.max_file_lines))
+    push_lint_hash_field(mut out, "trailing_whitespace", std.json.encode(config.trailing_whitespace))
+    push_lint_hash_field(mut out, "max_line_length", std.json.encode(config.max_line_length))
+    push_lint_hash_field(mut out, "tab_characters", std.json.encode(config.tab_characters))
+    let excluded = config.excluded_directories.clone()
+    excluded.sort()
+    push_lint_hash_field(mut out, "excluded_directories", std.json.encode(excluded))
+    push_lint_hash_field(mut out, "mixed_tabs_and_spaces", std.json.encode(config.mixed_tabs_and_spaces))
+    push_lint_hash_field(mut out, "no_elif_return", std.json.encode(config.no_elif_return))
+    push_lint_hash_field(mut out, "no_else_return", std.json.encode(config.no_else_return))
+    cache_hash_text(out.finish())
+}
+
+/// Identity binding a lint cache entry to schema 1, both tool versions, and
+/// the normalized config hash. Any change invalidates every cached entry.
+priv fn lint_cache_identity(move config_hash: str) -> str {
+    tool_cache_identity([
+        "gd-tools",
+        release_version(),
+        "gdtoolkit",
+        "0.1.0",
+        "lint",
+        "schema-1",
+        config_hash
+    ])
+}
+
+/// Resolve a cached issue list for one file, rebinding issue paths to the
+/// display path of the current invocation. A SHA-256 fallback hit refreshes
+/// its stored stat signature; a stat-only hit never rewrites the cache.
+priv fn lint_hydrate_hit(entry: ToolCacheEntry, display_path: str) -> Option<Vec<LintIssue>> {
+    let decoded: Option<Vec<LintIssue>> = tool_cache_decode(entry.payload)
+    if decoded is .None {
+        return .None
+    }
+    let cached = decoded ?? []
+    let bound: Vec<LintIssue> = []
+    for i in 0..cached.len() {
+        let issue = cached[i].clone()
+        bound.push(LintIssue {
+            file: display_path.clone(),
+            line: issue.line,
+            column: issue.column,
+            rule: issue.rule.clone(),
+            message: issue.message.clone(),
+            severity: issue.severity.clone()
+        })
+    }
+    .Some(bound)
+}
+
+/// Prepare one discovered file: resolve its cache hit (if enabled), otherwise
+/// read its source once into a work item. Unreadable and non-UTF-8 files are
+/// turned into skip warnings without invoking the linter.
+priv fn lint_prepare_file(
+    display_path: str,
+    cwd: str,
+    cache_root: str,
+    identity: str,
+    use_cache: bool
+) -> LintPreparedFile needs { std.sys.Fs } {
+    let full_path = resolve_lint_path(display_path.clone(), cwd.clone())
+    let target: Option<ToolCacheKey> = .None
+    if use_cache {
+        let source = ToolCacheSource {
+            path: full_path.clone(),
+            identity: identity.clone()
+        }
+        let key = tool_cache_key(cache_root.clone(), "lint", move source)
+        if key is .Some(resolved) {
+            match tool_cache_lookup(resolved.clone()) {
+                ToolCacheLookup.Hit { entry, fast } => {
+                    let hydrated = lint_hydrate_hit(entry, display_path.clone())
+                    if hydrated is .Some(issues) {
+                        if !fast {
+                            tool_cache_put(resolved.clone(), tool_cache_encode(issues.clone()))
+                        }
+                        return LintPreparedFile {
+                            outcome: .Some(LintFileOutcome {
+                                issues: issues,
+                                warning: "",
+                                counted: true
+                            }),
+                            work: .None,
+                            target: .None
+                        }
+                    }
+                }
+                ToolCacheLookup.Miss => {}
+            }
+            target = key
+        }
+    }
+
+    match read_lint_source(display_path.clone(), full_path) {
+        LintSourceRead.Skip(warning) => LintPreparedFile {
+            outcome: .Some(LintFileOutcome {
+                issues: [],
+                warning: warning,
+                counted: false
+            }),
+            work: .None,
+            target: .None
+        },
+        LintSourceRead.Read(source) => LintPreparedFile {
+            outcome: .None,
+            work: .Some(LintWorkItem {
+                display_path: display_path.clone(),
+                source: source
+            }),
+            target: target
+        }
+    }
+}
+
+/// Lint one already-read work item and map parser errors to issues.
+priv fn lint_lint_item(item: LintWorkItem, config: gdtoolkit.LintConfig) -> LintFileOutcome {
+    match gdtoolkit.lint_code(item.source, config) {
+        gdtoolkit.LintResult.Ok { issues: found } => {
+            let mapped: Vec<LintIssue> = []
+            for i in 0..found.len() {
+                let issue = found[i].clone()
+                mapped.push(LintIssue {
+                    file: item.display_path.clone(),
+                    line: issue.line,
+                    column: issue.column,
+                    rule: issue.rule.clone(),
+                    message: issue.message.clone(),
+                    severity: issue.severity.clone()
+                })
+            }
+            LintFileOutcome {
+                issues: mapped,
+                warning: "",
+                counted: true
+            }
+        }
+        gdtoolkit.LintResult.SyntaxError { error: parse_error } => LintFileOutcome {
+            issues: [syntax_error_issue(item.display_path.clone(), parse_error)],
+            warning: "",
+            counted: true
+        },
+        gdtoolkit.LintResult.ConfigError { error: cfg_error } => LintFileOutcome {
+            issues: [],
+            warning: "Warning: Skipping ${item.display_path}: ${cfg_error.message}",
+            counted: true
+        }
+    }
+}
+
+/// Split work into contiguous, near-even chunks in discovery order.
+priv fn lint_chunk_work(items: Vec<LintWorkItem>, chunks: u64) -> Vec<Vec<LintWorkItem>> {
+    if items.len() == 0 {
+        return []
+    }
+    let count = std.num.max(1u64, std.num.min(chunks, items.len()))
+    let size = items.len() / count
+    let remainder = items.len() % count
+    let groups: Vec<Vec<LintWorkItem>> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let end = start + size + if i < remainder { 1u64 } else { 0u64 }
+        groups.push(items.slice(start, end))
+        start = end
+        i += 1u64
+    }
+    groups
+}
+
+/// Lint one chunk of work items in order.
+priv fn lint_lint_chunk(items: Vec<LintWorkItem>, config: gdtoolkit.LintConfig) -> Vec<LintFileOutcome> {
+    let results: Vec<LintFileOutcome> = []
+    for i in 0..items.len() {
+        results.push(lint_lint_item(items[i], config))
+    }
+    results
+}
+
+/// Lint one chunk while holding the shared parser lock.
+priv fn lint_locked_chunk(
+    lock: std.sync.Shared<std.sync.Mutex<u64>>,
+    chunks: Vec<Vec<LintWorkItem>>,
+    i: u64,
+    config: gdtoolkit.LintConfig
+) -> Vec<LintFileOutcome> {
+    std.sync.Shared.with_mutex(lock, { mut _guard =>
+        lint_lint_chunk(chunks[i], config)
+    })
+}
+
+/// Dispatch chunks to bounded deterministic workers with an explicit parser
+/// lock, returning chunk outcomes in chunk order for aggregation.
+priv fn lint_dispatch_chunks(
+    chunks: Vec<Vec<LintWorkItem>>,
+    config: gdtoolkit.LintConfig,
+    workers: u64
+) -> Vec<Vec<LintFileOutcome>> needs { std.tasks.Tasks } {
+    let parse_lock = std.sync.Shared.new_mutex(0u64)
+    let results = std.tasks.for_n_bounded(chunks.len(), workers, { (i: u64) -> Vec<LintFileOutcome> =>
+        lint_locked_chunk(parse_lock, chunks, i, config)
+    })
+    std.sync.Shared.release_mutex(move parse_lock)
+    results
+}
+
+/// Directory of one path resolved against `cwd`, used to derive the cache
+/// root outside a Godot project.
+priv fn lint_path_directory(path: str, cwd: str) -> str needs { std.sys.Fs } {
+    let full = resolve_lint_path(path, cwd.clone())
+    if path_is_dir(full.clone()) {
+        return full
+    }
+    try {
+        std.path.parent(full)?
+    } catch {
+        std.NotFound { .. } => cwd
+    }
+}
+
+/// Common ancestor of discovered paths, falling back to `cwd` (mirrors
+/// upstream `_fallback_cache_root`).
+priv fn lint_common_cache_root(paths: Vec<str>, move cwd: str) -> str needs { std.sys.Fs } {
+    if paths.len() == 0 {
+        return cwd
+    }
+    let common = lint_path_directory(paths[0].clone(), cwd)
+    let i: u64 = 1
+    while i < paths.len() {
+        let other = lint_path_directory(paths[i].clone(), cwd)
+        while other != common && !std.text.starts_with(other, "${common}/") {
+            let parent_opt: Option<str> = try {
+                Option.Some(std.path.parent(common)?)
+            } catch {
+                std.NotFound { .. } => .None
+            }
+            if parent_opt is .None {
+                return cwd
+            }
+            common = parent_opt ?? common
+        }
+        i += 1u64
+    }
+    common
+}
+
+/// Lint discovered files in discovery order with versioned issue-list caching
+/// and threshold-gated parallel dispatch. Unreadable and non-UTF-8 files are
+/// skipped with a warning and are not counted as checked.
 priv fn run_lint_files(
     lint_config: gdtoolkit.LintConfig,
     paths: Vec<str>,
     excludes: Vec<str>,
-    cwd: str
+    cwd: str,
+    options: LintRunOptions
 ) -> LintRunOutcome needs { std.sys.Fs } {
     let files = discover_gd_files_many_in(paths.clone(), Option.Some(excludes.clone()), cwd.clone())
+    let cache_root = if options.cache_root.len() > 0 {
+        options.cache_root.clone()
+    } else {
+        lint_common_cache_root(paths.clone(), cwd.clone())
+    }
+    let identity = lint_cache_identity(lint_config_hash(lint_config.clone()))
+    let prepared: Vec<LintPreparedFile> = []
+    for i in 0..files.len() {
+        prepared.push(lint_prepare_file(
+            files[i],
+            cwd,
+            cache_root,
+            identity,
+            options.use_cache
+        ))
+    }
+
+    let work: Vec<LintWorkItem> = []
+    for i in 0..prepared.len() {
+        if prepared[i].work is .Some(item) {
+            work.push(item.clone())
+        }
+    }
+
+    let outcomes_by_work: Vec<LintFileOutcome> = []
+    if work.len() > 0 {
+        let total_bytes: u64 = 0
+        for i in 0..work.len() {
+            total_bytes += work[i].source.len()
+        }
+        if options.jobs > 1u64
+            && work.len() >= LINT_MIN_FILES_FOR_WORKERS
+            && total_bytes >= LINT_MIN_BYTES_FOR_WORKERS
+        {
+            let workers = std.num.min(options.jobs, work.len())
+            let chunks = lint_chunk_work(work, workers)
+            let chunk_results = provide { std.tasks.Tasks.Deterministic } {
+                lint_dispatch_chunks(chunks, lint_config, workers)
+            }
+            for i in 0..chunk_results.len() {
+                let part = chunk_results[i].clone()
+                for j in 0..part.len() {
+                    outcomes_by_work.push(part[j].clone())
+                }
+            }
+        } else {
+            for i in 0..work.len() {
+                outcomes_by_work.push(lint_lint_item(work[i], lint_config))
+            }
+        }
+    }
+
+    let work_index: u64 = 0
+    for i in 0..prepared.len() {
+        if prepared[i].work is .Some(_) {
+            prepared[i].outcome = .Some(outcomes_by_work[work_index].clone())
+            work_index += 1u64
+        }
+    }
+
     let errors: Vec<LintIssue> = []
     let warnings: Vec<str> = []
     let checked: u64 = 0
-    for i in 0..files.len() {
-        let file = files[i].clone()
-        let full_file = resolve_lint_path(file, cwd)
-        match read_lint_source(file.clone(), full_file.clone()) {
-            LintSourceRead.Skip(warning) => {
-                warnings.push(warning)
-            }
-            LintSourceRead.Read(source) => {
-                checked = checked + 1
-                match gdtoolkit.lint_code(source, lint_config) {
-                    gdtoolkit.LintResult.Ok { issues: found } => {
-                        for j in 0..found.len() {
-                            let issue = found[j].clone()
-                            errors.push(LintIssue {
-                                file: file.clone(),
-                                line: issue.line,
-                                column: issue.column,
-                                rule: issue.rule.clone(),
-                                message: issue.message.clone(),
-                                severity: issue.severity.clone()
-                            })
-                        }
-                    }
-                    gdtoolkit.LintResult.SyntaxError { error: parse_error } => {
-                        errors.push(syntax_error_issue(file.clone(), parse_error.clone()))
-                    }
-                    gdtoolkit.LintResult.ConfigError { error: cfg_error } => {
-                        warnings.push("Warning: Skipping $file: ${cfg_error.message}")
-                    }
-                }
-            }
+    for i in 0..prepared.len() {
+        let outcome = prepared[i].outcome ?? LintFileOutcome {
+            issues: [],
+            warning: "",
+            counted: false
+        }
+        if outcome.warning.len() > 0 {
+            warnings.push(outcome.warning.clone())
+        }
+        if outcome.counted {
+            checked = checked + 1
+        }
+        for j in 0..outcome.issues.len() {
+            errors.push(outcome.issues[j].clone())
+        }
+        if prepared[i].target is .Some(target) && outcome.warning.len() == 0 {
+            let payload = tool_cache_encode(outcome.issues.clone())
+            tool_cache_put(target.clone(), payload)
         }
     }
     let result_warnings: Vec<LintIssue> = []
@@ -547,3 +922,4 @@ priv fn run_lint_files(
         warnings: warnings
     }
 }
+

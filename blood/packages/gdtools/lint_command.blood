@@ -32,8 +32,8 @@ Options:
   --fix                           Accepted for compatibility; gdlint is
                                   read-only.
   --lint-config PATH              Path to a gdlint configuration file.
-  -j, --jobs INTEGER              Worker count to validate (execution is
-                                  deterministic serial).
+  -j, --jobs INTEGER              Number of parallel lint workers (default:
+                                  up to 8).
   --no-cache                      Disable the lint result cache.
   --help                          Show this message and exit.
 "##
@@ -347,6 +347,24 @@ priv fn emit_lint_report(report_format: str, result: LintRunResult, root_json: b
     return
 }
 
+/// Job precedence: `--jobs`/`-j` > `lint.jobs` > `min(8, cpu_count or 1)`
+/// (the CPU count is capped at 8 without querying libc in Blood).
+priv fn lint_effective_jobs(options: LintCommandOptions, gd_config: GdToolsConfig) -> u64 {
+    let jobs = LINT_MAX_DEFAULT_JOBS
+    if gd_config.lint.jobs is .Some(configured) && configured > 0i64 {
+        jobs = configured.to_u64()
+    }
+    if options.jobs is .Some(requested) {
+        jobs = requested.to_u64()
+    }
+    jobs
+}
+
+/// Cache is disabled by `--no-cache`, `--fix`, or `lint.cache = false`.
+priv fn lint_use_cache(options: LintCommandOptions, gd_config: GdToolsConfig) -> bool {
+    !options.no_cache && !options.fix && gd_config.lint.cache
+}
+
 priv fn run_lint_pipeline(options: LintCommandOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let root_json = options.root_json
     if options.fix {
@@ -391,7 +409,19 @@ priv fn run_lint_pipeline(options: LintCommandOptions) -> u8 needs { std.sys.Fs,
         }
     }
 
-    let outcome = run_lint_files(lint_config, paths, gd_config.lint.exclude.clone(), cwd)
+    let jobs = lint_effective_jobs(options, gd_config)
+    let use_cache = lint_use_cache(options, gd_config)
+    let cache_root = if project_root is .Some(root_path) {
+        root_path.clone()
+    } else {
+        ""
+    }
+    let run_options = LintRunOptions {
+        jobs: jobs,
+        use_cache: use_cache,
+        cache_root: cache_root
+    }
+    let outcome = run_lint_files(lint_config, paths, gd_config.lint.exclude.clone(), cwd, run_options)
     for i in 0..outcome.warnings.len() {
         write_stderr("${outcome.warnings[i].clone()}\n")
     }
@@ -411,7 +441,7 @@ priv fn run_lint_pipeline(options: LintCommandOptions) -> u8 needs { std.sys.Fs,
     exit_code
 }
 
-/// The `lint` command: parse leaf arguments, then run the deterministic serial
+/// The `lint` command: parse leaf arguments, then run the deterministic
 /// pipeline.
 priv fn run_lint_command(
     root_json: bool,
