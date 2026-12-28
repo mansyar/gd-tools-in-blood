@@ -1078,12 +1078,131 @@ priv fn native_flaky_lines(details: Vec<NativeResultDetail>) -> Vec<str> {
     return lines
 }
 
+/// Snapshot counts from one test's diagnostics: written, updated, matched, failed.
+priv fn native_snapshot_detail_counts(diagnostics: std.json.Value) -> (u64, u64, u64, u64) {
+    if !diagnostics.clone().is_object() {
+        return (0, 0, 0, 0)
+    }
+    let parsed: Option<(u64, u64, u64, u64)> = try {
+        let written = protocol_field_array(diagnostics.clone(), "snapshots_written", "snapshots_written")?.len()
+        let updated = protocol_field_array(diagnostics.clone(), "snapshots_updated", "snapshots_updated")?.len()
+        let matched_value = protocol_optional_i64(diagnostics.clone(), "snapshots_matched", "snapshots_matched")?.unwrap_or(0)
+        let matched = if matched_value > 0 { matched_value.to_u64() } else { 0 }
+        let failed: u64 = 0
+        for failure in protocol_field_array(diagnostics.clone(), "failures", "failures")? {
+            if failure.clone().is_object() {
+                match protocol_optional_str(failure.clone(), "assertion", "assertion")? {
+                    .Some(assertion) => {
+                        if assertion == "assert_snapshot" {
+                            failed = failed + 1
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        Option.Some((written, updated, matched, failed))
+    } catch {
+        ProtocolError { .. } => .None
+    }
+    return parsed.unwrap_or((0, 0, 0, 0))
+}
+
+/// Sorted names of child directories or `.snap` files in `path`.
+priv fn native_snapshot_entry_names(path: str, dirs: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(path)?
+    let names: Vec<str> = []
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i].clone()
+        let is_dir = entry.kind is std.sys.FileKind.Dir
+        if (dirs && is_dir) || (!dirs && !is_dir && entry.name.ends_with(".snap")) {
+            names.push(entry.name)
+        }
+        i = i + 1
+    }
+    names.sort()
+    return names
+}
+
+/// `Snapshots:` line and obsolete snapshot block, in the upstream position
+/// between `Run artifacts:` and the flaky panel. Filtered runs suppress the
+/// obsolete scan so skipped tests are not reported as stale.
+priv fn native_snapshot_summary_lines(details: Vec<NativeResultDetail>, project_root: str, filtered: bool) -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = []
+    let written: u64 = 0
+    let updated: u64 = 0
+    let matched: u64 = 0
+    let failed: u64 = 0
+    let ran_suites: Vec<str> = []
+    let run_keys: Vec<(str, str)> = []
+    for detail in details.clone() {
+        let counts = native_snapshot_detail_counts(detail.diagnostics.clone())
+        written = written + counts.0
+        updated = updated + counts.1
+        matched = matched + counts.2
+        failed = failed + counts.3
+        if !ran_suites.contains(detail.suite.clone()) {
+            ran_suites.push(detail.suite.clone())
+        }
+        let key = (detail.suite.clone(), detail.name.clone())
+        if !run_keys.contains(key.clone()) {
+            run_keys.push(key.clone())
+        }
+    }
+    let obsolete: Vec<str> = []
+    if !filtered {
+        let snapshots_dir = std.path.join(std.path.join(project_root.clone(), ".gd-tools"), "snapshots")
+        let suite_names: Vec<str> = try {
+            native_snapshot_entry_names(snapshots_dir.clone(), true)?
+        } catch {
+            std.sys.IoError { .. } => []
+        }
+        for suite in suite_names.clone() {
+            if !ran_suites.contains(suite.clone()) {
+                continue
+            }
+            let suite_dir = "${snapshots_dir}/${suite}"
+            let test_names: Vec<str> = try {
+                native_snapshot_entry_names(suite_dir.clone(), true)?
+            } catch {
+                std.sys.IoError { .. } => []
+            }
+            for test_name in test_names.clone() {
+                if run_keys.contains((suite.clone(), test_name.clone())) {
+                    continue
+                }
+                let test_dir = "${suite_dir}/${test_name}"
+                let files: Vec<str> = try {
+                    native_snapshot_entry_names(test_dir.clone(), false)?
+                } catch {
+                    std.sys.IoError { .. } => []
+                }
+                for file in files.clone() {
+                    obsolete.push("${suite}/${test_name}/${file}")
+                }
+            }
+        }
+    }
+    if written == 0 && updated == 0 && matched == 0 && failed == 0 && obsolete.len() == 0 {
+        return lines
+    }
+    lines.push("Snapshots: ${written} written, ${updated} updated, ${matched} matched, ${failed} failed")
+    if obsolete.len() > 0 {
+        lines.push("Obsolete snapshots (not touched by this run):")
+        for path in obsolete.clone() {
+            lines.push(path.clone())
+        }
+    }
+    return lines
+}
+
 /// Full human-readable result report.
 ///
 /// The oracle suppresses the summary table in JSON mode and prints the Godot
 /// stream sections only when they captured something; the flaky panel and the
 /// `[OK] ` success prefix are part of the report in both modes.
-priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: Option<u64>, json_mode: bool) -> Vec<str> {
+priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_path: Option<str>, details: Vec<NativeResultDetail>, godot_stdout: str, godot_stderr: str, compact: bool, duration_limit: Option<u64>, json_mode: bool, project_root: str, filtered: bool) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     if compact {
         lines.push(native_human_summary_line(summary.clone()))
@@ -1097,6 +1216,12 @@ priv fn native_human_result_lines(summary: NativeResultSummary, artifact_index_p
     }
     if artifact_index_path is .Some(path) {
         lines.push("Run artifacts: ${path.clone()}")
+    }
+    let snapshots = native_snapshot_summary_lines(details.clone(), project_root.clone(), filtered)
+    let s: u64 = 0
+    while s < snapshots.len() {
+        lines.push(snapshots[s].clone())
+        s = s + 1
     }
     let flaky = native_flaky_lines(details.clone())
     let f: u64 = 0

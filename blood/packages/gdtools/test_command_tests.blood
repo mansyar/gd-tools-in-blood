@@ -211,3 +211,49 @@ test "RM-9b parsed options resolve effective settings with CI precedence" {
     cmd_check_bool(!settings.clone().snapshot_check)
     cmd_check_bool(settings.clone().snapshot_update)
 }
+
+test "RM-9b config-only effective settings feed execution defaults" {
+    let config = match parse_config_text("[test]\nparallel = 6\nstrict_orphans = true\ndurations = 3\n") {
+        ConfigParseResult.Parsed { config } => config.clone(),
+        _ => default_config()
+    }
+    let options = empty_test_options(Option.None, false, false, false)
+    let settings = try {
+        resolve_effective_settings(config.clone(), options.clone(), "")?
+    } catch {
+        TestValidationError { .. } => EffectiveTestSettings {
+            runtime: "",
+            process_timeout_seconds: -1,
+            test_timeout_seconds: -1.0,
+            retries: -1,
+            tags: [],
+            paths: [],
+            suite: .None,
+            tests: [],
+            junit_xml: .None,
+            no_exit_code: false,
+            parallel: .None,
+            durations: .None,
+            strict_orphans: false,
+            random_order: false,
+            seed: .None,
+            snapshot_check: false,
+            snapshot_update: false
+        }
+    }
+    cmd_check_eq(settings.clone().parallel.unwrap_or(-1), 6)
+    cmd_check_eq(settings.clone().durations.unwrap_or(-1), 3)
+    cmd_check_bool(settings.clone().strict_orphans)
+    cmd_check_bool(!settings.clone().snapshot_check)
+    cmd_check_bool(!settings.clone().snapshot_update)
+
+    let cli = cmd_options(["--no-strict-orphans", "--parallel", "2"]) ?? empty_test_options(Option.None, false, false, false)
+    let overridden = try {
+        resolve_effective_settings(config, cli, "")?
+    } catch {
+        TestValidationError { .. } => settings.clone()
+    }
+    cmd_check_eq(overridden.clone().parallel.unwrap_or(-1), 2)
+    cmd_check_eq(overridden.clone().durations.unwrap_or(-1), 3)
+    cmd_check_bool(!overridden.clone().strict_orphans)
+}

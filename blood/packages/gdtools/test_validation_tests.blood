@@ -440,3 +440,18 @@ test "RM-9b options wire declarative PRE_CONFIG rules" {
     val_check_eq(validate_test_flags(clean_state.clone(), TestRuleStage.PostConfig, "true").warnings.len(), 0)
     val_check_eq(validate_test_flags(clean_state, TestRuleStage.PreDispatch, "true").errors.len(), 0)
 }
+
+test "RM-9b watch flag from the parser reaches PRE_CONFIG rules" {
+    let outcome = parse_test_leaf_args(Option.None, false, false, ["--shard", "2/4", "--watch"], false)
+    let options = match outcome {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(Option.None, false, false, false)
+    }
+    let state = test_flag_state_from_options(options)
+    val_check_bool(state.shard)
+    val_check_bool(state.watch)
+    val_check_str(
+        validate_test_flags(state, TestRuleStage.PreConfig, "").errors[0].clone().message,
+        "--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern."
+    )
+}

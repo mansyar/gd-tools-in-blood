@@ -551,3 +551,29 @@ test "test options reject RM-9b seed range errors and flag values" {
         )
     }
 }
+
+test "test options recognize watch only for shard PRE_CONFIG validation" {
+    let combined: Vec<str> = ["test", "--shard", "2/4", "--watch"]
+    let parsed = match parsed_options(parse_test_command_args(combined)) {
+        .Some(value) => value,
+        .None => empty_test_options(Option.None, false, false, false)
+    }
+    opt_check_bool(parsed.clone().watch)
+    opt_check_bool(parsed.clone().shard is .Some((2, 4)))
+
+    let alone: Vec<str> = ["--json", "test", "--watch"]
+    let alone_outcome = parse_test_command_args(alone)
+    opt_check_str(failure_code(alone_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(alone_outcome.clone()), "No such option '--watch'.")
+    opt_check_bool(failure_root_json(alone_outcome))
+
+    let with_deferred: Vec<str> = ["test", "--watch", "--changed"]
+    let deferred_outcome = parse_test_command_args(with_deferred)
+    opt_check_str(failure_code(deferred_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(deferred_outcome), "No such option '--watch'.")
+
+    let watched_attached: Vec<str> = ["test", "--watch=yes"]
+    let attached_outcome = parse_test_command_args(watched_attached)
+    opt_check_str(failure_code(attached_outcome.clone()), "BadOptionUsage")
+    opt_check_str(failure_message(attached_outcome), "Option '--watch' does not take a value.")
+}

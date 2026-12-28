@@ -266,7 +266,8 @@ priv fn native_suite_argv(ctx: NativeRunContext, suite: NativeSuite, log_path: s
 /// Inherited snapshot switches are dropped so update/check modes cannot leak
 /// across runs; `GD_TOOLS_SNAPSHOT_UPDATE=1` and `GD_TOOLS_SNAPSHOT_CHECK=1`
 /// are set only when the effective settings request them. `GD_TOOLS_STRICT_ORPHANS`
-/// is set only when `--strict-orphans` was requested; `GD_TOOLS_SUITE_NAME` is
+/// is set when strict orphans is enabled by `--strict-orphans` or `[test]` config
+/// (CLI > `[test]` config > default); `GD_TOOLS_SUITE_NAME` is
 /// set only for isolated suite processes (batches unset it so one worker cannot
 /// claim a single suite's name).
 priv fn native_suite_env(

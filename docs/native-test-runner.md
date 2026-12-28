@@ -620,7 +620,9 @@ GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 \
 compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
 GDTOOLS_NATIVE_COMPARE=1 \
-  compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools
+  compat/.venv/bin/python -m unittest discover -s compat/tests \
+  -p 'test_test_runner_additive_vectors.py' \
+  -k test_compare_native_runner_all_vectors
 compat/.venv/bin/python -m gdtools_oracle addon-assets --check
 ```
 
@@ -628,8 +630,10 @@ compat/.venv/bin/python -m gdtools_oracle addon-assets --check
 deterministic `{command, status, binary, checked, mismatches}` JSON and exits
 nonzero on any mismatch. `compare-native-test-runner` runs the 19 deterministic
 pinned baseline test-runner vectors (CLI/JSON/JUnit/addon hashes) against the
-supplied binary, plus 72 additive vectors (38 RM-9a + 38 RM-9b) under
-`compat/fixtures/test_runner/` when `GDTOOLS_NATIVE_COMPARE=1` is set. The
+supplied binary. The 72 additive vectors (38 RM-9a + 38 RM-9b) under
+`compat/fixtures/test_runner/` are opt-in and run by the
+`GDTOOLS_NATIVE_COMPARE=1` unittest command above, which checks the 19 pinned
+baselines and all 72 additive vectors. The
 `compare-native-linter` and `compare-native-formatter` comparators additionally
 require `--probe blood/.blood/bin/lintprobe` and
 `--probe blood/.blood/bin/formatprobe`, respectively. See

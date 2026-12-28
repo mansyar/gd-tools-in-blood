@@ -63,15 +63,16 @@ priv struct TestFlagValidation {
     priv warnings: Vec<str>
 }
 
-/// Construct a flag state from parsed `test` options. RM-10/RM-11 flags are
-/// still rejected by the parser and remain false here.
+/// Construct a flag state from parsed `test` options. Only `--watch` is
+/// recognized by the parser (to surface the PRE_CONFIG `--shard`/`--watch`
+/// rule); the remaining RM-10/RM-11 flags stay false here.
 priv fn test_flag_state_from_options(options: TestCommandOptions) -> TestFlagState {
     TestFlagState {
         paths: options.paths.clone(),
         coverage: false,
         min_coverage: false,
         show_uncovered: false,
-        watch: false,
+        watch: options.watch,
         changed: false,
         base: false,
         shard: options.shard is .Some(_),

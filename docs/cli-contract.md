@@ -502,11 +502,12 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   exit code only.
 - `compare-native-test-runner --binary PATH` runs the 19 committed deterministic
   pinned test-runner vectors (CLI/JSON payloads, JUnit bytes, and addon file
-  hashes) against a supplied executable using a stdlib-only fake Godot, plus 72
-  additive vectors (38 RM-9a + 38 RM-9b) when `GDTOOLS_NATIVE_COMPARE=1` is
-  set. It prints the same `{command, status, binary, checked, mismatches}` JSON
-  shape and exits nonzero on mismatch or a missing/non-executable binary.
-  Real-Godot behavior is
+  hashes) against a supplied executable using a stdlib-only fake Godot. It
+  prints the same `{command, status, binary, checked, mismatches}` JSON shape
+  and exits nonzero on mismatch or a missing/non-executable binary. The 72
+  additive vectors (38 RM-9a + 38 RM-9b) are opt-in and run via
+  `GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -p 'test_test_runner_additive_vectors.py' -k test_compare_native_runner_all_vectors`
+  (which also checks the 19 pinned baselines). Real-Godot behavior is
   exercised separately by the integration tests under `compat/tests/` against
   `compat/fixtures/native_test_project/` and the pinned Godot 4.8 binary
   (`GODOT_BIN`). See [`native-test-runner.md`](native-test-runner.md).

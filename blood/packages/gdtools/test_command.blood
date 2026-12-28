@@ -8,9 +8,9 @@ namespace gdtools;
 // protocol v4 preflight, concurrent batch/worker execution across bounded
 // workers, aggregation, the JUnit report, then the human or JSON report. The
 // documented divergences are the addon auto-sync before the import, the
-// unpublished artifact index (`artifact_index_path` is always null), the
 // rejection of the deferred RM-10/RM-11 flags, and the non-byte-exact human
-// table.
+// table; effective settings follow CLI > `[test]` config > default, and the
+// run artifact index is published at `<project_root>/.gd-tools/artifacts/<run_id>`.
 // ---------------------------------------------------------------------------
 
 /// Exit code for an interrupted run.
@@ -95,8 +95,10 @@ priv fn test_gut_runtime_failure(root_json: bool, message: str) -> u8 needs { st
 }
 
 /// Argument failure: `data` stays empty exactly like the oracle's usage errors.
-priv fn test_usage_failure(root_json: bool, failure: EnvelopeError, exit_code: u8) -> u8 needs { std.sys.Stdio } {
-    test_error_line(failure.clone().message)
+/// `stderr_message` is the human-readable Click message, which for wrapped
+/// validation errors differs from the generic envelope error text.
+priv fn test_usage_failure(root_json: bool, failure: EnvelopeError, exit_code: u8, stderr_message: str) -> u8 needs { std.sys.Stdio } {
+    test_error_line(stderr_message.clone())
     if root_json {
         write_stdout(single_failure_envelope("test", exit_code, "{}", failure.clone()))
     }
@@ -106,13 +108,13 @@ priv fn test_usage_failure(root_json: bool, failure: EnvelopeError, exit_code: u
 /// Route one validation failure to its envelope shape.
 priv fn test_validation_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
     if code == "CommandError" {
-        return test_gut_runtime_failure(root_json, message.clone())
+        return test_usage_failure(root_json, command_error_entry("test", 2), 2, message.clone())
     }
     if code == "ConfigError" {
         return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code)
     }
     let failure = envelope_error(code.clone(), message.clone(), Option.None)
-    return test_usage_failure(root_json, failure, exit_code)
+    return test_usage_failure(root_json, failure, exit_code, message.clone())
 }
 
 /// Interrupted run: the pinned message, `interrupted` status and exit 130.
@@ -146,7 +148,7 @@ priv fn test_report_interrupted_run(layout: NativeArtifactLayout, seed: Option<i
 /// Failure raised by the `test` argument parser itself.
 priv fn test_parse_failure(root_json: bool, failure: EnvelopeError) -> u8 needs { std.sys.Stdio } {
     let exit_code = source_exit_code(failure.clone().code)
-    return test_usage_failure(root_json, failure, exit_code)
+    return test_usage_failure(root_json, failure, exit_code, failure.clone().message)
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +165,13 @@ priv fn test_cli_runtime_failure(root_json: bool, options: TestCommandOptions) -
         validate_runtime_selection(Option.Some(selected.clone()), "native")?
         .None
     } catch {
-        TestValidationError { code, message, exit_code } => .Some(test_validation_failure(root_json, code.clone(), message.clone(), exit_code))
+        TestValidationError { code, message, exit_code } => {
+            if code == "CommandError" {
+                .Some(test_gut_runtime_failure(root_json, message.clone()))
+            } else {
+                .Some(test_validation_failure(root_json, code.clone(), message.clone(), exit_code))
+            }
+        }
     }
     return failure
 }
@@ -199,7 +207,9 @@ priv fn test_flag_stage_failure(
     }
     if result.clone().errors.len() > 0 {
         let first = result.errors[0].clone()
-        return .Some(test_validation_failure(root_json, first.code.clone(), first.message.clone(), first.exit_code))
+        // Declarative rules call `ctx.exit(2)` in the oracle, so the JSON
+        // envelope carries the generic `CommandError` entry and empty `data`.
+        return .Some(test_usage_failure(root_json, command_error_entry("test", 2), 2, first.message.clone()))
     }
     .None
 }
@@ -276,12 +286,12 @@ priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio
 }
 
 /// Human report lines for one finished run.
-priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool, compact: bool, durations: Option<i64>, artifact_index_path: Option<str>) -> Vec<str> {
+priv fn test_human_lines(summary: NativeResultSummary, details: Vec<NativeResultDetail>, executed: NativeRunResult, json_mode: bool, compact: bool, durations: Option<i64>, artifact_index_path: Option<str>, project_root: str, filtered: bool) -> Vec<str> needs { std.sys.Fs } {
     let limit: Option<u64> = .None
     if durations is .Some(value) && value >= 0 {
         limit = .Some(value.to_u64())
     }
-    return native_human_result_lines(summary.clone(), artifact_index_path, details.clone(), executed.clone().stdout, executed.clone().stderr, compact, limit, json_mode)
+    return native_human_result_lines(summary.clone(), artifact_index_path, details.clone(), executed.clone().stdout, executed.clone().stderr, compact, limit, json_mode, project_root.clone(), filtered)
 }
 
 /// Fail-fast warning printed after the report when dispatch stopped early.
@@ -593,9 +603,9 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     // Parallel suite execution (FR-2, FR-3, FR-5, FR-9, FR-17).
     let ctx = native_run_context_with_layout(root.clone(), godot.clone().path, layout.native_dir.clone(), run_id.clone(), settings.clone().process_timeout_seconds, layout.clone())
     let exec = native_execution_options(
-        options.clone().parallel,
+        settings.clone().parallel,
         options.clone().exitfirst,
-        options.clone().strict_orphans ?? false,
+        settings.clone().strict_orphans,
         options.clone().isolate == .Some("suite"),
         settings.clone().snapshot_check,
         settings.clone().snapshot_update,
@@ -627,7 +637,12 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     // Report (FR-15, FR-16). Infrastructure outranks a test failure, and the
     // oracle renders the report before the infrastructure failure.
-    let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, options.clone().durations, Option.Some(index_path.clone()))
+    let filtered = options.clone().suite is .Some(_)
+        || options.clone().tests.len() > 0
+        || settings.clone().tags.len() > 0
+        || options.clone().shard is .Some(_)
+        || options.clone().paths.len() > 0
+    let report_lines = test_human_lines(summary.clone(), details.clone(), executed.clone(), root_json, options.clone().compact, settings.clone().durations, Option.Some(index_path.clone()), root.clone(), filtered)
     if effective_seed is .Some(seed) {
         report_lines.push("Random order: seed ${seed} (replay with --seed ${seed})")
     }
