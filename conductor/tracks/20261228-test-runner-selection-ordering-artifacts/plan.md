@@ -106,3 +106,15 @@
 - [x] **P5.T1: Run full static, unit, build, contract, additive, and live Godot verification** — covers: NFR-3, NFR-5, AC-10, AC-11
 - [x] **P5.T2: Sync `docs/native-test-runner.md` and `docs/cli-contract.md` divergences** — covers: FR-11, AC-12
 - [x] **P5.T3: Commit integrated verification evidence and touch-boundary check** — covers: NFR-2, NFR-4
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F7: config-only execution settings, usage-error JSON envelope, `--shard` + `--watch` PRE_CONFIG rule, snapshot summary/obsolete output, truthful integrated verification including the opt-in additive comparator, and stale comments/docs.
+- **Depends on:** Phase 5
+- **Covers:** F1, F2, F3, F4, F5, F6, F7
+- **Touches:** `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_command_tests.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation_tests.blood`, `blood/packages/gdtools/test_results_tests.blood`, `docs/cli-contract.md`, `docs/native-test-runner.md`, `conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/integrated.md`, `conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/phase-R1.md`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -p 'test_test_runner_additive_vectors.py' -k test_compare_native_runner_all_vectors && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle ':!compat/src/gdtools_oracle/test_runner_baselines.py'`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1–F4 (four High additive-parity defects)** — covers: F1, F2, F3, F4
+- [ ] **R1.T2: Resolve F5–F7 (evidence claim, comments, docs)** — covers: F5, F6, F7
