@@ -269,9 +269,10 @@ test "junit xml is written atomically next to its parent directory" {
 }
 
 test "human output keeps upstream wording and bounds captured streams" {
+    provide { std.sys.SystemFs } {
     let details = results_payload_fixture()?
     let summary = native_result_summary(details.clone())
-    let compact = native_human_result_lines(summary.clone(), .None, details.clone(), "out", "err", true, .None, false)
+    let compact = native_human_result_lines(summary.clone(), .None, details.clone(), "out", "err", true, .None, false, "", false)
     std.test.assert_eq_str("compact summary", compact[0].clone(), "Tests: 3 total, 1 passed, 1 failed, 1 skipped, 0.03s")
     std.test.assert_eq_str("compact failure line", compact[1].clone(), "MixedSuite.test_fail: expected 2, got 1")
     std.test.assert_eq_str("compact footer", compact[2].clone(), "1 failed, 1 passed, 1 skipped")
@@ -279,7 +280,7 @@ test "human output keeps upstream wording and bounds captured streams" {
     let passing: Vec<NativeResultDetail> = []
     passing.push(native_result_detail("S", "a", "passed", "", 0.1, 1, "", results_no_diagnostics()))
     let passing_summary = native_result_summary(passing.clone())
-    let table = native_human_result_lines(passing_summary.clone(), .Some("/project/artifacts.json"), passing.clone(), "", "", false, .Some(5), false)
+    let table = native_human_result_lines(passing_summary.clone(), .Some("/project/artifacts.json"), passing.clone(), "", "", false, .Some(5), false, "/project", false)
     std.test.assert_eq_str("table title", table[0].clone(), "                  Test Results                  ")
     std.test.assert_eq_str("table top", table[1].clone(), "┏━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┓")
     std.test.assert_eq_str("table row", table[4].clone(), "│     1 │      1 │      0 │       0 │    0.10s │")
@@ -287,30 +288,58 @@ test "human output keeps upstream wording and bounds captured streams" {
     let last_table = table.clone().len() - 1
     std.test.assert_eq_str("success line", table[last_table].clone(), "[OK] All 1 test(s) passed.")
 
-    let no_table = native_human_result_lines(passing_summary.clone(), .None, passing.clone(), "", "", false, .None, true)
+    let no_table = native_human_result_lines(passing_summary.clone(), .None, passing.clone(), "", "", false, .None, true, "", false)
     std.test.assert_eq_str("json mode hides the table", no_table[0].clone(), "[OK] All 1 test(s) passed.")
 
     let flaky: Vec<NativeResultDetail> = []
     flaky.push(native_result_detail("FlakySuite", "test_flaky", "passed", "", 0.05, 2, "first attempt fails", results_no_diagnostics()))
     let flaky_summary = native_result_summary(flaky.clone())
-    let flaky_lines = native_human_result_lines(flaky_summary.clone(), .None, flaky.clone(), "", "", false, .None, true)
+    let flaky_lines = native_human_result_lines(flaky_summary.clone(), .None, flaky.clone(), "", "", false, .None, true, "", false)
     std.test.assert_eq_str("flaky header", flaky_lines[0].clone(), "Flaky tests (1):")
     std.test.assert_eq_str("flaky detail", flaky_lines[1].clone(), "  FlakySuite.test_flaky passed on attempt 2")
     std.test.assert_eq_str("flaky reason", flaky_lines[2].clone(), "    first attempt fails")
     std.test.assert_eq_str("flaky success line", flaky_lines[3].clone(), "[OK] All 1 test(s) passed.")
 
     let long_out = results_repeat("y", 6000)
-    let failed = native_human_result_lines(summary.clone(), .None, details.clone(), long_out.clone(), "", false, .None, false)
+    let failed = native_human_result_lines(summary.clone(), .None, details.clone(), long_out.clone(), "", false, .None, false, "", false)
     std.test.assert_eq_str("failure line", failed[6].clone(), "✗ MixedSuite.test_fail: ${results_fail_message()}")
     std.test.assert_eq_str("diagnostics line", failed[7].clone(), "Diagnostics: {\"actual\": \"1\", \"expected\": \"2\"}")
     std.test.assert_msg(std.text.ends_with(failed[8].clone(), "\n... (truncated)"), "stdout truncated")
     std.test.assert_eq_str("empty stderr section omitted", failed[9].clone(), "1 failed, 1 passed, 1 skipped")
 
-    let compact_durations = native_human_result_lines(summary.clone(), .None, details.clone(), "", "", true, .Some(0), false)
+    let compact_durations = native_human_result_lines(summary.clone(), .None, details.clone(), "", "", true, .Some(0), false, "", false)
     std.test.assert_eq_str("compact failure line with durations", compact_durations[1].clone(), "MixedSuite.test_fail: expected 2, got 1")
     std.test.assert_msg(std.text.contains(compact_durations[2].clone(), "Slowest Tests"), "durations title after compact failures")
 
     std.test.assert_eq_str("short output untouched", native_truncate_output("tiny"), "tiny")
     std.test.assert_eq_str("json routes to stderr", native_results_stream(true), "stderr")
     std.test.assert_eq_str("human routes to stdout", native_results_stream(false), "stdout")
+    }
+}
+
+test "human output renders snapshot counters and obsolete snapshots after artifacts" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-snapshots")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("project")?
+        let suite_dir = "${root}/.gd-tools/snapshots/AlphaSuite"
+        std.sys.Fs.make_dir_all("${suite_dir}/test_current")?
+        std.sys.Fs.make_dir_all("${suite_dir}/test_old")?
+        std.sys.Fs.write_durable("${suite_dir}/test_current/first.snap", std.bytes.of_str("").view_of(), .Stable)?
+        std.sys.Fs.write_durable("${suite_dir}/test_old/obsolete.snap", std.bytes.of_str("").view_of(), .Stable)?
+
+        let diagnostics = std.json.Value.parse("{\"snapshots_matched\": 2, \"snapshots_written\": [\"AlphaSuite/test_alpha_one/first\"], \"snapshots_updated\": [\"AlphaSuite/test_alpha_two/second\"], \"failures\": [{\"assertion\": \"assert_snapshot\"}]}") ?? std.json.object().finish()
+        let details: Vec<NativeResultDetail> = [native_result_detail("AlphaSuite", "test_current", "passed", "", 0.01, 1, "", diagnostics)]
+        let summary = native_result_summary(details.clone())
+        let lines = native_human_result_lines(summary.clone(), .Some("/project/artifacts.json"), details.clone(), "", "", false, .None, false, root.clone(), false)
+        std.test.assert_eq_str("artifact line", lines[6].clone(), "Run artifacts: /project/artifacts.json")
+        std.test.assert_eq_str("snapshot line", lines[7].clone(), "Snapshots: 1 written, 1 updated, 2 matched, 1 failed")
+        std.test.assert_eq_str("obsolete header", lines[8].clone(), "Obsolete snapshots (not touched by this run):")
+        std.test.assert_eq_str("obsolete path", lines[9].clone(), "AlphaSuite/test_old/obsolete.snap")
+        std.test.assert_eq_str("success line", lines[10].clone(), "[OK] All 1 test(s) passed.")
+
+        let filtered = native_human_result_lines(summary.clone(), .None, details.clone(), "", "", false, .None, true, root.clone(), true)
+        std.test.assert_eq_str("filtered keeps snapshot counters", filtered[0].clone(), "Snapshots: 1 written, 1 updated, 2 matched, 1 failed")
+        std.test.assert_eq_str("filtered suppresses obsolete paths", filtered[1].clone(), "[OK] All 1 test(s) passed.")
+    }
 }

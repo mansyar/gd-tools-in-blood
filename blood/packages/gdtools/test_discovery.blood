@@ -602,3 +602,250 @@ priv fn discover_native_suites(
     }
     suites
 }
+
+// ---------------------------------------------------------------------------
+// Shard selection and deterministic random ordering (FR-4, FR-5, NFR-1, AC-4, AC-5)
+// ---------------------------------------------------------------------------
+
+/// Select plan-order shard `shard` of `total_shards` (both 1-based): suite `i`
+/// belongs to shard `(i % total_shards) + 1`. Sharding happens before random
+/// ordering and worker batching so assignments never depend on the seed.
+priv fn native_select_shard(suites: Vec<DiscoveredSuite>, shard: i64, total_shards: i64) -> Vec<DiscoveredSuite> {
+    let selected: Vec<DiscoveredSuite> = []
+    let target = shard - 1
+    let i: i64 = 0
+    while i < suites.len().to_i64() {
+        if i % total_shards == target {
+            selected.push(suites[i.to_u64()].clone())
+        }
+        i = i + 1
+    }
+    return selected
+}
+
+/// Generate a fresh 31-bit seed in `[0, 2^31)` for one run.
+///
+/// Blood 0.0.19 has no `SystemRandom` binding; mixing the monotonic nanosecond
+/// clock with inherited environment text through splitmix64 gives an unpredictable
+/// seed per invocation while staying within the upstream 31-bit seed range.
+@overflow(wrap)
+priv fn native_generate_seed() -> i64 needs { std.sys.Clock, std.sys.Env } {
+    let z = std.sys.Clock.now() + 0x9e3779b97f4a7c15
+    for entry in std.sys.Env.vars() {
+        z = (z + entry.0.len()) ^ (z << 13)
+    }
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+    z = z ^ (z >> 31)
+    return (z & 0x7fffffff).to_i64()
+}
+
+/// Resolve the effective seed: explicit CLI/config seed wins, else generate one.
+priv fn native_resolve_seed(explicit: Option<i64>) -> i64 needs { std.sys.Clock, std.sys.Env } {
+    if explicit is .Some(chosen) {
+        return chosen
+    }
+    return native_generate_seed()
+}
+
+/// MT19937 state, implemented with 64-bit words masked to 32 bits so CPython's
+/// `random.Random(seed)` shuffle stream is reproduced byte-for-byte.
+priv struct NativeMtState {
+    priv words: Vec<u64>,
+    priv index: u64
+}
+
+priv const NATIVE_MT_N: u64 = 624
+priv const NATIVE_MT_M: u64 = 397
+priv const NATIVE_MT_MATRIX_A: u64 = 0x9908b0df
+priv const NATIVE_MT_UPPER_MASK: u64 = 0x80000000
+priv const NATIVE_MT_LOWER_MASK: u64 = 0x7fffffff
+
+/// Split an integer seed into 32-bit words the way CPython `_randommodule.c` does.
+@overflow(wrap)
+priv fn native_mt_key_from_seed(seed: i64) -> Vec<u64> {
+    let magnitude: u64 = if seed < 0 { (0i64 - seed).to_u64() } else { seed.to_u64() }
+    let key: Vec<u64> = []
+    let remaining = magnitude
+    if remaining == 0 {
+        key.push(0)
+    } else {
+        while remaining > 0 {
+            key.push(remaining & 0xffffffff)
+            remaining = remaining >> 32
+        }
+    }
+    return key
+}
+
+@overflow(wrap)
+priv fn native_mt_init_genrand(seed: u64) -> NativeMtState {
+    let words: Vec<u64> = [seed & 0xffffffff]
+    let i: u64 = 1
+    while i < NATIVE_MT_N {
+        let prev = words[i - 1]
+        words.push((1812433253 * (prev ^ (prev >> 30)) + i) & 0xffffffff)
+        i = i + 1
+    }
+    return NativeMtState { words: words, index: NATIVE_MT_N }
+}
+
+@overflow(wrap)
+priv fn native_mt_init_by_array(key: Vec<u64>) -> NativeMtState {
+    let words = native_mt_init_genrand(19650218).words
+    let key_len = key.len()
+    let i: u64 = 1
+    let j: u64 = 0
+    let k: u64 = NATIVE_MT_N
+    if key_len > k {
+        k = key_len
+    }
+    while k > 0 {
+        let prev = words[i - 1]
+        words[i] = ((words[i] ^ ((prev ^ (prev >> 30)) * 1664525)) + key[j] + j) & 0xffffffff
+        i = i + 1
+        j = j + 1
+        if i >= NATIVE_MT_N {
+            words[0] = words[NATIVE_MT_N - 1]
+            i = 1
+        }
+        if j >= key_len {
+            j = 0
+        }
+        k = k - 1
+    }
+    k = NATIVE_MT_N - 1
+    while k > 0 {
+        let prev = words[i - 1]
+        words[i] = ((words[i] ^ ((prev ^ (prev >> 30)) * 1566083941)) - i) & 0xffffffff
+        i = i + 1
+        if i >= NATIVE_MT_N {
+            words[0] = words[NATIVE_MT_N - 1]
+            i = 1
+        }
+        k = k - 1
+    }
+    words[0] = 0x80000000
+    return NativeMtState { words: words, index: NATIVE_MT_N }
+}
+
+@overflow(wrap)
+priv fn native_mt_next(state: NativeMtState) -> (u64, NativeMtState) {
+    let words = state.clone().words
+    let index = state.clone().index
+    if index >= NATIVE_MT_N {
+        let kk: u64 = 0
+        while kk < NATIVE_MT_N - 1 {
+            let y = (words[kk] & NATIVE_MT_UPPER_MASK) | (words[kk + 1] & NATIVE_MT_LOWER_MASK)
+            let matrix = if (y & 1) == 1 { NATIVE_MT_MATRIX_A } else { 0 }
+            words[kk] = words[(kk + NATIVE_MT_M) % NATIVE_MT_N] ^ (y >> 1) ^ matrix
+            kk = kk + 1
+        }
+        let y = (words[NATIVE_MT_N - 1] & NATIVE_MT_UPPER_MASK) | (words[0] & NATIVE_MT_LOWER_MASK)
+        let matrix = if (y & 1) == 1 { NATIVE_MT_MATRIX_A } else { 0 }
+        words[NATIVE_MT_N - 1] = words[NATIVE_MT_M - 1] ^ (y >> 1) ^ matrix
+        index = 0
+    }
+    let y = words[index]
+    index = index + 1
+    y = y ^ (y >> 11)
+    y = y ^ ((y << 7) & 0x9d2c5680)
+    y = y ^ ((y << 15) & 0xefc60000)
+    y = y ^ (y >> 18)
+    return (y & 0xffffffff, NativeMtState { words: words, index: index })
+}
+
+/// CPython `random.Random.getrandbits(k)` pulls `ceil(k/32)` MT words, most
+/// significant first, and keeps the high `k` bits.
+priv fn native_mt_getrandbits(bits: u64, state: NativeMtState) -> (u64, NativeMtState) {
+    let words = (bits + 31) / 32
+    let result: u64 = 0
+    let current = state.clone()
+    let i: u64 = 0
+    while i < words {
+        let (word, next) = native_mt_next(current)
+        result = (result << 32) | word
+        current = next
+        i = i + 1
+    }
+    let rem = bits % 32
+    if rem > 0 {
+        result = result >> (32 - rem)
+    }
+    return (result, current)
+}
+
+priv fn native_mt_bit_length(value: u64) -> u64 {
+    let remaining = value
+    let bits: u64 = 0
+    while remaining > 0 {
+        bits = bits + 1
+        remaining = remaining >> 1
+    }
+    return bits
+}
+
+priv fn native_mt_randbelow(bound: u64, state: NativeMtState) -> (u64, NativeMtState) {
+    let bits = native_mt_bit_length(bound)
+    let current = state.clone()
+    let result = bound
+    while result >= bound {
+        let (candidate, next) = native_mt_getrandbits(bits, current)
+        current = next
+        result = candidate
+    }
+    return (result, current)
+}
+
+/// Fisher-Yates permutation of `0..count` consuming the shared MT stream.
+priv fn native_shuffle_indices(count: u64, state: NativeMtState) -> (Vec<u64>, NativeMtState) {
+    let indices: Vec<u64> = []
+    let i: u64 = 0
+    while i < count {
+        indices.push(i)
+        i = i + 1
+    }
+    let current = state.clone()
+    if count > 1 {
+        let idx = count - 1
+        while idx > 0 {
+            let (j, next) = native_mt_randbelow(idx + 1, current)
+            current = next
+            let held = indices[idx]
+            indices[idx] = indices[j]
+            indices[j] = held
+            idx = idx - 1
+        }
+    }
+    return (indices, current)
+}
+
+/// Apply one `random.Random(seed)` stream to shuffle suites and then each
+/// suite's tests, returning new suite copies in the shuffled order.
+priv fn native_apply_random_order(suites: Vec<NativeSuite>, seed: i64) -> Vec<NativeSuite> {
+    let state = native_mt_init_by_array(native_mt_key_from_seed(seed))
+    let (suite_order, after_suites) = native_shuffle_indices(suites.len(), state)
+    state = after_suites
+    let ordered: Vec<NativeSuite> = []
+    for suite_idx in suite_order {
+        let suite = suites[suite_idx].clone()
+        let (test_order, after_tests) = native_shuffle_indices(suite.clone().tests.len(), state)
+        state = after_tests
+        let suite_tests = suite.clone().tests.view_of()
+        let tests: Vec<NativeTest> = []
+        for test_idx in test_order {
+            tests.push(suite_tests[test_idx].clone())
+        }
+        ordered.push(NativeSuite {
+            name: suite.clone().name,
+            path: suite.clone().path,
+            tests: tests,
+            tags: suite.clone().tags,
+            integration: suite.clone().integration,
+            runtime: suite.clone().runtime,
+            isolated: suite.clone().isolated,
+            integration_declared: suite.clone().integration_declared
+        })
+    }
+    return ordered
+}

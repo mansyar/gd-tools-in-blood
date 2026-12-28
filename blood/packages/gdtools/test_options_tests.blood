@@ -128,6 +128,11 @@ test "test options parse empty and expose help text" {
     opt_check_bool(!options.verbose)
     opt_check_bool(!options.quiet)
     opt_check_bool(!options.root_json)
+    opt_check_bool(!(options.shard is .Some(_)))
+    opt_check_bool(!(options.random_order is .Some(_)))
+    opt_check_bool(!has_int(options.seed))
+    opt_check_bool(!options.snapshot_check)
+    opt_check_bool(!options.snapshot_update)
 
     let help_args = to_angle_args()
     help_args.push("--help")
@@ -135,18 +140,29 @@ test "test options parse empty and expose help text" {
     let help = test_help_text()
     opt_check_bool(help.contains("Usage: cli test [OPTIONS] [PATHS]..."))
     opt_check_bool(help.contains("--runtime [native|gut]"))
-    opt_check_bool(help.contains("--junit-xml PATH"))
+    opt_check_bool(help.contains("--junit-xml TEXT"))
     opt_check_bool(help.contains("--no-exit-code"))
     opt_check_bool(help.contains("--parallel INTEGER"))
     opt_check_bool(help.contains("--durations INTEGER"))
     opt_check_bool(help.contains("--no-cache"))
     opt_check_bool(help.contains("-x, --exitfirst"))
+    opt_check_bool(help.contains("In-flight batches"))
+    opt_check_bool(help.contains("finish; unstarted suites are skipped."))
     opt_check_bool(help.contains("--strict-orphans / --no-strict-orphans"))
     opt_check_bool(help.contains("--isolate [suite]"))
     opt_check_bool(help.contains("--compact"))
-    opt_check_bool(!help.contains("--watch"))
-    opt_check_bool(!help.contains("--coverage"))
-    opt_check_bool(!help.contains("--shard"))
+    opt_check_bool(help.contains("--snapshot-check"))
+    opt_check_bool(help.contains("--snapshot-update"))
+    opt_check_bool(help.contains("--shard TEXT"))
+    opt_check_bool(help.contains("--random-order / --no-random-order"))
+    opt_check_bool(help.contains("--seed INTEGER RANGE"))
+    opt_check_bool(help.contains("[x>=0]"))
+    opt_check_bool(help.contains("--test TEXT                     Specify which test to run."))
+    opt_check_bool(help.contains("Bare --parallel defaults to 4 workers"))
+    opt_check_bool(help.contains("--watch"))
+    opt_check_bool(help.contains("--coverage"))
+    opt_check_bool(help.contains("--changed"))
+    opt_check_bool(help.contains("--base TEXT"))
 }
 
 test "test options parse every supported value option attached and separated" {
@@ -315,13 +331,7 @@ test "test options reject deferred RM-10 RM-11 flags as unknown" {
         "--show-uncovered",
         "--watch",
         "--changed",
-        "--base",
-        "--snapshot-check",
-        "--snapshot-update",
-        "--shard",
-        "--random-order",
-        "--no-random-order",
-        "--seed"
+        "--base"
     ]
     for i in 0..flags.len() {
         let args = to_angle_args()
@@ -449,4 +459,121 @@ test "test options reject RM-9a attached values and invalid choices" {
     let short_outcome = parse_test_command_args(short_value)
     opt_check_str(failure_code(short_outcome.clone()), "NoSuchOption")
     opt_check_str(failure_message(short_outcome), "No such option '-='.")
+}
+
+test "test options parse every RM-9b flag in attached and separated forms" {
+    let valid: Vec<str> = [
+        "test", "--snapshot-check", "--shard", "2/4", "--random-order",
+        "--seed", "7"
+    ]
+    let options = match parsed_options(parse_test_command_args(valid)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_bool(options.snapshot_check)
+    opt_check_str(option_bool(options.random_order), "true")
+    opt_check_eq(option_int(options.seed), 7)
+    opt_check_bool(options.shard is .Some((2, 4)))
+
+    let attached: Vec<str> = [
+        "test", "--snapshot-update", "--shard=1/1", "--no-random-order",
+        "--seed=0", "test/a.gd"
+    ]
+    let attached_options = match parsed_options(parse_test_command_args(attached)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_bool(attached_options.snapshot_update)
+    opt_check_str(option_bool(attached_options.random_order), "false")
+    opt_check_eq(option_int(attached_options.seed), 0)
+    opt_check_bool(attached_options.shard is .Some((1, 1)))
+    opt_check_eq(attached_options.paths.len(), 1)
+}
+
+test "test options reject RM-9b shard form and range errors exactly" {
+    let cases: Vec<(str, str)> = [
+        ("--shard=", "must be of the form K/N (e.g. --shard 2/4)."),
+        ("--shard=2", "must be of the form K/N (e.g. --shard 2/4)."),
+        ("--shard=/2", "must be of the form K/N (e.g. --shard 2/4)."),
+        ("--shard=2/", "must be of the form K/N (e.g. --shard 2/4)."),
+        ("--shard=1/2/3", "must be of the form K/N (e.g. --shard 2/4)."),
+        ("--shard=a/2", "must be of the form K/N with integer parts (e.g. --shard 2/4)."),
+        ("--shard=1/b", "must be of the form K/N with integer parts (e.g. --shard 2/4)."),
+        ("--shard=0/2", "requires 1 <= K <= N (e.g. --shard 2/4)."),
+        ("--shard=1/0", "requires 1 <= K <= N (e.g. --shard 2/4)."),
+        ("--shard=3/2", "requires 1 <= K <= N (e.g. --shard 2/4)."),
+        ("--shard=-1/2", "requires 1 <= K <= N (e.g. --shard 2/4)."),
+        ("--shard=1/-2", "requires 1 <= K <= N (e.g. --shard 2/4).")
+    ]
+    for i in 0..cases.len() {
+        let args: Vec<str> = ["test", cases[i].0.clone()]
+        let outcome = parse_test_command_args(args)
+        opt_check_str(failure_code(outcome.clone()), "BadParameter")
+        opt_check_str(failure_message(outcome), cases[i].1.clone())
+    }
+
+    let missing: Vec<str> = ["test", "--shard"]
+    let missing_outcome = parse_test_command_args(missing)
+    opt_check_str(failure_code(missing_outcome.clone()), "BadOptionUsage")
+    opt_check_str(failure_message(missing_outcome), "Option '--shard' requires an argument.")
+}
+
+test "test options reject RM-9b seed range errors and flag values" {
+    let negative: Vec<str> = ["test", "--seed=-1"]
+    let negative_outcome = parse_test_command_args(negative)
+    opt_check_str(failure_code(negative_outcome.clone()), "BadParameter")
+    opt_check_str(failure_message(negative_outcome), "-1 is not in the range x>=0.")
+
+    let non_int: Vec<str> = ["test", "--seed", "abc"]
+    let non_int_outcome = parse_test_command_args(non_int)
+    opt_check_str(failure_code(non_int_outcome.clone()), "BadParameter")
+    opt_check_str(failure_message(non_int_outcome), "'abc' is not a valid integer range.")
+
+    let missing: Vec<str> = ["test", "--seed"]
+    let missing_outcome = parse_test_command_args(missing)
+    opt_check_str(failure_code(missing_outcome.clone()), "BadOptionUsage")
+    opt_check_str(failure_message(missing_outcome), "Option '--seed' requires an argument.")
+
+    let flag_values: Vec<str> = [
+        "--snapshot-check",
+        "--snapshot-update",
+        "--random-order",
+        "--no-random-order"
+    ]
+    for i in 0..flag_values.len() {
+        let arg = "${flag_values[i].clone()}=yes"
+        let args: Vec<str> = ["test", arg]
+        let outcome = parse_test_command_args(args)
+        opt_check_str(failure_code(outcome.clone()), "BadOptionUsage")
+        opt_check_str(
+            failure_message(outcome),
+            "Option '${flag_values[i].clone()}' does not take a value."
+        )
+    }
+}
+
+test "test options recognize watch only for shard PRE_CONFIG validation" {
+    let combined: Vec<str> = ["test", "--shard", "2/4", "--watch"]
+    let parsed = match parsed_options(parse_test_command_args(combined)) {
+        .Some(value) => value,
+        .None => empty_test_options(Option.None, false, false, false)
+    }
+    opt_check_bool(parsed.clone().watch)
+    opt_check_bool(parsed.clone().shard is .Some((2, 4)))
+
+    let alone: Vec<str> = ["--json", "test", "--watch"]
+    let alone_outcome = parse_test_command_args(alone)
+    opt_check_str(failure_code(alone_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(alone_outcome.clone()), "No such option '--watch'.")
+    opt_check_bool(failure_root_json(alone_outcome))
+
+    let with_deferred: Vec<str> = ["test", "--watch", "--changed"]
+    let deferred_outcome = parse_test_command_args(with_deferred)
+    opt_check_str(failure_code(deferred_outcome.clone()), "NoSuchOption")
+    opt_check_str(failure_message(deferred_outcome), "No such option '--watch'.")
+
+    let watched_attached: Vec<str> = ["test", "--watch=yes"]
+    let attached_outcome = parse_test_command_args(watched_attached)
+    opt_check_str(failure_code(attached_outcome.clone()), "BadOptionUsage")
+    opt_check_str(failure_message(attached_outcome), "Option '--watch' does not take a value.")
 }

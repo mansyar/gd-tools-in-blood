@@ -79,3 +79,524 @@ priv fn durable_write_text(path: str, text: str) needs { std.sys.Fs } fails { st
     io_ensure_parent_dir(path.clone())?
     std.sys.Fs.write_durable(path, std.bytes.of_str(text).view_of(), .Stable)?
 }
+
+// Run-scoped artifact layout, marker and index publication (FR-7, FR-8,
+// NFR-1). Ports `gd_tools.native_test.artifacts` on top of atomic IO.
+
+/// Marker written at run start so retention recognizes tool-owned runs.
+priv fn native_run_marker_name() -> str { ".gdtools-run" }
+
+/// Native artifact protocol version recorded in `artifacts.json`.
+priv fn native_artifact_protocol_version() -> u64 { 4 }
+
+/// Error raised when an artifact index cannot be safely published.
+priv struct ArtifactPublishError {
+    priv message: str
+}
+
+priv fn artifact_publish_error(message: str) -> ArtifactPublishError {
+    return ArtifactPublishError { message: message.clone() }
+}
+
+/// Stable paths owned by one native test run.
+priv struct NativeArtifactLayout {
+    priv project_root: str,
+    priv run_id: str,
+    priv artifact_root: str,
+    priv run_dir: str,
+    priv preflight_dir: str,
+    priv native_dir: str,
+    priv index_path: str
+}
+
+/// Validate `run_id` as a safe single path component.
+priv fn native_valid_run_id(run_id: str) -> bool {
+    if run_id.len() == 0 || run_id == "." || run_id == ".." {
+        return false
+    }
+    let first = std.text.byte(run_id, 0)
+    if !native_ascii_alnum(first) {
+        return false
+    }
+    let i: u64 = 1
+    while i < run_id.len() {
+        let b = std.text.byte(run_id, i)
+        if !native_ascii_alnum(b) && b != 46 && b != 95 && b != 45 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+priv fn native_ascii_alnum(byte: u8) -> bool {
+    return (byte >= 48u8 && byte <= 57u8)
+        || (byte >= 65u8 && byte <= 90u8)
+        || (byte >= 97u8 && byte <= 122u8)
+}
+
+/// Build the run-scoped artifact layout, validating `run_id`.
+priv fn native_artifact_layout_create(project_root: str, run_id: str) -> NativeArtifactLayout needs { std.sys.Fs } fails { ArtifactPublishError } {
+    if !native_valid_run_id(run_id.clone()) {
+        fail artifact_publish_error("run_id must be a safe path component containing only letters, digits, '.', '_', or '-'")
+    }
+    let root = try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => {
+            fail artifact_publish_error("Could not resolve project root ${project_root.clone()}")
+        }
+    }
+    let artifact_root = std.path.join(std.path.join(root.clone(), ".gd-tools"), "artifacts")
+    let run_dir = std.path.join(artifact_root.clone(), run_id.clone())
+    return NativeArtifactLayout {
+        project_root: root.clone(),
+        run_id: run_id.clone(),
+        artifact_root: artifact_root.clone(),
+        run_dir: run_dir.clone(),
+        preflight_dir: std.path.join(run_dir.clone(), "preflight"),
+        native_dir: std.path.join(run_dir.clone(), "native"),
+        index_path: std.path.join(run_dir.clone(), "artifacts.json")
+    }
+}
+
+/// Claim the run directory before any artifact is produced.
+priv fn native_mark_run_started(layout: NativeArtifactLayout) -> str needs { std.sys.Fs } fails { ArtifactPublishError } {
+    let marker = std.path.join(layout.run_dir.clone(), native_run_marker_name())
+    let created = try {
+        std.sys.Fs.make_dir_all(layout.run_dir.clone())?
+        atomic_write_text(marker.clone(), "")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !created {
+        fail artifact_publish_error("Could not create the native run directory at ${layout.run_dir.clone()}")
+    }
+    return marker.clone()
+}
+
+/// Stable preflight artifact paths (`manifest`, `result`, `log`).
+priv fn native_preflight_paths(layout: NativeArtifactLayout) -> std.json.Value {
+    let builder = std.json.object()
+    builder.push("manifest", native_artifact_str_value(std.path.join(layout.preflight_dir.clone(), "preflight.manifest.json")))
+    builder.push("result", native_artifact_str_value(std.path.join(layout.preflight_dir.clone(), "preflight.result.json")))
+    builder.push("log", native_artifact_str_value(std.path.join(layout.preflight_dir.clone(), "preflight.log")))
+    return builder.finish()
+}
+
+/// Four-digit zero-padded suite index used to name that suite's artifacts.
+priv fn native_artifact_suite_slug(index: u64) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("suite-")
+    if index < 10 {
+        out.push_str("000")
+    } else if index < 100 {
+        out.push_str("00")
+    } else if index < 1000 {
+        out.push_str("0")
+    }
+    out.push_u64(index)
+    return out.finish()
+}
+
+/// Stable artifact paths for suite process `index`.
+priv fn native_suite_paths(layout: NativeArtifactLayout, index: u64) -> std.json.Value {
+    let prefix = std.path.join(layout.native_dir.clone(), native_artifact_suite_slug(index))
+    let builder = std.json.object()
+    builder.push("manifest", native_artifact_str_value("${prefix}.manifest.json"))
+    builder.push("result", native_artifact_str_value("${prefix}.result.json"))
+    builder.push("events", native_artifact_str_value("${prefix}.events.ndjson"))
+    builder.push("log", native_artifact_str_value("${prefix}.log"))
+    builder.push("coverage", native_artifact_str_value("${prefix}.coverage.json"))
+    builder.push("screenshot_base", native_artifact_str_value(prefix.clone()))
+    return builder.finish()
+}
+
+priv fn native_artifact_str_value(text: str) -> std.json.Value {
+    return std.json.Value.parse(native_json_string(text.clone())) ?? std.json.object().finish()
+}
+
+/// Keep only artifact entries that exist as regular files on disk.
+priv fn native_realized_paths(paths: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    let out = std.json.object()
+    match paths.clone() {
+        std.json.Value.Object { keys, values } => {
+            let n = std.buf.len(keys)
+            let i: u64 = 0
+            while i < n {
+                let key = std.buf.get(keys, i).clone()
+                let value = std.buf.get(values, i).clone()
+                if value.is_array() {
+                    let kept: Vec<std.json.Value> = []
+                    match value {
+                        std.json.Value.List { items: found } => {
+                            let j: u64 = 0
+                            while j < std.buf.len(found) {
+                                let item = std.buf.get(found, j).clone()
+                                let as_text = item.as_str()
+                                if as_text is .Some(text) && native_artifact_is_file(text.clone()) {
+                                    kept.push(native_artifact_str_value(text.clone()))
+                                }
+                                j = j + 1
+                            }
+                        }
+                        _ => {}
+                    }
+                    if kept.len() > 0 {
+                        out.push(key, native_json_array_value(kept))
+                    }
+                } else {
+                    let as_text = value.as_str()
+                    if as_text is .Some(text) {
+                        if native_artifact_is_file(text.clone()) {
+                            out.push(key, value)
+                        }
+                    } else {
+                        out.push(key, value)
+                    }
+                }
+                i = i + 1
+            }
+        }
+        _ => {}
+    }
+    return out.finish()
+}
+
+priv fn native_artifact_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let stat = try {
+        std.sys.Fs.lstat(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => {
+            return false
+        }
+    }
+    return stat.kind is std.sys.FileKind.File
+}
+
+/// Render a JSON value as 2-space-indented JSON with sorted object keys,
+/// matching `atomic_write_json(..., sort_keys=True, indent=2)`.
+priv fn native_artifact_json_pretty(value: std.json.Value, level: u64) -> str {
+    if value.clone().is_object() {
+        let keys = std.buf.new<str>()
+        let values = std.buf.new<std.json.Value>()
+        match value.clone() {
+            std.json.Value.Object { keys: found_keys, values: found_values } => {
+                keys = found_keys
+                values = found_values
+            }
+            _ => {}
+        }
+        let names: Vec<str> = []
+        let i: u64 = 0
+        while i < std.buf.len(keys.clone()) {
+            names.push(std.buf.get(keys.clone(), i).clone())
+            i = i + 1
+        }
+        names.sort()
+        if names.len() == 0 {
+            return "{}"
+        }
+        let out = std.text.Builder.new()
+        out.push_str("{\n")
+        let n = 0
+        while n < names.len() {
+            let key = names[n].clone()
+            let at: u64 = 0
+            let found = false
+            let j: u64 = 0
+            while j < std.buf.len(keys.clone()) {
+                if std.buf.get(keys.clone(), j).clone() == key {
+                    at = j
+                    found = true
+                }
+                j = j + 1
+            }
+            if found {
+                out.push_str(native_artifact_indent(level + 1))
+                out.push_str(native_json_string(key))
+                out.push_str(": ")
+                out.push_str(native_artifact_json_pretty(std.buf.get(values.clone(), at).clone(), level + 1))
+                if n + 1 < names.len() {
+                    out.push_str(",")
+                }
+                out.push_str("\n")
+            }
+            n = n + 1
+        }
+        out.push_str(native_artifact_indent(level))
+        out.push_str("}")
+        return out.finish()
+    }
+    if value.clone().is_array() {
+        let items = std.buf.new<std.json.Value>()
+        match value.clone() {
+            std.json.Value.List { items: found } => {
+                items = found
+            }
+            _ => {}
+        }
+        if std.buf.len(items.clone()) == 0 {
+            return "[]"
+        }
+        let out = std.text.Builder.new()
+        out.push_str("[\n")
+        let i: u64 = 0
+        while i < std.buf.len(items.clone()) {
+            out.push_str(native_artifact_indent(level + 1))
+            out.push_str(native_artifact_json_pretty(std.buf.get(items.clone(), i).clone(), level + 1))
+            if i + 1 < std.buf.len(items.clone()) {
+                out.push_str(",")
+            }
+            out.push_str("\n")
+            i = i + 1
+        }
+        out.push_str(native_artifact_indent(level))
+        out.push_str("]")
+        return out.finish()
+    }
+    return native_json_value(value.clone())
+}
+
+priv fn native_artifact_indent(level: u64) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < level {
+        out.push_str("  ")
+        i = i + 1
+    }
+    return out.finish()
+}
+
+/// True when `status` is a valid terminal native artifact status.
+priv fn native_valid_artifact_status(status: str) -> bool {
+    return status == "passed" || status == "failed" || status == "error"
+        || status == "cancelled" || status == "incomplete"
+}
+
+/// Atomically publish one `artifacts.json`, then prune older run directories.
+priv fn native_publish_artifact_index(
+    layout: NativeArtifactLayout,
+    status: str,
+    suite_names: Vec<str>,
+    suite_paths: Vec<std.json.Value>,
+    preflight_paths: std.json.Value,
+    omitted: Vec<std.json.Value>,
+    skipped: Vec<str>,
+    seed: Option<i64>,
+    flaky: Vec<std.json.Value>
+) -> str needs { std.sys.Fs } fails { ArtifactPublishError } {
+    if !native_valid_artifact_status(status.clone()) {
+        fail artifact_publish_error("Unsupported native artifact status: ${status.clone()}")
+    }
+    if suite_names.len() != suite_paths.len() {
+        fail artifact_publish_error("suite_names and suite_paths must have equal length")
+    }
+    let flaky_by_suite = std.Map.new<str, Vec<std.json.Value>>()
+    let fi: u64 = 0
+    while fi < flaky.len() {
+        let entry = flaky[fi].clone()
+        let suite_value = std.json.Value.get_view(entry.clone(), "suite")
+        let name_value = std.json.Value.get_view(entry.clone(), "name")
+        let attempts_value = std.json.Value.get_view(entry.clone(), "attempts")
+        if suite_value is .None || name_value is .None || attempts_value is .None {
+            fail artifact_publish_error("flaky entries must carry suite, name, attempts")
+        }
+        let suite = ""
+        let name = ""
+        let attempts = std.json.object().finish()
+        match suite_value {
+            .Some(v) => { suite = v.as_str() ?? "" }
+            .None => {}
+        }
+        match name_value {
+            .Some(v) => { name = v.as_str() ?? "" }
+            .None => {}
+        }
+        match attempts_value {
+            .Some(v) => { attempts = v.to_owned() }
+            .None => {}
+        }
+        let list = flaky_by_suite.lookup(suite.clone()) ?? []
+        let item = std.json.object()
+        item.push("name", native_artifact_str_value(name.clone()))
+        item.push("attempts", attempts.clone())
+        list.push(item.finish())
+        flaky_by_suite.insert(suite.clone(), list)
+        fi = fi + 1
+    }
+    let suites: Vec<std.json.Value> = []
+    let i: u64 = 0
+    while i < suite_names.len() {
+        let suite_name = suite_names[i].clone()
+        if suite_name.len() == 0 {
+            fail artifact_publish_error("suite_names cannot contain empty names")
+        }
+        let entry_builder = std.json.object()
+        let realized = native_realized_paths(suite_paths[i].clone())
+        let pairs = native_object_entries(realized.clone())
+        let p: u64 = 0
+        while p < pairs.len() {
+            entry_builder.push(pairs[p].0.clone(), pairs[p].1.clone())
+            p = p + 1
+        }
+        entry_builder.push("suite", native_artifact_str_value(suite_name.clone()))
+        let is_skipped = false
+        let s: u64 = 0
+        while s < skipped.len() {
+            if skipped[s].clone() == suite_name {
+                is_skipped = true
+            }
+            s = s + 1
+        }
+        if is_skipped {
+            entry_builder.push("fail_fast", native_artifact_str_value("skipped"))
+        }
+        let suite_flaky = flaky_by_suite.lookup(suite_name.clone()) ?? []
+        if suite_flaky.len() > 0 {
+            entry_builder.push("flaky_tests", native_json_array_value(suite_flaky))
+        }
+        suites.push(entry_builder.finish())
+        i = i + 1
+    }
+    let payload = std.json.object()
+    payload.push("artifact_root", native_artifact_str_value(layout.artifact_root.clone()))
+    if omitted.len() > 0 {
+        payload.push("omitted", native_json_array_value(omitted))
+    }
+    payload.push("preflight", preflight_paths.clone())
+    payload.push("protocol_version", std.json.Value.from_u64(native_artifact_protocol_version()))
+    payload.push("run_dir", native_artifact_str_value(layout.run_dir.clone()))
+    payload.push("run_id", native_artifact_str_value(layout.run_id.clone()))
+    if seed is .Some(value) {
+        payload.push("seed", std.json.Value.from_i64(value))
+    }
+    payload.push("status", native_artifact_str_value(status.clone()))
+    payload.push("suites", native_json_array_value(suites))
+    if flaky.len() > 0 {
+        payload.push("flaky", native_json_array_value(flaky))
+    }
+    let written = try {
+        atomic_write_text(layout.index_path.clone(), "${native_artifact_json_pretty(payload.finish(), 0)}\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !written {
+        fail artifact_publish_error("Could not publish native artifact index at ${layout.index_path.clone()}")
+    }
+    let pruned = try {
+        native_prune_old_runs(layout.artifact_root.clone(), layout.run_dir.clone())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !pruned {
+        fail artifact_publish_error("Published native artifact index at ${layout.index_path.clone()}, but could not prune older runs under ${layout.artifact_root.clone()}")
+    }
+    return layout.index_path.clone()
+}
+
+/// Return `(key, value)` pairs of a JSON object in sorted key order.
+priv fn native_object_entries(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    match value.clone() {
+        std.json.Value.Object { keys: found_keys, values: found_values } => {
+            keys = found_keys
+            values = found_values
+        }
+        _ => {}
+    }
+    let names: Vec<str> = []
+    let i: u64 = 0
+    while i < std.buf.len(keys.clone()) {
+        names.push(std.buf.get(keys.clone(), i).clone())
+        i = i + 1
+    }
+    names.sort()
+    let out: Vec<(str, std.json.Value)> = []
+    let n = 0
+    while n < names.len() {
+        let key = names[n].clone()
+        let j: u64 = 0
+        while j < std.buf.len(keys.clone()) {
+            if std.buf.get(keys.clone(), j).clone() == key {
+                out.push((key.clone(), std.buf.get(values.clone(), j).clone()))
+            }
+            j = j + 1
+        }
+        n = n + 1
+    }
+    return out
+}
+
+priv fn native_json_array_value(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    let i: u64 = 0
+    while i < values.len() {
+        std.buf.push(mut items, values[i].clone())
+        i = i + 1
+    }
+    return std.json.Value.List { items: items }
+}
+
+/// Remove direct child run directories except `current_run_dir`.
+///
+/// A child counts as a run only when it carries `.gdtools-run` or
+/// `artifacts.json`; plain files, symlinks and user directories are untouched.
+priv fn native_prune_old_runs(artifact_root: str, current_run_dir: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root_stat = try {
+        std.sys.Fs.lstat(artifact_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => {
+            return
+        }
+    }
+    if !(root_stat.kind is std.sys.FileKind.Dir) {
+        return
+    }
+    let entries = std.sys.Fs.list(artifact_root)?
+    let current_name = io_base_name(current_run_dir)
+    let i: u64 = 0
+    while i < entries.len() {
+        let child = entries[i].clone()
+        if child.name == current_name {
+            i = i + 1
+            continue
+        }
+        if !(child.kind is std.sys.FileKind.Dir) {
+            i = i + 1
+            continue
+        }
+        let child_path = std.path.join(artifact_root, child.name.clone())
+        if native_is_run_directory(child_path.clone()) {
+            native_remove_tree(child_path)?
+        }
+        i = i + 1
+    }
+}
+
+/// True when a directory was produced by a previous native run.
+priv fn native_is_run_directory(path: str) -> bool needs { std.sys.Fs } {
+    return (std.sys.Fs.exists(std.path.join(path.clone(), native_run_marker_name())) ?? false)
+        || (std.sys.Fs.exists(std.path.join(path.clone(), "artifacts.json")) ?? false)
+}
+
+/// Recursively remove a directory tree or a single file/symlink.
+priv fn native_remove_tree(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.lstat(path.clone())?
+    if !(stat.kind is std.sys.FileKind.Dir) {
+        std.sys.Fs.remove(path.clone())?
+        return
+    }
+    let entries = std.sys.Fs.list(path.clone())?
+    let i: u64 = 0
+    while i < entries.len() {
+        native_remove_tree(std.path.join(path, entries[i].name.clone()))?
+        i = i + 1
+    }
+    std.sys.Fs.remove(path.clone())?
+}
+

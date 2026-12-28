@@ -18,6 +18,12 @@ priv struct TestCommandOptions {
     priv strict_orphans: Option<bool>,
     priv isolate: Option<str>,
     priv compact: bool,
+    priv shard: Option<(i64, i64)>,
+    priv watch: bool,
+    priv random_order: Option<bool>,
+    priv seed: Option<i64>,
+    priv snapshot_check: bool,
+    priv snapshot_update: bool,
     priv project: Option<str>,
     priv verbose: bool,
     priv quiet: bool,
@@ -45,23 +51,73 @@ Options:
                                   'gut' was removed in v0.6.0; see docs/gut-
                                   migration.md.
   --parallel INTEGER              Cap concurrent Godot worker processes at N
-                                  (1-32). Bare --parallel defaults to 4 workers.
-  --durations INTEGER             Report the N slowest tests after the run. Bare
-                                  --durations defaults to 10; --durations 0
-                                  lists every test. Omit to disable.
+                                  (1-32). Compatible headless unit suites are
+                                  batched by default; default workers are
+                                  min(cpu_count, ceil(suites / batch_size)).
+                                  Bare --parallel defaults to 4 workers;
+                                  --parallel 1 runs one worker that may still
+                                  batch suites.
+  --durations INTEGER             Report the N slowest tests after the run.
+                                  Bare --durations defaults to 10; --durations
+                                  0 lists every test. Omit to disable.
+  --coverage                      Generate coverage report.
+  --min INTEGER                   Minimum coverage threshold.
+  --min-branch INTEGER            Minimum branch coverage threshold.
   --suite TEXT                    Specify which test suite to run.
   --test TEXT                     Specify which test to run.
   --tag TEXT                      Run native suites matching this class tag
                                   (repeatable).
-  --test-timeout FLOAT            Per-test timeout in seconds for native tests.
-  --junit-xml PATH                Path to write JUnit XML report.
+  --test-timeout FLOAT            Per-test timeout in seconds for native
+                                  tests.
+  --junit-xml TEXT                Path to write JUnit XML report.
   --no-exit-code                  Don't exit with non-zero on test failure.
   --timeout INTEGER               Timeout in seconds for the test run.
+  --show-uncovered                Show uncovered lines and branches when
+                                  coverage is below 100%.
   --no-cache                      Bypass caching: regenerate the coverage plan
                                   and re-run the integration preflight instead
                                   of serving cached results.
+  --watch                         Watch .gd, .tscn, .tres and project.godot
+                                  files (including atomic-save moves) and re-
+                                  run the dependency-graph selected affected
+                                  suites on change; interactive TTY keys:
+                                  a=run all, f=rerun failed, r/Enter=rerun
+                                  last, q=quit (native runtime only).
+  --changed                       Run only suites selected from git-changed
+                                  files (uncommitted vs HEAD) through the
+                                  static GDScript/scene/resource dependency
+                                  graph: editing a helper, scene, or .tres
+                                  resource runs every transitively dependent
+                                  suite. Root global config (project.godot,
+                                  gd-tools.toml) runs all suites; non-runtime
+                                  changes are ignored, and a genuinely
+                                  unmapped runtime file falls back to the full
+                                  suite.
+  --base TEXT                     With --changed: diff from merge-base of this
+                                  ref and HEAD instead of the working tree
+                                  (for CI on pull requests).
+  --snapshot-check                Fail missing snapshots instead of writing
+                                  them on first sight. Implied by CI=true;
+                                  mutually exclusive with --snapshot-update.
+  --snapshot-update               Rewrite mismatched and malformed snapshots
+                                  with the rendered output instead of failing
+                                  their tests.
   -x, --exitfirst                 Stop dispatching new batches after the first
-                                  failing suite result.
+                                  failing suite result. In-flight batches
+                                  finish; unstarted suites are skipped.
+  --shard TEXT                    Run only shard K of N suites: suite i of the
+                                  plan order goes to shard (i %% N) + 1. For
+                                  CI matrix splitting, e.g. --shard 2/4.
+  --random-order / --no-random-order
+                                  Shuffle the execution order of suites and of
+                                  the test methods within each suite. Off
+                                  unless [test] random_order enables it; --no-
+                                  random-order restores the discovery order
+                                  for one run.
+  --seed INTEGER RANGE            Shuffle seed for --random-order; passing it
+                                  implies the flag. Omit to generate a fresh
+                                  seed per run. Replay a reported seed to
+                                  reproduce its order.  [x>=0]
   --strict-orphans / --no-strict-orphans
                                   Fail tests that leak orphan nodes instead of
                                   warning. Off unless [test] strict_orphans
@@ -70,9 +126,9 @@ Options:
   --isolate [suite]               Run every suite in its own Godot worker
                                   process (--isolate=suite), disabling default
                                   batching of compatible headless unit suites.
-  --compact                       Print one short line per failing test instead
-                                  of the verbose failure dump and Godot process
-                                  output.
+  --compact                       Print one short line per failing test
+                                  instead of the verbose failure dump and
+                                  Godot process output.
   --help                          Show this message and exit.
 "##
 }
@@ -99,6 +155,12 @@ priv fn empty_test_options(project: Option<str>, verbose: bool, quiet: bool, roo
         strict_orphans: .None,
         isolate: .None,
         compact: false,
+        shard: .None,
+        watch: false,
+        random_order: .None,
+        seed: .None,
+        snapshot_check: false,
+        snapshot_update: false,
         project: project.clone(),
         verbose: verbose,
         quiet: quiet,
@@ -233,7 +295,44 @@ priv fn set_value_option(
         }
         return .Some(bad_parameter_entry("Invalid value for '--test-timeout': '$value' is not a valid float."))
     }
+    if name == "--shard" {
+        let parsed = parse_shard_value(value.clone())
+        if parsed.1 is .Some(failure) {
+            return .Some(failure.clone())
+        }
+        options.shard = parsed.0
+        return .None
+    }
+    if name == "--seed" {
+        if parse_option_integer(value.clone()) is .Some(parsed) {
+            if parsed < 0 {
+                return .Some(bad_parameter_entry("$parsed is not in the range x>=0."))
+            }
+            options.seed = .Some(parsed)
+            return .None
+        }
+        return .Some(bad_parameter_entry("'$value' is not a valid integer range."))
+    }
     .None
+}
+
+/// Mirror upstream `_validate_shard`: K/N with two integer parts and 1 <= K <= N.
+priv fn parse_shard_value(raw: str) -> (Option<(i64, i64)>, Option<EnvelopeError>) {
+    let parts = raw.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+        return (.None, .Some(bad_parameter_entry("must be of the form K/N (e.g. --shard 2/4).")))
+    }
+    let k = parse_option_integer(parts[0].clone())
+    let n = parse_option_integer(parts[1].clone())
+    if k is .None || n is .None {
+        return (.None, .Some(bad_parameter_entry("must be of the form K/N with integer parts (e.g. --shard 2/4).")))
+    }
+    let k_value = k.unwrap_or(0)
+    let n_value = n.unwrap_or(0)
+    if n_value < 1 || k_value < 1 || k_value > n_value {
+        return (.None, .Some(bad_parameter_entry("requires 1 <= K <= N (e.g. --shard 2/4).")))
+    }
+    (Option.Some((k_value, n_value)), .None)
 }
 
 /// Parse `test` arguments after any root flags and the `test` subcommand.
@@ -282,13 +381,31 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 }
                 continue
             }
+            // `--watch` is a deferred RM-10/RM-11 flag: recognize it only so
+            // the PRE_CONFIG `--shard`/`--watch` rule can fire first; without
+            // `--shard`, upstream rejects it at parse time.
+            if name == "--watch" {
+                if explicit is .Some(_) {
+                    return TestParseOutcome.Failure {
+                        failure: bad_option_usage_entry("Option '--watch' does not take a value."),
+                        root_json: root_json
+                    }
+                }
+                options.watch = true
+                i = i + 1
+                continue
+            }
             let flag_options: Vec<str> = [
                 "--no-exit-code",
                 "--no-cache",
                 "--exitfirst",
                 "--strict-orphans",
                 "--no-strict-orphans",
-                "--compact"
+                "--compact",
+                "--snapshot-check",
+                "--snapshot-update",
+                "--random-order",
+                "--no-random-order"
             ]
             if flag_options.contains(name.clone()) {
                 if explicit is .Some(_) {
@@ -309,6 +426,14 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                     options.strict_orphans = .Some(false)
                 } else if name == "--compact" {
                     options.compact = true
+                } else if name == "--snapshot-check" {
+                    options.snapshot_check = true
+                } else if name == "--snapshot-update" {
+                    options.snapshot_update = true
+                } else if name == "--random-order" {
+                    options.random_order = .Some(true)
+                } else if name == "--no-random-order" {
+                    options.random_order = .Some(false)
                 }
                 i = i + 1
                 continue
@@ -321,7 +446,9 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 "--test-timeout",
                 "--timeout",
                 "--junit-xml",
-                "--isolate"
+                "--isolate",
+                "--shard",
+                "--seed"
             ]
             if value_options.contains(name.clone()) {
                 let taken = take_option_value(rest, i, explicit.clone(), name.clone())
@@ -340,10 +467,7 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 }
                 continue
             }
-            return TestParseOutcome.Failure {
-                failure: no_such_option_entry(name.clone()),
-                root_json: root_json
-            }
+            return test_unknown_option_outcome(options.clone(), name.clone(), root_json)
         }
         if !end_of_options && arg == "-x" {
             options.exitfirst = true
@@ -352,22 +476,35 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
         }
         if !end_of_options && arg.starts_with("-x") && arg.len() > 2 {
             let next_ch: str = arg[2..3].clone()
-            return TestParseOutcome.Failure {
-                failure: no_such_option_entry("-$next_ch"),
-                root_json: root_json
-            }
+            return test_unknown_option_outcome(options.clone(), "-$next_ch", root_json)
         }
         if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
             let ch: str = arg[1..2].clone()
-            return TestParseOutcome.Failure {
-                failure: no_such_option_entry("-$ch"),
-                root_json: root_json
-            }
+            return test_unknown_option_outcome(options.clone(), "-$ch", root_json)
         }
         options.paths.push(arg.clone())
         i = i + 1
     }
+    if options.watch && options.shard is .None {
+        return test_unknown_option_outcome(options.clone(), "--watch", root_json)
+    }
     TestParseOutcome.Parsed { options: options }
+}
+
+/// Unknown-option failure: `--watch` is recognized for PRE_CONFIG validation,
+/// so without `--shard` it is the reported unknown option even when other
+/// deferred RM-10/RM-11 flags follow it.
+priv fn test_unknown_option_outcome(options: TestCommandOptions, name: str, root_json: bool) -> TestParseOutcome {
+    if options.watch && options.shard is .None {
+        return TestParseOutcome.Failure {
+            failure: no_such_option_entry("--watch"),
+            root_json: root_json
+        }
+    }
+    TestParseOutcome.Failure {
+        failure: no_such_option_entry(name.clone()),
+        root_json: root_json
+    }
 }
 
 /// Parse a full argv (without program name) for the `test` command, including

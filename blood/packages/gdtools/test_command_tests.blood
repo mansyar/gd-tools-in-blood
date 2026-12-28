@@ -1,7 +1,7 @@
 namespace gdtools;
 
 // ---------------------------------------------------------------------------
-// `gdtools test` wiring tests (FR-1, FR-2, FR-6, FR-11, FR-15, FR-16, FR-18).
+// `gdtools test` wiring tests (FR-1, FR-2, FR-3, FR-6, FR-10, FR-11, FR-15, FR-16, FR-18).
 //
 // The end-to-end command contract is pinned by the oracle vectors under
 // `compat/` and by the GODOT_BIN-gated integration tests there. These tests
@@ -80,6 +80,20 @@ test "run dirs and junit paths follow the documented layout" {
     }
 }
 
+test "run ids are 32 lowercase hex characters" {
+    provide { std.sys.Clock.Live } {
+        let id = test_run_id()
+        cmd_check_eq(id.clone().len(), 32)
+        cmd_check_bool(native_valid_run_id(id.clone()))
+        let i: u64 = 0
+        while i < id.len() {
+            let b = std.text.byte(id, i)
+            cmd_check_bool((b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8))
+            i = i + 1
+        }
+    }
+}
+
 test "exit codes map run statuses and honour --no-exit-code" {
     cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, false), 0);
     cmd_check_eq(test_run_exit_code(NativeRunStatus.Passed, true), 0);
@@ -153,4 +167,93 @@ test "discovered suites are mapped into a native manifest" {
         },
         .None => cmd_check_bool(false)
     }
+}
+
+test "RM-9b parsed options resolve effective settings with CI precedence" {
+    let cli = cmd_options(["--shard", "2/4", "--seed", "0", "--snapshot-update", "--no-random-order"]) ?? empty_test_options(Option.None, false, false, false)
+    cmd_check_bool(cli.clone().shard is .Some((2, 4)))
+    cmd_check_bool(cli.clone().snapshot_update)
+    cmd_check_bool(cli.clone().random_order is .Some(false))
+    let config = match parse_config_text("[test]\nparallel = 6\nsnapshot_check = true\n") {
+        ConfigParseResult.Parsed { config } => config.clone(),
+        _ => default_config()
+    }
+    let maybe = try {
+        Option.Some(resolve_effective_settings(config, cli.clone(), "true")?)
+    } catch {
+        TestValidationError { .. } => .None
+    }
+    let settings = match maybe {
+        .Some(value) => value.clone(),
+        .None => EffectiveTestSettings {
+            runtime: "",
+            process_timeout_seconds: -1,
+            test_timeout_seconds: -1.0,
+            retries: -1,
+            tags: [],
+            paths: [],
+            suite: .None,
+            tests: [],
+            junit_xml: .None,
+            no_exit_code: false,
+            parallel: .None,
+            durations: .None,
+            strict_orphans: false,
+            random_order: false,
+            seed: .None,
+            snapshot_check: false,
+            snapshot_update: false
+        }
+    }
+    cmd_check_eq(settings.clone().parallel.unwrap_or(-1), 6)
+    cmd_check_eq(settings.clone().seed.unwrap_or(-1), 0)
+    cmd_check_bool(!settings.clone().random_order)
+    cmd_check_bool(!settings.clone().snapshot_check)
+    cmd_check_bool(settings.clone().snapshot_update)
+}
+
+test "RM-9b config-only effective settings feed execution defaults" {
+    let config = match parse_config_text("[test]\nparallel = 6\nstrict_orphans = true\ndurations = 3\n") {
+        ConfigParseResult.Parsed { config } => config.clone(),
+        _ => default_config()
+    }
+    let options = empty_test_options(Option.None, false, false, false)
+    let settings = try {
+        resolve_effective_settings(config.clone(), options.clone(), "")?
+    } catch {
+        TestValidationError { .. } => EffectiveTestSettings {
+            runtime: "",
+            process_timeout_seconds: -1,
+            test_timeout_seconds: -1.0,
+            retries: -1,
+            tags: [],
+            paths: [],
+            suite: .None,
+            tests: [],
+            junit_xml: .None,
+            no_exit_code: false,
+            parallel: .None,
+            durations: .None,
+            strict_orphans: false,
+            random_order: false,
+            seed: .None,
+            snapshot_check: false,
+            snapshot_update: false
+        }
+    }
+    cmd_check_eq(settings.clone().parallel.unwrap_or(-1), 6)
+    cmd_check_eq(settings.clone().durations.unwrap_or(-1), 3)
+    cmd_check_bool(settings.clone().strict_orphans)
+    cmd_check_bool(!settings.clone().snapshot_check)
+    cmd_check_bool(!settings.clone().snapshot_update)
+
+    let cli = cmd_options(["--no-strict-orphans", "--parallel", "2"]) ?? empty_test_options(Option.None, false, false, false)
+    let overridden = try {
+        resolve_effective_settings(config, cli, "")?
+    } catch {
+        TestValidationError { .. } => settings.clone()
+    }
+    cmd_check_eq(overridden.clone().parallel.unwrap_or(-1), 2)
+    cmd_check_eq(overridden.clone().durations.unwrap_or(-1), 3)
+    cmd_check_bool(!overridden.clone().strict_orphans)
 }

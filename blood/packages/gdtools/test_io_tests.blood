@@ -58,3 +58,99 @@ test "durable writes publish UTF-8 content" {
         std.test.assert_eq_str("only the target remains", entries[0].clone().name.clone(), "report.txt")
     }
 }
+
+// Run identity, artifact index publication and retention (FR-7, FR-8, NFR-1).
+
+test "run ids are validated as safe path components" {
+    std.test.assert_msg(native_valid_run_id("0123456789abcdef0123456789abcdef"), "hex run id is valid")
+    std.test.assert_msg(native_valid_run_id("Ab_1.2-3"), "alnum and safe punctuation valid")
+    std.test.assert_msg(!native_valid_run_id(""), "empty run id rejected")
+    std.test.assert_msg(!native_valid_run_id("."), "dot rejected")
+    std.test.assert_msg(!native_valid_run_id(".."), "parent reference rejected")
+    std.test.assert_msg(!native_valid_run_id("a/b"), "slash rejected")
+    std.test.assert_msg(!native_valid_run_id("-abc"), "leading punctuation rejected")
+    std.test.assert_eq_str("suite slug zero padded", native_artifact_suite_slug(7), "suite-0007")
+}
+
+test "artifact layout claims the run and publishes only realized paths" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-artifact-index")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("project")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        let layout = native_artifact_layout_create(root.clone(), "0123456789abcdef0123456789abcdef")?
+        std.test.assert_eq_str("run marker name", native_run_marker_name(), ".gdtools-run")
+        let marker = native_mark_run_started(layout.clone())?
+        std.test.assert_msg(native_artifact_is_file(marker.clone()), "run marker written")
+        let suite_paths = native_suite_paths(layout.clone(), 0)
+        let realized_manifest = ""
+        match std.json.Value.get_view(suite_paths.clone(), "manifest") {
+            .Some(v) => { realized_manifest = v.as_str() ?? "" }
+            .None => {}
+        }
+        std.test.assert_msg(realized_manifest.ends_with("/native/suite-0000.manifest.json"), "suite artifacts live under native/")
+        atomic_write_text(realized_manifest.clone(), "{}")?
+        let flaky_entry = std.json.object()
+        flaky_entry.push("suite", native_artifact_str_value("SuiteOne"))
+        flaky_entry.push("name", native_artifact_str_value("test_flaky"))
+        flaky_entry.push("attempts", std.json.Value.from_u64(2))
+        let index = native_publish_artifact_index(
+            layout.clone(),
+            "passed",
+            ["SuiteOne", "SuiteSkipped"],
+            [suite_paths.clone(), native_suite_paths(layout.clone(), 1)],
+            native_preflight_paths(layout.clone()),
+            [native_artifact_str_value("omitted-detail")],
+            ["SuiteSkipped"],
+            Option.Some(42),
+            [flaky_entry.finish()]
+        )?
+        std.test.assert_eq_str("index path", index.clone(), layout.index_path.clone())
+        let text = std.sys.Fs.read_text_os(std.path.OsPath.from_str(index.clone()))?
+        std.test.assert_msg(text.contains("\"seed\": 42"), "seed published")
+        std.test.assert_msg(text.contains("\"fail_fast\": \"skipped\""), "fail-fast skipped marker published")
+        std.test.assert_msg(text.contains("\"flaky_tests\""), "flaky tests published")
+        std.test.assert_msg(text.contains("\"omitted\""), "omitted metadata published")
+        std.test.assert_msg(text.contains("\"manifest\":"), "realized manifest path published")
+        std.test.assert_msg(!text.contains("suite-0001.result.json"), "unrealized suite path omitted")
+        std.test.assert_msg(text.contains("preflight.manifest.json"), "preflight paths published")
+    }
+}
+
+test "retention prunes only tool-owned run directories" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-artifact-prune")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("project")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        let current = native_artifact_layout_create(root.clone(), "current_run_01")?
+        native_mark_run_started(current.clone())?
+        let old_marked = std.path.join(current.artifact_root.clone(), "old-marked")
+        std.sys.Fs.make_dir_all(old_marked.clone())?
+        atomic_write_text(std.path.join(old_marked.clone(), ".gdtools-run"), "")?
+        atomic_write_text(std.path.join(old_marked.clone(), "stale.txt"), "old")?
+        let old_indexed = std.path.join(current.artifact_root.clone(), "old-indexed")
+        std.sys.Fs.make_dir_all(old_indexed.clone())?
+        atomic_write_text(std.path.join(old_indexed.clone(), "artifacts.json"), "{}")?
+        let user_dir = std.path.join(current.artifact_root.clone(), "user-dir")
+        std.sys.Fs.make_dir_all(user_dir.clone())?
+        atomic_write_text(std.path.join(user_dir.clone(), "notes.txt"), "keep")?
+        atomic_write_text(std.path.join(current.artifact_root.clone(), "loose-file.txt"), "keep")?
+        native_publish_artifact_index(
+            current.clone(),
+            "passed",
+            [],
+            [],
+            native_preflight_paths(current.clone()),
+            [],
+            [],
+            .None,
+            []
+        )?
+        std.test.assert_msg(native_artifact_is_file(std.path.join(current.run_dir.clone(), "artifacts.json")), "current index remains")
+        std.test.assert_msg(!(std.sys.Fs.exists(old_marked.clone()) ?? true), "marked old run pruned")
+        std.test.assert_msg(!(std.sys.Fs.exists(old_indexed.clone()) ?? true), "indexed old run pruned")
+        std.test.assert_msg(native_artifact_is_file(std.path.join(user_dir.clone(), "notes.txt")), "user directory preserved")
+        std.test.assert_msg(native_artifact_is_file(std.path.join(current.artifact_root.clone(), "loose-file.txt")), "plain file preserved")
+    }
+}

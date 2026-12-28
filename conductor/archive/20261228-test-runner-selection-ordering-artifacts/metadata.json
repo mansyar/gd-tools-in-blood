@@ -1,0 +1,33 @@
+{
+  "id": "20261228-test-runner-selection-ordering-artifacts",
+  "title": "Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)",
+  "type": "feature",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261227-test-runner-execution-parity"
+  ],
+  "created_at": "2026-12-28T06:50:38Z",
+  "updated_at": "2026-12-28T11:45:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261228-test-runner-selection-ordering-artifacts",
+  "base_branch": "main",
+  "base_sha": "e632654125644bfff3e25a81fc7005b45b6388d1",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 5,
+    "tasks_total": 31,
+    "tasks_done": 31
+  },
+  "last_checkpoint": "40268d9",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/14",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-28T12:00:00Z",
+  "archive_path": "conductor/archive/20261228-test-runner-selection-ordering-artifacts"
+}

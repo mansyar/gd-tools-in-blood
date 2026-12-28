@@ -18,7 +18,8 @@ priv struct NativeRunContext {
     priv godot_binary: str,
     priv run_dir: str,
     priv run_id: str,
-    priv process_timeout_seconds: i64
+    priv process_timeout_seconds: i64,
+    priv artifact_layout: Option<NativeArtifactLayout>
 }
 
 /// Builds a run context.
@@ -34,7 +35,27 @@ priv fn native_run_context(
         godot_binary: godot_binary.clone(),
         run_dir: run_dir.clone(),
         run_id: run_id.clone(),
-        process_timeout_seconds: process_timeout_seconds
+        process_timeout_seconds: process_timeout_seconds,
+        artifact_layout: .None
+    }
+}
+
+/// Builds a run context carrying the artifact layout used for index publication.
+priv fn native_run_context_with_layout(
+    project_root: str,
+    godot_binary: str,
+    run_dir: str,
+    run_id: str,
+    process_timeout_seconds: i64,
+    artifact_layout: NativeArtifactLayout
+) -> NativeRunContext {
+    return NativeRunContext {
+        project_root: project_root.clone(),
+        godot_binary: godot_binary.clone(),
+        run_dir: run_dir.clone(),
+        run_id: run_id.clone(),
+        process_timeout_seconds: process_timeout_seconds,
+        artifact_layout: Option.Some(artifact_layout.clone())
     }
 }
 
@@ -44,16 +65,30 @@ priv struct NativeExecutionOptions {
     priv exitfirst: bool,
     priv strict_orphans: bool,
     priv isolate_suite: bool,
+    priv snapshot_check: bool,
+    priv snapshot_update: bool,
+    priv random_seed: Option<i64>,
     priv effective_workers: u64
 }
 
 /// Builds execution options.
-priv fn native_execution_options(parallel: Option<i64>, exitfirst: bool, strict_orphans: bool, isolate_suite: bool) -> NativeExecutionOptions {
+priv fn native_execution_options(
+    parallel: Option<i64>,
+    exitfirst: bool,
+    strict_orphans: bool,
+    isolate_suite: bool,
+    snapshot_check: bool,
+    snapshot_update: bool,
+    random_seed: Option<i64>
+) -> NativeExecutionOptions {
     return NativeExecutionOptions {
         parallel: parallel,
         exitfirst: exitfirst,
         strict_orphans: strict_orphans,
         isolate_suite: isolate_suite,
+        snapshot_check: snapshot_check,
+        snapshot_update: snapshot_update,
+        random_seed: random_seed,
         effective_workers: 1
     }
 }
@@ -62,7 +97,7 @@ priv fn native_execution_options(parallel: Option<i64>, exitfirst: bool, strict_
 /// Suites are isolated so the single-suite shell fixtures receive
 /// `GD_TOOLS_SUITE_NAME` and exercise one process per suite.
 priv fn native_default_execution_options() -> NativeExecutionOptions {
-    return native_execution_options(.None, false, false, true)
+    return native_execution_options(.None, false, false, true, false, false, .None)
 }
 
 /// One planned worker item: either a single suite or a consecutive batch.
@@ -116,6 +151,11 @@ priv fn native_interrupt_message() -> str {
     return "Test run interrupted. In-flight Godot processes were killed."
 }
 
+/// Message reported for an interrupted run that owns an artifact layout.
+priv fn native_interrupt_message_with_layout(layout: NativeArtifactLayout) -> str {
+    return "Test run interrupted. In-flight Godot processes were killed and the run was marked incomplete under ${layout.run_dir.clone()}."
+}
+
 /// Exit code for an interrupted run.
 priv fn native_interrupt_exit_code() -> u8 {
     return 130
@@ -124,6 +164,19 @@ priv fn native_interrupt_exit_code() -> u8 {
 /// Builds the interrupt error.
 priv fn native_interrupt_error() -> NativeInterruptError {
     return NativeInterruptError { message: native_interrupt_message() }
+}
+
+/// Builds the interrupt error with the artifact directory named in its message.
+priv fn native_interrupt_error_with_message(message: str) -> NativeInterruptError {
+    return NativeInterruptError { message: message.clone() }
+}
+
+/// Builds the interrupt error appropriate for a run context.
+priv fn native_interrupt_error_for(ctx: NativeRunContext) -> NativeInterruptError {
+    if ctx.artifact_layout is .Some(layout) {
+        return native_interrupt_error_with_message(native_interrupt_message_with_layout(layout.clone()))
+    }
+    return native_interrupt_error()
 }
 
 // ---------------------------------------------------------------------------
@@ -210,9 +263,12 @@ priv fn native_suite_argv(ctx: NativeRunContext, suite: NativeSuite, log_path: s
 
 /// Environment for one suite or batch worker run.
 ///
-/// Snapshot switches are inert and cleared. `GD_TOOLS_STRICT_ORPHANS` is set
-/// only when `--strict-orphans` was requested; `GD_TOOLS_SUITE_NAME` is set
-/// only for isolated suite processes (batches unset it so one worker cannot
+/// Inherited snapshot switches are dropped so update/check modes cannot leak
+/// across runs; `GD_TOOLS_SNAPSHOT_UPDATE=1` and `GD_TOOLS_SNAPSHOT_CHECK=1`
+/// are set only when the effective settings request them. `GD_TOOLS_STRICT_ORPHANS`
+/// is set when strict orphans is enabled by `--strict-orphans` or `[test]` config
+/// (CLI > `[test]` config > default); `GD_TOOLS_SUITE_NAME` is
+/// set only for isolated suite processes (batches unset it so one worker cannot
 /// claim a single suite's name).
 priv fn native_suite_env(
     ctx: NativeRunContext,
@@ -243,6 +299,12 @@ priv fn native_suite_env(
     }
     if exec.strict_orphans {
         entries.push(process_env_entry("GD_TOOLS_STRICT_ORPHANS", "1"))
+    }
+    if exec.snapshot_update {
+        entries.push(process_env_entry("GD_TOOLS_SNAPSHOT_UPDATE", "1"))
+    }
+    if exec.snapshot_check {
+        entries.push(process_env_entry("GD_TOOLS_SNAPSHOT_CHECK", "1"))
     }
     return process_child_env_from(inherited, remove_keys, entries)
 }
@@ -1200,8 +1262,9 @@ priv fn native_merge_outcomes(
     suites: Vec<NativeSuite>,
     outcomes: Vec<(u64, NativeSuiteOutcome)>,
     ctx: NativeRunContext,
-    fail_fast_trigger: Option<str>
-) -> NativeRunResult {
+    fail_fast_trigger: Option<str>,
+    seed: Option<i64>
+) -> NativeRunResult needs { std.sys.Fs } {
     let tests: Vec<NativeTestResult> = []
     let out_parts: Vec<str> = []
     let err_parts: Vec<str> = []
@@ -1275,13 +1338,78 @@ priv fn native_merge_outcomes(
         builder.push("planned", std.json.Value.from_u64(suites.len()))
         fail_fast = Option.Some(builder.finish())
     }
+    let status = native_run_aggregate_status(has_error, has_failure)
+    let artifact_index_path: Option<str> = .None
+    if ctx.artifact_layout is .Some(layout) {
+        let suite_names: Vec<str> = []
+        let suite_paths: Vec<std.json.Value> = []
+        let i: u64 = 0
+        while i < suites.len() {
+            suite_names.push(suites[i].clone().name.clone())
+            suite_paths.push(native_suite_paths(layout, i))
+            i = i + 1
+        }
+        let skipped_names: Vec<str> = []
+        if fail_fast_trigger is .Some(_) {
+            let s: u64 = 0
+            while s < suites.len() {
+                let name = suites[s].clone().name
+                let seen = false
+                let p: u64 = 0
+                while p < sorted.len() {
+                    if sorted[p].0 == s {
+                        seen = true
+                    }
+                    p = p + 1
+                }
+                if !seen {
+                    skipped_names.push(name)
+                }
+                s = s + 1
+            }
+        }
+        let flaky: Vec<std.json.Value> = []
+        let t: u64 = 0
+        while t < tests.len() {
+            let item = tests[t].clone()
+            if (item.status is NativeTestStatus.Passed) && item.attempts > 1 {
+                let entry = std.json.object()
+                entry.push("suite", native_artifact_str_value(item.suite.clone()))
+                entry.push("name", native_artifact_str_value(item.name.clone()))
+                entry.push("attempts", std.json.Value.from_i64(item.attempts))
+                flaky.push(entry.finish())
+            }
+            t = t + 1
+        }
+        let preflight_paths = native_preflight_paths(layout.clone())
+        let published = try {
+            Option.Some(native_publish_artifact_index(layout.clone(), native_run_status_text(status), suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), [], skipped_names.clone(), seed, flaky.clone())?)
+        } catch {
+            ArtifactPublishError { message } => .None
+        }
+        if published is .Some(path) {
+            artifact_index_path = Option.Some(path.clone())
+        } else {
+            has_error = true
+            tests.push(native_process_error("<artifacts>", "Could not publish native artifact index", std.json.object().finish()))
+            let retry = try {
+                Option.Some(native_publish_artifact_index(layout.clone(), "error", suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), [], skipped_names.clone(), seed, flaky.clone())?)
+            } catch {
+                ArtifactPublishError { .. } => .None
+            }
+            if retry is .Some(path) {
+                artifact_index_path = Option.Some(path.clone())
+            }
+        }
+    }
+    let final_status = native_run_aggregate_status(has_error, has_failure)
     return NativeRunResult {
         protocol_version: native_protocol_version(),
         run_id: ctx.run_id.clone(),
-        status: native_run_aggregate_status(has_error, has_failure),
+        status: final_status,
         tests: tests,
         coverage_data_path: .None,
-        artifact_index_path: .None,
+        artifact_index_path: artifact_index_path,
         fail_fast: fail_fast,
         diagnostics: std.json.object().finish(),
         started_at: .None,
@@ -1317,7 +1445,7 @@ priv fn native_run_serial(
             p = p + 1
         }
         if interrupted {
-            fail native_interrupt_error()
+            fail native_interrupt_error_for(ctx)
         }
         if exec.exitfirst && trigger is .None {
             trigger = native_first_failing_suite(part, suites)
@@ -1327,7 +1455,7 @@ priv fn native_run_serial(
         }
         b = b + 1
     }
-    return native_merge_outcomes(suites, outcomes, ctx, trigger)
+    return native_merge_outcomes(suites, outcomes, ctx, trigger, exec.random_seed)
 }
 
 /// Runs every suite according to `exec` and aggregates the result.
@@ -1372,7 +1500,7 @@ priv fn native_run_suites_with(
             p = p + 1
         }
         if interrupted {
-            fail native_interrupt_error()
+            fail native_interrupt_error_for(ctx)
         }
         if exec.exitfirst && trigger is .None {
             trigger = native_first_failing_suite(part, suites)
@@ -1382,7 +1510,7 @@ priv fn native_run_suites_with(
         }
         index = end
     }
-    return native_merge_outcomes(suites, outcomes, ctx, trigger)
+    return native_merge_outcomes(suites, outcomes, ctx, trigger, exec.random_seed)
 }
 
 /// Runs every suite serially with default execution options.

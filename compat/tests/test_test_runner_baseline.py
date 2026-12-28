@@ -119,7 +119,6 @@ class TestRunnerBaselineTests(unittest.TestCase):
         deferred_flags = (
             "cli_test_flag_base_unknown",
             "cli_test_flag_watch_unknown",
-            "cli_test_flag_shard_unknown",
         )
         for vector_id in deferred_flags:
             with self.subTest(vector_id=vector_id):
@@ -349,6 +348,43 @@ class TestRunnerBaselineTests(unittest.TestCase):
         for path in junit_dir.iterdir():
             self.assertIsInstance(path, Path)
             self.assertNotIn(str(root), path.read_text(encoding="utf-8"))
+
+    def test_artifact_index_divergence_is_retired(self) -> None:
+        """All 20 pinned vectors assert exact upstream artifact-index parity."""
+        baseline = _committed_baseline()
+        by_id = {
+            vector["id"]: vector for vector in baseline["cli_vectors"]
+        }
+        formerly_divergent = (
+            "cli_test_json_pass_junit",
+            "cli_test_json_fail",
+            "cli_test_json_skip_flaky_junit",
+            "cli_test_no_exit_code_failure",
+            "cli_test_suite_filter",
+            "cli_test_error_suite_status",
+            "cli_test_deploys_native_addon",
+        )
+        for vector_id, vector in by_id.items():
+            with self.subTest(vector_id=vector_id):
+                self.assertNotIn("divergence", vector)
+        for vector_id in formerly_divergent:
+            with self.subTest(vector_id=vector_id):
+                vector = by_id[vector_id]
+                self.assertTrue(
+                    vector["expected"]["stderr"].startswith(
+                        "Run artifacts: <TEMP_DIR>/"
+                    )
+                )
+                payload = json.loads(vector["expected"]["stdout"])
+                if "artifact_index_path" in payload["data"]:
+                    self.assertIn(
+                        "<RUN_ID>/artifacts.json",
+                        payload["data"]["artifact_index_path"],
+                    )
+                for text in vector.get("expected_files", {}).values():
+                    self.assertIn(
+                        '<property name="artifact_index" value="', text
+                    )
 
     def test_capture_is_deterministic_across_runs(self) -> None:
         root = paths.installed_repo_root()

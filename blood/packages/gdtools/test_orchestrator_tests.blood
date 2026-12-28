@@ -556,7 +556,7 @@ test "worker slots follow effective worker count on serial and parallel paths" {
         std.test.assert_eq_str("serial default status", native_run_status_text(serial_default.clone().status), "passed")
         std.test.assert_eq_str("default worker slots", orchestrator_test_read(trace_default.clone()), "suite-0=0\nsuite-1=0\nsuite-2=0\nsuite-3=0\nsuite-4=0\n")
         // Explicit --parallel 4 capped by 2 CPUs yields 2 effective workers.
-        let exec = native_execution_options(Option.Some(4), false, false, true)
+        let exec = native_execution_options(Option.Some(4), false, false, true, false, false, .None)
         std.test.assert_eq("resolved effective workers", native_resolve_execution_options(exec.clone(), suites.clone()).effective_workers, 2)
         let ctx_serial = native_run_context(root.clone(), godot_serial.clone(), run_dir.clone(), "run-fixed", 10)
         let serial = native_run_serial(suites.clone(), ctx_serial.clone(), exec.clone())?
@@ -634,6 +634,56 @@ test "native batch planning matches oracle chunks and slots for AC-2 suite count
             std.test.assert_eq("isolated worker slot", batches[j].clone().worker_slot, expected_isolate_slots[i][j])
             j = j + 1
         }
+        i = i + 1
+    }
+}
+
+// FR-6 / AC-6: snapshot switches must be propagated identically to isolated
+// suite processes and batched worker processes, and inherited switches must be
+// cleared before the effective settings are applied.
+test "snapshot environment switches follow effective settings in isolated and batched workers" {
+    let ctx = native_run_context("/root", "/godot", "/run", "run-fixed", 10)
+    let inherited: Vec<(str, str)> = [
+        ("GD_TOOLS_SNAPSHOT_CHECK", "1"),
+        ("GD_TOOLS_SNAPSHOT_UPDATE", "1"),
+        ("OUNCE_KEEP", "yes")
+    ]
+    let suite_cases: Vec<(bool, bool, bool, bool)> = [
+        (false, false, false, false),
+        (false, true, false, true),
+        (true, false, true, false)
+    ]
+    assert suite_cases.len() == 3
+    let i: u64 = 0
+    while i < suite_cases.len() {
+        let check = suite_cases[i].0
+        let update = suite_cases[i].1
+        let expect_check = suite_cases[i].2
+        let expect_update = suite_cases[i].3
+        let exec = native_execution_options(.None, false, false, true, check, update, .None)
+        let env_lines = std.text.join(native_suite_env(
+            ctx, exec, "/run/manifest.json", "/run/result.json",
+            "/run/events.jsonl", "/run/suite.log", "/run/shot", 0,
+            Option.Some("demo"), inherited
+        ), "\n")
+        assert preflight_test_env_has(env_lines, "GD_TOOLS_SNAPSHOT_CHECK") == expect_check
+        assert preflight_test_env_has(env_lines, "GD_TOOLS_SNAPSHOT_UPDATE") == expect_update
+        assert preflight_test_env_line(env_lines, "GD_TOOLS_SNAPSHOT_CHECK=1") == expect_check
+        assert preflight_test_env_line(env_lines, "GD_TOOLS_SNAPSHOT_UPDATE=1") == expect_update
+        assert preflight_test_env_line(env_lines, "OUNCE_KEEP=yes")
+        assert preflight_test_env_line(env_lines, "GD_TOOLS_SUITE_NAME=demo")
+
+        let batch_env_lines = std.text.join(native_suite_env(
+            ctx, exec, "/run/manifest.json", "/run/result.json",
+            "/run/events.jsonl", "/run/suite.log", "/run/shot", 1,
+            Option.None, inherited
+        ), "\n")
+        assert preflight_test_env_has(batch_env_lines, "GD_TOOLS_SNAPSHOT_CHECK") == expect_check
+        assert preflight_test_env_has(batch_env_lines, "GD_TOOLS_SNAPSHOT_UPDATE") == expect_update
+        assert preflight_test_env_line(batch_env_lines, "GD_TOOLS_SNAPSHOT_CHECK=1") == expect_check
+        assert preflight_test_env_line(batch_env_lines, "GD_TOOLS_SNAPSHOT_UPDATE=1") == expect_update
+        assert preflight_test_env_line(batch_env_lines, "GD_TOOLS_WORKER_SLOT=1")
+        assert preflight_test_env_has(batch_env_lines, "GD_TOOLS_SUITE_NAME") == false
         i = i + 1
     }
 }
