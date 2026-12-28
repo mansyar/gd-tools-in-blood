@@ -1,0 +1,31 @@
+{
+  "id": "20261228-lint-format-caches-and-parallel-workers",
+  "title": "Implement persistent lint/format caches and parallel workers (RM-28 + RM-29)",
+  "type": "feature",
+  "status": "new",
+  "priority": "medium",
+  "depends_on": [],
+  "created_at": "2026-12-28T10:48:29Z",
+  "updated_at": "2026-12-28T10:48:29Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261228-lint-format-caches-and-parallel-workers",
+  "base_branch": "main",
+  "base_sha": "e632654125644bfff3e25a81fc7005b45b6388d1",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 0,
+    "tasks_total": 36,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
