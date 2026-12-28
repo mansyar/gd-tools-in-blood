@@ -60,25 +60,23 @@
 - **Covers:** FR-3, FR-4, FR-5, FR-6, FR-7, NFR-1, NFR-2, NFR-5, AC-3, AC-4, AC-5, AC-6, AC-7
 - **Touches:** `blood/packages/gdtools/format_command.blood`, `blood/packages/gdtools/format_runner.blood`, `blood/packages/gdtools/format_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Implement format clean-only cache and invalidation** — covers: FR-3, FR-4
-  - [ ] **P3.T1.1:** Schema `1`, tool versions, `max_line_length`, canonical path, `mtime_ns`, `size`, `sha256`, `clean: true`
-  - [ ] **P3.T1.2:** Stat fast hit, sha256 fallback on `touch`, invalidation on `max_line_length`/tool-version/content change; never cache dirty, `--diff`, or erroring files
-  - [ ] **P3.T1.3:** Bypass cache on `--no-cache` or `format.cache = false`
-- [ ] **P3.T2: Implement threshold-gated parallel format dispatch** — covers: FR-5, FR-6, FR-7, NFR-5
-  - [ ] **P3.T2.1:** CLI `-j/--jobs` over `format.jobs` over `min(8, cpu_count or 1)`; keep `BadParameter` exit-2 validation
-  - [ ] **P3.T2.2:** Resolve cache hits before dispatch; pool only when `jobs > 1`, uncached files `>= 4`, and total uncached bytes `>= 32768`; serialize non-thread-safe parser calls
-  - [ ] **P3.T2.3:** Aggregate formatted bytes, `--check`/`--diff` output, warnings, and exit codes in deterministic discovery order
-- [ ] **P3.T3: Add format cache and worker unit tests** — covers: FR-3, NFR-1, AC-3, AC-6
-  - [ ] **P3.T3.1:** Cold/warm/touch/content-change/`max_line_length`-change equivalence to `--no-cache`
-  - [ ] **P3.T3.2:** `--jobs 1` vs `--jobs 4` byte-identical output; dirty and erroring files never cached; fail-open on corrupt store
+- [x] **P3.T1: Implement format clean-only cache and invalidation** — covers: FR-3, FR-4
+  - [x] **P3.T1.1:** Schema `1`, tool versions, `max_line_length`, canonical path, `mtime_ns`, `size`, `sha256`, `clean: true`
+  - [x] **P3.T1.2:** Stat fast hit, sha256 fallback on `touch`, invalidation on `max_line_length`/tool-version/content change; never cache dirty, `--diff`, or erroring files
+  - [x] **P3.T1.3:** Bypass cache on `--no-cache` or `format.cache = false`
+- [x] **P3.T2: Implement threshold-gated parallel format dispatch** — covers: FR-5, FR-6, FR-7, NFR-5
+  - [x] **P3.T2.1:** CLI `-j/--jobs` over `format.jobs` over `min(8, cpu_count or 1)`; keep `BadParameter` exit-2 validation
+  - [x] **P3.T2.2:** Resolve cache hits before dispatch; pool only when `jobs > 1`, uncached files `>= 4`, and total uncached bytes `>= 32768`; serialize non-thread-safe parser calls
+  - [x] **P3.T2.3:** Aggregate formatted bytes, `--check`/`--diff` output, warnings, and exit codes in deterministic discovery order
+- [x] **P3.T3: Add format cache and worker unit tests** — covers: FR-3, NFR-1, AC-3, AC-6
+  - [x] **P3.T3.1:** Cold/warm/touch/content-change/`max_line_length`-change equivalence to `--no-cache`
+  - [x] **P3.T3.2:** `--jobs 1` vs `--jobs 4` byte-identical output; dirty and erroring files never cached; fail-open on corrupt store
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** c3fcefe
 **Evidence:** conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/phase-3.md
--->
 
 ## Phase 4: Additive oracle vectors, clean parity, docs, and integrated verification
 
