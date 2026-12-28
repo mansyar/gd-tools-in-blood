@@ -14,21 +14,19 @@
 - **Covers:** FR-1, NFR-1, NFR-5, AC-7
 - **Touches:** `blood/packages/gdtools/tool_cache.blood`, `blood/packages/gdtools/tool_cache_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P1.T1: Implement shared versioned fail-open cache store** — covers: FR-1
-  - [ ] **P1.T1.1:** Canonical resolved-path keys and per-tool `.gd-tools/cache/{lint,format}/` directories
-  - [ ] **P1.T1.2:** Versioned payload `get`/`set` with atomic writes; fail open on corrupt, locked, or read-only stores
-  - [ ] **P1.T1.3:** Reuse pure-Blood SHA-256, `(mtime_ns, size)` stat fast-hit, and sha256 fallback helpers matching `test_preflight.blood`
-- [ ] **P1.T2: Add unit tests for store and invalidation primitives** — covers: FR-1, NFR-1
-  - [ ] **P1.T2.1:** Corrupt JSON, wrong schema, missing fields, read-only directory, and lock contention degrade to empty cache
-  - [ ] **P1.T2.2:** Path spelling normalization and stat-only fast hit without cache rewrite
+- [x] **P1.T1: Implement shared versioned fail-open cache store** — covers: FR-1
+  - [x] **P1.T1.1:** Canonical resolved-path keys and per-tool `.gd-tools/cache/{lint,format}/` directories
+  - [x] **P1.T1.2:** Versioned payload `get`/`set` with atomic writes; fail open on corrupt, locked, or read-only stores
+  - [x] **P1.T1.3:** Reuse pure-Blood SHA-256, `(mtime_ns, size)` stat fast-hit, and sha256 fallback helpers matching `test_preflight.blood`
+- [x] **P1.T2: Add unit tests for store and invalidation primitives** — covers: FR-1, NFR-1
+  - [x] **P1.T2.1:** Corrupt JSON, wrong schema, missing fields, read-only directory, and lock contention degrade to empty cache
+  - [x] **P1.T2.2:** Path spelling normalization and stat-only fast hit without cache rewrite
 
-<!--
 **Result:** verified
-**Checkpoint:** <short-sha>
+**Checkpoint:** b6d38a2
 **Evidence:** conductor/tracks/20261228-lint-format-caches-and-parallel-workers/verification/phase-1.md
--->
 
 ## Phase 2: Lint persistent cache and parallel workers
 

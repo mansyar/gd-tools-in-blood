@@ -47,3 +47,9 @@
 - Tests stage the read-only/unwritable condition by placing a regular file where the cache directory belongs (permissions alone do not fail under root).
 - `tool_cache_lookup` returns `ToolCacheLookup.Hit { entry, fast }`: `fast = true` for stat-only hits (no rewrite), `fast = false` for SHA-256 fallback after a stat change; Phase 2/3 callers can refresh stored stat via `tool_cache_put` on `fast = false`.
 - `blood lint` reports advisory `needless_clone` notes on test-fixture `.clone()` calls; these are non-fatal and match the existing workspace baseline.
+
+## Primary verification
+
+- Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
+- Exit code: `0`
+- Result: **pass** — independently re-run by the primary agent on branch `feat/20261228-lint-format-caches-and-parallel-workers` at `7c80727` with a clean working tree. `blood check` ok; `blood lint` advisory-only (exit 0); `blood test` `ok listed=0 picked=363 executed=158 passed=363 failed=0 skipped=0 refused=0 cached=205`; `blood build gdtools.main -o .blood/bin/gdtools` ok; oracle `verify` 482/482 and `compare-native` 98/98 with zero mismatches. Phase guard confirmed clean tree, no state/secret violations, no files outside `Touches`, evidence present, and `can_squash: true`.
