@@ -35,17 +35,20 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-10, NFR-6, AC-1, AC-2, AC-3
 - **Touches:** `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation_tests.blood`, `blood/packages/gdtools/test_command_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
-- **Status:** pending
 - **Primary note:** full `compare-native-test-runner` is deferred to Phase 4/5 because the 7 regenerated baseline vectors require Phase 4 artifact-index publication before they can pass; Phase 1 records the red comparator proof.
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** be2a853
+- **Evidence:** conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/phase-2.md
 
-- [ ] **P2.T1: Parse RM-9b options, `--seed` range, and `--shard` form with exact upstream help and errors** — covers: FR-1, AC-1
-  - [ ] **P2.T1.1: Add `--shard`, `--random-order/--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update` and exact help strings**
-  - [ ] **P2.T1.2: Mirror `_validate_shard` messages and `--test` single-value last-wins help wording; keep RM-10/RM-11 flags unknown-option**
-- [ ] **P2.T2: Align stage-aligned declarative validation rules** — covers: FR-2, AC-2
-- [ ] **P2.T3: Resolve effective options from `[test]` config, CI env, and CLI precedence** — covers: FR-3, FR-10, AC-3
-  - [ ] **P2.T3.1: Wire `parallel`, `durations`, `strict_orphans`, `random_order`, `seed`, `snapshot_check` (`is not None` for seed; `--no-random-order` overrides)**
-  - [ ] **P2.T3.2: Implement `CI=true` snapshot auto-check and `--snapshot-update` override**
-- [ ] **P2.T4: Add Blood unit tests for every parse, validation, and config-resolution path** — covers: FR-1, FR-2, FR-3, FR-10, NFR-6
+- [x] **P2.T1: Parse RM-9b options, `--seed` range, and `--shard` form with exact upstream help and errors** — covers: FR-1, AC-1
+  - [x] **P2.T1.1: Add `--shard`, `--random-order/--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update` and exact help strings**
+  - [x] **P2.T1.2: Mirror `_validate_shard` messages and `--test` single-value last-wins help wording; keep RM-10/RM-11 flags unknown-option**
+- [x] **P2.T2: Align stage-aligned declarative validation rules** — covers: FR-2, AC-2
+- [x] **P2.T3: Resolve effective options from `[test]` config, CI env, and CLI precedence** — covers: FR-3, FR-10, AC-3
+  - [x] **P2.T3.1: Wire `parallel`, `durations`, `strict_orphans`, `random_order`, `seed`, `snapshot_check` (`is not None` for seed; `--no-random-order` overrides)**
+  - [x] **P2.T3.2: Implement `CI=true` snapshot auto-check and `--snapshot-update` override**
+- [x] **P2.T4: Add Blood unit tests for every parse, validation, and config-resolution path** — covers: FR-1, FR-2, FR-3, FR-10, NFR-6
 
 ## Phase 3: Shard Selection, Random Ordering & Snapshot Env
 
