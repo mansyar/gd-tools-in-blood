@@ -19,9 +19,9 @@
     "tasks_done": 36
   },
   "last_checkpoint": "acc576d",
-  "review_verdict": "PASS WITH FINDINGS",
+  "review_verdict": "PASS",
   "review_rounds": 1,
-  "doc_sync": "pending",
+  "doc_sync": "none",
   "pr_url": null,
   "reverted_at": null,
   "revert_commit": null,
