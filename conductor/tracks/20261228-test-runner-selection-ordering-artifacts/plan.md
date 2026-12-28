@@ -57,17 +57,20 @@
 - **Covers:** FR-4, FR-5, FR-6, NFR-1, AC-4, AC-5, AC-6
 - **Touches:** `blood/packages/gdtools/test_discovery.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_process.blood`, `blood/packages/gdtools/*_tests.blood`, `compat/goldens/test_runner/`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 17a9d7e
+- **Evidence:** conductor/tracks/20261228-test-runner-selection-ordering-artifacts/verification/phase-3.md
 - **Primary note:** full `compare-native-test-runner` (normal and `GDTOOLS_NATIVE_COMPARE=1`) and live Godot 4.8 `unittest discover -s compat/tests` are deferred to Phase 4/5, where artifact-index publication makes the regenerated baseline and additive vectors pass.
 
-- [ ] **P3.T1: Implement plan-order shard selection before ordering and batching** — covers: FR-4, AC-4
-  - [ ] **P3.T1.1: Assign suite `i` to shard `(i % N) + 1`; print exact empty-shard message and return zeroed passed result**
-- [ ] **P3.T2: Implement seeded ordering with 31-bit seed generation and single-stream shuffle** — covers: FR-5, NFR-1, AC-5
-  - [ ] **P3.T2.1: Apply `random.Random(seed)` to suites then methods after preflight; emit exact replay line (stderr under `--json`)**
-  - [ ] **P3.T2.2: Record effective seed for artifact publication and verify deterministic replay**
-- [ ] **P3.T3: Propagate snapshot env to isolated and batched worker processes** — covers: FR-6, AC-6
-  - [ ] **P3.T3.1: Set `GD_TOOLS_SNAPSHOT_UPDATE=1` / `GD_TOOLS_SNAPSHOT_CHECK=1` or pop check from inherited env**
-  - [ ] **P3.T3.2: Add Blood unit tests and live Godot 4.8 shard/seed/snapshot tests**
+- [x] **P3.T1: Implement plan-order shard selection before ordering and batching** — covers: FR-4, AC-4
+  - [x] **P3.T1.1: Assign suite `i` to shard `(i % N) + 1`; print exact empty-shard message and return zeroed passed result**
+- [x] **P3.T2: Implement seeded ordering with 31-bit seed generation and single-stream shuffle** — covers: FR-5, NFR-1, AC-5
+  - [x] **P3.T2.1: Apply `random.Random(seed)` to suites then methods after preflight; emit exact replay line (stderr under `--json`)**
+  - [x] **P3.T2.2: Record effective seed for artifact publication and verify deterministic replay**
+- [x] **P3.T3: Propagate snapshot env to isolated and batched worker processes** — covers: FR-6, AC-6
+  - [x] **P3.T3.1: Set `GD_TOOLS_SNAPSHOT_UPDATE=1` / `GD_TOOLS_SNAPSHOT_CHECK=1` or pop check from inherited env**
+  - [x] **P3.T3.2: Add Blood unit tests and live Godot 4.8 shard/seed/snapshot tests**
 
 ## Phase 4: Run Identity, Artifact Index & Output Publication
 
