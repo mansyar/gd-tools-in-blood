@@ -16,15 +16,15 @@
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests`
 - **Status:** pending
 
-- [ ] **P1.T1: Inventory frozen coverage goldens** — covers: FR-11, AC-1
-  - [ ] **P1.T1.1: Confirm 13 `compat/goldens/coverage/plans/*.json` and `baseline.json` hashes remain unchanged**
-  - [ ] **P1.T1.2: Record upstream planner, CLI, report, diff, and playtest expectation capture helpers**
-- [ ] **P1.T2: Add additive coverage fixtures and goldens** — covers: FR-11
-  - [ ] **P1.T2.1: Add `compat/fixtures/coverage/` projects for plan anchors, annotations, thresholds, reports, baseline/diff/patch, and playtest error paths**
-  - [ ] **P1.T2.2: Add `compat/goldens/coverage_additive/` expectations captured from the pinned Python oracle**
-- [ ] **P1.T3: Add opt-in additive vector test module** — covers: FR-11, NFR-2
-  - [ ] **P1.T3.1: Gate Blood comparisons on `GDTOOLS_NATIVE_COMPARE=1` so baseline verification stays green during earlier phases**
-  - [ ] **P1.T3.2: Cover planner, report formats, coverage CLI subcommands, diff/patch, and live Godot collector paths**
+- [x] **P1.T1: Inventory frozen coverage goldens** — covers: FR-11, AC-1
+  - [x] **P1.T1.1: Confirm 13 `compat/goldens/coverage/plans/*.json` and `baseline.json` hashes remain unchanged**
+  - [x] **P1.T1.2: Record upstream planner, CLI, report, diff, and playtest expectation capture helpers**
+- [x] **P1.T2: Add additive coverage fixtures and goldens** — covers: FR-11
+  - [x] **P1.T2.1: Add `compat/fixtures/coverage/` projects for plan anchors, annotations, thresholds, reports, baseline/diff/patch, and playtest error paths**
+  - [x] **P1.T2.2: Add `compat/goldens/coverage_additive/` expectations captured from the pinned Python oracle**
+- [x] **P1.T3: Add opt-in additive vector test module** — covers: FR-11, NFR-2
+  - [x] **P1.T3.1: Gate Blood comparisons on `GDTOOLS_NATIVE_COMPARE=1` so baseline verification stays green during earlier phases**
+  - [x] **P1.T3.2: Cover planner, report formats, coverage CLI subcommands, diff/patch, and live Godot collector paths**
 
 ## Phase 2: `[coverage]` Config, CLI Flag Surface & Validation Rules
 
