@@ -1,0 +1,26 @@
+{
+  "argv": [],
+  "capture": {
+    "error": null,
+    "exit_code": 0,
+    "file_sha256": {
+      ".gd-tools/coverage/plan.json": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "project.godot": "806536af0a3db7e839ad0a8bc99ae279fa89ee7f83c28df0edf0eaa560240ceb",
+      "scripts/constants.gd": "cadbdffc1858d2993957563660b9b23bb01270c56f7ceffe24bae7763c3aebd5"
+    },
+    "files": {
+      ".gd-tools/coverage/plan.json": "{\"version\":10,\"generated_by\":\"gd-tools\",\"files\":[]}",
+      "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"CoverageAdditiveEmpty\"\n",
+      "scripts/constants.gd": "extends Node\n\nconst MAX_HEALTH := 100\nvar label: String = \"idle\"\n"
+    },
+    "stderr": "",
+    "stdout": "Warning: Skipping '<WORK>/scripts/constants.gd' \u2014 no trackable coverage points.\n"
+  },
+  "description": "Declaration-only GDScript files produce an empty plan with no silent phantom points.",
+  "fixture": "empty",
+  "group": "planner",
+  "mode": "planner",
+  "phase": 3,
+  "schema_version": 1,
+  "vector_id": "planner_empty_project"
+}

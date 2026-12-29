@@ -1,0 +1,40 @@
+{
+  "argv": [],
+  "capture": {
+    "error": null,
+    "exit_code": 0,
+    "file_sha256": {
+      ".gd-tools/coverage/baseline.json": "178aae30562c8b758080de837e6c4a8c1d053a2a97a808b202e9fd96fdf655e0",
+      ".gd-tools/coverage/coverage.json": "e912cf99e83f3aeb5ef068773e42eec7918d92f72d9236d030c9d7fea9477204",
+      ".gd-tools/coverage/plan.json": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "extra.json": "18088880eca196bb02038f38bfe6f36d51f83fd7d5fe90b62cbbf1f1ea04dca9",
+      "fake_godot": "83a6db86cfdc5843cfbdbd1720f4d5427c05708bce51ff5569aba61569d46046",
+      "project.godot": "c92047b56e2f5ee9182b42c6a4d7b4af34242db41b2d14cfc5d4e348e3c6a3b6",
+      "scripts/no_cover.gd": "12d6f5611f591da00b0c3beb67356a6335fb56b2b47c4e05e2e5336bd6b7d3fa",
+      "scripts/player.gd": "2f0ec3b5952d1f542138b3e52f0128384c54708fda3d21983a70ba7120af899a",
+      "tests/test_player.gd": "6ccc43f76b6b6da649029b0e50a8c52745aa2733f1ea3a8c0e1c493c81764695",
+      "vendor/skip.gd": "ba3dc6b244f04bd560843205237419eba2a8bc52592e37dee7cb15b6da6f11bb"
+    },
+    "files": {
+      ".gd-tools/coverage/baseline.json": "{\n  \"version\": 1,\n  \"baseline_meta\": {\n    \"saved_at\": \"<TIMESTAMP>\",\n    \"git_branch\": \"main\",\n    \"git_commit\": \"0000000000000000000000000000000000000000\"\n  },\n  \"plan\": {\"version\":10,\"generated_by\":\"gd-tools\",\"files\":[{\"file_id\":0,\"path\":\"res://scripts/player.gd\",\"source_hash\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"excluded_lines\":[],\"lines\":[{\"line\":5,\"id\":0,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":6,\"id\":1,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":6,\"id\":2,\"type\":\"branch\",\"branch_type\":\"if\",\"operand_span\":null},{\"line\":7,\"id\":3,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":9,\"id\":4,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":10,\"id\":5,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":11,\"id\":6,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":12,\"id\":7,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":14,\"id\":8,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":15,\"id\":9,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":16,\"id\":10,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":18,\"id\":11,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":21,\"id\":12,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null},{\"line\":22,\"id\":13,\"type\":\"statement\",\"branch_type\":null,\"operand_span\":null}]}]},\n  \"data\": {\"version\":1,\"generated_at\":\"2026-01-01T00:00:00+00:00\",\"files\":[{\"file_id\":0,\"hits\":{\"0\":1,\"1\":2,\"2\":1,\"3\":1,\"4\":1,\"5\":1,\"6\":1,\"7\":2,\"8\":1,\"9\":1,\"10\":1,\"11\":1,\"12\":1,\"13\":1}}]}\n}\n",
+      ".gd-tools/coverage/coverage.json": "{\"version\":1,\"generated_at\":\"2026-01-01T00:00:00+00:00\",\"files\":[{\"file_id\":0,\"hits\":{\"0\":1,\"1\":2,\"2\":0,\"3\":1,\"4\":0,\"5\":1,\"6\":0,\"7\":2,\"8\":1,\"9\":0,\"10\":1,\"11\":0,\"12\":1,\"13\":1}}]}\n",
+      ".gd-tools/coverage/plan.json": "{\"version\":10,\"generated_by\":\"gd-tools\",\"files\":[]}",
+      "extra.json": "{\"version\":1,\"generated_at\":\"2026-01-01T00:00:00+00:00\",\"files\":[{\"file_id\":0,\"hits\":{\"0\":3,\"2\":1,\"4\":1,\"6\":1,\"8\":3,\"10\":1,\"12\":1}}]}\n",
+      "fake_godot": "#!/bin/sh\n# Deterministic Godot stand-in for additive coverage playtest vectors.\n# Reports version 4.5.1 and emits a fixed coverage snapshot on launch.\nif [ \"$1\" = \"--version\" ]; then\n    printf '4.5.1\\n'\n    exit 0\nfi\nif [ -n \"$GD_TOOLS_COVERAGE_OUTPUT\" ]; then\n    printf '{\"version\":1,\"generated_at\":\"2026-01-01T00:00:00+00:00\",\"files\":[{\"file_id\":0,\"hits\":{\"0\":1,\"1\":1,\"2\":1,\"3\":1,\"4\":1,\"5\":1,\"6\":1,\"7\":1,\"8\":1,\"9\":1,\"10\":1,\"11\":1,\"12\":1,\"13\":1,\"14\":1,\"15\":1,\"16\":1,\"17\":1,\"18\":1,\"19\":1,\"20\":1,\"21\":1,\"22\":1,\"23\":1,\"24\":1,\"25\":1,\"26\":1,\"27\":1,\"28\":1,\"29\":1}}]}\\n' > \"$GD_TOOLS_COVERAGE_OUTPUT\"\nfi\nprintf 'fake_godot: playtest finished\\n'\nexit 0\n",
+      "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"CoverageAdditiveBasic\"\nrun/main_scene=\"res://main.tscn\"\n\n[autoload]\n\n_GDTCoverage=\"*res://addons/gd_tools_coverage/autoload.gd\"\n",
+      "scripts/no_cover.gd": "extends Node\n\n# gd-tools: no cover\nfunc ignored() -> int:\n\treturn 1\n\nfunc visible(value: int) -> int:\n\tif value > 0:\n\t\treturn value\n\treturn 0\n",
+      "scripts/player.gd": "extends Node\n\nvar health: int = 10\n\nfunc heal(amount: int) -> void:\n\tif amount > 0:\n\t\thealth += amount\n\telse:\n\t\thealth = 0\n\tfor i in range(2):\n\t\thealth += i\n\twhile health > 20:\n\t\thealth -= 1\n\tvar label := \"ok\" if health > 0 else \"down\"\n\tassert(health >= 0, \"health must be non-negative\")\n\tmatch health:\n\t\t0:\n\t\t\thealth = 1\n\t\t_:\n\t\t\tpass\n\tvar enabled := true and health > 0\n\tprint(label, enabled)\n",
+      "tests/test_player.gd": "extends GutTest\n\nfunc test_heal() -> void:\n\tvar player := Node.new()\n\tassert_eq(player.get(\"health\"), null)\n",
+      "vendor/skip.gd": "extends Node\n\nfunc vendor_only() -> int:\n\treturn 42\n"
+    },
+    "stderr": "",
+    "stdout": ""
+  },
+  "description": "Plan generation when every source directory is excluded.",
+  "fixture": "basic",
+  "group": "planner",
+  "mode": "planner",
+  "phase": 3,
+  "schema_version": 1,
+  "vector_id": "planner_exclude_all_scripts"
+}
