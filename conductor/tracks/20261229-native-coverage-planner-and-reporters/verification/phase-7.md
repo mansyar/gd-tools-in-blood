@@ -93,3 +93,13 @@ in authorized files:
 - All Phase 7 tasks and the reworked planner/reporter parity are implemented and fully verified; the exact verification command exits `0`.
 - The brief's primary diagnosis was based on a stale fixture `plan.json` (`--no-cache` is not a valid `coverage run` option); the real divergences were discovery order, `and_right` span, assert point order, and summary bottom border. All were resolved without editing `plan.md`, `metadata.json`, `gd-tools/`, `compat/`, or Conductor state outside this verification file.
 - Task commits: `1171224` (P7.T1), `f7c59da` (P7.T2), plus separate rework code/tests and evidence commits on this branch.
+
+## Primary verification
+
+Independently rerun of the exact Phase 7 verification command on the final branch HEAD (`3594e8f`):
+
+| Command | Result |
+| --- | --- |
+| `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage` | exit 0: `blood check` ok; `blood lint` 0 warnings (3762 baseline advice); `blood test` `ok listed=0 picked=446 executed=205 passed=446 failed=0 skipped=0 refused=0 cached=241`; `blood build` ok; `compare-native-lifecycle` `checked: 37, mismatches: []`; `Ran 53 tests in 144.027s OK (skipped=5)` |
+
+`phase_guard.py --track 20261229-native-coverage-planner-and-reporters --phase 7 --phase-base b7581a0 --reported-commits 1171224,f7c59da,365f8ab,14af666,3594e8f` returned `ok: true`, `can_squash: true`, `state_violations: []`, `secret_violations: []`, `working_tree.clean: true`. Documented outside-Touches files are `coverage_command.blood`, `coverage_command_tests.blood`, `coverage_plan.blood`, `coverage_plan_tests.blood` (authorized rework / AC-10 help parity).

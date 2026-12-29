@@ -135,13 +135,13 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
 - **Status:** pending
 
-- [ ] **P7.T1: Implement `coverage run` playtest** — covers: FR-8, AC-8
-  - [ ] **P7.T1.1: Resolve `--scene` or `run/main_scene` from `project.godot` and emit `[Error] No scene to playtest.` when absent**
-  - [ ] **P7.T1.2: Propagate `GD_TOOLS_COVERAGE_PLAYTEST`, `GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL`, and `GD_TOOLS_COVERAGE_OUTPUT`; launch windowed Godot with `--timeout` auto-close**
-  - [ ] **P7.T1.3: Generate reports and apply `--min`/`--min-branch` gating after playtest exit**
-- [ ] **P7.T2: Align `clean` and root help** — covers: FR-10, AC-10
-  - [ ] **P7.T2.1: Ensure `clean --cache`/`--all` inventory `.gd-tools/coverage` consistently with upstream targets**
-  - [ ] **P7.T2.2: Verify root `--help` advertises `coverage` and update CLI help tests**
+- [x] **P7.T1: Implement `coverage run` playtest** — covers: FR-8, AC-8
+  - [x] **P7.T1.1: Resolve `--scene` or `run/main_scene` from `project.godot` and emit `[Error] No scene to playtest.` when absent**
+  - [x] **P7.T1.2: Propagate `GD_TOOLS_COVERAGE_PLAYTEST`, `GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL`, and `GD_TOOLS_COVERAGE_OUTPUT`; launch windowed Godot with `--timeout` auto-close**
+  - [x] **P7.T1.3: Generate reports and apply `--min`/`--min-branch` gating after playtest exit**
+- [x] **P7.T2: Align `clean` and root help** — covers: FR-10, AC-10
+  - [x] **P7.T2.1: Ensure `clean --cache`/`--all` inventory `.gd-tools/coverage` consistently with upstream targets**
+  - [x] **P7.T2.2: Verify root `--help` advertises `coverage` and update CLI help tests**
 
 ## Phase 8: Integrated Verification & Doc Sync
 
