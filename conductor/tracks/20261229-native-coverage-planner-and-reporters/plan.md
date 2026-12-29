@@ -78,15 +78,15 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
 - **Status:** pending
 
-- [ ] **P4.T1: Implement coverage JSON parsing, merging, and summaries** — covers: FR-4, NFR-5
-  - [ ] **P4.T1.1: Implement `parse_coverage_payload`, `read_coverage_json`, `write_coverage_json`, `merge_coverage_data`**
-  - [ ] **P4.T1.2: Implement `compute_summary`, `compute_file_summaries`, omitted targets, and `_format_line_ranges`**
-  - [ ] **P4.T1.3: Add unit tests for empty, duplicate, corrupt, and merged payloads**
-- [ ] **P4.T2: Implement six report renderers and format selection** — covers: FR-5, AC-5
-  - [ ] **P4.T2.1: Render `html`, `lcov`, `cobertura`, `text`, `json`, and `github-actions` reports**
-  - [ ] **P4.T2.2: Implement `--report-format` repeatable/comma-separated parsing, deprecated `--format` alias, and conflict/empty/unknown errors**
-  - [ ] **P4.T2.3: Implement uncovered panels, GitHub Actions annotations, and `--html-open` gated on interactive stdout**
-  - [ ] **P4.T2.4: Implement `--min`/`--min-branch` threshold footer and pass/fail return codes**
+- [x] **P4.T1: Implement coverage JSON parsing, merging, and summaries** — covers: FR-4, NFR-5
+  - [x] **P4.T1.1: Implement `parse_coverage_payload`, `read_coverage_json`, `write_coverage_json`, `merge_coverage_data`**
+  - [x] **P4.T1.2: Implement `compute_summary`, `compute_file_summaries`, omitted targets, and `_format_line_ranges`**
+  - [x] **P4.T1.3: Add unit tests for empty, duplicate, corrupt, and merged payloads**
+- [x] **P4.T2: Implement six report renderers and format selection** — covers: FR-5, AC-5
+  - [x] **P4.T2.1: Render `html`, `lcov`, `cobertura`, `text`, `json`, and `github-actions` reports**
+  - [x] **P4.T2.2: Implement `--report-format` repeatable/comma-separated parsing, deprecated `--format` alias, and conflict/empty/unknown errors**
+  - [x] **P4.T2.3: Implement uncovered panels, GitHub Actions annotations, and `--html-open` gated on interactive stdout**
+  - [x] **P4.T2.4: Implement `--min`/`--min-branch` threshold footer and pass/fail return codes**
 
 ## Phase 5: Test & Check Stage Runtime Coverage Collection
 
