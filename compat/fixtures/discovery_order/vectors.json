@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "description": "Additive sorted-order discovery vectors for the accepted RM-21 divergence.",
+  "fixture_root": "compat/fixtures/discovery_order",
+  "golden_dir": "compat/goldens/discovery_order_additive",
+  "vectors": [
+    {
+      "id": "discovery_order_root_json",
+      "description": "Default project-root discovery traverses files then subdirectories in sorted name order, skipping hidden/ignored directories and non-.gd files.",
+      "argv": ["lint", "--no-cache", "-j", "1", "--report-format", "json"],
+      "cwd": ".",
+      "discovery_paths": ["."],
+      "expected_relative_files": [
+        "A.gd",
+        "Upper.GD",
+        "Z.gd",
+        "a.gd",
+        "ignored_by_gitignore.gd",
+        "z.gd",
+        "Alpha/B.gd",
+        "Alpha/b.gd",
+        "Alpha/Inner/C.gd",
+        "Alpha/Inner/c.gd",
+        "Beta/E.gd",
+        "Beta/inner/F.gd",
+        "Zeta/z_top.gd",
+        "Zeta/Sub/I.gd",
+        "alpha/D.gd",
+        "alpha/d.gd",
+        "beta/G.gd",
+        "beta/Inner/H.gd"
+      ]
+    },
+    {
+      "id": "discovery_order_subtree_json",
+      "description": "Multiple explicit paths are traversed in argument order with sorted depth-first files under each path.",
+      "argv": ["lint", "--no-cache", "-j", "1", "--report-format", "json", "Alpha", "beta"],
+      "cwd": ".",
+      "discovery_paths": ["Alpha", "beta"],
+      "expected_relative_files": [
+        "Alpha/B.gd",
+        "Alpha/b.gd",
+        "Alpha/Inner/C.gd",
+        "Alpha/Inner/c.gd",
+        "beta/G.gd",
+        "beta/Inner/H.gd"
+      ]
+    },
+    {
+      "id": "discovery_order_dedup_json",
+      "description": "Overlapping path arguments deduplicate by exact path while preserving first-seen sorted order.",
+      "argv": ["lint", "--no-cache", "-j", "1", "--report-format", "json", "Alpha", "Alpha/Inner", "Alpha", "Alpha/B.gd"],
+      "cwd": ".",
+      "discovery_paths": ["Alpha", "Alpha/Inner", "Alpha", "Alpha/B.gd"],
+      "expected_relative_files": [
+        "Alpha/B.gd",
+        "Alpha/b.gd",
+        "Alpha/Inner/C.gd",
+        "Alpha/Inner/c.gd"
+      ]
+    }
+  ]
+}

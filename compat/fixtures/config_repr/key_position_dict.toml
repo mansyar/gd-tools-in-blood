@@ -1,0 +1,1 @@
+test = { "a\u00adb\u200bc\u2028d\ue000e" = true }

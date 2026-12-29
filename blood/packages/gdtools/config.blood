@@ -365,47 +365,52 @@ priv fn toml_escape(value: str) -> str {
     out.finish()
 }
 
+/// Emit an 8-digit lowercase `\U` escape for a non-BMP codepoint.
+priv fn push_unicode32_escape(mut out: std.text.Builder, codepoint: u64) {
+    out.push_str("\\U")
+    out.push_str(hex_digit((codepoint / 268435456) % 16))
+    out.push_str(hex_digit((codepoint / 16777216) % 16))
+    out.push_str(hex_digit((codepoint / 1048576) % 16))
+    out.push_str(hex_digit((codepoint / 65536) % 16))
+    out.push_str(hex_digit((codepoint / 4096) % 16))
+    out.push_str(hex_digit((codepoint / 256) % 16))
+    out.push_str(hex_digit((codepoint / 16) % 16))
+    out.push_str(hex_digit(codepoint % 16))
+}
+
+/// Byte-exact Python 3.11 `repr(str)` over Unicode scalar values.
 priv fn python_str_repr(value: str) -> str {
     let quote_code: u8 = if value.contains("'") && !value.contains("\"") { 34 } else { 39 }
     let quote = if quote_code == 34 { "\"" } else { "'" }
     let out = std.text.Builder.new()
     out.push_str(quote.clone())
-    let n = value.len()
-    let i: u64 = 0
-    let raw_start: u64 = 0
-    while i < n {
-        let b = std.text.byte(value, i)
-        let needs_escape = b == 92 || b == quote_code || b == 10 || b == 13 || b == 9 || b < 32 || b == 127
-        if needs_escape {
-            if raw_start < i {
-                out.push_str_range(value, raw_start, i - raw_start)
-            }
-            if b == 92 {
-                out.push_str("\\\\")
-            } else if b == quote_code {
-                if quote_code == 39 {
-                    out.push_str("\\'")
-                } else {
-                    out.push_str("\\\"")
-                }
-            } else if b == 10 {
-                out.push_str("\\n")
-            } else if b == 13 {
-                out.push_str("\\r")
-            } else if b == 9 {
-                out.push_str("\\t")
+    for c: u32 in value.chars() {
+        if c == 92 {
+            out.push_str("\\\\")
+        } else if (quote_code == 39 && c == 39) || (quote_code == 34 && c == 34) {
+            if quote_code == 39 {
+                out.push_str("\\'")
             } else {
-                out.push_str("\\x")
-                push_hex2(mut out, b.to_u64())
+                out.push_str("\\\"")
             }
-            i = i + 1
-            raw_start = i
+        } else if c == 10 {
+            out.push_str("\\n")
+        } else if c == 13 {
+            out.push_str("\\r")
+        } else if c == 9 {
+            out.push_str("\\t")
+        } else if c < 32 || c == 127 || is_unicode_nonprintable(c) {
+            if c < 256 {
+                out.push_str("\\x")
+                push_hex2(mut out, c.to_u64())
+            } else if c < 65536 {
+                push_unicode_escape(mut out, c.to_u64())
+            } else {
+                push_unicode32_escape(mut out, c.to_u64())
+            }
         } else {
-            i = i + 1
+            out.push_scalar(c)
         }
-    }
-    if raw_start < n {
-        out.push_str_range(value, raw_start, n - raw_start)
     }
     out.push_str(quote)
     out.finish()

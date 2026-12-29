@@ -1,0 +1,66 @@
+{
+  "id": "discovery_order_root_json",
+  "description": "Default project-root discovery traverses files then subdirectories in sorted name order, skipping hidden/ignored directories and non-.gd files.",
+  "argv": [
+    "lint",
+    "--no-cache",
+    "-j",
+    "1",
+    "--report-format",
+    "json"
+  ],
+  "cwd": ".",
+  "discovery_paths": [
+    "."
+  ],
+  "compare": {
+    "exit_code": "exact",
+    "stdout": "exact",
+    "stderr": "exact"
+  },
+  "expected_relative_files": [
+    "A.gd",
+    "Upper.GD",
+    "Z.gd",
+    "a.gd",
+    "ignored_by_gitignore.gd",
+    "z.gd",
+    "Alpha/B.gd",
+    "Alpha/b.gd",
+    "Alpha/Inner/C.gd",
+    "Alpha/Inner/c.gd",
+    "Beta/E.gd",
+    "Beta/inner/F.gd",
+    "Zeta/z_top.gd",
+    "Zeta/Sub/I.gd",
+    "alpha/D.gd",
+    "alpha/d.gd",
+    "beta/G.gd",
+    "beta/Inner/H.gd"
+  ],
+  "discovery_files": [
+    "<TEMP_DIR>/work/A.gd",
+    "<TEMP_DIR>/work/Upper.GD",
+    "<TEMP_DIR>/work/Z.gd",
+    "<TEMP_DIR>/work/a.gd",
+    "<TEMP_DIR>/work/ignored_by_gitignore.gd",
+    "<TEMP_DIR>/work/z.gd",
+    "<TEMP_DIR>/work/Alpha/B.gd",
+    "<TEMP_DIR>/work/Alpha/b.gd",
+    "<TEMP_DIR>/work/Alpha/Inner/C.gd",
+    "<TEMP_DIR>/work/Alpha/Inner/c.gd",
+    "<TEMP_DIR>/work/Beta/E.gd",
+    "<TEMP_DIR>/work/Beta/inner/F.gd",
+    "<TEMP_DIR>/work/Zeta/z_top.gd",
+    "<TEMP_DIR>/work/Zeta/Sub/I.gd",
+    "<TEMP_DIR>/work/alpha/D.gd",
+    "<TEMP_DIR>/work/alpha/d.gd",
+    "<TEMP_DIR>/work/beta/G.gd",
+    "<TEMP_DIR>/work/beta/Inner/H.gd"
+  ],
+  "expected": {
+    "exit_code": 1,
+    "stdout": "{\n  \"files_checked\": 18,\n  \"errors\": [\n    {\n      \"file\": \"<TEMP_DIR>/work/A.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_01'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Upper.GD\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_02'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Z.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_03'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/a.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_04'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/ignored_by_gitignore.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_05'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/z.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_06'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Alpha/B.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_07'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Alpha/b.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_08'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Alpha/Inner/C.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_09'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Alpha/Inner/c.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_10'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Beta/E.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_13'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Beta/inner/F.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_14'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Zeta/z_top.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_17'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/Zeta/Sub/I.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_18'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/alpha/D.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_11'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/alpha/d.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_12'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/beta/G.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_15'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"<TEMP_DIR>/work/beta/Inner/H.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_16'\",\n      \"severity\": \"error\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+    "stderr": ""
+  }
+}
