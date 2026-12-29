@@ -1,0 +1,1315 @@
+namespace gdtools;
+
+// Coverage baseline diff and patch coverage (FR-7, AC-7). Mirrors
+// `gd_tools.coverage.diff_reporter`, `gd_tools.coverage.patch`, and
+// `gd_tools.changes.collect_changed_lines`.
+
+pub const BASELINE_VERSION: u64 = 1
+pub const DIFF_RATE_EPSILON: f64 = 0.000000001
+
+pub struct BaselineMeta {
+    pub saved_at: Option<str>,
+    pub git_branch: Option<str>,
+    pub git_commit: Option<str>
+}
+
+pub struct BaselineSnapshot {
+    pub plan: CoveragePlan,
+    pub data: CoverageData,
+    pub meta: BaselineMeta
+}
+
+pub struct SideMetrics {
+    pub present: bool,
+    pub covered_lines: u64,
+    pub total_lines: u64,
+    pub line_rate: f64,
+    pub covered_branches: u64,
+    pub total_branches: u64,
+    pub branch_rate: f64,
+    pub covered_line_numbers: Vec<u64>
+}
+
+pub struct DiffFile {
+    pub path: str,
+    pub classification: str,
+    pub base: SideMetrics,
+    pub head: SideMetrics,
+    pub covered_line_delta: Option<i64>,
+    pub line_rate_delta: Option<f64>,
+    pub covered_branch_delta: Option<i64>,
+    pub branch_rate_delta: Option<f64>,
+    pub newly_uncovered_lines: Vec<u64>
+}
+
+pub struct DiffResult {
+    pub files: Vec<DiffFile>,
+    pub base_summary: CoverageSummary,
+    pub head_summary: CoverageSummary,
+    pub has_regression: bool
+}
+
+pub struct PatchFile {
+    pub path: str,
+    pub changed: u64,
+    pub covered: u64,
+    pub uncovered: u64,
+    pub uncovered_lines: Vec<u64>,
+    pub rate: f64
+}
+
+pub struct PatchResult {
+    pub files: Vec<PatchFile>,
+    pub covered: u64,
+    pub total: u64,
+    pub rate: f64
+}
+
+pub struct LineRange {
+    pub start: u64,
+    pub end: u64
+}
+
+pub struct NativeTableSpecRight {
+    pub title: str,
+    pub headers: Vec<str>,
+    pub rows: Vec<Vec<str>>,
+    pub right_aligned: Vec<bool>,
+    pub right_headers: Vec<bool>
+}
+
+priv fn cov_indent(depth: u64) -> str {
+    native_repeat("  ", depth)
+}
+
+priv fn cov_signed_str(value: i64) -> str {
+    if value > 0 {
+        "+${cov_i64_str(value)}"
+    } else {
+        cov_i64_str(value)
+    }
+}
+
+/// Pretty-print a compact JSON document with 2-space indentation,
+/// matching Python's `json.dumps(obj, indent=2)` byte for byte.
+priv fn cov_pretty_json_fragment(text: str, level: u64) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    let depth: u64 = level
+    while i < text.len() {
+        let c = text[i..i + 1].clone()
+        if c == "\"" {
+            out.push_str("\"")
+            i += 1
+            while i < text.len() {
+                let ch = text[i..i + 1].clone()
+                out.push_str(ch)
+                if ch == "\\" && i + 1 < text.len() {
+                    out.push_str(text[i + 1..i + 2].clone())
+                    i += 2
+                    continue
+                }
+                i += 1
+                if ch == "\"" {
+                    break
+                }
+            }
+            continue
+        }
+        if c == "{" || c == "[" {
+            out.push_str(c)
+            let j = i + 1
+            while j < text.len() {
+                let ch = text[j..j + 1].clone()
+                if ch != " " && ch != "\n" && ch != "\r" && ch != "\t" {
+                    break
+                }
+                j += 1
+            }
+            if j < text.len() {
+                let next = text[j..j + 1].clone()
+                if next == "}" || next == "]" {
+                    if c == "{" {
+                        out.push_str("}")
+                    } else {
+                        out.push_str("]")
+                    }
+                    i = j + 1
+                    continue
+                }
+            }
+            depth += 1
+            out.push_str("\n${cov_indent(depth)}")
+            i += 1
+            continue
+        }
+        if c == "}" || c == "]" {
+            if depth > 0 {
+                depth -= 1
+            }
+            out.push_str("\n${cov_indent(depth)}${c}")
+            i += 1
+            continue
+        }
+        if c == "," {
+            out.push_str(",\n${cov_indent(depth)}")
+            i += 1
+            continue
+        }
+        if c == ":" {
+            out.push_str(": ")
+            i += 1
+            continue
+        }
+        if c == " " || c == "\n" || c == "\r" || c == "\t" {
+            i += 1
+            continue
+        }
+        let j = i
+        while j < text.len() {
+            let ch = text[j..j + 1].clone()
+            if ch == "," || ch == "}" || ch == "]" || ch == ":" || ch == " " || ch == "\n" || ch == "\r" || ch == "\t" {
+                break
+            }
+            j += 1
+        }
+        if j == i {
+            i += 1
+            continue
+        }
+        out.push_str(text[i..j])
+        i = j
+    }
+    out.finish()
+}
+
+/// Render a `box.HEAVY_HEAD` Rich table with optional right-aligned headers.
+pub fn cov_render_table(spec: NativeTableSpecRight) -> Vec<str> {
+    let lines: Vec<str> = []
+    let headers = spec.clone().headers
+    let rows = spec.clone().rows
+    let right = spec.clone().right_aligned
+    let right_headers = spec.clone().right_headers
+    let widths: Vec<u64> = []
+    let col: u64 = 0
+    while col < headers.len() {
+        let width = headers[col].clone().len() + 2
+        let r: u64 = 0
+        while r < rows.len() {
+            let cell_len = rows[r][col].clone().len() + 2
+            if cell_len > width {
+                width = cell_len
+            }
+            r = r + 1
+        }
+        widths.push(width)
+        col = col + 1
+    }
+    let total: u64 = 0
+    let w: u64 = 0
+    while w < widths.len() {
+        total = total + widths[w]
+        w = w + 1
+    }
+    total = total + widths.len() + 1
+    let title = spec.clone().title
+    let left: u64 = 0
+    if total > title.len() {
+        left = (total - title.len()) / 2
+    }
+    let right_spaces: u64 = 0
+    if total > title.len() + left {
+        right_spaces = total - title.len() - left
+    }
+    lines.push("${native_repeat(" ", left)}${title.clone()}${native_repeat(" ", right_spaces)}")
+    let top = std.text.Builder.new()
+    let mid = std.text.Builder.new()
+    let bottom = std.text.Builder.new()
+    top.push_str("┏")
+    mid.push_str("┡")
+    bottom.push_str("└")
+    let c: u64 = 0
+    while c < widths.len() {
+        if c > 0 {
+            top.push_str("┳")
+            mid.push_str("╇")
+            bottom.push_str("┴")
+        }
+        top.push_str(native_repeat("━", widths[c]))
+        mid.push_str(native_repeat("━", widths[c]))
+        bottom.push_str(native_repeat("─", widths[c]))
+        c = c + 1
+    }
+    top.push_str("┓")
+    mid.push_str("┩")
+    bottom.push_str("┘")
+    lines.push(top.finish())
+    let head = std.text.Builder.new()
+    head.push_str("┃")
+    let hc: u64 = 0
+    while hc < headers.len() {
+        if hc > 0 {
+            head.push_str("┃")
+        }
+        let inner = widths[hc] - 2
+        if hc < right_headers.len() && right_headers[hc] {
+            head.push_str(" ${native_pad_left(headers[hc].clone(), inner)} ")
+        } else {
+            head.push_str(" ${native_pad_right(headers[hc].clone(), inner)} ")
+        }
+        hc = hc + 1
+    }
+    head.push_str("┃")
+    lines.push(head.finish())
+    lines.push(mid.finish())
+    let r: u64 = 0
+    while r < rows.len() {
+        let body = std.text.Builder.new()
+        body.push_str("│")
+        let bc: u64 = 0
+        while bc < widths.len() {
+            if bc > 0 {
+                body.push_str("│")
+            }
+            let inner = widths[bc] - 2
+            let cell = rows[r][bc].clone()
+            if bc < right.len() && right[bc] {
+                body.push_str(" ${native_pad_left(cell, inner)} ")
+            } else {
+                body.push_str(" ${native_pad_right(cell, inner)} ")
+            }
+            bc = bc + 1
+        }
+        body.push_str("│")
+        lines.push(body.finish())
+        r = r + 1
+    }
+    lines.push(bottom.finish())
+    lines
+}
+
+/// Render a Rich panel matching `Console(width=columns)` geometry.
+pub fn cov_render_panel(title: str, content: Vec<str>, columns: u64) -> Vec<str> {
+    let width = columns
+    if width < 12 {
+        width = 80
+    }
+    let inner = width - 2
+    let title_len = title.len() + 2
+    let left_dashes: u64 = 0
+    if inner > title_len {
+        left_dashes = (inner - title_len) / 2
+    }
+    let right_dashes: u64 = 0
+    if inner > title_len + left_dashes {
+        right_dashes = inner - title_len - left_dashes
+    }
+    let lines: Vec<str> = []
+    lines.push("╭${native_repeat("─", left_dashes)} ${title} ${native_repeat("─", right_dashes)}╮")
+    let i: u64 = 0
+    while i < content.len() {
+        let line = content[i].clone()
+        let pad: u64 = 0
+        if width > 4 && width - 4 > line.len() {
+            pad = width - 4 - line.len()
+        }
+        lines.push("│ ${line}${native_repeat(" ", pad)} │")
+        i += 1
+    }
+    lines.push("╰${native_repeat("─", inner)}╯")
+    lines
+}
+
+/// Run a git command in `cwd`, capturing stdout and stderr.
+priv fn cov_git(args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let real_cmd = std.sys.command("git")
+    let i: u64 = 0
+    while i < args.len() {
+        std.sys.arg(mut real_cmd, args[i].clone())
+        i += 1
+    }
+    std.sys.in_dir(mut real_cmd, cwd.clone())
+    std.sys.Process.run_status(real_cmd)?
+}
+
+/// Collect advisory git metadata for a saved baseline.
+priv fn cov_git_metadata(project_root: str) -> (Option<str>, Option<str>) needs { std.sys.Process } {
+    let branch: Option<str> = Option.None
+    let commit: Option<str> = Option.None
+    let no_output: Option<std.sys.Output> = Option.None
+    let outcome: Option<std.sys.Output> = try {
+        Option.Some(cov_git(["status", "--porcelain=v2", "--branch", "--untracked-files=no"], project_root.clone())?)
+    } catch {
+        std.sys.IoError { .. } => no_output
+    }
+    match outcome {
+        .Some(output) => {
+            if is_success_exit(output.clone()) {
+                let lines = std.text.lines(output.stdout.clone())
+                let i: u64 = 0
+                while i < lines.len() {
+                    let line = lines[i].clone()
+                    if line.starts_with("# branch.oid ") {
+                        let oid = line[13..line.len()].clone()
+                        if oid != "(initial)" {
+                            commit = Option.Some(oid)
+                        }
+                    } else if line.starts_with("# branch.head ") {
+                        let head = line[14..line.len()].clone()
+                        if head == "(detached)" {
+                            branch = Option.Some("HEAD")
+                        } else {
+                            branch = Option.Some(head)
+                        }
+                    }
+                    i += 1
+                }
+            }
+        },
+        .None => {}
+    }
+    (branch, commit)
+}
+
+/// Save the current plan/data pair as a baseline with advisory metadata.
+pub fn cov_save_baseline(plan_path: str, data_path: str, baseline_path: str, project_root: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, CoveragePlanError, std.json.Bad } {
+    if !std.sys.Fs.exists(plan_path.clone())? {
+        fail CoveragePlanError.Message("Plan file not found: ${plan_path}")
+    }
+    let plan_text = std.sys.Fs.read_text(plan_path.clone())?
+    if !std.sys.Fs.exists(data_path.clone())? {
+        let message = "[Error] Coverage data file not found: ${data_path}\n  Cause: The file does not exist at the specified path.\n  Fix: Ensure the coverage data file was generated by 'gd-tools coverage run' and the path is correct."
+        fail CoveragePlanError.Message(message)
+    }
+    let data_text = std.sys.Fs.read_text(data_path.clone())?
+    let ts = std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() })
+    let (branch, commit) = cov_git_metadata(project_root.clone())
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"version\": 1,\n  \"baseline_meta\": {\n    \"saved_at\": ${cov_json_str(ts)},\n    \"git_branch\": ")
+    match branch {
+        .Some(b) => out.push_str(cov_json_str(b)),
+        .None => out.push_str("null")
+    }
+    out.push_str(",\n    \"git_commit\": ")
+    match commit {
+        .Some(c) => out.push_str(cov_json_str(c)),
+        .None => out.push_str("null")
+    }
+    out.push_str("\n  },\n  \"plan\": ")
+    out.push_str(cov_pretty_json_fragment(plan_text, 1))
+    out.push_str(",\n  \"data\": ")
+    out.push_str(cov_pretty_json_fragment(data_text, 1))
+    out.push_str("\n}")
+    let body = out.finish()
+    std.sys.Fs.write_atomic(baseline_path.clone(), std.bytes.of_str(body.clone()))?
+    baseline_path.clone()
+}
+
+/// Load a saved baseline document.
+pub fn cov_load_baseline(path: str) -> BaselineSnapshot needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, CoveragePlanError, std.json.Bad } {
+    if !std.sys.Fs.exists(path.clone())? {
+        let message = "[Error] Baseline file not found: ${path}\n  Cause: The baseline file does not exist at the specified path.\n  Fix: Create one with 'gd-tools coverage save-baseline' or pass the correct path via --base."
+        fail CoveragePlanError.Message(message)
+    }
+    let text = std.sys.Fs.read_text(path.clone())?
+    let doc = std.json.Doc.parse(text)?
+    let root = doc.root()
+    if !root.is_object() {
+        fail CoveragePlanError.Message("Baseline JSON must be a JSON object")
+    }
+    let plan_node = match root.get("plan") {
+        .Some(n) => n,
+        .None => fail CoveragePlanError.Message("Missing required field: plan")
+    }
+    let data_node = match root.get("data") {
+        .Some(n) => n,
+        .None => fail CoveragePlanError.Message("Missing required field: data")
+    }
+    let plan_raw = plan_node.encode()
+    let data_raw = data_node.encode()
+    let plan = parse_plan_payload(plan_raw)?
+    let data = parse_coverage_payload(data_raw)?
+    let meta_node = root.get("baseline_meta")
+    let meta = match meta_node {
+        .Some(m) => BaselineMeta {
+            saved_at: doc_node_opt_str(m, "saved_at"),
+            git_branch: doc_node_opt_str(m, "git_branch"),
+            git_commit: doc_node_opt_str(m, "git_commit")
+        },
+        .None => BaselineMeta { saved_at: Option.None, git_branch: Option.None, git_commit: Option.None }
+    }
+    BaselineSnapshot { plan: plan, data: data, meta: meta }
+}
+
+/// Build path -> (summary, covered line numbers) for one snapshot side.
+priv fn cov_side_maps(plan: CoveragePlan, data: CoverageData) -> (Vec<str>, Vec<FileSummary>, Vec<Vec<u64>>) {
+    let summaries = compute_file_summaries(plan.clone(), data.clone())
+    let coverage_by_id = std.Map.new<u64, FileCoverage>()
+    let di: u64 = 0
+    while di < data.files.len() {
+        let fc = data.files[di]
+        coverage_by_id.insert(fc.file_id, fc.clone())
+        di += 1
+    }
+    let paths: Vec<str> = []
+    let covered: Vec<Vec<u64>> = []
+    let fi: u64 = 0
+    while fi < plan.files.len() {
+        let fp = plan.files[fi]
+        paths.push(fp.path.clone())
+        let fc_opt = coverage_by_id.lookup(fp.file_id)
+        let hit_set = std.Set.new<u64>()
+        match fc_opt {
+            .Some(fc) => {
+                let li: u64 = 0
+                while li < fp.lines.len() {
+                    let lp = fp.lines[li]
+                    let hits: i64 = match fc.hits.lookup(cov_u64_str(lp.id)) {
+                        .Some(v) => v,
+                        .None => 0
+                    }
+                    if hits > 0 {
+                        hit_set.insert(lp.line)
+                    }
+                    li += 1
+                }
+            },
+            .None => {}
+        }
+        let keys = hit_set.items_view()
+        let nums: Vec<u64> = []
+        let ki: u64 = 0
+        while ki < keys.len() {
+            nums.push(keys[ki])
+            ki += 1
+        }
+        nums.sort()
+        covered.push(nums)
+        fi += 1
+    }
+    (paths, summaries, covered)
+}
+
+priv fn cov_empty_side() -> SideMetrics {
+    SideMetrics {
+        present: false,
+        covered_lines: 0,
+        total_lines: 0,
+        line_rate: 0.0,
+        covered_branches: 0,
+        total_branches: 0,
+        branch_rate: 0.0,
+        covered_line_numbers: []
+    }
+}
+
+priv fn cov_metrics_from_summary(fs: FileSummary, move nums: Vec<u64>) -> SideMetrics {
+    SideMetrics {
+        present: true,
+        covered_lines: fs.covered_lines,
+        total_lines: fs.total_lines,
+        line_rate: fs.line_rate,
+        covered_branches: fs.covered_branches,
+        total_branches: fs.total_branches,
+        branch_rate: fs.branch_rate,
+        covered_line_numbers: nums
+    }
+}
+
+/// Compare a baseline snapshot against the current head snapshot.
+pub fn cov_compute_diff(base: BaselineSnapshot, head: BaselineSnapshot) -> DiffResult {
+    let (base_paths, base_summaries, base_covered) = cov_side_maps(base.plan.clone(), base.data.clone())
+    let (head_paths, head_summaries, head_covered) = cov_side_maps(head.plan.clone(), head.data.clone())
+    let all = std.Set.new<str>()
+    let bi: u64 = 0
+    while bi < base_paths.len() {
+        all.insert(base_paths[bi].clone())
+        bi += 1
+    }
+    let hi: u64 = 0
+    while hi < head_paths.len() {
+        all.insert(head_paths[hi].clone())
+        hi += 1
+    }
+    let keys = all.items_view()
+    let paths: Vec<str> = []
+    let ki: u64 = 0
+    while ki < keys.len() {
+        paths.push(keys[ki].clone())
+        ki += 1
+    }
+    paths.sort()
+    let files: Vec<DiffFile> = []
+    let has_regression = false
+    let pi: u64 = 0
+    while pi < paths.len() {
+        let path = paths[pi].clone()
+        let base_idx: Option<u64> = Option.None
+        let head_idx: Option<u64> = Option.None
+        let j: u64 = 0
+        while j < base_paths.len() {
+            if base_paths[j] == path {
+                base_idx = Option.Some(j)
+                break
+            }
+            j += 1
+        }
+        let k: u64 = 0
+        while k < head_paths.len() {
+            if head_paths[k] == path {
+                head_idx = Option.Some(k)
+                break
+            }
+            k += 1
+        }
+        let empty = cov_empty_side()
+        let bside = match base_idx {
+            .Some(idx) => cov_metrics_from_summary(base_summaries[idx].clone(), base_covered[idx].clone()),
+            .None => empty.clone()
+        }
+        let hside = match head_idx {
+            .Some(idx) => cov_metrics_from_summary(head_summaries[idx].clone(), head_covered[idx].clone()),
+            .None => empty.clone()
+        }
+        match head_idx {
+            .None => {
+                files.push(DiffFile {
+                    path: path,
+                    classification: "removed",
+                    base: bside,
+                    head: hside,
+                    covered_line_delta: Option.None,
+                    line_rate_delta: Option.None,
+                    covered_branch_delta: Option.None,
+                    branch_rate_delta: Option.None,
+                    newly_uncovered_lines: []
+                })
+            },
+            .Some(_) => {
+                match base_idx {
+                    .None => {
+                        files.push(DiffFile {
+                            path: path,
+                            classification: "new",
+                            base: bside,
+                            head: hside,
+                            covered_line_delta: Option.None,
+                            line_rate_delta: Option.None,
+                            covered_branch_delta: Option.None,
+                            branch_rate_delta: Option.None,
+                            newly_uncovered_lines: []
+                        })
+                    },
+                    .Some(_) => {
+                        let line_regressed = hside.line_rate < bside.line_rate - DIFF_RATE_EPSILON
+                        let branch_regressed = hside.branch_rate < bside.branch_rate - DIFF_RATE_EPSILON
+                        let line_improved = hside.line_rate > bside.line_rate + DIFF_RATE_EPSILON
+                        let branch_improved = hside.branch_rate > bside.branch_rate + DIFF_RATE_EPSILON
+                        let classification = "unchanged"
+                        if bside.total_lines == 0 && hside.total_lines == 0 && bside.total_branches == 0 && hside.total_branches == 0 {
+                            classification = "unchanged"
+                        } else if line_regressed || branch_regressed {
+                            classification = "regressed"
+                        } else if line_improved || branch_improved {
+                            classification = "improved"
+                        }
+                        let newly: Vec<u64> = []
+                        let bc = bside.covered_line_numbers.clone()
+                        let hc = hside.covered_line_numbers.clone()
+                        let z: u64 = 0
+                        while z < bc.len() {
+                            if !hc.contains(bc[z]) {
+                                newly.push(bc[z])
+                            }
+                            z += 1
+                        }
+                        newly.sort()
+                        if classification == "regressed" {
+                            has_regression = true
+                        }
+                        files.push(DiffFile {
+                            path: path,
+                            classification: classification,
+                            base: bside.clone(),
+                            head: hside.clone(),
+                            covered_line_delta: Option.Some(hside.covered_lines.to_i64() - bside.covered_lines.to_i64()),
+                            line_rate_delta: Option.Some(hside.line_rate - bside.line_rate),
+                            covered_branch_delta: Option.Some(hside.covered_branches.to_i64() - bside.covered_branches.to_i64()),
+                            branch_rate_delta: Option.Some(hside.branch_rate - bside.branch_rate),
+                            newly_uncovered_lines: newly
+                        })
+                    }
+                }
+            }
+        }
+        pi += 1
+    }
+    let base_summary = compute_summary(base.plan.clone(), base.data.clone(), [], Option.Some(base_summaries))
+    let head_summary = compute_summary(head.plan.clone(), head.data.clone(), [], Option.Some(head_summaries))
+    DiffResult {
+        files: files,
+        base_summary: base_summary,
+        head_summary: head_summary,
+        has_regression: has_regression
+    }
+}
+
+priv fn cov_format_metrics(covered: u64, total: u64, rate: f64, present: bool) -> str {
+    if !present {
+        return "-"
+    }
+    "${cov_u64_str(covered)}/${cov_u64_str(total)} (${std.text.fmt_f64_fixed(rate * 100.0, 0)}%)"
+}
+
+priv fn cov_format_change(classification: str, line_delta: i64, branch_delta: i64) -> str {
+    if classification == "new" {
+        return "new"
+    }
+    if classification == "removed" {
+        return "removed"
+    }
+    let parts: Vec<str> = []
+    if line_delta != 0 {
+        parts.push("${cov_signed_str(line_delta)} lines")
+    }
+    if branch_delta != 0 {
+        parts.push("${cov_signed_str(branch_delta)} branches")
+    }
+    std.text.join(parts, ", ")
+}
+
+/// Render the Rich summary table for a coverage diff.
+pub fn cov_build_diff_table(result: DiffResult, meta: BaselineMeta) -> Vec<str> {
+    let title = "Coverage diff vs baseline"
+    let meta_bits: Vec<str> = []
+    match meta.saved_at {
+        .Some(v) => meta_bits.push("saved ${v}"),
+        .None => {}
+    }
+    match meta.git_branch {
+        .Some(v) => meta_bits.push("on ${v}"),
+        .None => {}
+    }
+    match meta.git_commit {
+        .Some(v) => {
+            let short = if v.len() > 7 { v[0..7].clone() } else { v.clone() }
+            meta_bits.push("@ ${short}")
+        },
+        .None => {}
+    }
+    if !meta_bits.is_empty() {
+        title = "${title} (${std.text.join(meta_bits, " ")})"
+    }
+    let headers: Vec<str> = ["File", "Lines (base)", "Lines (head)", "Branches (base)", "Branches (head)", "Change"]
+    let rows: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < result.files.len() {
+        let fd = result.files[i]
+        let ld: i64 = 0
+        match fd.covered_line_delta {
+            .Some(v) => ld = v,
+            .None => {}
+        }
+        let bd: i64 = 0
+        match fd.covered_branch_delta {
+            .Some(v) => bd = v,
+            .None => {}
+        }
+        rows.push([
+            fd.path.clone(),
+            cov_format_metrics(fd.base.covered_lines, fd.base.total_lines, fd.base.line_rate, fd.base.present),
+            cov_format_metrics(fd.head.covered_lines, fd.head.total_lines, fd.head.line_rate, fd.head.present),
+            cov_format_metrics(fd.base.covered_branches, fd.base.total_branches, fd.base.branch_rate, fd.base.present),
+            cov_format_metrics(fd.head.covered_branches, fd.head.total_branches, fd.head.branch_rate, fd.head.present),
+            cov_format_change(fd.classification.clone(), ld, bd)
+        ])
+        i += 1
+    }
+    let line_delta = result.head_summary.covered_lines.to_i64() - result.base_summary.covered_lines.to_i64()
+    let branch_delta = result.head_summary.covered_branches.to_i64() - result.base_summary.covered_branches.to_i64()
+    let total_parts: Vec<str> = []
+    if line_delta != 0 {
+        total_parts.push("${cov_signed_str(line_delta)} lines")
+    }
+    if branch_delta != 0 {
+        total_parts.push("${cov_signed_str(branch_delta)} branches")
+    }
+    let total_change = if total_parts.is_empty() { "-" } else { std.text.join(total_parts, ", ") }
+    rows.push([
+        "TOTAL",
+        cov_format_metrics(result.base_summary.covered_lines, result.base_summary.total_lines, result.base_summary.line_rate, true),
+        cov_format_metrics(result.head_summary.covered_lines, result.head_summary.total_lines, result.head_summary.line_rate, true),
+        cov_format_metrics(result.base_summary.covered_branches, result.base_summary.total_branches, result.base_summary.branch_rate, true),
+        cov_format_metrics(result.head_summary.covered_branches, result.head_summary.total_branches, result.head_summary.branch_rate, true),
+        total_change
+    ])
+    cov_render_table(NativeTableSpecRight {
+        title: title,
+        headers: headers,
+        rows: rows,
+        right_aligned: [false, true, true, true, true, false],
+        right_headers: [false, true, true, true, true, false]
+    })
+}
+
+/// Build `--show-lines` detail lines for regressed files.
+pub fn cov_build_diff_detail(result: DiffResult) -> Vec<str> {
+    let detail: Vec<str> = []
+    let i: u64 = 0
+    while i < result.files.len() {
+        let fd = result.files[i]
+        if fd.classification == "regressed" && !fd.newly_uncovered_lines.is_empty() {
+            let nums: Vec<str> = []
+            let j: u64 = 0
+            while j < fd.newly_uncovered_lines.len() {
+                nums.push(cov_u64_str(fd.newly_uncovered_lines[j]))
+                j += 1
+            }
+            detail.push("${fd.path}: newly uncovered lines ${std.text.join(nums, ", ")}")
+        }
+        i += 1
+    }
+    detail
+}
+
+/// Build the JSON diff payload.
+pub fn cov_build_diff_json(result: DiffResult, meta: BaselineMeta) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"baseline_meta\": {\n    \"saved_at\": ")
+    match meta.saved_at {
+        .Some(v) => out.push_str(cov_json_str(v)),
+        .None => out.push_str("null")
+    }
+    out.push_str(",\n    \"git_branch\": ")
+    match meta.git_branch {
+        .Some(v) => out.push_str(cov_json_str(v)),
+        .None => out.push_str("null")
+    }
+    out.push_str(",\n    \"git_commit\": ")
+    match meta.git_commit {
+        .Some(v) => out.push_str(cov_json_str(v)),
+        .None => out.push_str("null")
+    }
+    out.push_str("\n  },\n  \"files\": [")
+    if result.files.is_empty() {
+        out.push_str("],\n")
+    } else {
+        out.push_str("\n")
+        let i: u64 = 0
+        while i < result.files.len() {
+            let fd = result.files[i]
+            out.push_str("    {\n      \"path\": ${cov_json_str(fd.path.clone())},\n      \"classification\": ${cov_json_str(fd.classification.clone())},\n      \"base\": ")
+            out.push_str(cov_side_json(fd.base))
+            out.push_str(",\n      \"head\": ")
+            out.push_str(cov_side_json(fd.head))
+            out.push_str(",\n      \"covered_line_delta\": ")
+            match fd.covered_line_delta {
+                .Some(v) => out.push_str(cov_i64_str(v)),
+                .None => out.push_str("null")
+            }
+            out.push_str(",\n      \"line_rate_delta\": ")
+            match fd.line_rate_delta {
+                .Some(v) => out.push_str(cov_float_text(v)),
+                .None => out.push_str("null")
+            }
+            out.push_str(",\n      \"covered_branch_delta\": ")
+            match fd.covered_branch_delta {
+                .Some(v) => out.push_str(cov_i64_str(v)),
+                .None => out.push_str("null")
+            }
+            out.push_str(",\n      \"branch_rate_delta\": ")
+            match fd.branch_rate_delta {
+                .Some(v) => out.push_str(cov_float_text(v)),
+                .None => out.push_str("null")
+            }
+            out.push_str(",\n      \"newly_uncovered_lines\": ")
+            if fd.newly_uncovered_lines.is_empty() {
+                out.push_str("[]")
+            } else {
+                out.push_str("[\n")
+                let j: u64 = 0
+                while j < fd.newly_uncovered_lines.len() {
+                    if j > 0 {
+                        out.push_str(",\n")
+                    }
+                    out.push_str("        ${cov_u64_str(fd.newly_uncovered_lines[j])}")
+                    j += 1
+                }
+                out.push_str("\n      ]")
+            }
+            if i + 1 < result.files.len() {
+                out.push_str("\n    },\n")
+            } else {
+                out.push_str("\n    }\n  ],\n")
+            }
+            i += 1
+        }
+    }
+    out.push_str("  \"totals\": {\n    \"base\": ")
+    out.push_str(cov_summary_json(result.base_summary))
+    out.push_str(",\n    \"head\": ")
+    out.push_str(cov_summary_json(result.head_summary))
+    out.push_str("\n  },\n  \"has_regression\": ")
+    if result.has_regression {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+    out.push_str("\n}\n")
+    out.finish()
+}
+
+priv fn cov_side_json(side: SideMetrics) -> str {
+    if !side.present {
+        return "null"
+    }
+    "{\n        \"covered_lines\": ${cov_u64_str(side.covered_lines)},\n        \"total_lines\": ${cov_u64_str(side.total_lines)},\n        \"line_rate\": ${cov_float_text(side.line_rate)},\n        \"covered_branches\": ${cov_u64_str(side.covered_branches)},\n        \"total_branches\": ${cov_u64_str(side.total_branches)},\n        \"branch_rate\": ${cov_float_text(side.branch_rate)}\n      }"
+}
+
+priv fn cov_summary_json(summary: CoverageSummary) -> str {
+    "{\n      \"covered_lines\": ${cov_u64_str(summary.covered_lines)},\n      \"total_lines\": ${cov_u64_str(summary.total_lines)},\n      \"line_rate\": ${cov_float_text(summary.line_rate)},\n      \"covered_branches\": ${cov_u64_str(summary.covered_branches)},\n      \"total_branches\": ${cov_u64_str(summary.total_branches)},\n      \"branch_rate\": ${cov_float_text(summary.branch_rate)}\n    }"
+}
+
+/// Normalize a plan path for patch matching.
+pub fn cov_normalize_plan_path(path: str) -> str {
+    let out = res_path_to_repo_path(path.clone())
+    let i: u64 = 0
+    while i < out.len() {
+        if out[i..i + 1] == "\\" {
+            return std.text.replace(out, "\\", "/")
+        }
+        i += 1
+    }
+    out
+}
+
+/// Compute coverage over added line ranges from `git diff -U0`.
+pub fn cov_compute_patch_coverage(plan: CoveragePlan, data: CoverageData, changed: Vec<(str, Vec<LineRange>)>) -> PatchResult {
+    let hits_by_id = std.Map.new<u64, std.Map<str, i64>>()
+    let di: u64 = 0
+    while di < data.files.len() {
+        let fc = data.files[di]
+        hits_by_id.insert(fc.file_id, fc.hits.clone())
+        di += 1
+    }
+    let paths: Vec<str> = []
+    let fi: u64 = 0
+    while fi < plan.files.len() {
+        paths.push(cov_normalize_plan_path(plan.files[fi].path.clone()))
+        fi += 1
+    }
+    let sorted_changed = changed.clone()
+    sorted_changed.sort_by(|a: (str, Vec<LineRange>), b: (str, Vec<LineRange>)| -> std.Ordering {
+        if a.0 < b.0 { return std.Ordering.Less }
+        if a.0 > b.0 { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    let files: Vec<PatchFile> = []
+    let covered: u64 = 0
+    let total: u64 = 0
+    let ci: u64 = 0
+    while ci < sorted_changed.len() {
+        let entry = sorted_changed[ci]
+        let path = entry.0.clone()
+        let pi: Option<u64> = Option.None
+        let k: u64 = 0
+        while k < paths.len() {
+            if paths[k] == path {
+                pi = Option.Some(k)
+                break
+            }
+            k += 1
+        }
+        match pi {
+            .None => {},
+            .Some(idx) => {
+                let fp = plan.files[idx]
+                let ranges = entry.1.clone()
+                let changed_lines = std.Set.new<u64>()
+                let ri: u64 = 0
+                while ri < ranges.len() {
+                    let r = ranges[ri]
+                    let n = r.start
+                    while n <= r.end {
+                        changed_lines.insert(n)
+                        if n == r.end {
+                            break
+                        }
+                        n += 1
+                    }
+                    ri += 1
+                }
+                let changed_count: u64 = 0
+                let covered_count: u64 = 0
+                let uncovered_lines: Vec<u64> = []
+                let hits_opt = hits_by_id.lookup(fp.file_id)
+                let li: u64 = 0
+                while li < fp.lines.len() {
+                    let lp = fp.lines[li]
+                    if changed_lines.contains(lp.line) {
+                        changed_count += 1
+                        let hits: i64 = match hits_opt {
+                            .Some(h) => match h.lookup(cov_u64_str(lp.id)) {
+                                .Some(v) => v,
+                                .None => 0
+                            },
+                            .None => 0
+                        }
+                        if hits > 0 {
+                            covered_count += 1
+                        } else {
+                            uncovered_lines.push(lp.line)
+                        }
+                    }
+                    li += 1
+                }
+                if changed_count > 0 {
+                    uncovered_lines.sort()
+                    let deduped: Vec<u64> = []
+                    let ui: u64 = 0
+                    while ui < uncovered_lines.len() {
+                        if deduped.is_empty() || deduped[deduped.len() - 1] != uncovered_lines[ui] {
+                            deduped.push(uncovered_lines[ui])
+                        }
+                        ui += 1
+                    }
+                    let rate = covered_count.to_f64() / changed_count.to_f64()
+                    files.push(PatchFile {
+                        path: path,
+                        changed: changed_count,
+                        covered: covered_count,
+                        uncovered: deduped.len(),
+                        uncovered_lines: deduped,
+                        rate: rate
+                    })
+                    covered += covered_count
+                    total += changed_count
+                }
+            }
+        }
+        ci += 1
+    }
+    let rate: f64 = 0.0
+    if total > 0 {
+        rate = covered.to_f64() / total.to_f64()
+    }
+    PatchResult { files: files, covered: covered, total: total, rate: rate }
+}
+
+pub fn cov_patch_verdict(result: PatchResult, threshold: Option<f64>) -> str {
+    match threshold {
+        .None => "informational",
+        .Some(t) => {
+            if result.total == 0 || result.rate * 100.0 >= t {
+                "pass"
+            } else {
+                "fail"
+            }
+        }
+    }
+}
+
+pub fn cov_patch_caption(result: PatchResult, threshold: Option<f64>) -> str {
+    if result.total == 0 {
+        return "No changed executable lines"
+    }
+    match threshold {
+        .None => "Patch coverage gate: informational (no threshold)",
+        .Some(t) => {
+            let verdict = cov_patch_verdict(result.clone(), Option.Some(t))
+            let word = if verdict == "pass" { "PASS" } else { "FAIL" }
+            "Patch coverage gate: ${word} (${std.text.fmt_f64_fixed(result.rate * 100.0, 0)}% vs ${std.text.fmt_f64_fixed(t, 0)}% required)"
+        }
+    }
+}
+
+/// Render the Rich patch coverage table.
+pub fn cov_build_patch_table(result: PatchResult, threshold: Option<f64>) -> Vec<str> {
+    let headers: Vec<str> = ["File", "Changed", "Covered", "Uncovered", "Coverage"]
+    let rows: Vec<Vec<str>> = []
+    let i: u64 = 0
+    while i < result.files.len() {
+        let pf = result.files[i]
+        rows.push([
+            pf.path.clone(),
+            cov_u64_str(pf.changed),
+            cov_u64_str(pf.covered),
+            cov_u64_str(pf.uncovered),
+            "${cov_u64_str(pf.covered)}/${cov_u64_str(pf.changed)} (${std.text.fmt_f64_fixed(pf.rate * 100.0, 0)}%)"
+        ])
+        i += 1
+    }
+    let overall_rate: f64 = 0.0
+    if result.total > 0 {
+        overall_rate = result.covered.to_f64() / result.total.to_f64()
+    }
+    rows.push([
+        "TOTAL",
+        cov_u64_str(result.total),
+        cov_u64_str(result.covered),
+        cov_u64_str(result.total - result.covered),
+        "${cov_u64_str(result.covered)}/${cov_u64_str(result.total)} (${std.text.fmt_f64_fixed(overall_rate * 100.0, 0)}%)"
+    ])
+    let lines = cov_render_table(NativeTableSpecRight {
+        title: "Patch coverage vs base",
+        headers: headers,
+        rows: rows,
+        right_aligned: [false, true, true, true, true],
+        right_headers: [false, true, true, true, true]
+    })
+    lines.push(cov_patch_caption(result, threshold))
+    lines
+}
+
+/// Render the JSON patch coverage payload.
+pub fn cov_build_patch_json(result: PatchResult, threshold: Option<f64>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"files\": [")
+    if result.files.is_empty() {
+        out.push_str("],\n")
+    } else {
+        out.push_str("\n")
+        let i: u64 = 0
+        while i < result.files.len() {
+            let pf = result.files[i]
+            out.push_str("    {\n      \"path\": ${cov_json_str(pf.path.clone())},\n      \"changed\": ${cov_u64_str(pf.changed)},\n      \"covered\": ${cov_u64_str(pf.covered)},\n      \"uncovered\": ${cov_u64_str(pf.uncovered)},\n      \"uncovered_lines\": ")
+            if pf.uncovered_lines.is_empty() {
+                out.push_str("[]")
+            } else {
+                out.push_str("[")
+                let j: u64 = 0
+                while j < pf.uncovered_lines.len() {
+                    if j > 0 {
+                        out.push_str(", ")
+                    }
+                    out.push_str(cov_u64_str(pf.uncovered_lines[j]))
+                    j += 1
+                }
+                out.push_str("]")
+            }
+            if i + 1 < result.files.len() {
+                out.push_str("\n    },\n")
+            } else {
+                out.push_str("\n    }\n  ],\n")
+            }
+            i += 1
+        }
+    }
+    out.push_str("  \"totals\": {\n    \"covered\": ${cov_u64_str(result.covered)},\n    \"total\": ${cov_u64_str(result.total)},\n    \"rate\": ${cov_float_text(result.rate)}\n  },\n  \"threshold\": ")
+    match threshold {
+        .Some(t) => out.push_str(cov_float_text(t)),
+        .None => out.push_str("null")
+    }
+    out.push_str(",\n  \"verdict\": ${cov_json_str(cov_patch_verdict(result.clone(), threshold))},\n  \"empty\": ")
+    if result.total == 0 {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+    out.push_str("\n}\n")
+    out.finish()
+}
+
+/// Build GitHub Actions warning annotations for uncovered changed lines.
+pub fn cov_build_patch_annotations(result: PatchResult) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < result.files.len() {
+        let pf = result.files[i]
+        let lines = pf.uncovered_lines.clone()
+        let file = escape_gh_property(pf.path.clone())
+        let j: u64 = 0
+        while j < lines.len() {
+            let start = lines[j]
+            let end = start
+            let k = j + 1
+            while k < lines.len() && lines[k] == end + 1 {
+                end = lines[k]
+                k += 1
+            }
+            if start == end {
+                out.push_str("::warning file=${file},line=${cov_u64_str(start)},end_line=${cov_u64_str(end)},title=Uncovered in patch::Lines ${cov_u64_str(start)}-${cov_u64_str(end)} not covered\n")
+            } else {
+                out.push_str("::warning file=${file},line=${cov_u64_str(start)},end_line=${cov_u64_str(end)},title=Uncovered in patch::Lines ${cov_u64_str(start)}-${cov_u64_str(end)} not covered\n")
+            }
+            j = k
+        }
+        i += 1
+    }
+    out.finish()
+}
+
+/// Build the GitHub Actions markdown summary for patch coverage.
+pub fn cov_build_patch_summary(result: PatchResult, threshold: Option<f64>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("## Patch coverage\n\n")
+    out.push_str("| File | Changed | Covered | Uncovered | Coverage |\n")
+    out.push_str("| --- | --- | --- | --- | --- |\n")
+    let i: u64 = 0
+    while i < result.files.len() {
+        let pf = result.files[i]
+        out.push_str("| ${pf.path} | ${cov_u64_str(pf.changed)} | ${cov_u64_str(pf.covered)} | ${cov_u64_str(pf.uncovered)} | ${std.text.fmt_f64_fixed(pf.rate * 100.0, 0)}% |\n")
+        i += 1
+    }
+    let overall_rate: f64 = 0.0
+    if result.total > 0 {
+        overall_rate = result.covered.to_f64() / result.total.to_f64()
+    }
+    out.push_str("| TOTAL | ${cov_u64_str(result.total)} | ${cov_u64_str(result.covered)} | ${cov_u64_str(result.total - result.covered)} | ${std.text.fmt_f64_fixed(overall_rate * 100.0, 0)}% |\n\n")
+    out.push_str("${cov_patch_caption(result, threshold)}\n")
+    out.finish()
+}
+
+/// Collect inclusive added-line ranges in `.gd` files relative to a git base.
+pub fn cov_collect_changed_lines(project_root: str, base: str) -> Vec<(str, Vec<LineRange>)> needs { std.sys.Process } fails { CoveragePlanError, std.sys.IoError } {
+    let no_output: Option<std.sys.Output> = Option.None
+    let mb: Option<std.sys.Output> = try {
+        Option.Some(cov_git(["merge-base", base.clone(), "HEAD"], project_root.clone())?)
+    } catch {
+        std.sys.IoError { .. } => no_output
+    }
+    let merge_base = match mb {
+        .Some(out) => {
+            if !is_success_exit(out.clone()) {
+                let stderr = std.text.trim(out.stderr.clone())
+                if std.text.contains(std.text.lower(stderr.clone()), "not a git repository") {
+                    fail CoveragePlanError.Message("Not a git repository: --changed requires the project to be tracked by git.")
+                }
+                fail CoveragePlanError.Message("Unknown base ref '${base}': --base must name an existing git ref (branch, tag, or commit).")
+            }
+            std.text.trim(out.stdout.clone())
+        },
+        .None => fail CoveragePlanError.Message("git not found: --changed requires git on PATH. Install git or add it to PATH, then retry.")
+    }
+    let diff_out: Option<std.sys.Output> = try {
+        Option.Some(cov_git(["diff", "-U0", merge_base.clone(), "HEAD"], project_root.clone())?)
+    } catch {
+        std.sys.IoError { .. } => no_output
+    }
+    let diff = match diff_out {
+        .Some(out) => {
+            if !is_success_exit(out.clone()) {
+                let stderr = std.text.trim(out.stderr.clone())
+                fail CoveragePlanError.Message("git diff failed: ${stderr}")
+            }
+            out.stdout.clone()
+        },
+        .None => fail CoveragePlanError.Message("git not found: --changed requires git on PATH. Install git or add it to PATH, then retry.")
+    }
+    let lines = std.text.lines(diff)
+    let results: Vec<(str, Vec<LineRange>)> = []
+    let current: Option<str> = Option.None
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        if line.starts_with("diff --git ") {
+            current = Option.None
+            i += 1
+            continue
+        }
+        if line.starts_with("+++ ") {
+            let raw_part = std.text.split(line[4..line.len()].clone(), "\t")
+            let raw = raw_part[0].clone()
+            if raw == "/dev/null" {
+                current = Option.None
+                i += 1
+                continue
+            }
+            let path = if raw.starts_with("b/") { raw[2..raw.len()].clone() } else { raw.clone() }
+            if path.ends_with(".gd") {
+                current = Option.Some(path.clone())
+                let found = false
+                let j: u64 = 0
+                while j < results.len() {
+                    if results[j].0 == path {
+                        found = true
+                        break
+                    }
+                    j += 1
+                }
+                if !found {
+                    results.push((path, []))
+                }
+            } else {
+                current = Option.None
+            }
+            i += 1
+            continue
+        }
+        match current {
+            .None => {},
+            .Some(cur_path) => {
+                if line.starts_with("@@ -") {
+                    let plus_pos = cov_find_or_none(line.clone(), " +")
+                    match plus_pos {
+                        .Some(pp) => {
+                            let rest = line[pp + 2..line.len()].clone()
+                            let space_opt = cov_find_or_none(rest.clone(), " ")
+                            let start_text = match space_opt {
+                                .Some(sp) => rest[0..sp].clone(),
+                                .None => rest.clone()
+                            }
+                            let start = parse_u64_or_zero(start_text)
+                            let count: u64 = 1
+                            match space_opt {
+                                .Some(sp) => {
+                                    let after = rest[sp + 1..rest.len()].clone()
+                                    let comma_opt = cov_find_or_none(after.clone(), ",")
+                                    match comma_opt {
+                                        .Some(cp) => count = parse_u64_or_zero(after[0..cp].clone()),
+                                        .None => {}
+                                    }
+                                },
+                                .None => {}
+                            }
+                            if count > 0 {
+                                let idx: Option<u64> = Option.None
+                                let j: u64 = 0
+                                while j < results.len() {
+                                    if results[j].0 == cur_path {
+                                        idx = Option.Some(j)
+                                        break
+                                    }
+                                    j += 1
+                                }
+                                match idx {
+                                    .Some(pos) => {
+                                        let ranges = results[pos].1.clone()
+                                        ranges.push(LineRange { start: start, end: start + count - 1 })
+                                        results[pos] = (cur_path.clone(), ranges)
+                                    },
+                                    .None => {}
+                                }
+                            }
+                        },
+                        .None => {}
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    results
+}
+
+priv fn cov_find_or_none(text: str, needle: str) -> Option<u64> {
+    try {
+        Option.Some(std.text.find(text, needle)?)
+    } catch {
+        NotFound => Option.None
+    }
+}
+
+priv fn parse_u64_or_zero(text: str) -> u64 {
+    let out: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 48 || b > 57 {
+            return 0
+        }
+        out = out * 10 + (b - 48).to_u64()
+        i += 1
+    }
+    out
+}

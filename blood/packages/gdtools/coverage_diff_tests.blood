@@ -1,0 +1,139 @@
+namespace gdtools;
+
+// Unit tests for coverage diff/patch rendering and computation (FR-7, AC-7).
+
+test "coverage pretty json preserves 2-space indentation and empty containers" {
+    assert cov_pretty_json_fragment("{}", 0) == "{}"
+    assert cov_pretty_json_fragment("[]", 0) == "[]"
+    assert cov_pretty_json_fragment("{\"a\": 1, \"b\": [2, 3]}", 0) == "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
+    assert cov_pretty_json_fragment("{\"x\": {\"y\": null}}", 1) == "{\n    \"x\": {\n      \"y\": null\n    }\n  }"
+}
+
+test "coverage table renderer centers title and aligns right headers" {
+    let spec = NativeTableSpecRight {
+        title: "Coverage Summary",
+        headers: ["Metric", "Found", "Hit", "Rate"],
+        rows: [
+            ["Lines", "19", "7", "36.8%"],
+            ["Branches", "13", "6", "46.2%"]
+        ],
+        right_aligned: [false, true, true, true],
+        right_headers: [false, true, true, true]
+    }
+    let lines = cov_render_table(spec)
+    assert lines.len() == 7
+    assert lines[0] == "         Coverage Summary         "
+    assert lines[1] == "┏━━━━━━━━━━┳━━━━━━━┳━━━━━┳━━━━━━━┓"
+    assert lines[2] == "┃ Metric   ┃ Found ┃ Hit ┃  Rate ┃"
+    assert lines[3] == "┡━━━━━━━━━━╇━━━━━━━╇━━━━━╇━━━━━━━┩"
+    assert lines[4] == "│ Lines    │    19 │   7 │ 36.8% │"
+    assert lines[5] == "│ Branches │    13 │   6 │ 46.2% │"
+    assert lines[6] == "└──────────┴───────┴─────┴───────┘"
+}
+
+test "coverage panel renderer uses COLUMNS width and centered title" {
+    let panel = cov_render_panel("res://a.gd", ["Uncovered lines: 5"], 40)
+    assert panel.len() == 3
+    assert panel[0] == "╭───────────── res://a.gd ─────────────╮"
+    assert panel[1] == "│ Uncovered lines: 5                   │"
+    assert panel[2] == "╰──────────────────────────────────────╯"
+}
+
+test "coverage diff classifications and newly uncovered lines" {
+    let hits_base = std.Map.new<str, i64>()
+    hits_base.insert("0", 1)
+    hits_base.insert("1", 1)
+    let data_base = CoverageData {
+        version: COVERAGE_DATA_VERSION,
+        generated_at: .None,
+        files: [FileCoverage { file_id: 0, hits: hits_base }],
+        omitted: []
+    }
+    let plan = CoveragePlan {
+        version: PLAN_VERSION,
+        generated_by: "gd-tools",
+        files: [FilePlan {
+            file_id: 0,
+            path: "res://scripts/player.gd",
+            source_hash: "sha256:abc",
+            excluded_lines: [],
+            lines: [
+                LinePlan { line: 5, id: 0, type: "statement", branch_type: .None, operand_span: .None },
+                LinePlan { line: 9, id: 1, type: "statement", branch_type: .None, operand_span: .None }
+            ],
+            warning_ignores: []
+        }]
+    }
+    let hits_head = std.Map.new<str, i64>()
+    hits_head.insert("0", 1)
+    hits_head.insert("1", 0)
+    let data_head = CoverageData {
+        version: COVERAGE_DATA_VERSION,
+        generated_at: .None,
+        files: [FileCoverage { file_id: 0, hits: hits_head }],
+        omitted: []
+    }
+    let meta = BaselineMeta { saved_at: .Some("2026-01-01T00:00:00+00:00"), git_branch: .Some("main"), git_commit: .Some("0000000000000000000000000000000000000000") }
+    let base = BaselineSnapshot { plan: plan.clone(), data: data_base, meta: meta.clone() }
+    let head = BaselineSnapshot { plan: plan.clone(), data: data_head, meta: meta.clone() }
+    let result = cov_compute_diff(base, head)
+    assert result.has_regression
+    assert result.files.len() == 1
+    assert result.files[0].classification == "regressed"
+    assert result.files[0].covered_line_delta is .Some(-1)
+    assert result.files[0].newly_uncovered_lines == [9]
+
+    let detail = cov_build_diff_detail(result.clone())
+    assert detail == ["res://scripts/player.gd: newly uncovered lines 9"]
+    let json = cov_build_diff_json(result, meta)
+    assert std.text.contains(json, "\"has_regression\": true\n")
+    assert std.text.contains(json, "\"newly_uncovered_lines\": [\n        9\n      ]")
+}
+
+test "coverage patch coverage intersects changed lines with executable plan points" {
+    let plan = CoveragePlan {
+        version: PLAN_VERSION,
+        generated_by: "gd-tools",
+        files: [FilePlan {
+            file_id: 0,
+            path: "res://scripts/player.gd",
+            source_hash: "sha256:abc",
+            excluded_lines: [],
+            lines: [
+                LinePlan { line: 5, id: 0, type: "statement", branch_type: .None, operand_span: .None },
+                LinePlan { line: 9, id: 1, type: "statement", branch_type: .None, operand_span: .None },
+                LinePlan { line: 10, id: 2, type: "statement", branch_type: .None, operand_span: .None }
+            ],
+            warning_ignores: []
+        }]
+    }
+    let hits = std.Map.new<str, i64>()
+    hits.insert("0", 1)
+    hits.insert("1", 0)
+    hits.insert("2", 0)
+    let data = CoverageData {
+        version: COVERAGE_DATA_VERSION,
+        generated_at: .None,
+        files: [FileCoverage { file_id: 0, hits: hits }],
+        omitted: []
+    }
+    let changed: Vec<(str, Vec<LineRange>)> = [("scripts/player.gd", [LineRange { start: 9, end: 11 }])]
+    let result = cov_compute_patch_coverage(plan, data, changed)
+    assert result.covered == 0
+    assert result.total == 2
+    assert result.rate == 0.0
+    assert result.files.len() == 1
+    assert result.files[0].uncovered_lines == [9, 10]
+    assert cov_patch_verdict(result.clone(), Option.Some(80.0)) == "fail"
+    assert cov_patch_caption(result.clone(), Option.Some(80.0)) == "Patch coverage gate: FAIL (0% vs 80% required)"
+    let annotations = cov_build_patch_annotations(result.clone())
+    assert annotations == "::warning file=scripts/player.gd,line=9,end_line=10,title=Uncovered in patch::Lines 9-10 not covered\n"
+    let json = cov_build_patch_json(result, Option.Some(80.0))
+    assert std.text.contains(json, "\"verdict\": \"fail\"")
+    assert std.text.contains(json, "\"threshold\": 80.0")
+}
+
+test "coverage normalized plan paths strip res prefix and backslashes" {
+    assert cov_normalize_plan_path("res://scripts/player.gd") == "scripts/player.gd"
+    assert cov_normalize_plan_path("res://scripts\\player.gd") == "scripts/player.gd"
+}
