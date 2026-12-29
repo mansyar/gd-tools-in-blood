@@ -1,0 +1,2 @@
+[test]
+runtime = "a\"b'c\\d\u0085\u2028\ufeff"
