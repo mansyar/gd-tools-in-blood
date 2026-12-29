@@ -35,18 +35,18 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
 - **Status:** pending
 
-- [ ] **P2.T1: Implement `[coverage]` config schema** — covers: FR-1, AC-2
-  - [ ] **P2.T1.1: Model `enabled`, `min_percent`, `format`, `output_dir`, `exclude`, `test_dirs` with `extra="forbid"`**
-  - [ ] **P2.T1.2: Validate format membership and `min_percent` bounds with upstream error strings**
-  - [ ] **P2.T1.3: Add Blood unit tests for valid/invalid config files**
-- [ ] **P2.T2: Implement coverage CLI options and config fallbacks** — covers: FR-1, AC-2
-  - [ ] **P2.T2.1: Add `--coverage`, `--min`, `--min-branch`, `--show-uncovered`, `--no-coverage-cache` to `test` and `check` option parsing**
-  - [ ] **P2.T2.2: Resolve CLI values over `[coverage]` config defaults**
-  - [ ] **P2.T2.3: Add option parsing and fallback tests**
-- [ ] **P2.T3: Implement coverage flag validation rules** — covers: FR-9, AC-9
-  - [ ] **P2.T3.1: Mirror PRE_CONFIG/POST_CONFIG/PRE_DISPATCH exclusivity with `--watch`/`--changed` and coverage addon gate**
-  - [ ] **P2.T3.2: Preserve upstream `Error: ` prefix and first-violation-wins ordering**
-  - [ ] **P2.T3.3: Add validation rule tests**
+- [x] **P2.T1: Implement `[coverage]` config schema** — covers: FR-1, AC-2
+  - [x] **P2.T1.1: Model `enabled`, `min_percent`, `format`, `output_dir`, `exclude`, `test_dirs` with `extra="forbid"`**
+  - [x] **P2.T1.2: Validate format membership and `min_percent` bounds with upstream error strings**
+  - [x] **P2.T1.3: Add Blood unit tests for valid/invalid config files**
+- [x] **P2.T2: Implement coverage CLI options and config fallbacks** — covers: FR-1, AC-2
+  - [x] **P2.T2.1: Add `--coverage`, `--min`, `--min-branch`, `--show-uncovered`, `--no-coverage-cache` to `test` and `check` option parsing**
+  - [x] **P2.T2.2: Resolve CLI values over `[coverage]` config defaults**
+  - [x] **P2.T2.3: Add option parsing and fallback tests**
+- [x] **P2.T3: Implement coverage flag validation rules** — covers: FR-9, AC-9
+  - [x] **P2.T3.1: Mirror PRE_CONFIG/POST_CONFIG/PRE_DISPATCH exclusivity with `--watch`/`--changed` and coverage addon gate**
+  - [x] **P2.T3.2: Preserve upstream `Error: ` prefix and first-violation-wins ordering**
+  - [x] **P2.T3.3: Add validation rule tests**
 
 ## Phase 3: Static Coverage Plan Generator & Instrument Cache
 
