@@ -8,7 +8,8 @@ The tree contains uppercase and lowercase directory and file names, `.gd`,
 `.GD`, `.gdshader`, and `.tscn` files, default-excluded hidden/ignored
 directories (`.godot`, `.git`, `.gd-tools`, `addons`), and a `.gitignore` entry
 that discovery intentionally does **not** honor (`ignored_by_gitignore.gd` is
-discovered). Every `.gd`/`.GD` file carries exactly one deterministic
+discovered; it is force-added to Git so clean checkouts contain it). Every
+`.gd`/`.GD` file carries exactly one deterministic
 `unused-variable` lint error so `lint --report-format json` exposes discovery
 order byte-for-byte in `errors[].file`. Because Git cannot track a nested
 `.git` directory, `materialize_fixture` in
