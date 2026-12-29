@@ -60,8 +60,8 @@ The track runs in parallel with the in-flight RM-10 coverage track (`20261229-na
 ## Acceptance Criteria
 
 - **AC-1:** `python_str_repr` matches pinned Python `repr()` byte-for-byte on every codepoint in `[0, 0x110000)` excluding surrogates, verified by a deterministic generator/exhaustive additive check against `compat/.venv/bin/python`.
-- **AC-2:** Invalid config values containing U+0085, U+200B, U+2028, U+FEFF, U+E000, and astral non-printable codepoints produce exact pinned-Python `input_value` in `config show --json`, `config validate --json`, and root JSON error envelopes.
-- **AC-3:** Printable non-ASCII strings (including accented letters, CJK, emoji, and U+00A0 NBSP) remain raw UTF-8 in `input_value`, with quote selection unchanged.
+- **AC-2:** Invalid config values containing U+0085, U+200B, U+2028, U+FEFF, U+E000, and astral non-printable codepoints produce exact pinned-Python `input_value` in `config show --json` and root JSON error envelopes; `config validate --json` emits only `loc: msg` in `schema_errors` by pinned design (no `input_value` field) and is verified for exact byte parity on the same additive vectors.
+- **AC-3:** Printable non-ASCII strings (including accented letters, CJK, and emoji) remain raw UTF-8 in `input_value`, with quote selection unchanged; U+00A0 NBSP is non-printable under pinned Python `str.isprintable()` and escapes as `\xa0` per pinned `repr()`.
 - **AC-4:** All 98 pinned contract vectors and 20 discovery cases pass unchanged.
 - **AC-5:** Additive RM-19 vectors pass with `--binary blood/.blood/bin/gdtools` and fail against a deliberately unescaped build (red proof recorded in `verification/`).
 - **AC-6:** Additive RM-21 discovery-order vector passes against sorted deterministic output and does not require raw `os.walk` order.
