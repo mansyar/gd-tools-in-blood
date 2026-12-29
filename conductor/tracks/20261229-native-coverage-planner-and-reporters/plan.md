@@ -57,17 +57,17 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
 - **Status:** pending
 
-- [ ] **P3.T1: Implement plan JSON schema and versioned cache** — covers: FR-2, AC-1
-  - [ ] **P3.T1.1: Implement `generate_plan`, `write_plan_json`, `read_plan_json`, `parse_plan_payload` with `PLAN_VERSION = 10` and `INSTRUMENT_CACHE_VERSION = 1`**
-  - [ ] **P3.T1.2: Use fail-open content-hash instrument cache with `(mtime_ns, size)` fast hits and source `sha256` fallback**
-  - [ ] **P3.T1.3: Match `compat/goldens/coverage/plans/*.json` key order and values byte-for-byte**
-- [ ] **P3.T2: Implement GDScript anchor and annotation extraction** — covers: FR-2
-  - [ ] **P3.T2.1: Port statement/branch anchor visitor, ternary/boolean-operator anchors, and class-member handling**
-  - [ ] **P3.T2.2: Port `# gd-tools: no cover` line/`start`/`end` annotations, continuation lines, and illegal-line detection**
-  - [ ] **P3.T2.3: Emit `tracked`, `syntax_skip`, `empty_skip`, and `skipped` file states with sorted deterministic paths**
-- [ ] **P3.T3: Implement threshold-gated parallel planning and unit tests** — covers: FR-2, NFR-6
-  - [ ] **P3.T3.1: Dispatch process workers only at ≥4 files and ≥32 KiB with `min(8, cpu_count or 1)` workers**
-  - [ ] **P3.T3.2: Add Blood unit tests for cache invalidation, malformed sources, and empty projects**
+- [x] **P3.T1: Implement plan JSON schema and versioned cache** — covers: FR-2, AC-1
+  - [x] **P3.T1.1: Implement `generate_plan`, `write_plan_json`, `read_plan_json`, `parse_plan_payload` with `PLAN_VERSION = 10` and `INSTRUMENT_CACHE_VERSION = 1`**
+  - [x] **P3.T1.2: Use fail-open content-hash instrument cache with `(mtime_ns, size)` fast hits and source `sha256` fallback**
+  - [x] **P3.T1.3: Match `compat/goldens/coverage/plans/*.json` key order and values byte-for-byte**
+- [x] **P3.T2: Implement GDScript anchor and annotation extraction** — covers: FR-2
+  - [x] **P3.T2.1: Port statement/branch anchor visitor, ternary/boolean-operator anchors, and class-member handling**
+  - [x] **P3.T2.2: Port `# gd-tools: no cover` line/`start`/`end` annotations, continuation lines, and illegal-line detection**
+  - [x] **P3.T2.3: Emit `tracked`, `syntax_skip`, `empty_skip`, and `skipped` file states with sorted deterministic paths**
+- [x] **P3.T3: Implement threshold-gated parallel planning and unit tests** — covers: FR-2, NFR-6
+  - [x] **P3.T3.1: Dispatch process workers only at ≥4 files and ≥32 KiB with `min(8, cpu_count or 1)` workers**
+  - [x] **P3.T3.2: Add Blood unit tests for cache invalidation, malformed sources, and empty projects**
 
 ## Phase 4: Coverage Data Model & Six Report Formats
 
