@@ -143,7 +143,10 @@ pub fn cov_help_text(sub: str) -> str {
     if sub == "diff" {
         return "Usage: python -m gd_tools coverage diff [OPTIONS]\n\n  Compare current coverage against a baseline (--patch: vs a base ref).\n\nOptions:\n  --base TEXT                Baseline file path, or a git ref when --patch is set.\n  --show-lines               List newly-uncovered line numbers.\n  --report-format [text|json]  Output format (default: text).\n  --fail-on-regression       Exit 1 when any file has lower coverage.\n  --patch                    Patch-coverage mode.\n  --patch-fail-under FLOAT    Minimum patch coverage percentage (0-100).\n  --patch-annotations [true|false]\n                             Emit GitHub Actions annotations.\n  --help                     Show this message and exit.\n"
     }
-    return "Usage: python -m gd_tools coverage [OPTIONS] COMMAND [ARGS]...\n\n  Coverage reporting commands.\n\nOptions:\n  --help  Show this message and exit.\n\nCommands:\n  diff           Compare current coverage against a baseline.\n  merge          Merge multiple coverage files.\n  report         Generate a coverage report.\n  save-baseline  Save the latest coverage run as the diff baseline.\n  show           Show coverage summary.\n"
+    if sub == "run" {
+        return "Usage: python -m gd_tools coverage run [OPTIONS]\n\n  Collect coverage during a manual playtest session.\n\nOptions:\n  --scene TEXT              Scene to launch for the playtest session.\n  --timeout INTEGER         Automatically close the game after N seconds.\n  --min INTEGER             Exit 1 when line coverage falls below this percentage.\n  --min-branch INTEGER      Exit 1 when branch coverage falls below this percentage.\n  --report-format [text|html|lcov|cobertura|json|github-actions]\n                            Report format (default: the configured coverage format).\n  --help                    Show this message and exit.\n"
+    }
+    return "Usage: python -m gd_tools coverage [OPTIONS] COMMAND [ARGS]...\n\n  Coverage reporting commands.\n\nOptions:\n  --help  Show this message and exit.\n\nCommands:\n  diff           Compare current coverage against a baseline.\n  merge          Merge multiple coverage files.\n  report         Generate a coverage report.\n  run            Collect coverage during a manual playtest session.\n  save-baseline  Save the latest coverage run as the diff baseline.\n  show           Show coverage summary.\n"
 }
 
 pub fn cov_print_error(message: str, code: u8) -> u8 needs { std.sys.Stdio } {
@@ -242,6 +245,9 @@ pub fn run_coverage_command(args: Vec<str>, proj: Option<str>, root_json: bool) 
     }
     if sub == "diff" {
         return cov_cmd_diff(tail, proj, root_json)
+    }
+    if sub == "run" {
+        return cov_cmd_run(tail, proj, root_json)
     }
     write_stderr("Usage: python -m gd_tools coverage [OPTIONS] COMMAND [ARGS]...\nTry 'python -m gd_tools coverage --help' for help.\n\nError: No such command '${sub}'.\n")
     2
