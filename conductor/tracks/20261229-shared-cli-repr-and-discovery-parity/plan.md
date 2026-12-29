@@ -41,16 +41,19 @@ Tasks:
   ```bash
   (cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests
   ```
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `6224939`
+- **Evidence:** `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-2.md`
 
 Tasks:
-- [ ] **P2.T1: Author additive config-repr fixtures and pinned expectations** — covers: FR-4, NFR-3, AC-4, AC-5
-  - [ ] **P2.T1.1: Create `compat/fixtures/config_repr/` invalid TOML files containing non-printable Unicode in string and key positions** — covers: FR-4, AC-2
-  - [ ] **P2.T1.2: Generate `compat/goldens/config_repr_additive/` expectations from pinned Python and verify exact `input_value` for `config show --json`, `config validate --json`, and root JSON errors** — covers: FR-4, AC-2, AC-4
-- [ ] **P2.T2: Add additive comparator tests** — covers: FR-4, NFR-3, AC-4, AC-5
-  - [ ] **P2.T2.1: Add `compat/tests/test_config_repr_vectors.py` following the `GDTOOLS_NATIVE_COMPARE=1` additive pattern using `blood/.blood/bin/gdtools`** — covers: FR-4, NFR-3, AC-5
-  - [ ] **P2.T2.2: Record a red proof showing an unescaped build fails the additive vector, then the green proof in `verification/phase-2.md`** — covers: AC-5
-  - [ ] **P2.T2.3: Run an exhaustive codepoint smoke comparison against pinned Python `repr()` for `[0, 0x110000)` excluding surrogates** — covers: AC-1
+- [x] **P2.T1: Author additive config-repr fixtures and pinned expectations** — covers: FR-4, NFR-3, AC-4, AC-5
+  - [x] **P2.T1.1: Create `compat/fixtures/config_repr/` invalid TOML files containing non-printable Unicode in string and key positions** — covers: FR-4, AC-2
+  - [x] **P2.T1.2: Generate `compat/goldens/config_repr_additive/` expectations from pinned Python and verify exact `input_value` for `config show --json`, `config validate --json`, and root JSON errors** — covers: FR-4, AC-2, AC-4
+- [x] **P2.T2: Add additive comparator tests** — covers: FR-4, NFR-3, AC-4, AC-5
+  - [x] **P2.T2.1: Add `compat/tests/test_config_repr_vectors.py` following the `GDTOOLS_NATIVE_COMPARE=1` additive pattern using `blood/.blood/bin/gdtools`** — covers: FR-4, NFR-3, AC-5
+  - [x] **P2.T2.2: Record a red proof showing an unescaped build fails the additive vector, then the green proof in `verification/phase-2.md`** — covers: AC-5
+  - [x] **P2.T2.3: Run an exhaustive codepoint smoke comparison against pinned Python `repr()` for `[0, 0x110000)` excluding surrogates** — covers: AC-1
 
 ## Phase 3: RM-21 decision, docs, and additive discovery-order proof
 
