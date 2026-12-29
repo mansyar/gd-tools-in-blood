@@ -19,8 +19,11 @@ caches, fail-fast, durations, compact output, and strict-orphan controls) and
 RM-9b selection, ordering, snapshot, and artifact parity (`--shard`,
 `--random-order`/`--no-random-order`, `--seed`, `--snapshot-check`,
 `--snapshot-update`, `[test]` config fallback, seeded replay, and
-`artifacts.json` publication). The broader deferred surface is listed under
-[Deferred surface](#deferred-surface).
+`artifacts.json` publication) and RM-10 coverage planning, runtime collection,
+and reporting (`--coverage`, `--min`, `--min-branch`, `--show-uncovered`,
+`[coverage]` config, and the `coverage` command group; see
+[`native-coverage.md`](native-coverage.md)). The broader deferred surface is
+listed under [Deferred surface](#deferred-surface).
 
 ## Synopsis
 
@@ -34,6 +37,9 @@ Options:
   --durations INTEGER             Report the N slowest tests after the run. Bare
                                   --durations defaults to 10; --durations 0
                                   lists every test. Omit to disable.
+  --coverage                      Generate coverage report.
+  --min INTEGER                   Minimum coverage threshold.
+  --min-branch INTEGER            Minimum branch coverage threshold.
   --suite TEXT                    Specify which test suite to run.
   --test TEXT                     Specify which test to run.
   --tag TEXT                      Run native suites matching this class tag
@@ -42,6 +48,8 @@ Options:
   --junit-xml PATH                Path to write JUnit XML report.
   --no-exit-code                  Don't exit with non-zero on test failure.
   --timeout INTEGER               Timeout in seconds for the test run.
+  --show-uncovered                Show uncovered lines and branches when
+                                  coverage is below 100%.
   --no-cache                      Bypass caching: regenerate the coverage plan
                                   and re-run the integration preflight instead
                                   of serving cached results.
@@ -112,6 +120,10 @@ the configured `test.test_dirs` (default `["test", "tests"]`). A single
 | `--compact` | Print one short line per failing test. | Suppresses verbose failure dumps and Godot process output in human mode; root `--json` payloads are unaffected. |
 | `--snapshot-check` | Fail missing snapshots instead of writing them on first sight. | Implied by `CI=true` and `test.snapshot_check = true`; sets `GD_TOOLS_SNAPSHOT_CHECK=1` in worker processes. Mutually exclusive with `--snapshot-update`. |
 | `--snapshot-update` | Rewrite mismatched and malformed snapshots with the rendered output. | Sets `GD_TOOLS_SNAPSHOT_UPDATE=1` and clears `GD_TOOLS_SNAPSHOT_CHECK` from inherited env, overriding `CI=true` / config check mode. |
+| `--coverage` | Generate coverage report. | Enables `PLAN_VERSION = 10` planning, runtime collection via `GD_TOOLS_COVERAGE_PLAN` / `GD_TOOLS_COVERAGE_OUTPUT` / `GD_TOOLS_NATIVE_COVERAGE=1`, suite merge, report generation, and threshold gating; equivalent to `[coverage] enabled = true`. `--no-coverage-cache` is accepted as an alias for `--no-cache`. See [`native-coverage.md`](native-coverage.md). |
+| `--min INTEGER` | Minimum line coverage threshold (0–100). | CLI else `[coverage] min_percent` else `0`; below-threshold runs exit 1 with the upstream threshold footer. |
+| `--min-branch INTEGER` | Minimum branch coverage threshold (0–100). | Enforced only when `total_branches > 0`; below-threshold runs exit 1. |
+| `--show-uncovered` | Show uncovered lines and branches when coverage is below 100%. | Prints compact uncovered panels from the merged `coverage.json`. |
 | `--shard K/N` | Run only shard K of N suites. | Plan-order suite `i` maps to shard `(i % N) + 1`, selected before random ordering and batching. Exact `_validate_shard` errors; mutually exclusive with `--watch`. |
 | `--random-order` / `--no-random-order` | Shuffle suites and each suite's test methods. | Enabled by flag, `test.random_order`, or an effective seed; explicit `--no-random-order` overrides a configured/explicit seed. Prints `Random order: seed <seed> (replay with --seed <seed>)` (stderr under root `--json`). |
 | `--seed INTEGER RANGE` | Shuffle seed (`[x>=0]`); passing it implies `--random-order`. | CLI else `test.seed` (`is not None`, so `0` is legal); a random 31-bit seed is generated when unset. Effective seed is recorded in `artifacts.json`. |
@@ -124,7 +136,7 @@ Long options accept `=` (`--suite=MySuite`, `--parallel=8`,
 
 ### Usage and config errors (exit 2)
 
-- Unknown options — including every deferred RM-10/RM-11 flag (see
+- Unknown options — including every deferred RM-11 flag (see
   [Deferred surface](#deferred-surface)) — are rejected as unknown options with
   exact Click wording:
   `Error: No such option '--base'.` for deferred long forms and
@@ -347,10 +359,12 @@ On a fresh project with no pre-existing `addons/` directory, a missing coverage
 addon fails suite compilation with
 `SCRIPT ERROR: Compile Error: Failed to compile dep` and exit 2. The shipped
 product therefore syncs both addons as part of `gdtools test`, not only the
-nine test-addon files. The collector is inert unless a coverage plan is
-supplied; no `_GDTCoverage` autoload entry in `project.godot` is needed for
-suites to compile and run, and neither the autoload registration (RM-12) nor
-real coverage execution/thresholds/reports (RM-10) is implemented here.
+nine test-addon files. Without `--coverage` / `[coverage] enabled = true` the
+collector is inert and no `_GDTCoverage` autoload entry is needed for suites to
+compile and run; with coverage enabled, `gdtools test` generates the plan,
+propagates the coverage env to Godot workers, merges per-suite
+`suite-XXXX.coverage.json` into `coverage.json`, renders reports, and applies
+line/branch thresholds as documented in [`native-coverage.md`](native-coverage.md).
 
 Auto-sync is a documented divergence from the upstream `test` command (which
 does not deploy on every run). Both addons share the same managed-file
@@ -539,26 +553,26 @@ These are intentional, accepted divergences from the read-only Python
    bounded ~200 ms drain read before the process group is SIGKILLed. Captured
    engine output is best-effort; the guarantee is no surviving process and no
    hang.
-8. **Deferred flags rejected (RM-10/RM-11).** The RM-9a execution/output flags
+8. **Deferred flags rejected (RM-11).** The RM-9a execution/output flags
    (`--parallel`, `--durations`, `--no-cache`, `--exitfirst`/`-x`,
-   `--strict-orphans`/`--no-strict-orphans`, `--isolate=suite`, `--compact`) and
+   `--strict-orphans`/`--no-strict-orphans`, `--isolate=suite`, `--compact`),
    the RM-9b selection/ordering/snapshot flags (`--shard`, `--random-order`/
-   `--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update`) are
-   implemented and no longer divergences. The remaining deferred flags —
-   `--coverage`, `--min`, `--min-branch`, `--show-uncovered` (RM-10) and
-   `--watch`, `--changed`, `--base` (RM-11) — are still rejected as unknown
-   options with exit 2 and exact Click wording
-   (`Error: No such option '<flag>'.`), never silently accepted.
-10. **Coverage addon shipped; autoload and coverage execution still deferred.**
-    `gdtools test` deploys the pinned coverage addon (`coverage.gd`,
-    `coverage_core.gd`) because the engine addon `preload`s
-    `res://addons/gd-tools-coverage/coverage_core.gd` and references
-    `GdToolsNativeCoverage` for every suite. `--coverage` and the related
-    coverage flags remain rejected with exit 2, no instrumentation runs, and no
-    `_GDTCoverage` autoload entry is registered in `project.godot`; autoload
-    registration and the lifecycle commands remain with RM-12, and real coverage
-    planning/thresholds/reports with RM-10. The integration harness stages
-    nothing: the fresh-project scenario relies on the CLI's own sync.
+   `--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update`), and
+   the RM-10 coverage flags (`--coverage`, `--min`, `--min-branch`,
+   `--show-uncovered`, `--no-coverage-cache`) are implemented and no longer
+   divergences. The remaining deferred flags — `--watch`, `--changed`, `--base`
+   (RM-11) — are still rejected as unknown options with exit 2 and exact Click
+   wording (`Error: No such option '<flag>'.`), never silently accepted.
+10. **Coverage addon shipped and exercised.** `gdtools test` deploys the pinned
+    coverage addon (`coverage.gd`, `coverage_core.gd`) because the engine addon
+    `preload`s `res://addons/gd-tools-coverage/coverage_core.gd` and references
+    `GdToolsNativeCoverage` for every suite. With coverage enabled, the
+    `PLAN_VERSION = 10` planner and `INSTRUMENT_CACHE_VERSION = 1` instrument
+    cache feed `GdToolsNativeCoverage` in the Godot workers, merged
+    `COVERAGE_DATA_VERSION = 1` hit maps are written to `coverage.json` and
+    reported in all six formats; no `_GDTCoverage` autoload entry in
+    `project.godot` is required. The integration harness stages nothing: the
+    fresh-project scenario relies on the CLI's own sync.
 11. **Signal handling.** Interactive SIGINT/SIGTERM uses a
     `std.sys.Signals` watcher; interrupt maps to exit 130 with an `interrupted`
     envelope and no JUnit write.
@@ -570,14 +584,12 @@ These are intentional, accepted divergences from the read-only Python
 
 Not implemented by this vertical slice (the flags are rejected, not accepted):
 
-- Coverage `--coverage` runs, `--min`/`--min-branch` thresholds,
-  `--show-uncovered`, and coverage reports (RM-10).
 - Watch/changed modes: `--watch`, `--changed`, and `--base` (RM-11).
   All listed flags exit 2 as unknown options with exact Click wording.
-- Coverage lifecycle extras: `_GDTCoverage` autoload registration in
-  `project.godot`, `init`/`addons`/`doctor`/`clean` commands, and stale
-  `REMOVED_COVERAGE_FILES` cleanup (RM-12). Deploying the coverage addon files
-  themselves is now part of `gdtools test`.
+- Stale `REMOVED_COVERAGE_FILES` cleanup beyond `clean --coverage` (RM-12).
+  Deploying the coverage addon files and backing up/removing legacy
+  `pre_run_hook.gd`/`post_run_hook.gd` is part of `gdtools test` and
+  `gdtools clean --coverage`.
 
 Implemented in RM-9a (no longer deferred): `--parallel`, `--durations`,
 `--no-cache`, `-x`/`--exitfirst`, `--strict-orphans`/`--no-strict-orphans`,
@@ -594,6 +606,14 @@ seed replay; snapshot env propagation; 32-hex Safe Run IDs; and
 `artifacts.json` index publication (`artifact_index_path` in JSON,
 `artifact_index` JUnit property, `Run artifacts:` / `Random order:` lines,
 `Run interrupted:` incomplete status, and retention pruning).
+
+Implemented in RM-10 (no longer deferred): `--coverage`, `--min`,
+`--min-branch`, `--show-uncovered`, and `--no-coverage-cache`, with
+`[coverage]` config fallback, `PLAN_VERSION = 10` planning, versioned plan and
+instrument caches, coverage env propagation to isolated/batched Godot workers,
+per-suite data merge into `coverage.json`, `coverage_data_path` on the JSON
+envelope, six report formats, threshold gating, and the full
+`gdtools coverage` command group. See [`native-coverage.md`](native-coverage.md).
 
 ## Verification
 

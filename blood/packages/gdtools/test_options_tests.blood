@@ -323,26 +323,47 @@ test "test options reject non-numeric timeout values with BadParameter" {
     )
 }
 
-test "test options reject deferred RM-10 RM-11 flags as unknown" {
-    let flags: Vec<str> = [
-        "--coverage",
-        "--min",
-        "--min-branch",
-        "--show-uncovered",
-        "--watch",
-        "--changed",
-        "--base"
+test "test options parse coverage flags and reject unknown flags" {
+    let args: Vec<str> = [
+        "--json", "test", "--coverage", "--min", "80", "--min-branch", "60",
+        "--show-uncovered", "--no-coverage-cache", "--changed", "--base", "main"
     ]
-    for i in 0..flags.len() {
-        let args = to_angle_args()
-        args.push(flags[i].clone())
-        let outcome = parse_test_command_args(args)
-        opt_check_str(failure_code(outcome.clone()), "NoSuchOption")
-        opt_check_str(
-            failure_message(outcome),
-            "No such option '${flags[i].clone()}'."
-        )
+    let outcome = parse_test_command_args(args)
+    let options = match parsed_options(outcome) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
     }
+    opt_check_bool(options.coverage)
+    opt_check_eq(option_int(options.min_coverage), 80)
+    opt_check_eq(option_int(options.min_branch), 60)
+    opt_check_bool(options.show_uncovered)
+    opt_check_bool(options.no_coverage_cache)
+    opt_check_bool(options.no_cache)
+    opt_check_bool(options.changed)
+    opt_check_str(option_text(options.base), "main")
+
+    let min_only: Vec<str> = ["test", "--coverage", "--min=0"]
+    let zero = match parsed_options(parse_test_command_args(min_only)) {
+        .Some(value) => value,
+        .None => empty_test_options(.None, false, false, false)
+    }
+    opt_check_eq(option_int(zero.min_coverage), 0)
+
+    let bad_min: Vec<str> = ["test", "--min", "fast"]
+    opt_check_str(failure_code(parse_test_command_args(bad_min.clone())), "BadParameter")
+    opt_check_str(
+        failure_message(parse_test_command_args(bad_min)),
+        "Invalid value for '--min': 'fast' is not a valid integer."
+    )
+    let bad_branch: Vec<str> = ["test", "--min-branch=wide"]
+    opt_check_str(
+        failure_message(parse_test_command_args(bad_branch)),
+        "Invalid value for '--min-branch': 'wide' is not a valid integer."
+    )
+
+    let still_unknown: Vec<str> = ["test", "--coverage-bogus"]
+    opt_check_str(failure_code(parse_test_command_args(still_unknown.clone())), "NoSuchOption")
+    opt_check_str(failure_message(parse_test_command_args(still_unknown)), "No such option '--coverage-bogus'.")
 }
 
 test "test options leaf parser preserves dashes after terminator and root json" {
@@ -552,7 +573,7 @@ test "test options reject RM-9b seed range errors and flag values" {
     }
 }
 
-test "test options recognize watch only for shard PRE_CONFIG validation" {
+test "test options parse watch and changed for PRE_CONFIG validation" {
     let combined: Vec<str> = ["test", "--shard", "2/4", "--watch"]
     let parsed = match parsed_options(parse_test_command_args(combined)) {
         .Some(value) => value,
@@ -562,18 +583,29 @@ test "test options recognize watch only for shard PRE_CONFIG validation" {
     opt_check_bool(parsed.clone().shard is .Some((2, 4)))
 
     let alone: Vec<str> = ["--json", "test", "--watch"]
-    let alone_outcome = parse_test_command_args(alone)
-    opt_check_str(failure_code(alone_outcome.clone()), "NoSuchOption")
-    opt_check_str(failure_message(alone_outcome.clone()), "No such option '--watch'.")
-    opt_check_bool(failure_root_json(alone_outcome))
+    let alone_options = match parsed_options(parse_test_command_args(alone)) {
+        .Some(value) => value,
+        .None => empty_test_options(Option.None, false, false, false)
+    }
+    opt_check_bool(alone_options.watch)
 
-    let with_deferred: Vec<str> = ["test", "--watch", "--changed"]
-    let deferred_outcome = parse_test_command_args(with_deferred)
-    opt_check_str(failure_code(deferred_outcome.clone()), "NoSuchOption")
-    opt_check_str(failure_message(deferred_outcome), "No such option '--watch'.")
+    let with_changed: Vec<str> = ["test", "--watch", "--changed", "--coverage"]
+    let conflict_options = match parsed_options(parse_test_command_args(with_changed)) {
+        .Some(value) => value,
+        .None => empty_test_options(Option.None, false, false, false)
+    }
+    opt_check_bool(conflict_options.watch)
+    opt_check_bool(conflict_options.changed)
+    opt_check_bool(conflict_options.coverage)
 
     let watched_attached: Vec<str> = ["test", "--watch=yes"]
     let attached_outcome = parse_test_command_args(watched_attached)
     opt_check_str(failure_code(attached_outcome.clone()), "BadOptionUsage")
     opt_check_str(failure_message(attached_outcome), "Option '--watch' does not take a value.")
+
+    let attached_coverage: Vec<str> = ["test", "--coverage=yes"]
+    opt_check_str(
+        failure_message(parse_test_command_args(attached_coverage)),
+        "Option '--coverage' does not take a value."
+    )
 }

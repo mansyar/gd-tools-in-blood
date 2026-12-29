@@ -254,10 +254,12 @@ priv fn config_validate_handler(project_root: Option<str>, start_path: Option<st
             status_out.push_str("Found: ${schema_errors.len()} schema error(s), 0 path warning(s)\n")
             let status = status_out.finish()
             let routed = route_status(status, json_output)
+            let stdout_text = if json_output { routed.0.clone() } else { "$error_block${routed.0}" }
+            let stderr_text = if json_output { "$error_block${routed.1}" } else { routed.1.clone() }
             ConfigValidateResult {
                 exit_code: 1,
-                stdout: routed.0,
-                stderr: "$error_block${routed.1}",
+                stdout: stdout_text,
+                stderr: stderr_text,
                 config_file: .Some(file),
                 valid: false,
                 schema_errors: schema_errors,

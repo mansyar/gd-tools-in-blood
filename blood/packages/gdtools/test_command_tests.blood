@@ -257,3 +257,76 @@ test "RM-9b config-only effective settings feed execution defaults" {
     cmd_check_eq(overridden.clone().durations.unwrap_or(-1), 3)
     cmd_check_bool(!overridden.clone().strict_orphans)
 }
+
+// FR-3 / AC-3: the coverage addon gate must refuse with upstream wording when
+// the pinned addon version file is missing, and stay quiet when suppressed.
+test "coverage addon gate emits upstream refusal wording" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-addon-gate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let refusal = coverage_addon_gate_refusal(tmp.path(), false)
+        assert refusal is .Some(_)
+        let text = refusal.unwrap_or("")
+        assert text.starts_with("Error: Coverage addon version file not found")
+        assert text.contains("Run `gd-tools init` to deploy the addon.")
+        assert text.contains("Aborted before running tests.")
+        assert coverage_addon_gate_refusal(tmp.path(), true) is .None
+    }
+}
+
+// FR-3 / AC-4: threshold footer, uncovered panels and the threshold gate must
+// render exact upstream figures and fail below `--min` with exit code 1.
+test "coverage threshold footer, uncovered panels and gate failure" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-gate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let plan = CoveragePlan {
+            version: PLAN_VERSION,
+            generated_by: "gd-tools 0.1.0",
+            files: [FilePlan {
+                file_id: 0,
+                path: "res://scripts/player.gd",
+                source_hash: "",
+                lines: [
+                    LinePlan { line: 1, id: 0, type: "statement", branch_type: .None, operand_span: .None },
+                    LinePlan { line: 2, id: 1, type: "statement", branch_type: .None, operand_span: .None }
+                ],
+                excluded_lines: [],
+                warning_ignores: []
+            }]
+        }
+        let hits = std.Map.new<str, i64>()
+        hits.insert("0", 1)
+        let data = CoverageData {
+            version: COVERAGE_DATA_VERSION,
+            generated_at: .None,
+            files: [FileCoverage { file_id: 0, hits: hits }],
+            omitted: []
+        }
+        let lines = test_coverage_lines(plan.clone(), data.clone(), Option.Some(80), .None, true)
+        let rendered = std.text.join(lines, "\n")
+        assert rendered.contains("Coverage: 50.0% lines, 0.0% branches")
+        assert rendered.contains("50.0% line coverage (threshold: 80%)")
+        assert rendered.contains("Uncovered lines: 2")
+
+        let settings = EffectiveCoverageSettings {
+            enabled: true,
+            min_percent: 80,
+            min_branch_percent: .None,
+            show_uncovered: true,
+            no_cache: false,
+            format: "text",
+            output_dir: ".gd-tools/coverage",
+            exclude: [],
+            test_dirs: []
+        }
+        match test_coverage_report(plan, data, tmp.path(), settings) {
+            TestCoverageReportOutcome.ThresholdFailed { lines, message } => {
+                assert message.contains("[Error] Coverage threshold not met")
+                assert message.contains("Line coverage")
+                assert std.text.join(lines, "\n").contains("Uncovered lines: 2")
+            },
+            _ => assert false
+        }
+    }
+}

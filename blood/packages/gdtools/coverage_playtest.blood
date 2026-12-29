@@ -1,0 +1,594 @@
+// Windowed playtest coverage runner (`gd-tools coverage run`).
+//
+// Mirrors `gd_tools.coverage.playtest` and `gd_tools.commands.coverage.run`:
+// resolves Godot, verifies the coverage autoload, generates a cached plan,
+// launches the game windowed with the coverage env vars, and turns the
+// resulting snapshot into reports with threshold and omission gating.
+namespace gdtools;
+
+pub const PLAYTEST_ENV: str = "GD_TOOLS_COVERAGE_PLAYTEST"
+pub const PLAN_ENV: str = "GD_TOOLS_COVERAGE_PLAN"
+pub const OUTPUT_ENV: str = "GD_TOOLS_COVERAGE_OUTPUT"
+pub const INTERVAL_ENV: str = "GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL"
+
+pub struct PlaytestOmission {
+    pub file_id: u64,
+    pub path: str,
+    pub reason: str,
+    pub fix: str
+}
+
+pub struct PlaytestOmissionReport {
+    pub omitted: Vec<PlaytestOmission>,
+    pub plan_count: u64,
+    pub instrumented_count: u64
+}
+
+pub struct PlaytestCollected {
+    pub stdout: str,
+    pub stderr: str,
+    pub exit_code: u8,
+    pub output_path: Option<str>
+}
+
+/// Resolve `run/main_scene="..."` from `project.godot`.
+/// Returns `.None` when the file is absent or the setting is not present.
+pub fn playtest_read_main_scene(project_root: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(project_root.clone(), "project.godot")
+    let text: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    let content = match text {
+        Option.Some(value) => value.clone(),
+        .None => return .None
+    }
+    let prefix = "run/main_scene"
+    for line in content.lines() {
+        if !line.starts_with(prefix) {
+            continue
+        }
+        let after = std.text.trim(line[prefix.len()..line.len()])
+        if !after.starts_with("=") {
+            continue
+        }
+        let rest = std.text.trim(after[1..after.len()])
+        let quoted = std.text.trim(rest)
+        if quoted.len() >= 2 && quoted.starts_with("\"") && quoted.ends_with("\"") {
+            return Option.Some(quoted[1..quoted.len() - 1].clone())
+        }
+    }
+    .None
+}
+
+/// Refusal message when `project.godot` lacks `_GDTCoverage=` in `[autoload]`.
+pub fn playtest_verify_autoload(project_root: str) -> Option<str> needs { std.sys.Fs } {
+    let project_godot = std.path.join(project_root.clone(), "project.godot")
+    if !doctor_file_exists(project_godot.clone()) {
+        return Option.Some("[Error] Not a Godot project.\n  Cause: No project.godot found at ${project_root}.\n  Fix: Run gd-tools coverage run from inside a Godot project.")
+    }
+    let content: str = try {
+        std.sys.Fs.read_text(project_godot)?
+    } catch {
+        std.sys.IoError { .. } => return Option.Some("[Error] Not a Godot project.\n  Cause: No project.godot found at ${project_root}.\n  Fix: Run gd-tools coverage run from inside a Godot project."),
+        std.Malformed { .. } => return Option.Some("[Error] Not a Godot project.\n  Cause: No project.godot found at ${project_root}.\n  Fix: Run gd-tools coverage run from inside a Godot project.")
+    }
+    let in_autoload = false
+    for line in content.lines() {
+        let stripped = std.text.trim(line)
+        if stripped.starts_with("[") {
+            in_autoload = stripped == "[autoload]"
+            continue
+        }
+        if in_autoload && stripped.starts_with("_GDTCoverage=") {
+            return .None
+        }
+    }
+    Option.Some("[Error] Coverage autoload is not registered.\n  Cause: project.godot has no _GDTCoverage entry in its [autoload] section, so the coverage tracker will not run during the playtest session.\n  Fix: Run `gd-tools init` to deploy the coverage addon and register the _GDTCoverage autoload.")
+}
+
+/// Upstream `min(5.0, timeout / 2)` formatted as a Python `str(float)`.
+pub fn playtest_interval_text(timeout: Option<i64>) -> str {
+    match timeout {
+        .None => "5.0",
+        .Some(seconds) => {
+            if seconds >= 10 {
+                return "5.0"
+            }
+            let safe = if seconds < 0 { 0 } else { seconds }
+            let half = safe / 2
+            if safe % 2 == 0 {
+                return "${cov_i64_str(half)}.0"
+            }
+            "${cov_i64_str(half)}.5"
+        }
+    }
+}
+
+/// Child environment entries propagated to the Godot playtest process.
+pub fn playtest_child_env(plan_path: str, coverage_path: str, interval: str) -> Vec<str> needs { std.sys.Env } {
+    process_child_env([], [
+        process_env_entry(PLAN_ENV, plan_path.clone()),
+        process_env_entry(OUTPUT_ENV, coverage_path.clone()),
+        process_env_entry(PLAYTEST_ENV, "1"),
+        process_env_entry(INTERVAL_ENV, interval.clone())
+    ])
+}
+
+/// Render the plain Rich-style coverage summary table.
+pub fn playtest_render_table(summary: CoverageSummary, min_percent: Option<i64>) -> str {
+    let line_pct = "${std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)}%"
+    let branch_pct = "${std.text.fmt_f64_fixed(summary.branch_rate * 100.0, 1)}%"
+    let c0 = 10u64
+    let c1 = std.num.max(5u64, std.num.max(cov_u64_str(summary.total_lines).len(), cov_u64_str(summary.total_branches).len())) + 2u64
+    let c2 = std.num.max(3u64, std.num.max(cov_u64_str(summary.covered_lines).len(), cov_u64_str(summary.covered_branches).len())) + 2u64
+    let c3 = std.num.max(4u64, std.num.max(line_pct.len(), branch_pct.len())) + 2u64
+    let width = 1u64 + c0 + 1u64 + c1 + 1u64 + c2 + 1u64 + c3 + 1u64
+    let title = "Coverage Summary"
+    let pad = (width - title.len()) / 2u64
+    let out = std.text.Builder.new()
+    out.push_str("${std.text.repeat(" ", pad)}${title}${std.text.repeat(" ", width - title.len() - pad)}\n")
+    out.push_str("┏${std.text.repeat("━", c0)}┳${std.text.repeat("━", c1)}┳${std.text.repeat("━", c2)}┳${std.text.repeat("━", c3)}┓\n")
+    out.push_str("┃${playtest_cell("Metric", c0, false)}┃${playtest_cell("Found", c1, true)}┃${playtest_cell("Hit", c2, true)}┃${playtest_cell("Rate", c3, true)}┃\n")
+    out.push_str("┡${std.text.repeat("━", c0)}╇${std.text.repeat("━", c1)}╇${std.text.repeat("━", c2)}╇${std.text.repeat("━", c3)}┩\n")
+    out.push_str("│${playtest_cell("Lines", c0, false)}│${playtest_cell(cov_u64_str(summary.total_lines), c1, true)}│${playtest_cell(cov_u64_str(summary.covered_lines), c2, true)}│${playtest_cell(line_pct, c3, true)}│\n")
+    out.push_str("│${playtest_cell("Branches", c0, false)}│${playtest_cell(cov_u64_str(summary.total_branches), c1, true)}│${playtest_cell(cov_u64_str(summary.covered_branches), c2, true)}│${playtest_cell(branch_pct, c3, true)}│\n")
+    out.push_str("└${std.text.repeat("─", c0)}┴${std.text.repeat("─", c1)}┴${std.text.repeat("─", c2)}┴${std.text.repeat("─", c3)}┘\n")
+    let _ = min_percent
+    out.finish()
+}
+
+fn playtest_cell(value: str, width: u64, right: bool) -> str {
+    let inner = width - 2u64
+    let spaces = inner - value.len()
+    if right {
+        " ${std.text.repeat(" ", spaces)}${value} "
+    } else {
+        " ${value}${std.text.repeat(" ", spaces)} "
+    }
+}
+
+/// Derive uninstrumented plan targets (`plan.files - data.files`) and attach
+/// runtime-reported reasons when available.
+pub fn playtest_reconcile_omissions(plan: CoveragePlan, data: CoverageData) -> PlaytestOmissionReport {
+    let instrumented: std.Set<u64> = std.Set.new<u64>()
+    for fc in data.files {
+        instrumented.insert(fc.file_id)
+    }
+    let reasons: std.Map<u64, OmittedTarget> = std.Map.new<u64, OmittedTarget>()
+    for omitted in data.omitted {
+        reasons.insert(omitted.file_id, omitted.clone())
+    }
+    let omitted: Vec<PlaytestOmission> = []
+    let instrumented_count: u64 = 0u64
+    for fp in plan.files {
+        if instrumented.contains(fp.file_id) {
+            instrumented_count += 1u64
+            continue
+        }
+        match reasons.lookup(fp.file_id) {
+            .Some(declared) => omitted.push(PlaytestOmission {
+                file_id: declared.file_id,
+                path: declared.path.clone(),
+                reason: declared.reason.clone(),
+                fix: declared.fix.clone()
+            }),
+            .None => omitted.push(PlaytestOmission {
+                file_id: fp.file_id,
+                path: fp.path.clone(),
+                reason: "the runtime did not report why this target could not be instrumented",
+                fix: "re-run with --no-cache to regenerate the plan, and check the gd-tools log for warnings about this file"
+            })
+        }
+    }
+    PlaytestOmissionReport {
+        omitted: omitted,
+        plan_count: plan.files.len(),
+        instrumented_count: instrumented_count
+    }
+}
+
+/// Omission warning panel printed after the threshold footer.
+pub fn playtest_omission_warning(report: PlaytestOmissionReport) -> str {
+    if report.omitted.is_empty() {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    out.push_str("Coverage is partial: ${cov_u64_str(report.omitted.len())} of ${cov_u64_str(report.plan_count)} plan targets could not be instrumented.\n")
+    for target in report.omitted {
+        out.push_str("  ${target.path}\n    Cause: ${target.reason}\n")
+        if !target.fix.is_empty() {
+            out.push_str("    Fix:   ${target.fix}\n")
+        }
+    }
+    out.finish()
+}
+
+/// Refusal when a --min / --min-branch verdict is requested over a partial
+/// measurement (upstream `omission_gate_message`).
+pub fn playtest_omission_gate_message(report: PlaytestOmissionReport, min_percent: Option<i64>, flag_name: str) -> Option<str> {
+    if min_percent is .None || report.omitted.is_empty() {
+        return .None
+    }
+    let threshold = min_percent.unwrap_or(0)
+    let out = std.text.Builder.new()
+    out.push_str("Coverage measurement is incomplete: ${cov_u64_str(report.omitted.len())} of ${cov_u64_str(report.plan_count)} plan targets could not be instrumented.\n\n")
+    for target in report.omitted {
+        out.push_str("  ${target.path}\n    Cause: ${target.reason}\n")
+        if !target.fix.is_empty() {
+            out.push_str("    Fix:   ${target.fix}\n")
+        }
+    }
+    out.push_str("\n${flag_name} ${cov_i64_str(threshold)} was evaluated over the ${cov_u64_str(report.instrumented_count)} target(s) that were instrumented, so the percentage above does not describe the whole project.")
+    Option.Some(out.finish())
+}
+
+/// Percentage threshold check over the measured targets.
+pub fn playtest_gate_failed(summary: CoverageSummary, min_percent: Option<i64>, min_branch_percent: Option<i64>) -> bool {
+    match min_percent {
+        .Some(min_val) => {
+            if summary.line_rate * 100.0 < min_val.to_f64() {
+                return true
+            }
+        },
+        .None => {}
+    }
+    match min_branch_percent {
+        .Some(min_val) => {
+            if summary.total_branches > 0 && summary.branch_rate * 100.0 < min_val.to_f64() {
+                return true
+            }
+        },
+        .None => {}
+    }
+    false
+}
+
+fn playtest_fail(message: str) -> u8 needs { std.sys.Stdio } {
+    write_stderr("Error: ${message}\n")
+    2
+}
+
+/// Parse and execute `gd-tools coverage run <args>`.
+pub fn cov_cmd_run(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), ["--scene", "--timeout", "--min", "--min-branch", "--report-format"], ["--help"], [])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("run"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("run", msg.clone()),
+        .None => {}
+    }
+    let timeout: Option<i64> = .None
+    match cov_opt_get(parsed.clone(), "--timeout") {
+        .Some(value) => {
+            let parsed_num = try {
+                Option.Some(std.text.parse_i64(value.clone())?)
+            } catch {
+                std.Malformed { .. } => return cov_print_usage_error("run", "Invalid value for --timeout: '${value}' is not a valid integer."),
+                std.Overflow { .. } => return cov_print_usage_error("run", "Invalid value for --timeout: '${value}' is not a valid integer.")
+            }
+            timeout = parsed_num
+        },
+        .None => {}
+    }
+    let min_percent: Option<i64> = .None
+    match cov_opt_get(parsed.clone(), "--min") {
+        .Some(value) => {
+            let parsed_num = try {
+                Option.Some(std.text.parse_i64(value.clone())?)
+            } catch {
+                std.Malformed { .. } => return cov_print_usage_error("run", "Invalid value for --min: '${value}' is not a valid integer."),
+                std.Overflow { .. } => return cov_print_usage_error("run", "Invalid value for --min: '${value}' is not a valid integer.")
+            }
+            min_percent = parsed_num
+        },
+        .None => {}
+    }
+    let min_branch_percent: Option<i64> = .None
+    match cov_opt_get(parsed.clone(), "--min-branch") {
+        .Some(value) => {
+            let parsed_num = try {
+                Option.Some(std.text.parse_i64(value.clone())?)
+            } catch {
+                std.Malformed { .. } => return cov_print_usage_error("run", "Invalid value for --min-branch: '${value}' is not a valid integer."),
+                std.Overflow { .. } => return cov_print_usage_error("run", "Invalid value for --min-branch: '${value}' is not a valid integer.")
+            }
+            min_branch_percent = parsed_num
+        },
+        .None => {}
+    }
+    let report_format = cov_opt_get(parsed.clone(), "--report-format")
+    match report_format {
+        .Some(fmt) => {
+            if !playtest_format_allowed(fmt.clone()) {
+                return cov_print_usage_error("run", "Invalid value for --report-format: '${fmt}'. Choose from: text, html, lcov, cobertura, json, github-actions.")
+            }
+        },
+        .None => {}
+    }
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => return playtest_fail(message.clone()),
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let project_root = cfg.0
+    let config = cfg.1
+    let skip_update_check = (std.sys.Env.var("GD_TOOLS_NO_UPDATE_CHECK") ?? "") == "1"
+    match coverage_addon_gate_refusal(project_root.clone(), skip_update_check) {
+        .Some(message) => {
+            write_stderr("${message}\n")
+            return 2
+        },
+        .None => {}
+    }
+    let godot_info = try {
+        find_godot(config.godot.clone())?
+    } catch {
+        GodotError.Message(msg) => return playtest_fail(msg.clone())
+    }
+    if !godot_info.is_valid {
+        write_stdout("Warning: Godot ${godot_info.version} is below the required version 4.5.0. Some features may not work.\n")
+    }
+    match playtest_verify_autoload(project_root.clone()) {
+        .Some(message) => return playtest_fail(message.clone()),
+        .None => {}
+    }
+    let output_dir = std.path.join(project_root.clone(), config.coverage.output_dir.clone())
+    try {
+        std.sys.Fs.make_dir_all(output_dir.clone())?
+    } catch {
+        std.sys.IoError { .. } => return playtest_fail("[Error] Could not create coverage output directory ${output_dir}.")
+    }
+    let plan_path = std.path.join(output_dir.clone(), "plan.json")
+    let coverage_path = std.path.join(output_dir.clone(), "coverage.json")
+    let generated = try {
+        provide { std.tasks.Tasks.Deterministic } {
+            generate_plan_cached(
+                project_root.clone(),
+                Option.Some(config.coverage.exclude.clone()),
+                Option.Some(config.coverage.test_dirs.clone()),
+                Option.Some(plan_path.clone()),
+                true,
+                Option.None
+            )?
+        }
+    } catch {
+        CoveragePlanError.Message(msg) => return playtest_fail(msg.clone()),
+        std.sys.IoError { .. } => return playtest_fail("[Error] Failed to generate coverage plan.")
+    }
+    let plan = generated.0
+    let cache_status = generated.1
+    if !cache_status.hit {
+        try {
+            write_plan_json(plan.clone(), plan_path.clone())?
+        } catch {
+            std.sys.IoError { .. } => return playtest_fail("[Error] Failed to write coverage plan to ${plan_path}.")
+        }
+    }
+    let _stale_removed: bool = try {
+        std.sys.Fs.remove(coverage_path.clone())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+
+    let scene_value = match cov_opt_get(parsed.clone(), "--scene") {
+        .Some(scene) => scene.clone(),
+        .None => {
+            match playtest_read_main_scene(project_root.clone()) {
+                .Some(main_scene) => main_scene.clone(),
+                .None => return playtest_fail("[Error] No scene to playtest.\n  Cause: No --scene was given and project.godot has no run/main_scene setting.\n  Fix: Pass --scene res://path/to/scene.tscn.")
+            }
+        }
+    }
+    let interval = playtest_interval_text(timeout)
+    let env = playtest_child_env(plan_path.clone(), coverage_path.clone(), interval.clone())
+    let cmd = std.sys.command(godot_info.path.clone())
+    std.sys.arg(mut cmd, "--path")
+    std.sys.arg(mut cmd, project_root.clone())
+    std.sys.arg(mut cmd, scene_value.clone())
+    match timeout {
+        .Some(seconds) => {
+            if seconds > 0 {
+                std.sys.timeout(mut cmd, (seconds.to_u64()) * 1_000_000_000u64)
+            }
+        },
+        .None => {}
+    }
+    cmd.env = Option.Some(env.clone())
+    let launch = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return playtest_fail("[Error] Failed to launch Godot at ${godot_info.path}.")
+    }
+    if launch.timed_out {
+        write_stdout("Warning: Playtest session reached the ${cov_i64_str(timeout.unwrap_or(0))}s timeout; the game was closed automatically. Reporting the last periodic snapshot.\n")
+    }
+    let effective_format = match report_format {
+        .Some(fmt) => fmt.clone(),
+        .None => config.coverage.format.clone()
+    }
+    let result_status: Option<std.sys.Output> = .None
+    if !launch.timed_out {
+        result_status = Option.Some(launch.clone())
+    }
+    let collected = playtest_collect_and_report(
+        output_dir.clone(),
+        plan_path.clone(),
+        coverage_path.clone(),
+        effective_format.clone(),
+        min_percent,
+        min_branch_percent,
+        result_status
+    )
+    if collected.stdout != "" {
+        write_stdout(collected.stdout)
+    }
+    if collected.stderr != "" {
+        write_stderr(collected.stderr)
+    }
+    collected.exit_code
+}
+
+fn playtest_collect_and_report(
+    output_dir: str,
+    plan_path: str,
+    coverage_path: str,
+    effective_format: str,
+    min_percent: Option<i64>,
+    min_branch_percent: Option<i64>,
+    result: Option<std.sys.Output>
+) -> PlaytestCollected needs { std.sys.Fs } {
+    match result {
+        .Some(output) => {
+            if !is_success_exit(output.clone()) {
+                if !doctor_file_exists(coverage_path.clone()) {
+                    let stderr_tail = std.text.trim(output.stderr.clone())
+                    let tail = if stderr_tail.len() > 300 {
+                        stderr_tail[stderr_tail.len() - 300..stderr_tail.len()].clone()
+                    } else {
+                        stderr_tail.clone()
+                    }
+                    let detail = if tail.is_empty() { "" } else { ": ${tail}" }
+                    return PlaytestCollected {
+                        stdout: "",
+                        stderr: "Error: [Error] Playtest session failed and produced no coverage data.\n  Cause: The game exited with code ${exit_code_text(output)}${detail}\n  Fix: Run the game manually to reproduce the crash.\n",
+                        exit_code: 2,
+                        output_path: .None
+                    }
+                }
+                let warning = "Warning: The game exited unexpectedly (exit code ${exit_code_text(output)}). Reporting partial data from the last periodic snapshot.\n"
+                let rest = playtest_build_report(output_dir, plan_path, coverage_path, effective_format, min_percent, min_branch_percent)
+                return PlaytestCollected {
+                    stdout: "${warning}${rest.stdout}",
+                    stderr: rest.stderr,
+                    exit_code: rest.exit_code,
+                    output_path: rest.output_path
+                }
+            }
+        },
+        .None => {}
+    }
+    if !doctor_file_exists(coverage_path.clone()) {
+        return PlaytestCollected {
+            stdout: "",
+            stderr: "Error: [Error] Playtest produced no coverage data.\n  Cause: The coverage autoload did not write ${coverage_path}.\n  Fix: Ensure the gd-tools coverage addon is installed (gd-tools init) and the _GDTCoverage autoload is registered.\n",
+            exit_code: 2,
+            output_path: .None
+        }
+    }
+    playtest_build_report(output_dir, plan_path, coverage_path, effective_format, min_percent, min_branch_percent)
+}
+
+fn playtest_build_report(
+    output_dir: str,
+    plan_path: str,
+    coverage_path: str,
+    effective_format: str,
+    min_percent: Option<i64>,
+    min_branch_percent: Option<i64>
+) -> PlaytestCollected needs { std.sys.Fs } {
+    let plan = try {
+        read_plan_json(plan_path)?
+    } catch {
+        CoveragePlanError.Message(msg) => return PlaytestCollected { stdout: "", stderr: "Error: ${msg}\n", exit_code: 2, output_path: .None },
+        std.sys.IoError { .. } => return PlaytestCollected { stdout: "", stderr: "Error: Coverage output files not found in ${output_dir}.\n", exit_code: 2, output_path: .None },
+        std.json.Bad { .. } => return PlaytestCollected { stdout: "", stderr: "Error: Invalid JSON in coverage output in ${output_dir}.\n", exit_code: 2, output_path: .None }
+    }
+    let data = try {
+        read_coverage_json(coverage_path)?
+    } catch {
+        CoveragePlanError.Message(msg) => return PlaytestCollected { stdout: "", stderr: "Error: ${msg}\n", exit_code: 2, output_path: .None },
+        std.sys.IoError { .. } => return PlaytestCollected { stdout: "", stderr: "Error: Coverage output files not found in ${output_dir}.\n", exit_code: 2, output_path: .None }
+    }
+    let summary = compute_summary(plan.clone(), data.clone(), [], .None)
+    let out = std.text.Builder.new()
+    out.push_str(playtest_render_table(summary, min_percent))
+    let omissions = playtest_reconcile_omissions(plan.clone(), data.clone())
+    if !omissions.omitted.is_empty() {
+        let excluded: Vec<u64> = []
+        for target in omissions.omitted {
+            excluded.push(target.file_id)
+        }
+        let instrumented_summary = compute_summary(plan.clone(), data.clone(), excluded, .None)
+        out.push_str("Coverage: ${std.text.fmt_f64_fixed(instrumented_summary.line_rate * 100.0, 1)}% lines, ${std.text.fmt_f64_fixed(instrumented_summary.branch_rate * 100.0, 1)}% branches (of ${cov_u64_str(omissions.instrumented_count)}/${cov_u64_str(omissions.plan_count)} instrumented; ${std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)}% lines of the whole plan)\n")
+    }
+    out.push_str(print_threshold_footer(summary, min_percent, min_branch_percent))
+    if !omissions.omitted.is_empty() {
+        out.push_str(playtest_omission_warning(omissions.clone()))
+    }
+    let gate_failed = playtest_gate_failed(summary, min_percent, min_branch_percent)
+    let gate_threshold: Option<i64> = match min_percent {
+        .Some(value) => Option.Some(value),
+        .None => min_branch_percent
+    }
+    let gate_flag = if min_percent is .Some(_) { "--min" } else { "--min-branch" }
+    let gate = playtest_omission_gate_message(omissions.clone(), gate_threshold, gate_flag)
+    let min_threshold: Option<f64> = match min_percent {
+        .Some(value) => Option.Some(value.to_f64() / 100.0),
+        .None => .None
+    }
+    let min_branch_threshold: Option<f64> = match min_branch_percent {
+        .Some(value) => Option.Some(value.to_f64() / 100.0),
+        .None => .None
+    }
+    let generated = try {
+        generate_report(plan.clone(), data.clone(), output_dir.clone(), effective_format.clone(), min_threshold, min_branch_threshold, min_percent, gate_failed)?
+    } catch {
+        CoverageThresholdError.Message(msg) => {
+            match gate {
+                .Some(gate_msg) => return PlaytestCollected {
+                    stdout: out.finish(),
+                    stderr: "Error: ${gate_msg}\n",
+                    exit_code: 2,
+                    output_path: .None
+                },
+                .None => return PlaytestCollected {
+                    stdout: out.finish(),
+                    stderr: "Error: ${msg}\n",
+                    exit_code: 1,
+                    output_path: .None
+                }
+            }
+        },
+        CoveragePlanError.Message(msg) => return PlaytestCollected { stdout: out.finish(), stderr: "Error: ${msg}\n", exit_code: 2, output_path: .None },
+        std.sys.IoError { .. } => return PlaytestCollected { stdout: out.finish(), stderr: "Error: Failed to write coverage report to ${output_dir}.\n", exit_code: 2, output_path: .None }
+    }
+    match gate {
+        .Some(gate_msg) => PlaytestCollected {
+            stdout: out.finish(),
+            stderr: "Error: ${gate_msg}\n",
+            exit_code: 2,
+            output_path: Option.Some(generated.output_path.clone())
+        },
+        .None => {
+            if effective_format == "github-actions" {
+                let annotations: Option<str> = try {
+                    Option.Some(std.sys.Fs.read_text(generated.output_path.clone())?)
+                } catch {
+                    std.sys.IoError { .. } => Option.None<str>,
+                    std.Malformed { .. } => Option.None<str>
+                }
+                match annotations {
+                    .Some(text) => out.push_str(text),
+                    .None => {}
+                }
+            }
+            out.push_str("Report written to: ${generated.output_path}\n")
+            PlaytestCollected {
+                stdout: out.finish(),
+                stderr: "",
+                exit_code: 0,
+                output_path: Option.Some(generated.output_path)
+            }
+        }
+    }
+}
+
+fn playtest_format_allowed(fmt: str) -> bool {
+    fmt == "text" || fmt == "html" || fmt == "lcov" || fmt == "cobertura" || fmt == "json" || fmt == "github-actions"
+}

@@ -24,6 +24,13 @@ priv struct TestCommandOptions {
     priv seed: Option<i64>,
     priv snapshot_check: bool,
     priv snapshot_update: bool,
+    priv coverage: bool,
+    priv min_coverage: Option<i64>,
+    priv min_branch: Option<i64>,
+    priv show_uncovered: bool,
+    priv no_coverage_cache: bool,
+    priv changed: bool,
+    priv base: Option<str>,
     priv project: Option<str>,
     priv verbose: bool,
     priv quiet: bool,
@@ -161,6 +168,13 @@ priv fn empty_test_options(project: Option<str>, verbose: bool, quiet: bool, roo
         seed: .None,
         snapshot_check: false,
         snapshot_update: false,
+        coverage: false,
+        min_coverage: .None,
+        min_branch: .None,
+        show_uncovered: false,
+        no_coverage_cache: false,
+        changed: false,
+        base: .None,
         project: project.clone(),
         verbose: verbose,
         quiet: quiet,
@@ -313,6 +327,24 @@ priv fn set_value_option(
         }
         return .Some(bad_parameter_entry("'$value' is not a valid integer range."))
     }
+    if name == "--min" {
+        if parse_option_integer(value.clone()) is .Some(parsed) {
+            options.min_coverage = .Some(parsed)
+            return .None
+        }
+        return .Some(bad_parameter_entry("Invalid value for '--min': '$value' is not a valid integer."))
+    }
+    if name == "--min-branch" {
+        if parse_option_integer(value.clone()) is .Some(parsed) {
+            options.min_branch = .Some(parsed)
+            return .None
+        }
+        return .Some(bad_parameter_entry("Invalid value for '--min-branch': '$value' is not a valid integer."))
+    }
+    if name == "--base" {
+        options.base = .Some(value.clone())
+        return .None
+    }
     .None
 }
 
@@ -381,20 +413,6 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 }
                 continue
             }
-            // `--watch` is a deferred RM-10/RM-11 flag: recognize it only so
-            // the PRE_CONFIG `--shard`/`--watch` rule can fire first; without
-            // `--shard`, upstream rejects it at parse time.
-            if name == "--watch" {
-                if explicit is .Some(_) {
-                    return TestParseOutcome.Failure {
-                        failure: bad_option_usage_entry("Option '--watch' does not take a value."),
-                        root_json: root_json
-                    }
-                }
-                options.watch = true
-                i = i + 1
-                continue
-            }
             let flag_options: Vec<str> = [
                 "--no-exit-code",
                 "--no-cache",
@@ -405,7 +423,12 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 "--snapshot-check",
                 "--snapshot-update",
                 "--random-order",
-                "--no-random-order"
+                "--no-random-order",
+                "--coverage",
+                "--show-uncovered",
+                "--no-coverage-cache",
+                "--watch",
+                "--changed"
             ]
             if flag_options.contains(name.clone()) {
                 if explicit is .Some(_) {
@@ -434,6 +457,19 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                     options.random_order = .Some(true)
                 } else if name == "--no-random-order" {
                     options.random_order = .Some(false)
+                } else if name == "--coverage" {
+                    options.coverage = true
+                } else if name == "--show-uncovered" {
+                    options.show_uncovered = true
+                } else if name == "--no-coverage-cache" {
+                    // Upstream exposes this cache bypass as `--no-cache`;
+                    // accept the plan's alias as an equivalent bypass.
+                    options.no_coverage_cache = true
+                    options.no_cache = true
+                } else if name == "--watch" {
+                    options.watch = true
+                } else if name == "--changed" {
+                    options.changed = true
                 }
                 i = i + 1
                 continue
@@ -448,7 +484,10 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 "--junit-xml",
                 "--isolate",
                 "--shard",
-                "--seed"
+                "--seed",
+                "--min",
+                "--min-branch",
+                "--base"
             ]
             if value_options.contains(name.clone()) {
                 let taken = take_option_value(rest, i, explicit.clone(), name.clone())
@@ -467,7 +506,7 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
                 }
                 continue
             }
-            return test_unknown_option_outcome(options.clone(), name.clone(), root_json)
+            return test_unknown_option_outcome(name.clone(), root_json)
         }
         if !end_of_options && arg == "-x" {
             options.exitfirst = true
@@ -476,31 +515,20 @@ priv fn parse_test_leaf_args(project: Option<str>, verbose: bool, quiet: bool, r
         }
         if !end_of_options && arg.starts_with("-x") && arg.len() > 2 {
             let next_ch: str = arg[2..3].clone()
-            return test_unknown_option_outcome(options.clone(), "-$next_ch", root_json)
+            return test_unknown_option_outcome("-$next_ch", root_json)
         }
         if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
             let ch: str = arg[1..2].clone()
-            return test_unknown_option_outcome(options.clone(), "-$ch", root_json)
+            return test_unknown_option_outcome("-$ch", root_json)
         }
         options.paths.push(arg.clone())
         i = i + 1
     }
-    if options.watch && options.shard is .None {
-        return test_unknown_option_outcome(options.clone(), "--watch", root_json)
-    }
     TestParseOutcome.Parsed { options: options }
 }
 
-/// Unknown-option failure: `--watch` is recognized for PRE_CONFIG validation,
-/// so without `--shard` it is the reported unknown option even when other
-/// deferred RM-10/RM-11 flags follow it.
-priv fn test_unknown_option_outcome(options: TestCommandOptions, name: str, root_json: bool) -> TestParseOutcome {
-    if options.watch && options.shard is .None {
-        return TestParseOutcome.Failure {
-            failure: no_such_option_entry("--watch"),
-            root_json: root_json
-        }
-    }
+/// Unknown-option failure for an unrecognized leaf argument.
+priv fn test_unknown_option_outcome(name: str, root_json: bool) -> TestParseOutcome {
     TestParseOutcome.Failure {
         failure: no_such_option_entry(name.clone()),
         root_json: root_json

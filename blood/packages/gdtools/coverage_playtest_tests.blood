@@ -1,0 +1,175 @@
+namespace gdtools;
+
+// Unit tests for the windowed playtest coverage runner (FR-8, AC-8).
+
+priv fn playtest_plan_file(id: u64, path: str) -> FilePlan {
+    FilePlan {
+        file_id: id,
+        path: path.clone(),
+        source_hash: "sha256:test",
+        lines: [],
+        excluded_lines: [],
+        warning_ignores: []
+    }
+}
+
+test "playtest main scene resolution reads run/main_scene from project.godot" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-playtest")?
+        defer std.test.TempDir.close_quiet(move tmp)
+
+        assert playtest_read_main_scene(tmp.path()) is .None
+
+        std.sys.write_text(tmp.join("project.godot")?, "[application]\n\nconfig/name=\"Game\"\n")?
+        assert playtest_read_main_scene(tmp.path()) is .None
+
+        std.sys.write_text(tmp.join("project.godot")?, "[application]\n\nrun/main_scene=\"res://main.tscn\"\n")?
+        match playtest_read_main_scene(tmp.path()) {
+            .Some(scene) => assert scene == "res://main.tscn",
+            .None => assert false
+        }
+
+        std.sys.write_text(tmp.join("project.godot")?, "run/main_scene = \"res://scenes/start menu.tscn\"\n")?
+        match playtest_read_main_scene(tmp.path()) {
+            .Some(scene) => assert scene == "res://scenes/start menu.tscn",
+            .None => assert false
+        }
+    }
+}
+
+test "playtest autoload verification rejects missing project and missing autoload" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-playtest")?
+        defer std.test.TempDir.close_quiet(move tmp)
+
+        match playtest_verify_autoload(tmp.path()) {
+            .Some(message) => assert std.text.contains(message, "[Error] Not a Godot project."),
+            .None => assert false
+        }
+
+        let project_file = tmp.join("project.godot")?
+        std.sys.write_text(project_file.clone(), "[application]\n\nrun/main_scene=\"res://main.tscn\"\n")?
+        match playtest_verify_autoload(tmp.path()) {
+            .Some(message) => {
+                assert std.text.contains(message, "[Error] Coverage autoload is not registered.")
+                assert std.text.contains(message, "Run `gd-tools init` to deploy the coverage addon")
+            },
+            .None => assert false
+        }
+
+        std.sys.write_text(project_file.clone(), "[application]\n\nrun/main_scene=\"res://main.tscn\"\n\n[autoload]\n\n_GDTCoverage=\"*res://addons/gd_tools_coverage/autoload.gd\"\n")?
+        assert playtest_verify_autoload(tmp.path()) is .None
+    }
+}
+
+test "playtest interval formula matches min(5.0, timeout / 2)" {
+    assert playtest_interval_text(.None) == "5.0"
+    assert playtest_interval_text(Option.Some(10i64)) == "5.0"
+    assert playtest_interval_text(Option.Some(12i64)) == "5.0"
+    assert playtest_interval_text(Option.Some(8i64)) == "4.0"
+    assert playtest_interval_text(Option.Some(7i64)) == "3.5"
+    assert playtest_interval_text(Option.Some(1i64)) == "0.5"
+    assert playtest_interval_text(Option.Some(0i64)) == "0.0"
+}
+
+test "playtest child environment propagates coverage variables" {
+    provide { std.sys.SystemEnv } {
+        let env = playtest_child_env("/proj/.gd-tools/coverage/plan.json", "/proj/.gd-tools/coverage/coverage.json", "2.5")
+        assert env.len() >= 4
+        let joined = std.text.join(env, "\n")
+        assert std.text.contains(joined, "GD_TOOLS_COVERAGE_PLAN=/proj/.gd-tools/coverage/plan.json")
+        assert std.text.contains(joined, "GD_TOOLS_COVERAGE_OUTPUT=/proj/.gd-tools/coverage/coverage.json")
+        assert std.text.contains(joined, "GD_TOOLS_COVERAGE_PLAYTEST=1")
+        assert std.text.contains(joined, "GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL=2.5")
+    }
+}
+
+test "playtest summary table renders centered title and metric rows" {
+    let summary = CoverageSummary {
+        line_rate: 0.75,
+        branch_rate: 0.923,
+        covered_lines: 15u64,
+        total_lines: 20u64,
+        covered_branches: 12u64,
+        total_branches: 13u64
+    }
+    let table = playtest_render_table(summary, Option.Some(80i64))
+    assert std.text.starts_with(table, "         Coverage Summary         \n")
+    assert std.text.contains(table, "│ Lines    │    20 │  15 │ 75.0% │\n")
+    assert std.text.contains(table, "│ Branches │    13 │  12 │ 92.3% │\n")
+    assert std.text.contains(table, "└──────────┴───────┴─────┴───────┘\n")
+    assert std.text.contains(print_threshold_footer(summary, Option.Some(80i64), .None), "75.0% line coverage (threshold: 80%)\n")
+}
+
+test "playtest omissions reconcile runtime reasons and gate messages" {
+    let plan = CoveragePlan {
+        version: 10u64,
+        generated_by: "gd-tools",
+        files: [
+            playtest_plan_file(0u64, "res://scripts/player.gd"),
+            playtest_plan_file(1u64, "res://scripts/no_cover.gd"),
+            playtest_plan_file(2u64, "res://vendor/skip.gd")
+        ]
+    }
+    let hits: std.Map<str, i64> = std.Map.new()
+    hits.insert("0", 1i64)
+    let data = CoverageData {
+        version: 1u64,
+        generated_at: Option.None,
+        files: [FileCoverage { file_id: 0u64, hits: hits }],
+        omitted: [
+            OmittedTarget {
+                file_id: 1u64,
+                path: "res://scripts/no_cover.gd",
+                reason: "parse failed",
+                fix: "fix syntax"
+            }
+        ]
+    }
+    let report = playtest_reconcile_omissions(plan, data)
+    assert report.plan_count == 3u64
+    assert report.instrumented_count == 1u64
+    assert report.omitted.len() == 2u64
+    assert report.omitted[0].path == "res://scripts/no_cover.gd"
+    assert report.omitted[0].reason == "parse failed"
+    assert report.omitted[0].fix == "fix syntax"
+    assert report.omitted[1].path == "res://vendor/skip.gd"
+    assert std.text.contains(report.omitted[1].reason, "did not report why")
+
+    let warning = playtest_omission_warning(report.clone())
+    assert std.text.starts_with(warning, "Coverage is partial: 2 of 3 plan targets could not be instrumented.\n")
+    assert std.text.contains(warning, "    Cause: parse failed\n    Fix:   fix syntax\n")
+
+    match playtest_omission_gate_message(report.clone(), Option.Some(0i64), "--min") {
+        .Some(message) => {
+            assert std.text.starts_with(message, "Coverage measurement is incomplete: 2 of 3 plan targets could not be instrumented.\n\n")
+            assert std.text.ends_with(message, "--min 0 was evaluated over the 1 target(s) that were instrumented, so the percentage above does not describe the whole project.")
+        },
+        .None => assert false
+    }
+    assert playtest_omission_gate_message(report, .None, "--min") is .None
+}
+
+test "playtest threshold gating applies line and branch minimums" {
+    let summary = CoverageSummary {
+        line_rate: 0.75,
+        branch_rate: 0.923,
+        covered_lines: 15u64,
+        total_lines: 20u64,
+        covered_branches: 12u64,
+        total_branches: 13u64
+    }
+    assert !playtest_gate_failed(summary, Option.Some(75i64), Option.Some(92i64))
+    assert playtest_gate_failed(summary, Option.Some(76i64), .None)
+    assert playtest_gate_failed(summary, .None, Option.Some(93i64))
+
+    let no_branches = CoverageSummary {
+        line_rate: 1.0,
+        branch_rate: 0.0,
+        covered_lines: 1u64,
+        total_lines: 1u64,
+        covered_branches: 0u64,
+        total_branches: 0u64
+    }
+    assert !playtest_gate_failed(no_branches, .None, Option.Some(50i64))
+}

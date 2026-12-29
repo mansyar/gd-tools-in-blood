@@ -63,18 +63,17 @@ priv struct TestFlagValidation {
     priv warnings: Vec<str>
 }
 
-/// Construct a flag state from parsed `test` options. Only `--watch` is
-/// recognized by the parser (to surface the PRE_CONFIG `--shard`/`--watch`
-/// rule); the remaining RM-10/RM-11 flags stay false here.
+/// Construct a flag state from parsed `test` options. `min_coverage` mirrors
+/// upstream `bool(FlagState.min)`, so `--min 0` is treated as unset.
 priv fn test_flag_state_from_options(options: TestCommandOptions) -> TestFlagState {
     TestFlagState {
         paths: options.paths.clone(),
-        coverage: false,
-        min_coverage: false,
-        show_uncovered: false,
+        coverage: options.coverage,
+        min_coverage: options.min_coverage.unwrap_or(0) != 0,
+        show_uncovered: options.show_uncovered,
         watch: options.watch,
-        changed: false,
-        base: false,
+        changed: options.changed,
+        base: options.base is .Some(_),
         shard: options.shard is .Some(_),
         snapshot_check: options.snapshot_check,
         snapshot_update: options.snapshot_update
@@ -419,4 +418,222 @@ priv fn resolve_effective_settings(config: GdToolsConfig, options: TestCommandOp
         snapshot_check: effective_snapshot_check,
         snapshot_update: options.snapshot_update
     }
+}
+
+/// Effective coverage settings for one `test` invocation: CLI flags override
+/// `[coverage]` config values, which in turn override `CoverageConfig` defaults.
+priv struct EffectiveCoverageSettings {
+    priv enabled: bool,
+    priv min_percent: i64,
+    priv min_branch_percent: Option<i64>,
+    priv show_uncovered: bool,
+    priv no_cache: bool,
+    priv format: str,
+    priv output_dir: str,
+    priv exclude: Vec<str>,
+    priv test_dirs: Vec<str>
+}
+
+/// Resolve coverage CLI values over `[coverage]` config defaults.
+///
+/// `--no-coverage-cache` is a Blood-plan alias for upstream's `--no-cache`
+/// coverage-plan bypass, so both flags disable caching.
+priv fn resolve_effective_coverage(config: GdToolsConfig, options: TestCommandOptions) -> EffectiveCoverageSettings {
+    let min_percent = config.coverage.min_percent
+    if options.min_coverage is .Some(chosen) {
+        min_percent = chosen
+    }
+    EffectiveCoverageSettings {
+        enabled: options.coverage || config.coverage.enabled,
+        min_percent: min_percent,
+        min_branch_percent: options.min_branch,
+        show_uncovered: options.show_uncovered,
+        no_cache: options.no_cache || options.no_coverage_cache,
+        format: config.coverage.format.clone(),
+        output_dir: config.coverage.output_dir.clone(),
+        exclude: config.coverage.exclude.clone(),
+        test_dirs: config.coverage.test_dirs.clone()
+    }
+}
+
+/// Parse an all-digit string into `u64`, saturating on overflow; empty or
+/// non-digit input is `Option.None`.
+priv fn coverage_version_digits_u64(text: str) -> Option<u64> {
+    if text.is_empty() {
+        return Option.None
+    }
+    let value: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 {
+            return Option.None
+        }
+        let digit = (b - 48u8).to_u64()
+        if value > (std.u64.MAX - digit) / 10u64 {
+            return Option.Some(std.u64.MAX)
+        }
+        value = value * 10u64 + digit
+        i += 1
+    }
+    return Option.Some(value)
+}
+
+/// Byte length of the leading ASCII digit run in `text`.
+priv fn coverage_version_leading_len(text: str) -> u64 {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Strict numeric component of a version, defaulting to `0` when malformed.
+priv fn coverage_addon_version_component(parts: Vec<str>, idx: u64) -> u64 {
+    if parts.len() <= idx {
+        return 0
+    }
+    return try {
+        std.num.parse_u64(std.text.trim(parts[idx].clone()))?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0
+    }
+}
+
+/// PEP 440 prerelease `(rank, serial)` for `<major>.<minor>.<patch><tag>[N]`,
+/// where `dev < a < b < rc` and final releases rank above all prereleases.
+priv fn coverage_addon_version_prerelease(version: str) -> Option<(u64, u64)> {
+    let parts = version.split(".")
+    if parts.len() != 3 {
+        return Option.None
+    }
+    let patch = std.text.trim(parts[2].clone()).lower()
+    let leading = coverage_version_leading_len(patch)
+    if leading == 0 {
+        return Option.None
+    }
+    let suffix = patch[leading..patch.len()].clone()
+    let tags: Vec<(str, u64)> = [
+        ("dev", 0u64),
+        ("a", 1u64),
+        ("b", 2u64),
+        ("rc", 3u64),
+        ("c", 3u64),
+        ("pre", 3u64),
+        ("preview", 3u64)
+    ]
+    for i in 0..tags.len() {
+        let tag = tags[i].0.clone()
+        if suffix.starts_with(tag.clone()) {
+            let serial_text = suffix[tag.len()..suffix.len()].clone()
+            let serial = if serial_text.is_empty() {
+                Option.Some(0u64)
+            } else {
+                coverage_version_digits_u64(serial_text)
+            }
+            if serial is .Some(_) {
+                return Option.Some((tags[i].1, serial.unwrap_or(0)))
+            }
+        }
+    }
+    return Option.None
+}
+
+/// Prerelease comparison key; final releases use rank 4 with max serial.
+priv fn coverage_addon_version_prerelease_rank(version: str) -> (u64, u64) {
+    match coverage_addon_version_prerelease(version) {
+        Option.Some(rank) => rank,
+        Option.None => (4u64, std.u64.MAX)
+    }
+}
+
+/// Numeric version triple used for the coverage addon gate; unparseable
+/// versions parse to `(0, 0, 0)` and are treated as stale, matching upstream.
+/// Prerelease suffixes such as `1.0.0rc1` keep their numeric triple and are
+/// ranked below final releases by `coverage_addon_version_is_older`.
+priv fn coverage_addon_version_triple(version: str) -> (u64, u64, u64) {
+    let parts = version.split(".")
+    let major = coverage_addon_version_component(parts.clone(), 0)
+    let minor = coverage_addon_version_component(parts.clone(), 1)
+    let patch = if coverage_addon_version_prerelease(version.clone()) is .Some(_) {
+        let leading = coverage_version_leading_len(std.text.trim(parts[2].clone()))
+        coverage_version_digits_u64(std.text.trim(parts[2].clone())[0..leading].clone()).unwrap_or(0)
+    } else {
+        coverage_addon_version_component(parts, 2)
+    }
+    (major, minor, patch)
+}
+
+priv fn coverage_addon_version_is_older(deployed: str, current: str) -> bool {
+    let a = coverage_addon_version_triple(deployed.clone())
+    let b = coverage_addon_version_triple(current.clone())
+    if a.0 != b.0 {
+        return a.0 < b.0
+    }
+    if a.1 != b.1 {
+        return a.1 < b.1
+    }
+    if a.2 != b.2 {
+        return a.2 < b.2
+    }
+    let pa = coverage_addon_version_prerelease_rank(deployed)
+    let pb = coverage_addon_version_prerelease_rank(current)
+    if pa.0 != pb.0 {
+        return pa.0 < pb.0
+    }
+    pa.1 < pb.1
+}
+
+/// Upstream refusal text, including the `Error: ` prefix.
+priv fn coverage_addon_refusal_message(label: str, deployed: Option<str>, release: str) -> str {
+    if deployed is .None {
+        return "Error: ${label.clone()} addon version file not found (deployed version unknown, v${release.clone()} installed). Run `gd-tools init` to deploy the addon. Aborted before running tests."
+    }
+    let text = std.text.trim(deployed.clone().unwrap_or(""))
+    "Error: ${label.clone()} addon is outdated (v${text.clone()} deployed, v${release.clone()} installed). Run `gd-tools init` to update. Aborted before running tests."
+}
+
+/// Check one deployed addon's `_version.txt` against the installed release.
+priv fn coverage_addon_gate_check(
+    project_root: str,
+    relative_dir: str,
+    label: str,
+    release: str
+) -> Option<str> needs { std.sys.Fs } {
+    let version_path = std.path.join(project_root.clone(), "${relative_dir.clone()}/_version.txt")
+    let text: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text(version_path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None
+    }
+    if text is .None {
+        return .Some(coverage_addon_refusal_message(label.clone(), .None, release.clone()))
+    }
+    let deployed = std.text.trim(text.unwrap_or(""))
+    if coverage_addon_version_is_older(deployed.clone(), release.clone()) {
+        return .Some(coverage_addon_refusal_message(label.clone(), .Some(deployed.clone()), release.clone()))
+    }
+    .None
+}
+
+/// Upstream `check_coverage_addon_gate()` before coverage dispatch: checks
+/// `addons/gd-tools-coverage/_version.txt` then `addons/gd-tools-test/_version.txt`
+/// against the installed release, in that order. Suppressed by
+/// `GD_TOOLS_NO_UPDATE_CHECK=1`.
+priv fn coverage_addon_gate_refusal(project_root: str, no_update_check: bool) -> Option<str> needs { std.sys.Fs } {
+    if no_update_check {
+        return .None
+    }
+    let release = release_version()
+    let first = coverage_addon_gate_check(project_root.clone(), "addons/gd-tools-coverage", "Coverage", release.clone())
+    if first is .Some(message) {
+        return first
+    }
+    coverage_addon_gate_check(project_root, "addons/gd-tools-test", "Native test", release)
 }

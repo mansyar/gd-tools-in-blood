@@ -1,0 +1,26 @@
+{
+  "argv": [],
+  "capture": {
+    "error": null,
+    "exit_code": 0,
+    "file_sha256": {
+      ".gd-tools/coverage/plan.json": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+      "project.godot": "d24db38f4b7c02faa27b32b937cb863f8c119146ffa8d7d7af5ae1199031b0e4",
+      "scripts/broken.gd": "52936e63aa707d1b6e79f483ca1846779faaf8f307321ec76cd8f942b3425687"
+    },
+    "files": {
+      ".gd-tools/coverage/plan.json": "{\"version\":10,\"generated_by\":\"gd-tools\",\"files\":[]}",
+      "project.godot": "config_version=5\n\n[application]\n\nconfig/name=\"CoverageAdditiveBroken\"\n",
+      "scripts/broken.gd": "extends Node\n\nfunc broken( -> void:\n\tvar value := 1\n"
+    },
+    "stderr": "",
+    "stdout": "Warning: Skipping '<WORK>/scripts/broken.gd' \u2014 syntax error prevents coverage parsing.\n"
+  },
+  "description": "Malformed GDScript is skipped with a visible warning and does not abort plan generation.",
+  "fixture": "broken",
+  "group": "planner",
+  "mode": "planner",
+  "phase": 3,
+  "schema_version": 1,
+  "vector_id": "planner_malformed_source"
+}

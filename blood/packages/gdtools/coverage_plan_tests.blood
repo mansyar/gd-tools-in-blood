@@ -1,0 +1,377 @@
+namespace gdtools;
+
+// Phase 3 planner coverage: pinned golden parity, annotations, cache
+// invalidation, malformed/empty sources, and threshold-gated planning.
+
+priv fn coverage_write(work: str, rel: str, content: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    let parent = std.path.parent(path.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(path.clone(), content)?
+    return path
+}
+
+priv fn coverage_read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    return std.sys.Fs.read_text(path)?
+}
+
+priv fn coverage_golden(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    return coverage_read("../compat/goldens/coverage/plans/${name}.json")?
+}
+
+priv fn coverage_isolated_plan(name: str) -> str
+needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+fails { std.sys.IoError, std.Malformed, std.NotFound, CoveragePlanError } {
+    let tmp = std.test.TempDir.with_prefix("gdtools-coverage-plan")?
+    defer std.test.TempDir.close_quiet(move tmp)
+    let source = coverage_read("../gd-tools/tests/fixtures/gdscript/${name}.gd")?
+    coverage_write(tmp.path(), "${name}.gd", source)?
+    let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+    return plan_to_json(plan)
+}
+
+test "planner matches all eight pinned fixture plans byte-for-byte" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let cases = ["simple", "branches", "loops", "match_stmt", "nested", "edge_cases", "edge_cases_advanced", "ternary_anchors"]
+        for i in 0..cases.len() {
+            let name = cases[i]
+            assert coverage_isolated_plan(name)? == coverage_golden(name)?
+        }
+    }
+}
+
+test "planner emits empty plans for empty and declaration-only projects" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let expected = coverage_golden("empty_project")?
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-empty")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(4))?
+        assert plan_to_json(plan) == expected
+
+        coverage_write(tmp.path(), "constants.gd", "const VALUE = 1\nvar x: int = 2\n")?
+        let declaration_plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan.version == PLAN_VERSION
+        assert declaration_plan.files.len() == 0
+    }
+}
+
+test "planner skips malformed sources with syntax_skip warning" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-broken")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "broken.gd", "func broken( -> void:\n\tpass\n")?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan_to_json(plan) == coverage_golden("malformed_gdscript")?
+        let stdout = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(stdout, "syntax error prevents coverage parsing")
+    }
+}
+
+test "planner validates jobs and plan payload versions" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-errors")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let caught = try {
+            generate_plan(tmp.path(), Option.None, Option.None, Option.Some(0))?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => msg == "jobs must be at least 1",
+            _ => ?
+        }
+        assert caught
+
+        let bad_version = std.path.join(tmp.path(), "bad.json")
+        coverage_write(tmp.path(), "bad.json", "{\"version\":9,\"generated_by\":\"gd-tools\",\"files\":[]}")?
+        let rejected = try {
+            read_plan_json(bad_version)?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Unsupported plan version: 9"),
+            _ => ?
+        }
+        assert rejected
+    }
+}
+
+test "no cover annotations exclude function bodies, blocks, and lines" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let source = "extends Node\n\n# gd-tools: no cover\nfunc ignored():\n\tprint(1)\n\nfunc visible():\n\t# gd-tools: no cover start\n\tprint(2)\n\t# gd-tools: no cover end\n\tprint(3)\n"
+        match find_excluded_lines(source) {
+            (excluded, warnings) => {
+                assert excluded.len() == 4
+                assert excluded[0] == 3
+                assert excluded[1] == 8
+                assert excluded[2] == 9
+                assert excluded[3] == 10
+                assert warnings.len() == 0
+            }
+        }
+        match find_excluded_lines("func f(): # gd-tools: no cover\n\tprint(1)\n\tprint(2)\nfunc g():\n\tprint(3)\n") {
+            (excluded, warnings) => {
+                assert excluded.len() == 3
+                assert excluded[0] == 1
+                assert excluded[1] == 2
+                assert excluded[2] == 3
+                assert warnings.len() == 0
+            }
+        }
+        match find_excluded_lines("# gd-tools: no cover start\n# gd-tools: no cover start\nfunc f():\n\tpass\n") {
+            (excluded, warnings) => {
+                assert excluded.len() == 4
+                assert warnings.len() == 2
+                assert std.text.contains(warnings[0], "nested")
+                assert std.text.contains(warnings[1], "unterminated")
+            }
+        }
+        match find_excluded_lines("# gd-tools: no cover end\n") {
+            (excluded, warnings) => {
+                assert excluded.len() == 0
+                assert warnings.len() == 1
+                assert std.text.contains(warnings[0], "without matching start")
+            }
+        }
+    }
+}
+
+test "versioned cached planning reuses unchanged files and invalidates on change" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-cache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let plan_path = std.path.join(tmp.path(), "plan.json")
+        coverage_write(tmp.path(), "a.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+
+        let first = generate_plan_cached(tmp.path(), Option.None, Option.None, Option.Some(plan_path.clone()), true, Option.Some(1))?
+        assert !first.1.hit
+        assert first.0.files.len() == 1
+        let second = generate_plan_cached(tmp.path(), Option.None, Option.None, Option.Some(plan_path.clone()), true, Option.Some(1))?
+        assert second.1.hit
+        assert std.text.contains(second.1.reason, "unchanged")
+        assert plan_to_json(second.0) == plan_to_json(first.0)
+
+        coverage_write(tmp.path(), "a.gd", "extends Node\nfunc f():\n\tprint(1)\n\tprint(2)\n")?
+        let third = generate_plan_cached(tmp.path(), Option.None, Option.None, Option.Some(plan_path.clone()), true, Option.Some(1))?
+        assert !third.1.hit
+        assert third.0.files[0].lines.len() == 2
+
+        let corrupt = "{\"version\":10,\"generated_by\":\"gd-tools\",\"files\":[]}"
+        std.sys.Fs.write_atomic(plan_path, std.bytes.of_str(corrupt))?
+        let fourth = generate_plan_cached(tmp.path(), Option.None, Option.None, Option.Some(plan_path), true, Option.Some(1))?
+        assert !fourth.1.hit
+        assert fourth.0.files.len() == 1
+    }
+}
+
+test "instrument cache hits, rebuilds, and fails open" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-instr")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "a.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        let plan_path = std.path.join(tmp.path(), "plan.json")
+        let first = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !first.hit
+        let second = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert second.hit
+        assert second.reason == "1 instrumented files cached"
+        let disabled = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, false)
+        assert !disabled.hit
+        assert disabled.reason == "instrumentation cache disabled"
+        let changed = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "2.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !changed.hit
+        assert std.text.contains(changed.reason, "addon_version")
+
+        let cache_path = instrumented_cache_path(plan_path)
+        std.sys.Fs.write_atomic(cache_path, std.bytes.of_str("{corrupt"))?
+        let corrupt = prepare_instrumented_cache(plan, tmp.path(), plan_path, "2.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !corrupt.hit
+    }
+}
+
+test "instrument cache invalidates on raw sha256 mismatch with matching mtime and size" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-instr-raw")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let source_path = coverage_write(tmp.path(), "a.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        let plan_path = std.path.join(tmp.path(), "plan.json")
+        let first = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !first.hit
+        let warm = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert warm.hit
+
+        // Forge `raw_sha256` while keeping mtime_ns and size identical to the
+        // on-disk source (Blood 0.0.19 has no mtime setter for such a rewrite).
+        let cache_path = instrumented_cache_path(plan_path.clone())
+        let body = coverage_read(cache_path.clone())?
+        let current_raw = "sha256:${cache_hash_file(source_path)}"
+        let forged_raw = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        assert current_raw != forged_raw
+        std.sys.Fs.write_atomic(cache_path.clone(), std.bytes.of_str(body.replace(current_raw, forged_raw)))?
+        let miss = instrumented_cache_miss_reason(cache_path.clone(), plan.clone(), tmp.path(), "1.0.0", "4.3", NATIVE_TRACKER_NAME)
+        assert miss is .Some("instrumentation cache stale for source")
+
+        let rebuilt = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !rebuilt.hit
+        let warm_again = prepare_instrumented_cache(plan, tmp.path(), plan_path, "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert warm_again.hit
+    }
+}
+
+test "planner parallel threshold matches upstream constants and chunking" {
+    assert PLAN_VERSION == 10
+    assert INSTRUMENT_CACHE_VERSION == 1
+    assert PROCESS_POOL_MIN_FILES == 4
+    assert PROCESS_POOL_MIN_TOTAL_BYTES == 32768
+    assert DEFAULT_JOBS >= 1
+    assert DEFAULT_JOBS <= 8
+    let chunks = plan_chunk_files(["a", "b", "c", "d", "e"], 3)
+    assert chunks.len() == 3
+    assert chunks[0].len() == 2
+    assert chunks[1].len() == 2
+    assert chunks[2].len() == 1
+}
+
+test "planner respects excludes and test dirs" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-excludes")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(tmp.path(), "vendor/skip.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        coverage_write(tmp.path(), "tests/test_player.gd", "extends Node\nfunc test_f():\n\tprint(3)\n")?
+        let plan = generate_plan(
+            tmp.path(),
+            Option.Some(["vendor"]),
+            Option.Some(["tests"]),
+            Option.Some(1)
+        )?
+        assert plan.files.len() == 1
+        assert plan.files[0].path == "res://scripts/player.gd"
+    }
+}
+
+test "planner discovery keeps vendor scripts in raw directory order" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-vendor-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        coverage_write(tmp.path(), "vendor/skip.gd", "extends Node\nfunc h():\n\tprint(3)\n")?
+        coverage_write(tmp.path(), "tests/test_player.gd", "extends Node\nfunc test_f():\n\tprint(4)\n")?
+        let files = plan_discover_files(tmp.path(), Option.None, Option.None)
+        assert files.len() == 3
+        assert files[0] == std.path.join(tmp.path(), "scripts/player.gd")
+        assert files[1] == std.path.join(tmp.path(), "scripts/no_cover.gd")
+        assert files[2] == std.path.join(tmp.path(), "vendor/skip.gd")
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan.files.len() == 3
+        assert plan.files[0].path == "res://scripts/player.gd"
+        assert plan.files[1].path == "res://scripts/no_cover.gd"
+        assert plan.files[2].path == "res://vendor/skip.gd"
+        assert plan.files[2].lines.len() == 1
+    }
+}
+
+test "planner discovery order is independent of filesystem entry order" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let a = std.test.TempDir.with_prefix("gdtools-coverage-order-a")?
+        defer std.test.TempDir.close_quiet(move a)
+        let b = std.test.TempDir.with_prefix("gdtools-coverage-order-b")?
+        defer std.test.TempDir.close_quiet(move b)
+        coverage_write(a.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        coverage_write(a.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(b.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(b.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        let entries_a = plan_list_entries_raw(std.path.join(a.path(), "scripts"))
+        let entries_b = plan_list_entries_raw(std.path.join(b.path(), "scripts"))
+        assert entries_a.len() == 2
+        assert entries_b.len() == 2
+        assert entries_a[0].name == entries_b[0].name
+        assert entries_a[0].name == "player.gd"
+        assert entries_a[1].name == entries_b[1].name
+        assert entries_a[1].name == "no_cover.gd"
+        let found_a = plan_discover_files(a.path(), Option.None, Option.None)
+        let found_b = plan_discover_files(b.path(), Option.None, Option.None)
+        assert found_a.len() == 2
+        assert found_b.len() == 2
+        assert found_a[0] == std.path.join(a.path(), "scripts/player.gd")
+        assert found_a[1] == std.path.join(a.path(), "scripts/no_cover.gd")
+        assert found_b[0] == std.path.join(b.path(), "scripts/player.gd")
+        assert found_b[1] == std.path.join(b.path(), "scripts/no_cover.gd")
+    }
+}
+
+test "planner emits warning_ignores and right boolop operand span" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-ignores")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let player = coverage_read("../compat/fixtures/coverage/projects/basic/scripts/player.gd")?
+        coverage_write(tmp.path(), "scripts/player.gd", player)?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan.files.len() == 1
+        let fp = plan.files[0]
+        assert fp.warning_ignores.len() == 2
+        assert fp.warning_ignores[0].line == 14
+        assert fp.warning_ignores[0].warning == "inference_on_variant"
+        assert fp.warning_ignores[1].line == 21
+        assert fp.warning_ignores[1].warning == "inference_on_variant"
+        let right_span: Option<Vec<u64>> = Option.None
+        let assert_true_idx: u64 = fp.lines.len()
+        let assert_false_idx: u64 = fp.lines.len()
+        let later_stmt_idx: u64 = fp.lines.len()
+        for i in 0..fp.lines.len() {
+            let line = fp.lines[i]
+            if line.branch_type is .Some("and_right") {
+                right_span = line.operand_span.clone()
+            }
+            if line.branch_type is .Some("assert_true") {
+                assert_true_idx = i
+            }
+            if line.branch_type is .Some("assert_false") {
+                assert_false_idx = i
+            }
+            if line.line == 18 && line.type == "statement" {
+                later_stmt_idx = i
+            }
+        }
+        let span = right_span ?? []
+        assert span.len() == 4
+        assert span[0] == 21
+        assert span[1] == 26
+        assert span[2] == 21
+        assert span[3] == 36
+        assert assert_true_idx < assert_false_idx
+        assert assert_false_idx < later_stmt_idx
+    }
+}
+
+test "planner additive basic fixture matches golden plan byte-for-byte" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let golden_doc = std.json.Doc.parse(coverage_read("../compat/goldens/coverage_additive/run_fake_godot_text.json")?)?
+        let capture = match golden_doc.root().get("capture") {
+            .Some(node) => node,
+            .None => { assert false; golden_doc.root() }
+        }
+        let files = match capture.get("files") {
+            .Some(node) => node,
+            .None => { assert false; capture }
+        }
+        let expected = match files.get(".gd-tools/coverage/plan.json") {
+            .Some(node) => match node.as_str() {
+                .Some(text) => text,
+                .None => { assert false; "" }
+            },
+            .None => { assert false; "" }
+        }
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-additive")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = "../compat/fixtures/coverage/projects/basic/"
+        coverage_write(tmp.path(), "scripts/player.gd", coverage_read("${base}scripts/player.gd")?)?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", coverage_read("${base}scripts/no_cover.gd")?)?
+        coverage_write(tmp.path(), "vendor/skip.gd", coverage_read("${base}vendor/skip.gd")?)?
+        coverage_write(tmp.path(), "tests/test_player.gd", coverage_read("${base}tests/test_player.gd")?)?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan_to_json(plan) == expected
+    }
+}

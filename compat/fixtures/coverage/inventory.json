@@ -1,0 +1,347 @@
+{
+  "schema_version": 1,
+  "description": "Inventory of the 13 pinned coverage-plan goldens and the upstream coverage CLI/helper surface captured from the read-only gd-tools snapshot (commit 1d8cbac3a9b11d8de90f8b698a460575f3c0800d).",
+  "pinned_goldens": {
+    "directory": "compat/goldens/coverage",
+    "expected_count": 13,
+    "plan_version": 10,
+    "generated_by": "gd-tools",
+    "plan_format": "compact JSON from write_plan_json (separators=(',', ':'), no trailing newline)",
+    "files": [
+      {
+        "path": "compat/goldens/coverage/baseline.json",
+        "sha256": "66863e0988c041fd7cfb51864755053f2abdd42f66545f5194255fe785a2714c",
+        "size": 15987
+      },
+      {
+        "path": "compat/goldens/coverage/plans/branches.json",
+        "sha256": "830e0c2730a59d5099cd98faa734b77125aedd232aac4b36c0631b789ac06035",
+        "size": 1621
+      },
+      {
+        "path": "compat/goldens/coverage/plans/edge_cases.json",
+        "sha256": "6213e94ce234b0e61ebb57b9245e55dcf604505d140d9156e16620d0e3657f68",
+        "size": 1812
+      },
+      {
+        "path": "compat/goldens/coverage/plans/edge_cases_advanced.json",
+        "sha256": "61ae7e90e47df4b25cb9fcf8410dc4597a94b2ead945e390c884a86a70a0e8b9",
+        "size": 1662
+      },
+      {
+        "path": "compat/goldens/coverage/plans/empty_project.json",
+        "sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "size": 51
+      },
+      {
+        "path": "compat/goldens/coverage/plans/loops.json",
+        "sha256": "6a95cf8609b9bf04b9562f46f347411789adcb02d9ca3b2af2fcdeb1a615745e",
+        "size": 1061
+      },
+      {
+        "path": "compat/goldens/coverage/plans/malformed_gdscript.json",
+        "sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "size": 51
+      },
+      {
+        "path": "compat/goldens/coverage/plans/match_stmt.json",
+        "sha256": "3a088de46f9cbd87846069027b51cc07d3982a633dcca2653328b197064492af",
+        "size": 919
+      },
+      {
+        "path": "compat/goldens/coverage/plans/missing_project.json",
+        "sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "size": 51
+      },
+      {
+        "path": "compat/goldens/coverage/plans/nested.json",
+        "sha256": "2b38df179cd59515ff5828b638f9c8407795febaccea418f3e6bf6f2aab69d5c",
+        "size": 993
+      },
+      {
+        "path": "compat/goldens/coverage/plans/no_trackable_points.json",
+        "sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "size": 51
+      },
+      {
+        "path": "compat/goldens/coverage/plans/simple.json",
+        "sha256": "9c6918224aff6bf1aea095450fd107075d5ce54016e12a14e09e80ac49a9a320",
+        "size": 435
+      },
+      {
+        "path": "compat/goldens/coverage/plans/ternary_anchors.json",
+        "sha256": "489c15aebf7707eb671454b50ba89986f7ae4efefcd0aba8d86cde3a79b0de5e",
+        "size": 1667
+      }
+    ],
+    "plans": [
+      {
+        "fixture_name": "branches",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "830e0c2730a59d5099cd98faa734b77125aedd232aac4b36c0631b789ac06035",
+        "plan_size": 1621,
+        "plan_version": 10,
+        "point_count": 18
+      },
+      {
+        "fixture_name": "edge_cases",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "6213e94ce234b0e61ebb57b9245e55dcf604505d140d9156e16620d0e3657f68",
+        "plan_size": 1812,
+        "plan_version": 10,
+        "point_count": 20
+      },
+      {
+        "fixture_name": "edge_cases_advanced",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "61ae7e90e47df4b25cb9fcf8410dc4597a94b2ead945e390c884a86a70a0e8b9",
+        "plan_size": 1662,
+        "plan_version": 10,
+        "point_count": 18
+      },
+      {
+        "fixture_name": "empty_project",
+        "generated_by": "gd-tools",
+        "file_count": 0,
+        "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "plan_size": 51,
+        "plan_version": 10,
+        "point_count": 0
+      },
+      {
+        "fixture_name": "loops",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "6a95cf8609b9bf04b9562f46f347411789adcb02d9ca3b2af2fcdeb1a615745e",
+        "plan_size": 1061,
+        "plan_version": 10,
+        "point_count": 11
+      },
+      {
+        "fixture_name": "malformed_gdscript",
+        "generated_by": "gd-tools",
+        "file_count": 0,
+        "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "plan_size": 51,
+        "plan_version": 10,
+        "point_count": 0
+      },
+      {
+        "fixture_name": "match_stmt",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "3a088de46f9cbd87846069027b51cc07d3982a633dcca2653328b197064492af",
+        "plan_size": 919,
+        "plan_version": 10,
+        "point_count": 9
+      },
+      {
+        "fixture_name": "missing_project",
+        "generated_by": "gd-tools",
+        "file_count": 0,
+        "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "plan_size": 51,
+        "plan_version": 10,
+        "point_count": 0
+      },
+      {
+        "fixture_name": "nested",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "2b38df179cd59515ff5828b638f9c8407795febaccea418f3e6bf6f2aab69d5c",
+        "plan_size": 993,
+        "plan_version": 10,
+        "point_count": 10
+      },
+      {
+        "fixture_name": "no_trackable_points",
+        "generated_by": "gd-tools",
+        "file_count": 0,
+        "plan_sha256": "0a335514e7b3eb0f7dde4e0fdf22698a5d652fc1c60e367ace6ef2628ff92444",
+        "plan_size": 51,
+        "plan_version": 10,
+        "point_count": 0
+      },
+      {
+        "fixture_name": "simple",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "9c6918224aff6bf1aea095450fd107075d5ce54016e12a14e09e80ac49a9a320",
+        "plan_size": 435,
+        "plan_version": 10,
+        "point_count": 3
+      },
+      {
+        "fixture_name": "ternary_anchors",
+        "generated_by": "gd-tools",
+        "file_count": 1,
+        "plan_sha256": "489c15aebf7707eb671454b50ba89986f7ae4efefcd0aba8d86cde3a79b0de5e",
+        "plan_size": 1667,
+        "plan_version": 10,
+        "point_count": 17
+      }
+    ]
+  },
+  "upstream_surface": {
+    "snapshot_commit": "1d8cbac3a9b11d8de90f8b698a460575f3c0800d",
+    "cli": {
+      "group": "coverage",
+      "subcommands": [
+        "report",
+        "merge",
+        "show",
+        "save-baseline",
+        "diff",
+        "run"
+      ],
+      "report_formats": [
+        "text",
+        "html",
+        "lcov",
+        "cobertura",
+        "json",
+        "github-actions"
+      ],
+      "report_options": [
+        "--report-format",
+        "--format",
+        "--html-open",
+        "--output-dir"
+      ],
+      "report_alias_conflict": "Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format.",
+      "merge_options": [
+        "--output"
+      ],
+      "show_options": [
+        "--min",
+        "--min-branch",
+        "--compact"
+      ],
+      "diff_options": [
+        "--base",
+        "--show-lines",
+        "--report-format",
+        "--fail-on-regression",
+        "--patch",
+        "--patch-fail-under",
+        "--patch-annotations"
+      ],
+      "diff_errors": [
+        "--patch-fail-under requires --patch.",
+        "--patch-annotations requires --patch.",
+        "--show-lines is not compatible with --patch."
+      ],
+      "run_options": [
+        "--scene",
+        "--timeout",
+        "--min",
+        "--min-branch",
+        "--report-format"
+      ],
+      "run_error_no_scene": "[Error] No scene to playtest.",
+      "run_error_no_autoload": "[Error] Coverage autoload is not registered.",
+      "config_sections": [
+        "[coverage]"
+      ],
+      "config_fields": [
+        "enabled",
+        "min_percent",
+        "format",
+        "output_dir",
+        "exclude",
+        "test_dirs"
+      ]
+    },
+    "helpers": {
+      "gd_tools/coverage/plan_generator.py": [
+        "PLAN_VERSION",
+        "generate_plan",
+        "generate_plan_cached",
+        "write_plan_json",
+        "read_plan_json",
+        "parse_plan_payload",
+        "coverage_addon_version",
+        "prepare_instrumented_cache"
+      ],
+      "gd_tools/coverage/orchestrator.py": [
+        "generate_coverage_report",
+        "merge_coverage_files",
+        "diff_coverage",
+        "diff_coverage_patch",
+        "save_coverage_baseline",
+        "show_coverage_summary"
+      ],
+      "gd_tools/coverage/reporter.py": [
+        "CoverageData",
+        "FileCoverage",
+        "CoveragePlan",
+        "FilePlan",
+        "LinePlan",
+        "parse_coverage_payload",
+        "compute_file_summaries",
+        "compute_summary"
+      ],
+      "gd_tools/coverage/terminal_reporter.py": [
+        "generate_terminal_report"
+      ],
+      "gd_tools/coverage/html_reporter.py": [
+        "generate_html_report"
+      ],
+      "gd_tools/coverage/lcov_reporter.py": [
+        "generate_lcov_report"
+      ],
+      "gd_tools/coverage/cobertura_reporter.py": [
+        "generate_cobertura_report"
+      ],
+      "gd_tools/coverage/diff_reporter.py": [
+        "save_baseline",
+        "load_baseline",
+        "diff_coverage",
+        "diff_coverage_patch"
+      ],
+      "gd_tools/coverage/playtest.py": [
+        "run_playtest_coverage",
+        "_verify_coverage_autoload",
+        "_read_main_scene"
+      ],
+      "gd_tools/coverage/omissions.py": [
+        "reconcile_omissions",
+        "omission_gate_message"
+      ],
+      "gd_tools/coverage/patch.py": [
+        "patch_coverage"
+      ],
+      "gd_tools/addon_check.py": [
+        "check_coverage_addon_gate"
+      ],
+      "gd_tools/commands/coverage.py": [
+        "report",
+        "merge",
+        "show",
+        "save_baseline_cmd",
+        "diff_cmd",
+        "run",
+        "_parse_report_formats"
+      ]
+    },
+    "constants": {
+      "PLAN_VERSION": 10,
+      "COVERAGE_DATA_VERSION": 1,
+      "DEFAULT_COVERAGE_OUTPUT_DIR": ".gd-tools/coverage",
+      "DEFAULT_COVERAGE_FORMAT": "html",
+      "DEFAULT_TEST_DIRS": [
+        "test",
+        "tests"
+      ],
+      "CONSOLE_COLUMNS": "10000",
+      "AUTOLOAD_NAME": "_GDTCoverage",
+      "PLAYTEST_ENV": "GD_TOOLS_COVERAGE_PLAYTEST",
+      "PLAN_ENV": "GD_TOOLS_COVERAGE_PLAN",
+      "OUTPUT_ENV": "GD_TOOLS_COVERAGE_OUTPUT",
+      "INTERVAL_ENV": "GD_TOOLS_COVERAGE_PLAYTEST_INTERVAL"
+    }
+  }
+}

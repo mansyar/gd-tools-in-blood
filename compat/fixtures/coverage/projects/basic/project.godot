@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+
+config/name="CoverageAdditiveBasic"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+_GDTCoverage="*res://addons/gd_tools_coverage/autoload.gd"

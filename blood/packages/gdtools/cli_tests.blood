@@ -393,6 +393,17 @@ test "hidden smoke option is absent from help" {
     assert smoke_message() == "gdtools-dev-smoke-ok\n"
 }
 
+test "root help advertises coverage command and run subcommand" {
+    let help = root_help_text()
+    assert std.text.contains(help, "  coverage       Coverage reporting commands.")
+    assert !std.text.contains(help, "--smoke")
+    let coverage_help = cov_help_text("")
+    assert std.text.contains(coverage_help, "  run            Collect coverage during a manual playtest session.")
+    assert std.text.contains(cov_help_text("run"), "--scene TEXT")
+    assert std.text.contains(cov_help_text("run"), "--timeout INTEGER")
+    assert std.text.contains(cov_help_text("run"), "--min-branch INTEGER")
+}
+
 test "clean target inventory includes tool cache in canonical order" {
     let targets = clean_target_paths("/proj")
     assert targets.len() == 6
@@ -402,6 +413,10 @@ test "clean target inventory includes tool cache in canonical order" {
     assert targets[3].name == "cache"
     assert targets[4].name == "tool_cache"
     assert targets[5].name == "snapshots"
+    assert targets[0].path == "/proj/.gd-tools/coverage"
+    assert targets[0].label == ".gd-tools/coverage"
+    assert targets[2].path == "/proj/.gd-tools/coverage/baseline.json"
+    assert targets[2].label == ".gd-tools/coverage/baseline.json"
     assert targets[3].path == "/proj/.gd-tools/native"
     assert targets[4].path == "/proj/.gd-tools/cache"
     assert targets[4].label == ".gd-tools/cache"

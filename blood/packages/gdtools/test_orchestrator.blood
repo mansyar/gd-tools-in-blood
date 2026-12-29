@@ -19,7 +19,8 @@ priv struct NativeRunContext {
     priv run_dir: str,
     priv run_id: str,
     priv process_timeout_seconds: i64,
-    priv artifact_layout: Option<NativeArtifactLayout>
+    priv artifact_layout: Option<NativeArtifactLayout>,
+    priv coverage: Option<NativeCoverage>
 }
 
 /// Builds a run context.
@@ -36,7 +37,8 @@ priv fn native_run_context(
         run_dir: run_dir.clone(),
         run_id: run_id.clone(),
         process_timeout_seconds: process_timeout_seconds,
-        artifact_layout: .None
+        artifact_layout: .None,
+        coverage: .None
     }
 }
 
@@ -55,8 +57,19 @@ priv fn native_run_context_with_layout(
         run_dir: run_dir.clone(),
         run_id: run_id.clone(),
         process_timeout_seconds: process_timeout_seconds,
-        artifact_layout: Option.Some(artifact_layout.clone())
+        artifact_layout: Option.Some(artifact_layout.clone()),
+        coverage: .None
     }
+}
+
+/// Attaches the coverage plan/output settings to an existing run context.
+priv fn native_run_context_with_coverage(
+    ctx: NativeRunContext,
+    coverage: NativeCoverage
+) -> NativeRunContext {
+    let updated = ctx.clone()
+    updated.coverage = Option.Some(coverage.clone())
+    return updated
 }
 
 /// Execution flags resolved from the CLI for one run.
@@ -117,7 +130,9 @@ priv struct NativeSuiteOutcome {
     priv retryable: bool,
     priv interrupted: bool,
     priv stdout: str,
-    priv stderr: str
+    priv stderr: str,
+    priv coverage_shard: Option<str>,
+    priv coverage_omissions: Vec<std.json.Value>
 }
 
 /// Builds a suite outcome.
@@ -137,8 +152,22 @@ priv fn native_suite_outcome(
         retryable: retryable,
         interrupted: interrupted,
         stdout: stdout.clone(),
-        stderr: stderr.clone()
+        stderr: stderr.clone(),
+        coverage_shard: .None,
+        coverage_omissions: []
     }
+}
+
+/// Attaches the suite's coverage shard and collector-reported omissions.
+priv fn native_suite_outcome_with_coverage(
+    outcome: NativeSuiteOutcome,
+    coverage_shard: Option<str>,
+    coverage_omissions: Vec<std.json.Value>
+) -> NativeSuiteOutcome {
+    let updated = outcome.clone()
+    updated.coverage_shard = coverage_shard.clone()
+    updated.coverage_omissions = coverage_omissions.clone()
+    return updated
 }
 
 /// Interrupt raised when the user stops a run with SIGINT or SIGTERM.
@@ -306,18 +335,107 @@ priv fn native_suite_env(
     if exec.snapshot_check {
         entries.push(process_env_entry("GD_TOOLS_SNAPSHOT_CHECK", "1"))
     }
+    match ctx.coverage {
+        .Some(coverage) => {
+            if coverage.enabled {
+                match coverage.plan_path {
+                    .Some(plan_path) => entries.push(process_env_entry("GD_TOOLS_COVERAGE_PLAN", plan_path.clone())),
+                    .None => {}
+                }
+                match coverage.output_path {
+                    .Some(output_path) => entries.push(process_env_entry("GD_TOOLS_COVERAGE_OUTPUT", output_path.clone())),
+                    .None => {}
+                }
+                entries.push(process_env_entry("GD_TOOLS_NATIVE_COVERAGE", "1"))
+            }
+        },
+        .None => {}
+    }
     return process_child_env_from(inherited, remove_keys, entries)
 }
 
+/// Stable path of one suite's coverage shard, when coverage is enabled.
+priv fn native_coverage_shard_path(ctx: NativeRunContext, index: u64) -> Option<str> {
+    match ctx.coverage {
+        .Some(coverage) => {
+            if coverage.enabled {
+                return Option.Some("${native_suite_file_base(ctx, index)}.coverage.json")
+            }
+        },
+        .None => {}
+    }
+    return .None
+}
+
+/// Stable path of one batch's coverage shard, when coverage is enabled.
+priv fn native_batch_coverage_path(ctx: NativeRunContext, batch: NativeBatch) -> Option<str> {
+    match ctx.coverage {
+        .Some(coverage) => {
+            if coverage.enabled {
+                let stem = native_batch_slug(batch.index)
+                return Option.Some("${std.path.join(ctx.run_dir, stem)}.coverage.json")
+            }
+        },
+        .None => {}
+    }
+    return .None
+}
+
+/// Coverage section of a worker manifest, pointing at that worker's shard.
+priv fn native_manifest_coverage(ctx: NativeRunContext, output_path: Option<str>) -> NativeCoverage {
+    match ctx.coverage {
+        .Some(coverage) => {
+            if coverage.enabled {
+                return NativeCoverage {
+                    enabled: true,
+                    plan_path: coverage.plan_path.clone(),
+                    output_path: output_path.clone()
+                }
+            }
+        },
+        .None => {}
+    }
+    return NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
+}
+
+/// Collector-reported coverage omissions from a worker's result diagnostics.
+priv fn native_coverage_omissions_from_diagnostics(diagnostics: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    match diagnostics {
+        std.json.Value.Object { keys, values } => {
+            let n = std.buf.len(keys)
+            let i: u64 = 0
+            while i < n {
+                if std.buf.get(keys, i).clone() == "coverage_omissions" {
+                    match std.buf.get(values, i).clone() {
+                        std.json.Value.List { items } => {
+                            let j: u64 = 0
+                            while j < std.buf.len(items) {
+                                out.push(std.buf.get(items, j).clone())
+                                j = j + 1
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                i = i + 1
+            }
+        },
+        _ => {}
+    }
+    return out
+}
+
 /// Manifest handed to one suite: that suite alone, at the run's root.
-priv fn native_suite_manifest(ctx: NativeRunContext, suite: NativeSuite) -> NativeManifest {
+priv fn native_suite_manifest(ctx: NativeRunContext, index: u64, suite: NativeSuite) -> NativeManifest {
     let suites: Vec<NativeSuite> = [suite.clone()]
+    let coverage_path = native_coverage_shard_path(ctx.clone(), index)
     return NativeManifest {
         protocol_version: native_protocol_version(),
         project_root: ctx.project_root.clone(),
         runtime: suite.clone().runtime,
         suites: suites,
-        coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
+        coverage: native_manifest_coverage(ctx, coverage_path)
     }
 }
 
@@ -417,13 +535,18 @@ priv fn native_prepare_suite_files(
     manifest: NativeManifest,
     result_path: str,
     events_path: str,
-    log_path: str
+    log_path: str,
+    coverage_path: Option<str>
 ) -> Option<str> needs { std.sys.Fs } {
     let failure: Option<str> = try {
         atomic_write_text(manifest_path.clone(), native_manifest_json(manifest.clone()))?
         native_remove_file(result_path.clone())?
         native_remove_file(events_path.clone())?
         native_remove_file(log_path.clone())?
+        match coverage_path {
+            .Some(path) => native_remove_file(path.clone())?,
+            .None => {}
+        }
         Option.None
     } catch {
         std.sys.IoError { kind, path } => Option.Some("Unable to prepare the suite run files in '${path}': ${std.sys.IoKind.message(kind)}")
@@ -495,8 +618,9 @@ priv fn native_execute_suite(
     let result_path = "${base}.result.json"
     let events_path = "${base}.events.ndjson"
     let log_path = "${base}.log"
-    let manifest = native_suite_manifest(ctx, suite.clone())
-    let prepared = native_prepare_suite_files(manifest_path.clone(), manifest, result_path.clone(), events_path.clone(), log_path.clone())
+    let coverage_path = native_coverage_shard_path(ctx.clone(), index)
+    let manifest = native_suite_manifest(ctx.clone(), index, suite.clone())
+    let prepared = native_prepare_suite_files(manifest_path.clone(), manifest, result_path.clone(), events_path.clone(), log_path.clone(), coverage_path.clone())
     if prepared is .Some(failure) {
         return native_suite_error_outcome(
             suite_name.clone(),
@@ -526,7 +650,7 @@ priv fn native_execute_suite(
             )
         }
     }
-    return native_suite_outcome_from_process(suite_name, result_path, ctx.run_dir, native_timeout_text(ctx.process_timeout_seconds), outcome)
+    return native_suite_outcome_from_process(suite_name, result_path, ctx.run_dir, native_timeout_text(ctx.process_timeout_seconds), outcome, coverage_path)
 }
 
 /// Interprets a finished suite process and its result document. Shared by the
@@ -536,7 +660,8 @@ priv fn native_suite_outcome_from_process(
     result_path: str,
     run_dir: str,
     timeout_text: str,
-    outcome: ProcessOutcome
+    outcome: ProcessOutcome,
+    coverage_shard: Option<str>
 ) -> NativeSuiteOutcome needs { std.sys.Fs } {
     if outcome.interrupted {
         return native_suite_interrupted_outcome()
@@ -571,7 +696,12 @@ priv fn native_suite_outcome_from_process(
         let result_tests = result.clone().tests
         let has_failure = status_text == "failed"
         let has_error = status_text == "error"
-        return native_suite_outcome(result_tests, has_failure, has_error, false, false, outcome.stdout, outcome.stderr)
+        let omissions = native_coverage_omissions_from_diagnostics(result.clone().diagnostics)
+        return native_suite_outcome_with_coverage(
+            native_suite_outcome(result_tests, has_failure, has_error, false, false, outcome.stdout, outcome.stderr),
+            coverage_shard,
+            omissions
+        )
     }
     return native_suite_unparsed_outcome(suite_name.clone(), exit_code, result_path.clone(), run_dir, outcome)
 }
@@ -590,8 +720,9 @@ priv fn native_execute_suite_parallel(
     let result_path = "${base}.result.json"
     let events_path = "${base}.events.ndjson"
     let log_path = "${base}.log"
-    let manifest = native_suite_manifest(ctx, suite.clone())
-    let prepared = native_prepare_suite_files(manifest_path.clone(), manifest, result_path.clone(), events_path.clone(), log_path.clone())
+    let coverage_path = native_coverage_shard_path(ctx.clone(), index)
+    let manifest = native_suite_manifest(ctx.clone(), index, suite.clone())
+    let prepared = native_prepare_suite_files(manifest_path.clone(), manifest, result_path.clone(), events_path.clone(), log_path.clone(), coverage_path.clone())
     if prepared is .Some(failure) {
         return native_suite_error_outcome(
             suite_name.clone(),
@@ -621,7 +752,7 @@ priv fn native_execute_suite_parallel(
             )
         }
     }
-    return native_suite_outcome_from_process(suite_name, result_path, ctx.run_dir, native_timeout_text(ctx.process_timeout_seconds), outcome)
+    return native_suite_outcome_from_process(suite_name, result_path, ctx.run_dir, native_timeout_text(ctx.process_timeout_seconds), outcome, coverage_path)
 }
 
 // ---------------------------------------------------------------------------
@@ -894,16 +1025,19 @@ priv fn native_batch_prepare_files(
 ) -> Option<str> needs { std.sys.Fs } {
     let indices = batch.suite_indices
     let suites = batch.suites
+    let batch_coverage_path = native_batch_coverage_path(ctx.clone(), batch.clone())
     let i: u64 = 0
     while i < suites.len() {
         let suite_base = native_suite_file_base(ctx, indices[i])
-        let suite_manifest = native_suite_manifest(ctx, suites[i].clone())
+        let suite_coverage_path = native_coverage_shard_path(ctx, indices[i])
+        let suite_manifest = native_suite_manifest(ctx, indices[i], suites[i].clone())
         let prepared = native_prepare_suite_files(
             "${suite_base}.manifest.json",
             suite_manifest,
             "${suite_base}.result.json",
             "${suite_base}.events.ndjson",
-            "${suite_base}.log"
+            "${suite_base}.log",
+            suite_coverage_path
         )
         if prepared is .Some(failure) {
             return Option.Some(failure)
@@ -915,9 +1049,83 @@ priv fn native_batch_prepare_files(
         project_root: ctx.project_root.clone(),
         runtime: suites[0].clone().runtime,
         suites: batch.suites.clone(),
-        coverage: NativeCoverage { enabled: false, plan_path: .None, output_path: .None }
+        coverage: native_manifest_coverage(ctx, batch_coverage_path.clone())
     }
-    return native_prepare_suite_files(manifest_path, batch_manifest, result_path, events_path, log_path)
+    return native_prepare_suite_files(manifest_path, batch_manifest, result_path, events_path, log_path, batch_coverage_path)
+}
+
+/// Distributes a batch's coverage shard into per-suite shards. Only the first
+/// suite receives the batch's hit counts; later suites carry the same file
+/// table with empty hits, matching the upstream batch split so merged totals
+/// are never double-counted.
+priv fn native_split_batch_coverage(
+    ctx: NativeRunContext,
+    batch: NativeBatch,
+    batch_shard: Option<str>
+) -> Vec<Option<str>> needs { std.sys.Fs } {
+    let shards: Vec<Option<str>> = []
+    let i: u64 = 0
+    while i < batch.suite_indices.len() {
+        shards.push(native_coverage_shard_path(ctx, batch.suite_indices[i]))
+        i = i + 1
+    }
+    match batch_shard {
+        .Some(source) => {
+            let raw: Option<str> = try {
+                Option.Some(std.sys.Fs.read_text(source.clone())?)
+            } catch {
+                std.sys.IoError { .. } => Option.None<str>,
+                std.Malformed { .. } => Option.None<str>
+            }
+            let parsed: Option<CoverageData> = try {
+                Option.Some(read_coverage_json(source)?)
+            } catch {
+                CoveragePlanError.Message(message) => Option.None<CoverageData>,
+                std.sys.IoError { .. } => Option.None<CoverageData>
+            }
+            match (raw, parsed) {
+                (.Some(text), .Some(data)) => {
+                    let empty_files: Vec<FileCoverage> = []
+                    let f: u64 = 0
+                    while f < data.files.len() {
+                        empty_files.push(FileCoverage {
+                            file_id: data.files[f].clone().file_id,
+                            hits: std.Map.new<str, i64>()
+                        })
+                        f = f + 1
+                    }
+                    let empty_body = coverage_data_to_json(CoverageData {
+                        version: data.version,
+                        generated_at: data.generated_at.clone(),
+                        files: empty_files,
+                        omitted: data.omitted.clone()
+                    })
+                    let p: u64 = 0
+                    while p < shards.len() {
+                        match shards[p] {
+                            .Some(target) => {
+                                let _: Option<str> = try {
+                                    if p == 0 {
+                                        std.sys.Fs.write_atomic(target, std.bytes.of_str(text))?
+                                    } else {
+                                        std.sys.Fs.write_atomic(target, std.bytes.of_str(empty_body))?
+                                    }
+                                    .None
+                                } catch {
+                                    std.sys.IoError { .. } => Option.None<str>
+                                }
+                            },
+                            .None => {}
+                        }
+                        p = p + 1
+                    }
+                },
+                _ => {}
+            }
+        },
+        .None => {}
+    }
+    return shards
 }
 
 /// Interprets a finished batch process and distributes its tests by suite.
@@ -1013,6 +1221,9 @@ priv fn native_batch_outcomes_from_process(
             )
         )
     }
+    let omissions = native_coverage_omissions_from_diagnostics(result.clone().diagnostics)
+    let batch_shard = native_batch_coverage_path(ctx.clone(), batch.clone())
+    let shards = native_split_batch_coverage(ctx, batch.clone(), batch_shard)
     let outcomes: Vec<(u64, NativeSuiteOutcome)> = []
     let s: u64 = 0
     while s < suites.len() {
@@ -1039,7 +1250,11 @@ priv fn native_batch_outcomes_from_process(
         }
         let stdout = if s == 0 { outcome.stdout } else { "" }
         let stderr = if s == 0 { outcome.stderr } else { "" }
-        outcomes.push((indices[s], native_suite_outcome(own, has_failure, has_error, false, false, stdout, stderr)))
+        outcomes.push((indices[s], native_suite_outcome_with_coverage(
+            native_suite_outcome(own, has_failure, has_error, false, false, stdout, stderr),
+            shards[s].clone(),
+            omissions
+        )))
         s = s + 1
     }
     return outcomes
@@ -1257,6 +1472,140 @@ priv fn native_not_run_test(suite_name: str, trigger: str) -> NativeTestResult {
     }
 }
 
+/// Merges coverage shard files into the run-level `coverage.json`. Returns
+/// `.None` when coverage is disabled, no shards were produced, or a shard is
+/// invalid; in those cases no merged document is written.
+priv fn native_merge_coverage_shards(
+    ctx: NativeRunContext,
+    shards: Vec<str>
+) -> Option<str> needs { std.sys.Fs } {
+    match ctx.coverage {
+        .Some(coverage) => {
+            if !coverage.enabled {
+                return .None
+            }
+            let output_path: Option<str> = coverage.output_path
+            if shards.is_empty() || output_path is .None {
+                return .None
+            }
+            let merged_files = std.Map.new<u64, std.Map<str, i64>>()
+            let merged_omitted: Vec<OmittedTarget> = []
+            let generated_at: Option<str> = .None
+            let loaded: u64 = 0
+            let i: u64 = 0
+            while i < shards.len() {
+                let parsed: Option<CoverageData> = try {
+                    Option.Some(read_coverage_json(shards[i].clone())?)
+                } catch {
+                    CoveragePlanError.Message(message) => Option.None<CoverageData>,
+                std.sys.IoError { .. } => Option.None<CoverageData>
+                }
+                match parsed {
+                    .Some(data) => {
+                        loaded = loaded + 1
+                        if generated_at is .None {
+                            generated_at = data.generated_at.clone()
+                        }
+                        let o: u64 = 0
+                        while o < data.omitted.len() {
+                            let omission = data.omitted[o].clone()
+                            let seen = false
+                            let k: u64 = 0
+                            while k < merged_omitted.len() {
+                                let existing = merged_omitted[k].clone()
+                                if existing.file_id == omission.file_id
+                                    && existing.path == omission.path
+                                    && existing.reason == omission.reason
+                                    && existing.fix == omission.fix {
+                                    seen = true
+                                    break
+                                }
+                                k = k + 1
+                            }
+                            if !seen {
+                                merged_omitted.push(omission)
+                            }
+                            o = o + 1
+                        }
+                        let f: u64 = 0
+                        while f < data.files.len() {
+                            let fc = data.files[f].clone()
+                            let hits = match merged_files.lookup(fc.file_id) {
+                                .Some(existing) => existing.clone(),
+                                .None => std.Map.new<str, i64>()
+                            }
+                            let keys = fc.hits.keys_view()
+                            let p: u64 = 0
+                            while p < keys.len() {
+                                let key = keys[p].clone()
+                                let count: i64 = match fc.hits.lookup(key.clone()) {
+                                    .Some(v) => v,
+                                    .None => 0
+                                }
+                                let prev: i64 = match hits.lookup(key.clone()) {
+                                    .Some(v) => v,
+                                    .None => 0
+                                }
+                                hits.insert(key, prev + count)
+                                p = p + 1
+                            }
+                            merged_files.insert(fc.file_id, hits)
+                            f = f + 1
+                        }
+                    },
+                    .None => return .None
+                }
+                i = i + 1
+            }
+            if loaded == 0 {
+                return .None
+            }
+            let file_ids = merged_files.keys_view()
+            let sorted_ids: Vec<u64> = []
+            let q: u64 = 0
+            while q < file_ids.len() {
+                sorted_ids.push(file_ids[q])
+                let pos = sorted_ids.len() - 1
+                while pos > 0 && sorted_ids[pos - 1] > sorted_ids[pos] {
+                    let prev = sorted_ids[pos - 1]
+                    sorted_ids[pos - 1] = sorted_ids[pos]
+                    sorted_ids[pos] = prev
+                    pos = pos - 1
+                }
+                q = q + 1
+            }
+            let result_files: Vec<FileCoverage> = []
+            let r: u64 = 0
+            while r < sorted_ids.len() {
+                let fid = sorted_ids[r]
+                let hits = match merged_files.lookup(fid) {
+                    .Some(h) => h.clone(),
+                    .None => std.Map.new<str, i64>()
+                }
+                result_files.push(FileCoverage { file_id: fid, hits: hits })
+                r = r + 1
+            }
+            let merged = CoverageData {
+                version: COVERAGE_DATA_VERSION,
+                generated_at: generated_at,
+                files: result_files,
+                omitted: merged_omitted
+            }
+            let target = match output_path {
+                .Some(path) => path.clone(),
+                .None => ""
+            }
+            let written: Option<str> = try {
+                Option.Some(write_coverage_json(merged, target)?)
+            } catch {
+                std.sys.IoError { .. } => Option.None<str>
+            }
+            return written
+        },
+        .None => return .None
+    }
+}
+
 /// Merges outcomes in suite index order and records fail-fast skips.
 priv fn native_merge_outcomes(
     suites: Vec<NativeSuite>,
@@ -1270,6 +1619,8 @@ priv fn native_merge_outcomes(
     let err_parts: Vec<str> = []
     let has_error = false
     let has_failure = false
+    let coverage_shards: Vec<str> = []
+    let coverage_omissions: Vec<std.json.Value> = []
     // Insertion sort by suite discovery index.
     let sorted: Vec<(u64, NativeSuiteOutcome)> = []
     let i: u64 = 0
@@ -1305,6 +1656,15 @@ priv fn native_merge_outcomes(
         if outcome.stderr.len() > 0 {
             out_parts.push(outcome.stderr.clone())
         }
+        match outcome.coverage_shard {
+            .Some(shard) => coverage_shards.push(shard.clone()),
+            .None => {}
+        }
+        let o: u64 = 0
+        while o < outcome.coverage_omissions.len() {
+            coverage_omissions.push(outcome.coverage_omissions[o].clone())
+            o = o + 1
+        }
         k = k + 1
     }
     let fail_fast: Option<std.json.Value> = .None
@@ -1337,6 +1697,40 @@ priv fn native_merge_outcomes(
         builder.push("skipped", std.json.Value.from_u64(skipped))
         builder.push("planned", std.json.Value.from_u64(suites.len()))
         fail_fast = Option.Some(builder.finish())
+    }
+    let merged_coverage_path: Option<str> = native_merge_coverage_shards(ctx.clone(), coverage_shards)
+    if ctx.coverage is .Some(coverage) {
+        if coverage.enabled && merged_coverage_path is .None {
+            has_error = true
+            let details = std.json.object()
+            details.push("kind", native_artifact_str_value("coverage"))
+            details.push("expected", native_artifact_str_value("valid protocol v1 coverage shards"))
+            details.push("found", native_artifact_str_value("missing or invalid shard"))
+            details.push("remedy", native_artifact_str_value("re-run with --coverage and --no-cache, or run without --coverage"))
+            tests.push(native_process_error(
+                "<coverage>",
+                "Unable to merge native coverage shards",
+                details.finish()
+            ))
+        }
+    }
+    let unique_omissions: Vec<std.json.Value> = []
+    let om: u64 = 0
+    while om < coverage_omissions.len() {
+        let candidate = coverage_omissions[om].clone()
+        let seen = false
+        let existing: u64 = 0
+        while existing < unique_omissions.len() {
+            if std.json.encode(unique_omissions[existing]) == std.json.encode(candidate) {
+                seen = true
+                break
+            }
+            existing = existing + 1
+        }
+        if !seen {
+            unique_omissions.push(candidate)
+        }
+        om = om + 1
     }
     let status = native_run_aggregate_status(has_error, has_failure)
     let artifact_index_path: Option<str> = .None
@@ -1383,7 +1777,7 @@ priv fn native_merge_outcomes(
         }
         let preflight_paths = native_preflight_paths(layout.clone())
         let published = try {
-            Option.Some(native_publish_artifact_index(layout.clone(), native_run_status_text(status), suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), [], skipped_names.clone(), seed, flaky.clone())?)
+            Option.Some(native_publish_artifact_index(layout.clone(), native_run_status_text(status), suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), unique_omissions.clone(), skipped_names.clone(), seed, flaky.clone())?)
         } catch {
             ArtifactPublishError { message } => .None
         }
@@ -1393,7 +1787,7 @@ priv fn native_merge_outcomes(
             has_error = true
             tests.push(native_process_error("<artifacts>", "Could not publish native artifact index", std.json.object().finish()))
             let retry = try {
-                Option.Some(native_publish_artifact_index(layout.clone(), "error", suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), [], skipped_names.clone(), seed, flaky.clone())?)
+                Option.Some(native_publish_artifact_index(layout.clone(), "error", suite_names.clone(), suite_paths.clone(), preflight_paths.clone(), unique_omissions.clone(), skipped_names.clone(), seed, flaky.clone())?)
             } catch {
                 ArtifactPublishError { .. } => .None
             }
@@ -1408,10 +1802,16 @@ priv fn native_merge_outcomes(
         run_id: ctx.run_id.clone(),
         status: final_status,
         tests: tests,
-        coverage_data_path: .None,
+        coverage_data_path: merged_coverage_path.clone(),
         artifact_index_path: artifact_index_path,
         fail_fast: fail_fast,
-        diagnostics: std.json.object().finish(),
+        diagnostics: if unique_omissions.len() > 0 {
+            let diag = std.json.object()
+            diag.push("coverage_omissions", native_json_array_value(unique_omissions))
+            diag.finish()
+        } else {
+            std.json.object().finish()
+        },
         started_at: .None,
         finished_at: .None,
         engine_errors: [],

@@ -1,0 +1,787 @@
+namespace gdtools;
+
+// `gdtools coverage` CLI command group (FR-6, FR-7, AC-6, AC-7). Mirrors
+// `gd_tools.commands.coverage` and `gd_tools.coverage.orchestrator`.
+
+pub struct CovParsed {
+    pub keys: Vec<str>,
+    pub values: Vec<Vec<str>>,
+    pub flags: Vec<str>,
+    pub positional: Vec<str>,
+    pub error: Option<str>
+}
+
+pub enum CovConfigOutcome {
+    Ok { root: str, config: GdToolsConfig },
+    Failed { message: str }
+}
+
+/// Parse long and short options generically while preserving repeatable
+/// options and positional arguments.
+pub fn cov_parse_args(args: Vec<str>, value_opts: Vec<str>, flag_opts: Vec<str>, repeat_opts: Vec<str>) -> CovParsed {
+    let keys: Vec<str> = []
+    let values: Vec<Vec<str>> = []
+    let flags: Vec<str> = []
+    let positional: Vec<str> = []
+    let error: Option<str> = .None
+    let end_of_options = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i += 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let eq = cov_find_or_none(arg.clone(), "=")
+            let name = if eq is .Some(pos) { arg[0..pos].clone() } else { arg.clone() }
+            let attached: Option<str> = if eq is .Some(pos) { Option.Some(arg[pos + 1..].clone()) } else { .None }
+            if flag_opts.contains(name.clone()) || name == "--help" {
+                if attached is .Some(_) {
+                    error = Option.Some("Option '${name}' does not take a value.")
+                } else {
+                    flags.push(name.clone())
+                }
+                i += 1
+                continue
+            }
+            if value_opts.contains(name.clone()) || repeat_opts.contains(name.clone()) {
+                let value = attached
+                if value is .None {
+                    if i + 1 >= args.len() {
+                        error = Option.Some("Option '${name}' requires an argument.")
+                        i += 1
+                        continue
+                    }
+                    value = Option.Some(args[i + 1].clone())
+                    i += 2
+                } else {
+                    i += 1
+                }
+                match value {
+                    .Some(v) => {
+                        keys.push(name.clone())
+                        values.push([v.clone()])
+                    },
+                    .None => {}
+                }
+                continue
+            }
+            error = Option.Some("No such option: ${arg}")
+            i += 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            error = Option.Some("No such option: ${arg}")
+            i += 1
+            continue
+        }
+        positional.push(arg.clone())
+        i += 1
+    }
+    return CovParsed {
+        keys: keys,
+        values: values,
+        flags: flags,
+        positional: positional,
+        error: error
+    }
+}
+
+pub fn cov_opt_get(parsed: CovParsed, name: str) -> Option<str> {
+    let i = parsed.keys.len()
+    while i > 0 {
+        i -= 1
+        if parsed.keys[i] == name {
+            return Option.Some(parsed.values[i][0].clone())
+        }
+    }
+    return .None
+}
+
+pub fn cov_opt_all(parsed: CovParsed, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < parsed.keys.len() {
+        if parsed.keys[i] == name {
+            let values = parsed.values[i]
+            let j: u64 = 0
+            while j < values.len() {
+                out.push(values[j].clone())
+                j += 1
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn cov_has_flag(parsed: CovParsed, name: str) -> bool {
+    parsed.flags.contains(name)
+}
+
+/// Click-style usage error text matching the upstream CLI byte-for-byte.
+pub fn cov_usage_text(sub: str, message: str) -> str {
+    let args = if sub == "merge" { "[OPTIONS] [FILES]..." } else { "[OPTIONS]" }
+    return "Usage: python -m gd_tools coverage ${sub} ${args}\nTry 'python -m gd_tools coverage ${sub} --help' for help.\n\nError: ${message}\n"
+}
+
+pub fn cov_help_text(sub: str) -> str {
+    if sub == "report" {
+        return "Usage: python -m gd_tools coverage report [OPTIONS]\n\n  Generate a coverage report.\n\nOptions:\n  --report-format TEXT  Report format (repeatable or comma-separated).\n  --format TEXT          Deprecated alias for --report-format.\n  --html-open            Open the HTML report in a browser.\n  --output-dir TEXT      Output directory override.\n  --help                 Show this message and exit.\n"
+    }
+    if sub == "merge" {
+        return "Usage: python -m gd_tools coverage merge [OPTIONS] [FILES]...\n\n  Merge multiple coverage files.\n\nOptions:\n  --output TEXT  Path for the merged output file.\n  --help         Show this message and exit.\n"
+    }
+    if sub == "show" {
+        return "Usage: python -m gd_tools coverage show [OPTIONS]\n\n  Show coverage summary.\n\nOptions:\n  --min INTEGER        Minimum coverage threshold.\n  --min-branch INTEGER  Minimum branch coverage threshold.\n  --compact            Print one compact line per uncovered file.\n  --help               Show this message and exit.\n"
+    }
+    if sub == "save-baseline" {
+        return "Usage: python -m gd_tools coverage save-baseline [OPTIONS]\n\n  Save the latest coverage run as the diff baseline.\n\nOptions:\n  --help  Show this message and exit.\n"
+    }
+    if sub == "diff" {
+        return "Usage: python -m gd_tools coverage diff [OPTIONS]\n\n  Compare current coverage against a baseline (--patch: vs a base ref).\n\nOptions:\n  --base TEXT                Baseline file path, or a git ref when --patch is set.\n  --show-lines               List newly-uncovered line numbers.\n  --report-format [text|json]  Output format (default: text).\n  --fail-on-regression       Exit 1 when any file has lower coverage.\n  --patch                    Patch-coverage mode.\n  --patch-fail-under FLOAT    Minimum patch coverage percentage (0-100).\n  --patch-annotations [true|false]\n                             Emit GitHub Actions annotations.\n  --help                     Show this message and exit.\n"
+    }
+    if sub == "run" {
+        return "Usage: python -m gd_tools coverage run [OPTIONS]\n\n  Collect coverage during a manual playtest session.\n\nOptions:\n  --scene TEXT              Scene to launch for the playtest session.\n  --timeout INTEGER         Automatically close the game after N seconds.\n  --min INTEGER             Exit 1 when line coverage falls below this percentage.\n  --min-branch INTEGER      Exit 1 when branch coverage falls below this percentage.\n  --report-format [text|html|lcov|cobertura|json|github-actions]\n                            Report format (default: the configured coverage format).\n  --help                    Show this message and exit.\n"
+    }
+    return "Usage: python -m gd_tools coverage [OPTIONS] COMMAND [ARGS]...\n\n  Coverage reporting commands.\n\nOptions:\n  --help  Show this message and exit.\n\nCommands:\n  diff           Compare current coverage against a baseline.\n  merge          Merge multiple coverage files.\n  report         Generate a coverage report.\n  run            Collect coverage during a manual playtest session.\n  save-baseline  Save the latest coverage run as the diff baseline.\n  show           Show coverage summary.\n"
+}
+
+pub fn cov_print_error(message: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    write_stderr("Error: ${message}\n")
+    code
+}
+
+pub fn cov_print_usage_error(sub: str, message: str) -> u8 needs { std.sys.Stdio } {
+    write_stderr(cov_usage_text(sub, message))
+    2
+}
+
+/// Resolve the project root and load configuration the same way as upstream
+/// `load_config()`, failing with exit code 2 on invalid configuration.
+pub fn cov_resolve_config(proj: Option<str>) -> CovConfigOutcome needs { std.sys.Fs } {
+    match resolve_root(proj.clone(), Option.Some(current_directory())) {
+        RootOutcome.Failed(message) => return CovConfigOutcome.Failed { message: message.clone() },
+        RootOutcome.Found(root) => {
+            match load_config(root.clone()) {
+                ConfigLoadResult.Missing { config_file: _, config: cfg } => CovConfigOutcome.Ok { root: root, config: cfg },
+                ConfigLoadResult.Loaded { config_file: _, config: cfg } => CovConfigOutcome.Ok { root: root, config: cfg },
+                ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
+                    CovConfigOutcome.Failed { message: "Invalid TOML in ${file}: ${message}" }
+                },
+                ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
+                    CovConfigOutcome.Failed { message: "Invalid configuration in ${file}: ${format_pydantic_issues(list)}" }
+                }
+            }
+        }
+    }
+}
+
+/// Read the current `plan.json` and `coverage.json` pair from an effective
+/// output directory (absolute path).
+pub fn cov_read_pair(output_dir: str) -> (CoveragePlan, CoverageData) needs { std.sys.Fs } fails { CoveragePlanError, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let plan_path = std.path.join(output_dir.clone(), "plan.json")
+    let data_path = std.path.join(output_dir.clone(), "coverage.json")
+    let plan = read_plan_json(plan_path)?
+    let data = read_coverage_json(data_path)?
+    (plan, data)
+}
+
+pub fn cov_terminal_columns() -> u64 needs { std.sys.Env } {
+    try {
+        let raw = std.os.env("COLUMNS")?
+        if raw.is_empty() {
+            return 80
+        }
+        let parsed = std.text.parse_u64(raw)?
+        if parsed < 12 {
+            return 80
+        }
+        parsed
+    } catch {
+        std.NotFound { .. } => 80,
+        std.Malformed { .. } => 80,
+        std.Overflow { .. } => 80
+    }
+}
+
+fn cov_lines_text(lines: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < lines.len() {
+        out.push_str("${lines[i]}\n")
+        i += 1
+    }
+    out.finish()
+}
+
+/// Dispatch the `coverage` command group. `args` excludes the leading
+/// `coverage` token.
+pub fn run_coverage_command(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.is_empty() || args[0] == "--help" {
+        write_stdout(cov_help_text(""))
+        return 0
+    }
+    let sub = args[0].clone()
+    let tail: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        tail.push(args[i].clone())
+        i += 1
+    }
+    if sub == "report" {
+        return cov_cmd_report(tail, proj, root_json)
+    }
+    if sub == "merge" {
+        return cov_cmd_merge(tail, proj, root_json)
+    }
+    if sub == "show" {
+        return cov_cmd_show(tail, proj, root_json)
+    }
+    if sub == "save-baseline" {
+        return cov_cmd_save_baseline(tail, proj, root_json)
+    }
+    if sub == "diff" {
+        return cov_cmd_diff(tail, proj, root_json)
+    }
+    if sub == "run" {
+        return cov_cmd_run(tail, proj, root_json)
+    }
+    write_stderr("Usage: python -m gd_tools coverage [OPTIONS] COMMAND [ARGS]...\nTry 'python -m gd_tools coverage --help' for help.\n\nError: No such command '${sub}'.\n")
+    2
+}
+
+fn cov_cmd_report(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), ["--output-dir"], ["--html-open", "--help"], ["--report-format", "--format"])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("report"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("report", msg.clone()),
+        .None => {}
+    }
+    let format_values = cov_opt_all(parsed.clone(), "--report-format")
+    let format_alias = cov_opt_get(parsed.clone(), "--format")
+    let output_override = cov_opt_get(parsed.clone(), "--output-dir")
+    let html_open = cov_has_flag(parsed.clone(), "--html-open")
+    // Click parses `--format` and rejects alias conflicts before config load.
+    let _ = try {
+        validate_report_format_args(format_values.clone(), format_alias.clone())?
+    } catch {
+        ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+    }
+    let explicit_formats: Option<Vec<str>> = if !format_values.is_empty() {
+        Option.Some(try {
+            parse_report_formats(format_values.clone())?
+        } catch {
+            ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+        })
+    } else {
+        Option.None<Vec<str>>
+    }
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => {
+            write_stderr("Error: ${message}\n")
+            return 2
+        },
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let formats = match explicit_formats {
+        Option.Some(list) => list,
+        Option.None => try {
+            resolve_report_formats([], format_alias.clone(), cfg.1.coverage.format.clone())?
+        } catch {
+            ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+        }
+    }
+    let effective_dir = match output_override {
+        .Some(value) => value.clone(),
+        .None => cfg.1.coverage.output_dir.clone()
+    }
+    let abs_dir = std.path.join(cfg.0.clone(), effective_dir.clone())
+    let pair = try {
+        cov_read_pair(abs_dir.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Coverage output files not found in ${abs_dir}.", 2),
+        std.Malformed { .. } => return cov_print_error("Invalid coverage output in ${abs_dir}.", 2),
+        std.json.Bad { .. } => return cov_print_error("Invalid JSON in coverage output in ${abs_dir}.", 2)
+    }
+    let annotate: Option<i64> = if cfg.1.coverage.min_percent > 0 {
+        Option.Some(cfg.1.coverage.min_percent)
+    } else {
+        .None
+    }
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < formats.len() {
+        let fmt = formats[i].clone()
+        let result = try {
+            generate_report(pair.0, pair.1, abs_dir, fmt, .None, .None, annotate, false)?
+        } catch {
+            CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+            CoverageThresholdError.Message(msg) => return cov_print_error(msg.clone(), 1),
+            std.sys.IoError { .. } => return cov_print_error("Failed to write coverage report to ${abs_dir}.", 2)
+        }
+        if fmt == "github-actions" {
+            let annotation_text: Option<str> = try {
+                Option.Some(std.sys.Fs.read_text(result.output_path.clone())?)
+            } catch {
+                std.sys.IoError { .. } => Option.None,
+                std.Malformed { .. } => Option.None
+            }
+            if annotation_text is .Some(text) {
+                out.push_str(text)
+            }
+        }
+        out.push_str("Report written to: ${result.output_path}\n")
+        let ci_env: Option<str> = try {
+            Option.Some(std.os.env("CI")?)
+        } catch {
+            std.NotFound { .. } => Option.None
+        }
+        let in_ci = match ci_env {
+            Option.Some(value) => !value.is_empty(),
+            Option.None => false
+        }
+        if html_open && fmt == "html" && !in_ci {
+            let open_cmd = std.sys.command("xdg-open")
+            std.sys.arg(mut open_cmd, result.output_path.clone())
+            let _ = try {
+                std.sys.Process.run_status(open_cmd)?
+            } catch {
+                std.sys.IoError { .. } => std.sys.Output {
+                    status: std.sys.Exit.Unknown,
+                    stdout: "",
+                    stderr: "",
+                    timed_out: false,
+                    elapsed_ms: 0
+                }
+            }
+        }
+        i += 1
+    }
+    write_stdout(out.finish())
+    0
+}
+
+fn cov_cmd_merge(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), ["--output"], ["--help"], [])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("merge"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("merge", msg.clone()),
+        .None => {}
+    }
+    if parsed.positional.is_empty() {
+        return cov_print_usage_error("merge", "Missing argument 'FILES'.")
+    }
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => {
+            write_stderr("Error: ${message}\n")
+            return 2
+        },
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let output_override = cov_opt_get(parsed.clone(), "--output")
+    let output_path = match output_override {
+        .Some(value) => value.clone(),
+        .None => std.path.join(std.path.join(cfg.0.clone(), cfg.1.coverage.output_dir.clone()), "coverage.json")
+    }
+    let merged = try {
+        merge_coverage_data(parsed.positional.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Failed to read coverage files.", 2)
+    }
+    try {
+        write_coverage_json(merged.clone(), output_path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return cov_print_error("Failed to write ${output_path}.", 2)
+    }
+    write_stdout("Merged ${cov_u64_str(parsed.positional.len())} file(s) → ${cov_u64_str(merged.files.len())} file(s) in output. Written to: ${output_path}\n")
+    0
+}
+
+fn cov_cmd_show(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), ["--min", "--min-branch"], ["--compact", "--help"], [])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("show"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("show", msg.clone()),
+        .None => {}
+    }
+    let min_val = cov_opt_get(parsed.clone(), "--min")
+    let min_branch_val = cov_opt_get(parsed.clone(), "--min-branch")
+    let min_percent: Option<i64> = match min_val {
+        .Some(value) => try {
+            Option.Some(std.text.parse_i64(value.clone())?)
+        } catch {
+            std.Malformed { .. } => return cov_print_usage_error("show", "Invalid value for --min: '${value}' is not a valid integer."),
+            std.Overflow { .. } => return cov_print_usage_error("show", "Invalid value for --min: '${value}' is not a valid integer.")
+        },
+        .None => .None
+    }
+    let min_branch: Option<i64> = match min_branch_val {
+        .Some(value) => try {
+            Option.Some(std.text.parse_i64(value.clone())?)
+        } catch {
+            std.Malformed { .. } => return cov_print_usage_error("show", "Invalid value for --min-branch: '${value}' is not a valid integer."),
+            std.Overflow { .. } => return cov_print_usage_error("show", "Invalid value for --min-branch: '${value}' is not a valid integer.")
+        },
+        .None => .None
+    }
+    let compact = cov_has_flag(parsed.clone(), "--compact")
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => {
+            write_stderr("Error: ${message}\n")
+            return 2
+        },
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let abs_dir = std.path.join(cfg.0.clone(), cfg.1.coverage.output_dir.clone())
+    let pair = try {
+        cov_read_pair(abs_dir.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Coverage output files not found in ${abs_dir}.", 2),
+        std.Malformed { .. } => return cov_print_error("Invalid coverage output in ${abs_dir}.", 2),
+        std.json.Bad { .. } => return cov_print_error("Invalid JSON in coverage output in ${abs_dir}.", 2)
+    }
+    let file_summaries = compute_file_summaries(pair.0.clone(), pair.1.clone())
+    let summary = compute_summary(pair.0.clone(), pair.1.clone(), [], Option.Some(file_summaries.clone()))
+    let uncovered = build_uncovered_summaries(file_summaries.clone())
+    let out = std.text.Builder.new()
+    if compact {
+        out.push_str("Coverage: ${cov_percent_text(summary.line_rate)} lines, ${cov_percent_text(summary.branch_rate)} branches\n")
+        let u: u64 = 0
+        while u < uncovered.len() {
+            out.push_str("${uncovered[u].summary}\n")
+            u += 1
+        }
+    } else {
+        let line_pct = std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)
+        let branch_pct = std.text.fmt_f64_fixed(summary.branch_rate * 100.0, 1)
+        let rows: Vec<Vec<str>> = [
+            ["Lines", cov_u64_str(summary.total_lines), cov_u64_str(summary.covered_lines), "${line_pct}%"],
+            ["Branches", cov_u64_str(summary.total_branches), cov_u64_str(summary.covered_branches), "${branch_pct}%"]
+        ]
+        let table = cov_render_table(NativeTableSpecRight {
+            title: "Coverage Summary",
+            headers: ["Metric", "Found", "Hit", "Rate"],
+            rows: rows,
+            right_aligned: [false, true, true, true],
+            right_headers: [false, true, true, true]
+        })
+        out.push_str(cov_lines_text(table))
+        out.push_str(print_threshold_footer(summary, min_percent, min_branch))
+        let columns = cov_terminal_columns()
+        let fs_idx: u64 = 0
+        while fs_idx < file_summaries.len() {
+            let fs = file_summaries[fs_idx]
+            let content: Vec<str> = []
+            if !fs.uncovered_lines.is_empty() {
+                content.push("Uncovered lines: ${format_line_ranges(fs.uncovered_lines.clone())}")
+            }
+            if !fs.uncovered_branches.is_empty() {
+                let branch_parts: Vec<str> = []
+                let j: u64 = 0
+                while j < fs.uncovered_branches.len() && j < fs.uncovered_branch_types.len() {
+                    branch_parts.push("${cov_u64_str(fs.uncovered_branches[j])} (${branch_type_display(fs.uncovered_branch_types[j].clone())})")
+                    j += 1
+                }
+                content.push("Uncovered branches: ${std.text.join(branch_parts, ", ")}")
+            }
+            if !content.is_empty() {
+                let panel = cov_render_panel(fs.path.clone(), content, columns)
+                out.push_str(cov_lines_text(panel))
+            }
+            fs_idx += 1
+        }
+    }
+    write_stdout(out.finish())
+    match show_threshold_error(summary, min_percent, min_branch) {
+        .Some(msg) => return cov_print_error(msg.clone(), 1),
+        .None => {}
+    }
+    0
+}
+
+fn cov_cmd_save_baseline(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), [], ["--help"], [])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("save-baseline"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("save-baseline", msg.clone()),
+        .None => {}
+    }
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => {
+            write_stderr("Error: ${message}\n")
+            return 2
+        },
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let abs_dir = std.path.join(cfg.0.clone(), cfg.1.coverage.output_dir.clone())
+    let plan_path = std.path.join(abs_dir.clone(), "plan.json")
+    let data_path = std.path.join(abs_dir.clone(), "coverage.json")
+    let baseline_path = std.path.join(abs_dir.clone(), "baseline.json")
+    let written = try {
+        cov_save_baseline(plan_path.clone(), data_path.clone(), baseline_path.clone(), cfg.0.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Failed to write ${baseline_path}.", 2),
+        std.Malformed { .. } => return cov_print_error("Invalid coverage output in ${abs_dir}.", 2),
+        std.json.Bad { .. } => return cov_print_error("Invalid JSON in coverage output in ${abs_dir}.", 2)
+    }
+    write_stdout("Baseline saved to: ${written}\n")
+    0
+}
+
+fn cov_cmd_diff(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let parsed = cov_parse_args(args.clone(), ["--base", "--report-format", "--patch-fail-under", "--patch-annotations"], ["--show-lines", "--fail-on-regression", "--patch", "--help"], [])
+    if cov_has_flag(parsed.clone(), "--help") {
+        write_stdout(cov_help_text("diff"))
+        return 0
+    }
+    match parsed.error {
+        .Some(msg) => return cov_print_usage_error("diff", msg.clone()),
+        .None => {}
+    }
+    let base = cov_opt_get(parsed.clone(), "--base")
+    let fail_under_raw = cov_opt_get(parsed.clone(), "--patch-fail-under")
+    let annotations_raw = cov_opt_get(parsed.clone(), "--patch-annotations")
+    let patch = cov_has_flag(parsed.clone(), "--patch")
+    let show_lines = cov_has_flag(parsed.clone(), "--show-lines")
+    let fail_on_regression = cov_has_flag(parsed.clone(), "--fail-on-regression")
+    let report_format = match cov_opt_get(parsed.clone(), "--report-format") {
+        .Some(value) => value.lower(),
+        .None => "text"
+    }
+    if fail_under_raw is .Some(_) && !patch {
+        write_stderr("Error: --patch-fail-under requires --patch.\n")
+        return 2
+    }
+    if annotations_raw is .Some(_) && !patch {
+        write_stderr("Error: --patch-annotations requires --patch.\n")
+        return 2
+    }
+    if patch && show_lines {
+        write_stderr("Error: --show-lines is not compatible with --patch.\n")
+        return 2
+    }
+    if report_format != "text" && report_format != "json" {
+        return cov_print_usage_error("diff", "Invalid value for --report-format: '${report_format}'. Choose from: text, json.")
+    }
+    let fail_under: Option<f64> = match fail_under_raw {
+        .Some(value) => try {
+            let num = std.num.parse_f64(value.clone())?
+            if num < 0.0 || num > 100.0 {
+                return cov_print_usage_error("diff", "Invalid value for --patch-fail-under: '${value}' is not in the range 0 to 100.")
+            }
+            Option.Some(num)
+        } catch {
+            std.Malformed { .. } => return cov_print_usage_error("diff", "Invalid value for --patch-fail-under: '${value}' is not a valid floating point value.")
+        },
+        .None => .None
+    }
+    let annotations: Option<bool> = match annotations_raw {
+        .Some(value) => {
+            let lower = value.lower()
+            if lower == "true" {
+                Option.Some(true)
+            } else if lower == "false" {
+                Option.Some(false)
+            } else {
+                return cov_print_usage_error("diff", "Invalid value for --patch-annotations: '${value}' is not one of 'true', 'false'.")
+            }
+        },
+        .None => .None
+    }
+    let base_ref = match base {
+        .Some(value) => value.clone(),
+        .None => return cov_print_usage_error("diff", "Missing option '--base'.")
+    }
+    let cfg = match cov_resolve_config(proj.clone()) {
+        CovConfigOutcome.Failed { message } => {
+            write_stderr("Error: ${message}\n")
+            return 2
+        },
+        CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
+    }
+    let cfg = cfg
+    let abs_dir = std.path.join(cfg.0.clone(), cfg.1.coverage.output_dir.clone())
+    if patch {
+        return cov_diff_patch(cfg.0.clone(), abs_dir.clone(), base_ref.clone(), report_format.clone(), fail_under, annotations, fail_on_regression)
+    }
+    let snapshot = try {
+        let bs = cov_load_baseline(base_ref.clone())?
+        let pair = cov_read_pair(abs_dir.clone())?
+        (bs, pair)
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Coverage output files not found in ${abs_dir}.", 2),
+        std.Malformed { .. } => return cov_print_error("Invalid coverage output in ${abs_dir}.", 2),
+        std.json.Bad { .. } => return cov_print_error("Invalid JSON in coverage output in ${abs_dir}.", 2)
+    }
+    let snapshot = snapshot
+    let head = BaselineSnapshot { plan: snapshot.1.0, data: snapshot.1.1, meta: BaselineMeta { saved_at: .None, git_branch: .None, git_commit: .None } }
+    let result = cov_compute_diff(snapshot.0, head)
+    let out = std.text.Builder.new()
+    if report_format == "json" {
+        out.push_str(cov_build_diff_json(result.clone(), snapshot.0.meta.clone()))
+    } else {
+        let table = cov_build_diff_table(result.clone(), snapshot.0.meta.clone())
+        out.push_str(cov_lines_text(table))
+        if show_lines {
+            let detail = cov_build_diff_detail(result.clone())
+            out.push_str(cov_lines_text(detail))
+        }
+    }
+    write_stdout(out.finish())
+    if fail_on_regression && result.has_regression {
+        let regressed: Vec<str> = []
+        let i: u64 = 0
+        while i < result.files.len() {
+            if result.files[i].classification == "regressed" {
+                regressed.push(result.files[i].path.clone())
+            }
+            i += 1
+        }
+        let message = "[Error] Coverage regression detected\n  Cause: ${cov_u64_str(regressed.len())} file(s) have lower coverage than the baseline: ${std.text.join(regressed, ", ")}\n  Fix: Add tests to restore coverage, or rerun without --fail-on-regression."
+        return cov_print_error(message, 1)
+    }
+    0
+}
+
+fn cov_diff_patch(root: str, abs_dir: str, base_ref: str, report_format: str, fail_under: Option<f64>, annotations: Option<bool>, fail_on_regression: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let pair = try {
+        cov_read_pair(abs_dir.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("Coverage output files not found in ${abs_dir}.", 2),
+        std.Malformed { .. } => return cov_print_error("Invalid coverage output in ${abs_dir}.", 2),
+        std.json.Bad { .. } => return cov_print_error("Invalid JSON in coverage output in ${abs_dir}.", 2)
+    }
+    let changed = try {
+        cov_collect_changed_lines(root.clone(), base_ref.clone())?
+    } catch {
+        CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+        std.sys.IoError { .. } => return cov_print_error("git not found: --changed requires git on PATH. Install git or add it to PATH, then retry.", 2)
+    }
+    let result = cov_compute_patch_coverage(pair.0, pair.1, changed)
+    let out = std.text.Builder.new()
+    if report_format == "json" {
+        out.push_str(cov_build_patch_json(result.clone(), fail_under))
+        write_stdout(out.finish())
+    } else {
+        let table = cov_build_patch_table(result.clone(), fail_under)
+        out.push_str(cov_lines_text(table))
+        write_stdout(out.finish())
+        let should_annotate = match annotations {
+            .Some(value) => value,
+            .None => {
+                let gh: Option<str> = try {
+                    Option.Some(std.os.env("GITHUB_ACTIONS")?)
+                } catch {
+                    std.NotFound { .. } => Option.None
+                }
+                match gh {
+                    Option.Some(value) => value.lower() == "true",
+                    Option.None => false
+                }
+            }
+        }
+        if should_annotate {
+            let annotation_text = cov_build_patch_annotations(result.clone())
+            if !annotation_text.is_empty() {
+                write_stdout(annotation_text)
+            }
+        }
+        let step_summary: Option<str> = try {
+            Option.Some(std.os.env("GITHUB_STEP_SUMMARY")?)
+        } catch {
+            std.NotFound { .. } => Option.None
+        }
+        if step_summary is .Some(summary_path) {
+            if !summary_path.is_empty() {
+                let markdown = cov_build_patch_summary(result.clone(), fail_under)
+                let existing: Option<str> = try {
+                    Option.Some(std.sys.Fs.read_text(summary_path.clone())?)
+                } catch {
+                    std.sys.IoError { .. } => Option.None,
+                    std.Malformed { .. } => Option.None
+                }
+                let existing_text = match existing {
+                    Option.Some(text) => text,
+                    Option.None => ""
+                }
+                let appended = "${existing_text}${markdown}"
+                let _wrote: Option<()> = try {
+                    Option.Some(std.sys.Fs.write_atomic(summary_path.clone(), std.bytes.of_str(appended))?)
+                } catch {
+                    std.sys.IoError { .. } => Option.None
+                }
+            }
+        }
+    }
+    let verdict = cov_patch_verdict(result.clone(), fail_under)
+    if verdict == "fail" {
+        let pct = std.text.fmt_f64_fixed(result.rate * 100.0, 0)
+        let threshold_text = match fail_under {
+            .Some(t) => std.json.Value.from_f64(t).encode(),
+            .None => "0"
+        }
+        let message = "[Error] Patch coverage gate failed\n  Cause: patch coverage is ${pct}% over ${cov_u64_str(result.total)} changed executable line(s), below the ${threshold_text}% threshold\n  Fix: Add tests covering the changed lines, or rerun without --patch-fail-under."
+        return cov_print_error(message, 1)
+    }
+    if fail_on_regression {
+        let baseline_path = std.path.join(abs_dir.clone(), "baseline.json")
+        let exists = try {
+            std.sys.Fs.read_text(baseline_path.clone())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false
+        }
+        if !exists {
+            return cov_print_error("Baseline file not found: ${baseline_path}\n  Cause: --fail-on-regression requires a saved baseline\n  Fix: Run 'gd-tools coverage save-baseline' first.", 2)
+        }
+        let snapshot = try {
+            cov_load_baseline(baseline_path.clone())?
+        } catch {
+            CoveragePlanError.Message(msg) => return cov_print_error(msg.clone(), 2),
+            std.sys.IoError { .. } => return cov_print_error("Failed to read ${baseline_path}.", 2),
+            std.Malformed { .. } => return cov_print_error("Invalid baseline JSON in ${baseline_path}.", 2),
+            std.json.Bad { .. } => return cov_print_error("Invalid JSON in ${baseline_path}.", 2)
+        }
+        let head = BaselineSnapshot { plan: pair.0.clone(), data: pair.1.clone(), meta: BaselineMeta { saved_at: .None, git_branch: .None, git_commit: .None } }
+        let diff = cov_compute_diff(snapshot, head)
+        if diff.has_regression {
+            let regressed: Vec<str> = []
+            let i: u64 = 0
+            while i < diff.files.len() {
+                if diff.files[i].classification == "regressed" {
+                    regressed.push(diff.files[i].path.clone())
+                }
+                i += 1
+            }
+            let message = "[Error] Coverage regression detected\n  Cause: ${cov_u64_str(regressed.len())} file(s) have lower coverage than the baseline: ${std.text.join(regressed, ", ")}\n  Fix: Add tests to restore coverage, or rerun without --fail-on-regression."
+            return cov_print_error(message, 1)
+        }
+    }
+    0
+}
