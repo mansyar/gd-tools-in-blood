@@ -152,12 +152,12 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build lintprobe.main -o .blood/bin/lintprobe && blood build formatprobe.main -o .blood/bin/formatprobe) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
 - **Status:** pending
 
-- [ ] **P8.T1: Run full verification matrix and record evidence** — covers: FR-11, NFR-2, NFR-3, NFR-4, AC-11
-  - [ ] **P8.T1.1: Run the exact Phase 8 verification command and capture results in `verification/integrated.md`**
-  - [ ] **P8.T1.2: Confirm pinned coverage goldens, `gd-tools/`, `compat/src/gdtools_oracle/*`, and addon `.gd` are byte-unchanged**
-- [ ] **P8.T2: Sync documentation** — covers: FR-12, AC-12
-  - [ ] **P8.T2.1: Write `docs/native-coverage.md` describing planner, config, CLI, layout, caches, and verification**
-  - [ ] **P8.T2.2: Retire coverage-deferred notices in `docs/cli-contract.md`, `docs/native-test-runner.md`, and `README.md`**
+- [x] **P8.T1: Run full verification matrix and record evidence** — covers: FR-11, NFR-2, NFR-3, NFR-4, AC-11
+  - [x] **P8.T1.1: Run the exact Phase 8 verification command and capture results in `verification/integrated.md`**
+  - [x] **P8.T1.2: Confirm pinned coverage goldens, `gd-tools/`, `compat/src/gdtools_oracle/*`, and addon `.gd` are byte-unchanged**
+- [x] **P8.T2: Sync documentation** — covers: FR-12, AC-12
+  - [x] **P8.T2.1: Write `docs/native-coverage.md` describing planner, config, CLI, layout, caches, and verification**
+  - [x] **P8.T2.2: Retire coverage-deferred notices in `docs/cli-contract.md`, `docs/native-test-runner.md`, and `README.md`**
 
 <!--
 The primary appends after acceptance:
