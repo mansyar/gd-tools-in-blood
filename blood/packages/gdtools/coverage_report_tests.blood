@@ -1,0 +1,224 @@
+namespace gdtools;
+
+// Phase 4 report coverage: byte-exact parity with pinned additive goldens
+// across all six formats, format selection, threshold gating, and footer.
+
+priv fn report_golden(name: str, rel: str) -> str
+needs { std.sys.Fs }
+fails { std.sys.IoError, std.Malformed, std.json.Bad, CoveragePlanError } {
+    return additive_file(name, rel)?
+}
+
+test "text, lcov, cobertura, and json reports match additive goldens byte-for-byte" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let fs = compute_file_summaries(plan.clone(), data.clone())
+        let summary = compute_summary(plan.clone(), data.clone(), [], Option.Some(fs.clone()))
+
+        let text = generate_text_report(plan.clone(), data.clone(), fs.clone(), summary)
+        assert text == report_golden("report_text", ".gd-tools/coverage/coverage_report.txt")?
+
+        let lcov = generate_lcov_report(plan.clone(), data.clone())
+        assert lcov == report_golden("report_lcov", ".gd-tools/coverage/coverage.info")?
+
+        let cobertura = generate_cobertura_report(plan.clone(), data.clone(), fs.clone(), summary)
+        assert cobertura == report_golden("report_cobertura", ".gd-tools/coverage/cobertura.xml")?
+
+        let json_report = generate_json_report(summary, fs.clone())
+        assert json_report == report_golden("report_json", ".gd-tools/coverage/coverage_report.json")?
+    }
+}
+
+test "html report matches additive golden index and file pages byte-for-byte" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cov-html")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "scripts/player.gd", report_golden("report_html", "scripts/player.gd")?)?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", report_golden("report_html", "scripts/no_cover.gd")?)?
+        let out = std.path.join(tmp.path(), ".gd-tools/coverage")
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let fs = compute_file_summaries(plan.clone(), data.clone())
+        let summary = compute_summary(plan.clone(), data.clone(), [], Option.Some(fs.clone()))
+        let index_path = generate_html_report(plan, data, out.clone(), fs, summary, tmp.path())?
+        assert index_path == std.path.join(out, "index.html")
+        assert coverage_read(index_path)? == report_golden("report_html", ".gd-tools/coverage/index.html")?
+        assert coverage_read(std.path.join(tmp.path(), ".gd-tools/coverage/file_0.html"))? == report_golden("report_html", ".gd-tools/coverage/file_0.html")?
+        assert coverage_read(std.path.join(tmp.path(), ".gd-tools/coverage/file_1.html"))? == report_golden("report_html", ".gd-tools/coverage/file_1.html")?
+    }
+}
+
+priv fn check_report_format(plan: view CoveragePlan, data: view CoverageData, out: str, fmt: str, filename: str, golden: str) -> bool
+needs { std.sys.Fs }
+fails { std.sys.IoError, CoveragePlanError, CoverageThresholdError, std.Malformed, std.json.Bad } {
+    let result = generate_report(plan.clone(), data.clone(), out.clone(), fmt.clone(), Option.None, Option.None, Option.None, false)?
+    assert result.threshold_met
+    assert result.format == fmt
+    assert result.output_path == std.path.join(out.clone(), filename.clone())
+    assert coverage_read(result.output_path)? == report_golden(golden.clone(), ".gd-tools/coverage/${filename}")?
+    true
+}
+
+test "generate_report writes exact golden bytes for every format" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cov-report")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "scripts/player.gd", report_golden("report_html", "scripts/player.gd")?)?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", report_golden("report_html", "scripts/no_cover.gd")?)?
+        let out = std.path.join(tmp.path(), ".gd-tools/coverage")
+        let plan = basic_plan()?
+        let data = basic_data()?
+
+        let cases: Vec<Vec<str>> = [
+            ["text", "coverage_report.txt", "report_text"],
+            ["lcov", "coverage.info", "report_lcov"],
+            ["cobertura", "cobertura.xml", "report_cobertura"],
+            ["json", "coverage_report.json", "report_json"],
+            ["github-actions", "coverage.github-actions.txt", "report_github_actions"]
+        ]
+        for i in 0..cases.len() {
+            assert check_report_format(plan, data, out, cases[i][0], cases[i][1], cases[i][2])?
+        }
+        let html_result = generate_report(plan, data, out.clone(), "html", Option.None, Option.None, Option.None, false)?
+        assert html_result.output_path == std.path.join(out, "index.html")
+        assert coverage_read(html_result.output_path)? == report_golden("report_html", ".gd-tools/coverage/index.html")?
+    }
+}
+
+test "format parsing handles repeatable, comma separated, aliases and errors" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        assert parse_report_formats(["text,HTML", "lcov", "text"])? == ["text", "html", "lcov"]
+        assert parse_report_formats([" github-actions "])? == ["github-actions"]
+        assert resolve_report_formats([], Option.None, "TEXT")? == ["text"]
+        assert resolve_report_formats([], Option.Some("LCOV"), "text")? == ["lcov"]
+        assert resolve_report_formats(["json"], Option.None, "text")? == ["json"]
+
+        let conflict = try {
+            resolve_report_formats(["text"], Option.Some("html"), "text")?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert conflict == "Error: Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format."
+
+        let empty = try {
+            parse_report_formats([""])?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert empty == "Error: Invalid value for --report-format: '' is an empty format. Provide one or more of: text, html, lcov, cobertura, json, github-actions."
+
+        let empty_token = try {
+            parse_report_formats(["text,"])?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert empty_token == "Error: Invalid value for --report-format: empty format in 'text,'. Provide one or more of: text, html, lcov, cobertura, json, github-actions."
+
+        let unknown = try {
+            parse_report_formats(["xml"])?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert unknown == "Error: Invalid value for --report-format: 'xml'. Choose from: text, html, lcov, cobertura, json, github-actions."
+
+        let bad_alias = try {
+            resolve_report_formats([], Option.Some("xml"), "text")?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert bad_alias == "Error: Invalid value for --format: 'xml'. Choose from: text, html, lcov, cobertura, json, github-actions."
+    }
+}
+
+test "generate_report enforces thresholds after writing the report" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cov-gate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let out = tmp.path()
+
+        let passing = generate_report(plan.clone(), data.clone(), out.clone(), "text", Option.Some(0.3), Option.Some(0.4), Option.None, false)?
+        assert passing.threshold_met
+
+        let line_msg = try {
+            generate_report(plan.clone(), data.clone(), out.clone(), "text", Option.Some(0.5), Option.None, Option.None, false)?
+            ""
+        } catch {
+            CoverageThresholdError.Message(msg) => threshold_error_message(CoverageThresholdError.Message(msg)),
+            _ => ?
+        }
+        assert std.text.contains(line_msg, "[Error] Coverage threshold not met")
+        assert std.text.contains(line_msg, "Cause: Line coverage 36.84% is below minimum 50.00%.")
+        // The report must already be on disk even when the gate fails.
+        assert coverage_read(std.path.join(out.clone(), "coverage_report.txt"))? == report_golden("report_text", ".gd-tools/coverage/coverage_report.txt")?
+
+        let branch_msg = try {
+            generate_report(plan.clone(), data.clone(), out.clone(), "json", Option.None, Option.Some(0.5), Option.None, false)?
+            ""
+        } catch {
+            CoverageThresholdError.Message(msg) => threshold_error_message(CoverageThresholdError.Message(msg)),
+            _ => ?
+        }
+        assert std.text.contains(branch_msg, "Cause: Branch coverage 46.15% is below minimum 50.00%.")
+
+        let annotations = generate_report(plan.clone(), data.clone(), out.clone(), "github-actions", Option.None, Option.None, Option.Some(50i64), true)?
+        assert annotations.threshold_met
+        let body = coverage_read(annotations.output_path)?
+        assert std.text.contains(body, "::error title=Coverage gate::Total coverage 36.8%25 is below minimum 50%25")
+        assert std.text.contains(body, "::warning file=scripts/no_cover.gd::Coverage 0.0%25 below minimum 50%25")
+
+        let unsupported = try {
+            generate_report(plan, data, out, "xml", Option.None, Option.None, Option.None, false)?
+            ""
+        } catch {
+            CoveragePlanError.Message(msg) => msg,
+            _ => ?
+        }
+        assert std.text.contains(unsupported, "[Error] Unsupported report format: 'xml'")
+    }
+}
+
+test "html open gating, threshold footer, and compact show match upstream" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        assert should_open_html(["html"], true, true)
+        assert !should_open_html(["html"], true, false)
+        assert !should_open_html(["text"], true, true)
+        assert !should_open_html(["html"], false, true)
+
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let fs = compute_file_summaries(plan.clone(), data.clone())
+        let summary = compute_summary(plan.clone(), data.clone(), [], Option.Some(fs))
+        assert print_threshold_footer(summary, Option.Some(50i64), Option.Some(60i64)) == "36.8% line coverage (threshold: 50%)\n46.2% branch coverage (threshold: 60%)\n"
+        assert print_threshold_footer(summary, Option.None, Option.None) == "36.8% line coverage\n"
+
+        match show_threshold_error(summary, Option.Some(50i64), Option.None) {
+            .Some(msg) => {
+                assert std.text.contains(msg, "[Error] Line coverage 36.8% is below minimum threshold 50%")
+                assert std.text.contains(msg, "Cause: Only 7 of 19 lines were executed.")
+            },
+            .None => assert false
+        }
+        match show_threshold_error(summary, Option.None, Option.Some(60i64)) {
+            .Some(msg) => {
+                assert std.text.contains(msg, "[Error] Branch coverage 46.2% is below minimum threshold 60%")
+                assert std.text.contains(msg, "Cause: Only 6 of 13 branches were executed.")
+            },
+            .None => assert false
+        }
+        match show_threshold_error(summary, Option.None, Option.None) {
+            .Some(_) => assert false,
+            .None => {}
+        }
+        let shown = show_coverage_summary(plan, data, Option.None, Option.None)
+        assert shown.starts_with("Coverage: 36.8% lines, 46.2% branches\n")
+        assert std.text.contains(shown, "res://scripts/no_cover.gd: 5, 8-10 [branch 8]")
+    }
+}
