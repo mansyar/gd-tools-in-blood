@@ -1,0 +1,128 @@
+namespace gdtools;
+
+/// Build a string from a literal prefix, one Unicode scalar, and a suffix.
+priv fn repr_test_with_cp(prefix: str, cp: u32, suffix: str) -> str {
+    let out = std.text.Builder.new()
+    out.push_str(prefix)
+    out.push_scalar(cp)
+    out.push_str(suffix)
+    out.finish()
+}
+
+test "python_str_repr covers ASCII syntax and control escapes" {
+    assert python_str_repr("") == "''"
+    assert python_str_repr("a'b") == "\"a'b\""
+    assert python_str_repr("a\"b") == "'a\"b'"
+    assert python_str_repr("a'b\"c") == "'a\\'b\"c'"
+    assert python_str_repr("a\\b") == "'a\\\\b'"
+    assert python_str_repr("'") == "\"'\""
+    assert python_str_repr("\"") == "'\"'"
+    assert python_str_repr("\\'") == "\"\\\\'\""
+    assert python_str_repr("\t\n\r") == "'\\t\\n\\r'"
+    let ctrl = std.text.Builder.new()
+    for cp in [0u32, 8, 11, 12, 27, 31, 127] {
+        ctrl.push_scalar(cp)
+    }
+    assert python_str_repr(ctrl.finish()) == "'\\x00\\x08\\x0b\\x0c\\x1b\\x1f\\x7f'"
+}
+
+test "python_str_repr escapes non-printable Unicode by lowercase width" {
+    let cases: Vec<(u32, str)> = [
+        (0x80, "'\\x80'"),
+        (0x85, "'\\x85'"),
+        (0x9f, "'\\x9f'"),
+        (0xa0, "'\\xa0'"),
+        (0xad, "'\\xad'"),
+        (0x2000, "'\\u2000'"),
+        (0x200b, "'\\u200b'"),
+        (0x2028, "'\\u2028'"),
+        (0x2029, "'\\u2029'"),
+        (0x2060, "'\\u2060'"),
+        (0xfeff, "'\\ufeff'"),
+        (0x0378, "'\\u0378'"),
+        (0xe000, "'\\ue000'"),
+        (0xf8ff, "'\\uf8ff'"),
+        (0xfffe, "'\\ufffe'"),
+        (0xffff, "'\\uffff'"),
+        (0x1d173, "'\\U0001d173'"),
+        (0x1fffe, "'\\U0001fffe'"),
+        (0xf0000, "'\\U000f0000'"),
+        (0x10fffd, "'\\U0010fffd'"),
+        (0x10ffff, "'\\U0010ffff'")
+    ]
+    for i in 0..cases.len() {
+        let cp = cases[i].0
+        let expected = cases[i].1
+        assert is_unicode_nonprintable(cp)
+        assert python_str_repr(std.text.from_scalar(cp)) == expected
+    }
+}
+
+test "python_str_repr leaves printable non-ASCII raw" {
+    assert !is_unicode_nonprintable(0x20)
+    assert !is_unicode_nonprintable(0xe9)
+    assert !is_unicode_nonprintable(0x6f22)
+    assert !is_unicode_nonprintable(0x1f600)
+    assert !is_unicode_nonprintable(0x10000)
+    assert python_str_repr("tëst_✓") == "'tëst_✓'"
+    assert python_str_repr("é漢😀") == "'é漢😀'"
+    assert python_str_repr("'é漢") == "\"'é漢\""
+    assert python_str_repr(std.text.from_scalar(0x301)) == repr_test_with_cp("'", 0x301, "'")
+    assert python_str_repr(std.text.from_scalar(0x10000)) == "'𐀀'"
+}
+
+test "python_str_repr combines quote branches with Unicode escapes" {
+    assert python_str_repr(repr_test_with_cp("a'b", 0x85, "")) == "\"a'b\\x85\""
+    assert python_str_repr(repr_test_with_cp("a\"b", 0x200b, "")) == "'a\"b\\u200b'"
+    assert python_str_repr(repr_test_with_cp("a'b\"c", 0xe000, "")) == "'a\\'b\"c\\ue000'"
+    assert python_str_repr(repr_test_with_cp("\\'", 0x2028, "")) == "\"\\\\'\\u2028\""
+    assert python_str_repr(repr_test_with_cp("é", 0x10ffff, "漢")) == "'é\\U0010ffff漢'"
+    // Pinned Python 3.11 repr('a\u00a0b') == "'a\\xa0b'": NBSP is not isprintable().
+    assert python_str_repr(repr_test_with_cp("a", 0xa0, "b")) == "'a\\xa0b'"
+    assert python_str_repr(repr_test_with_cp("a", 0xe9, "b")) == "'aéb'"
+}
+
+test "unicode range table binary search covers every range boundary" {
+    let ranges = UNICODE_NONPRINTABLE_RANGES
+    assert ranges.len() == 700
+    for i in 0..ranges.len() {
+        let start = ranges[i].0
+        let end = ranges[i].1
+        assert start <= end
+        assert is_unicode_nonprintable(start)
+        assert is_unicode_nonprintable(end)
+        assert !is_unicode_nonprintable(start - 1)
+        if end < 1114111 {
+            assert !is_unicode_nonprintable(end + 1)
+        }
+    }
+    assert !is_unicode_nonprintable(0)
+    assert !is_unicode_nonprintable(127)
+    assert !is_unicode_nonprintable(161)
+    assert is_unicode_nonprintable(1114111)
+}
+
+test "value_repr and error envelopes propagate Unicode repr escapes" {
+    let shapes = issue_shapes("[test]\nruntime = \"a\\u0085b\"\n")
+    assert shapes.len() == 1
+    assert shapes[0] == "test.runtime|literal_error|Input should be 'native'|'a\\x85b'|str"
+
+    let astral_shapes = issue_shapes("[test]\nruntime = \"\\U0010ffff\"\n")
+    assert astral_shapes.len() == 1
+    assert astral_shapes[0] == "test.runtime|literal_error|Input should be 'native'|'\\U0010ffff'|str"
+
+    let sep_summary = pydantic_summary("[test]\nruntime = \"\\u2028\\u200b\\ufeff\\ue000\"\n")
+    let expected_summary = "1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\u2028\\u200b\\ufeff\\ue000', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+    assert sep_summary == expected_summary
+
+    let nested_shapes = issue_shapes("[test]\nruntime = { k = \"\\u00a0\\u00e9\" }\n")
+    assert nested_shapes.len() == 1
+    assert nested_shapes[0] == "test.runtime|literal_error|Input should be 'native'|{'k': '\\xa0é'}|dict"
+
+    let summary = pydantic_summary("[test]\nruntime = \"a\\u0085b\"\n")
+    let errors: Vec<EnvelopeError> = []
+    errors.push(config_error_entry("Invalid configuration: $summary"))
+    let warnings: Vec<str> = []
+    let envelope = serialize_envelope(build_envelope("config", 1, "{}", warnings, errors))
+    assert std.text.contains(envelope, "input_value='a\\\\x85b'")
+}
