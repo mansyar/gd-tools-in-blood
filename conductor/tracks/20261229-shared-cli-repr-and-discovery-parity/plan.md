@@ -65,16 +65,19 @@ Tasks:
   ```bash
   (cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests
   ```
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `4c8ce3f`
+- **Evidence:** `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-3.md`
 
 Tasks:
-- [ ] **P3.T1: Document RM-21 accepted divergence and RM-19 repr rules** — covers: FR-6, AC-7
-  - [ ] **P3.T1.1: Update `input_value` repr note in `docs/cli-contract.md` with full Unicode-category escaping** — covers: FR-6, AC-7
-  - [ ] **P3.T1.2: Replace RM-21 "Medium debt / may still differ" wording in `docs/cli-contract.md` with the accepted intentional sorted-order divergence decision** — covers: FR-5, FR-6, AC-7
-- [ ] **P3.T2: Add additive discovery-order vector and Blood unit tests** — covers: FR-5, FR-7, NFR-2, AC-6
-  - [ ] **P3.T2.1: Create `compat/fixtures/discovery_order/`, `compat/goldens/discovery_order_additive/`, and `compat/tests/test_discovery_order_vectors.py` for mixed-case nested trees with hidden/ignored entries** — covers: FR-5, AC-6
-  - [ ] **P3.T2.2: Add `blood/packages/gdtools/discovery_order_tests.blood` verifying deterministic sorted traversal** — covers: FR-7, AC-6
-  - [ ] **P3.T2.3: Record Phase 3 verification in `verification/phase-3.md`** — covers: NFR-4, AC-6, AC-7
+- [x] **P3.T1: Document RM-21 accepted divergence and RM-19 repr rules** — covers: FR-6, AC-7
+  - [x] **P3.T1.1: Update `input_value` repr note in `docs/cli-contract.md` with full Unicode-category escaping** — covers: FR-6, AC-7
+  - [x] **P3.T1.2: Replace RM-21 "Medium debt / may still differ" wording in `docs/cli-contract.md` with the accepted intentional sorted-order divergence decision** — covers: FR-5, FR-6, AC-7
+- [x] **P3.T2: Add additive discovery-order vector and Blood unit tests** — covers: FR-5, FR-7, NFR-2, AC-6
+  - [x] **P3.T2.1: Create `compat/fixtures/discovery_order/`, `compat/goldens/discovery_order_additive/`, and `compat/tests/test_discovery_order_vectors.py` for mixed-case nested trees with hidden/ignored entries** — covers: FR-5, AC-6
+  - [x] **P3.T2.2: Add `blood/packages/gdtools/discovery_order_tests.blood` verifying deterministic sorted traversal** — covers: FR-7, AC-6
+  - [x] **P3.T2.3: Record Phase 3 verification in `verification/phase-3.md`** — covers: NFR-4, AC-6, AC-7
 
 ## Phase 4: Roadmap retirement and integrated verification
 
