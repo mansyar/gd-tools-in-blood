@@ -110,3 +110,22 @@ Tasks:
 ## Evidence
 
 - `verification/phase-1.md`, `verification/phase-2.md`, `verification/phase-3.md`, `verification/phase-4.md`, `verification/integrated.md`
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1–F5 (round 1 verdict `BLOCK`).
+- **Depends on:** Phase 4
+- **Covers:** F1, F2, F3, F4, F5
+- **Touches:** `compat/tests/test_config_repr_vectors.py`, `compat/tests/test_discovery_order_vectors.py`, `blood/packages/gdtools/config_unicode.blood`, `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/spec.md`, `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-2.md`, `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-3.md`, `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-R1.md`
+- **Verification:**
+  ```bash
+  (cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json
+  ```
+- **Status:** pending
+
+Tasks:
+- [ ] **R1.T1: Fix F1 (High) — correct exhaustive codepoint assertion and verification claims** — covers: F1, AC-1, NFR-4
+- [ ] **R1.T2: Fix F2/F3 (Low) — align AC-2 and AC-3 wording with pinned oracle behavior** — covers: F2, F3, AC-2, AC-3
+- [ ] **R1.T3: Fix F4 (Low) — derive binary-search upper bound from range table length** — covers: F4, FR-2
+- [ ] **R1.T4: Fix F5 (Low) — fail on missing additive golden instead of self-capturing** — covers: F5, AC-6
+- [ ] **R1.T5: Run Phase R1 verification and record `verification/phase-R1.md`** — covers: F1–F5, AC-12
