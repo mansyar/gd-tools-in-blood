@@ -1,0 +1,974 @@
+namespace gdtools;
+
+// Coverage data model, JSON I/O, merging, and summary computation
+// (FR-4, NFR-5). Mirrors `gd_tools.coverage.reporter` so the runtime JSON
+// written by the GDScript tracker round-trips through merging, reporting,
+// and baseline comparison with deterministic key order.
+
+/// Schema version of `coverage.json`.
+pub const COVERAGE_DATA_VERSION: u64 = 1
+
+/// One file's raw hit counts keyed by stringified plan point ID.
+pub struct FileCoverage {
+    pub file_id: u64,
+    pub hits: std.Map<str, i64>
+}
+
+/// A plan target the runtime could not instrument, with the reason why.
+pub struct OmittedTarget {
+    pub file_id: u64,
+    pub path: str,
+    pub reason: str,
+    pub fix: str
+}
+
+/// Top-level runtime coverage data.
+pub struct CoverageData {
+    pub version: u64,
+    pub generated_at: Option<str>,
+    pub files: Vec<FileCoverage>,
+    pub omitted: Vec<OmittedTarget>
+}
+
+/// Overall coverage summary across all (non-excluded) plan files.
+@derive(Copy)
+pub struct CoverageSummary {
+    pub line_rate: f64,
+    pub branch_rate: f64,
+    pub covered_lines: u64,
+    pub total_lines: u64,
+    pub covered_branches: u64,
+    pub total_branches: u64
+}
+
+/// Per-file coverage summary, aligned by index with `plan.files`.
+pub struct FileSummary {
+    pub file_id: u64,
+    pub path: str,
+    pub line_rate: f64,
+    pub branch_rate: f64,
+    pub covered_lines: u64,
+    pub total_lines: u64,
+    pub covered_branches: u64,
+    pub total_branches: u64,
+    pub uncovered_lines: Vec<u64>,
+    pub uncovered_branches: Vec<u64>,
+    pub uncovered_branch_types: Vec<str>
+}
+
+/// Outcome of a report generation operation.
+pub struct ReportResult {
+    pub output_path: str,
+    pub format: str,
+    pub summary: CoverageSummary,
+    pub file_summaries: Vec<FileSummary>,
+    pub threshold_met: bool
+}
+
+/// One uncovered branch arm in a compact uncovered summary.
+pub struct UncoveredBranch {
+    pub line: u64,
+    pub r#type: str
+}
+
+/// Compact uncovered-code summary for one file.
+pub struct UncoveredSummary {
+    pub path: str,
+    pub uncovered_lines: str,
+    pub uncovered_line_ranges: Vec<str>,
+    pub uncovered_branches: Vec<UncoveredBranch>,
+    pub branch_annotation: str,
+    pub summary: str
+}
+
+// --- Small shared helpers ---
+
+/// Format an unsigned integer compactly.
+priv fn cov_u64_str(value: u64) -> str {
+    std.text.show(value)
+}
+
+/// Format a signed integer compactly.
+priv fn cov_i64_str(value: i64) -> str {
+    std.text.show(value)
+}
+
+/// JSON-quote a string using the standard encoder.
+priv fn cov_json_str(value: str) -> str {
+    std.json.encode(value)
+}
+
+/// Render a float the way Python's `repr(float)` does, including a `.0`
+/// suffix for integral values (used by the JSON report's sorted keys).
+priv fn cov_float_text(value: f64) -> str {
+    let raw = std.json.Value.from_f64(value).encode()
+    if !raw.contains(".") && !raw.contains("e") && !raw.contains("E") {
+        "${raw}.0"
+    } else {
+        raw.clone()
+    }
+}
+
+/// HTML-escape text the way Jinja2's autoescape (MarkupSafe) does.
+priv fn cov_html_escape(value: str) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == 38 {
+            out.push_str("&amp;")
+        } else if c == 60 {
+            out.push_str("&lt;")
+        } else if c == 62 {
+            out.push_str("&gt;")
+        } else if c == 34 {
+            out.push_str("&#34;")
+        } else if c == 39 {
+            out.push_str("&#39;")
+        } else {
+            out.push_str(value[i..i + 1].clone())
+        }
+    }
+    out.finish()
+}
+
+/// Strip `res://` to obtain the repository-relative path.
+priv fn res_path_to_repo_path(path: str) -> str {
+    let prefix = "res://"
+    if path.starts_with(prefix) {
+        return path[prefix.len()..path.len()].clone()
+    }
+    path.clone()
+}
+
+/// Escape GitHub Actions message data (`%`, `\r`, `\n`).
+priv fn escape_gh_message_data(value: str) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == 37 {
+            out.push_str("%25")
+        } else if c == 13 {
+            out.push_str("%0D")
+        } else if c == 10 {
+            out.push_str("%0A")
+        } else {
+            out.push_str(value[i..i + 1].clone())
+        }
+    }
+    out.finish()
+}
+
+/// Escape a GitHub Actions command property (message data plus `,` and `:`).
+priv fn escape_gh_property(value: str) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == 37 {
+            out.push_str("%25")
+        } else if c == 13 {
+            out.push_str("%0D")
+        } else if c == 10 {
+            out.push_str("%0A")
+        } else if c == 44 {
+            out.push_str("%2C")
+        } else if c == 58 {
+            out.push_str("%3A")
+        } else {
+            out.push_str(value[i..i + 1].clone())
+        }
+    }
+    out.finish()
+}
+
+/// Jinja rate class used by the HTML report.
+priv fn cov_rate_class(rate: f64) -> str {
+    if rate >= 0.8 {
+        "good"
+    } else if rate >= 0.5 {
+        "medium"
+    } else {
+        "low"
+    }
+}
+
+/// Python `round(rate * 100, 1)` followed by a `%` suffix.
+priv fn cov_percent_text(rate: f64) -> str {
+    "${std.text.fmt_f64_fixed(rate * 100.0, 1)}%"
+}
+
+/// Human-readable display name for a branch arm type.
+priv fn branch_type_display(arm_type: str) -> str {
+    if arm_type == "if_true" { return "if" }
+    if arm_type == "if_false" { return "else" }
+    if arm_type == "elif_true" { return "elif" }
+    if arm_type == "loop_body" { return "loop" }
+    if arm_type == "match_case" { return "match" }
+    arm_type.clone()
+}
+
+/// Display label for a branch arm in HTML uncovered panels.
+priv fn branch_arm_label(arm_type: str) -> str {
+    let simple = branch_type_display(arm_type.clone())
+    if simple != arm_type { return simple }
+    if arm_type == "ternary_true" { return "ternary true" }
+    if arm_type == "ternary_false" { return "ternary false" }
+    if arm_type == "and_site" { return "and site" }
+    if arm_type == "and_right" { return "and right operand" }
+    if arm_type == "and_short" { return "and short-circuit arm" }
+    if arm_type == "or_site" { return "or site" }
+    if arm_type == "or_right" { return "or right operand" }
+    if arm_type == "or_short" { return "or short-circuit arm" }
+    arm_type.clone()
+}
+
+// --- JSON I/O (FR-4) ---
+
+/// Read a `CoveragePlanError` message for a missing required field.
+priv fn cov_missing_field_error(field: str) -> CoveragePlanError {
+    let message = "[Error] Missing required field: ${field}\n  Cause: The coverage data JSON does not contain a '${field}' field.\n  Fix: Ensure the coverage data was generated by 'gd-tools coverage run'."
+    return CoveragePlanError.Message(message)
+}
+
+/// Read a `CoveragePlanError` message for a malformed field.
+priv fn cov_invalid_field_error(title: str, cause: str) -> CoveragePlanError {
+    let message = "[Error] ${title}\n  Cause: ${cause}\n  Fix: Ensure the coverage data was generated by 'gd-tools coverage run'."
+    return CoveragePlanError.Message(message)
+}
+
+/// Read a version value as text for diagnostics.
+priv fn cov_version_text(node: std.json.DocNode) -> str {
+    match node.as_u64() {
+        .Some(n) => cov_u64_str(n),
+        .None => match node.as_str() {
+            .Some(s) => s.clone(),
+            .None => "null"
+        }
+    }
+}
+
+/// Read the optional additive `omitted` list from the root JSON node.
+priv fn cov_read_omitted(root: std.json.DocNode) -> Vec<OmittedTarget> fails { CoveragePlanError } {
+    let omitted: Vec<OmittedTarget> = []
+    let list_opt = root.get("omitted")
+    match list_opt {
+        .None => return omitted,
+        .Some(list) => {
+            if !list.is_array() {
+                fail cov_invalid_field_error(
+                    "Coverage data 'omitted' field must be a list",
+                    "The 'omitted' field is not a JSON array."
+                )
+            }
+            let i: u64 = 0
+            while i < list.len() {
+                let entry = match list.at(i) {
+                    .Some(e) => e,
+                    .None => {
+                        i += 1
+                        continue
+                    }
+                }
+                if !entry.is_object() {
+                    fail cov_invalid_field_error(
+                        "Invalid omitted entry",
+                        "An entry in the 'omitted' array is not a JSON object."
+                    )
+                }
+                for required in 0..3 {
+                    let field = if required == 0 { "file_id" } else if required == 1 { "path" } else { "reason" }
+                    if entry.get(field) is .None {
+                        let message = "[Error] Missing required field: ${field}\n  Cause: An omitted entry does not contain a '${field}' field.\n  Fix: Ensure the coverage data was generated by 'gd-tools coverage run'."
+                        fail CoveragePlanError.Message(message)
+                    }
+                }
+                let fid_node = match entry.get("file_id") {
+                    .Some(n) => n,
+                    .None => fail cov_missing_field_error("file_id")
+                }
+                let file_id = match fid_node.as_u64() {
+                    .Some(n) => n,
+                    .None => match fid_node.as_i64() {
+                        .Some(n) => {
+                            if n < 0 {
+                                fail cov_invalid_field_error(
+                                    "Invalid omitted entry",
+                                    "The 'file_id' of an omitted entry is not an integer: ${cov_i64_str(n)}."
+                                )
+                            }
+                            n.to_u64()
+                        },
+                        .None => fail cov_invalid_field_error(
+                            "Invalid omitted entry",
+                            "The 'file_id' of an omitted entry is not an integer: ${cov_version_text(fid_node)}."
+                        )
+                    }
+                }
+                let path = match entry.get("path") {
+                    .Some(n) => match n.as_str() {
+                        .Some(s) => s.clone(),
+                        .None => "None"
+                    },
+                    .None => ""
+                }
+                let reason = match entry.get("reason") {
+                    .Some(n) => match n.as_str() {
+                        .Some(s) => s.clone(),
+                        .None => "None"
+                    },
+                    .None => ""
+                }
+                let fix = match entry.get("fix") {
+                    .Some(n) => match n.as_str() {
+                        .Some(s) => s.clone(),
+                        .None => "None"
+                    },
+                    .None => ""
+                }
+                omitted.push(OmittedTarget {
+                    file_id: file_id,
+                    path: path,
+                    reason: reason,
+                    fix: fix
+                })
+                i += 1
+            }
+            return omitted
+        }
+    }
+}
+
+/// Validate an already-decoded coverage JSON text and build `CoverageData`.
+priv fn parse_coverage_payload(text: str) -> CoverageData fails { CoveragePlanError, std.json.Bad } {
+    let doc = std.json.Doc.parse(text)?
+    let root = doc.root()
+    if !root.is_object() {
+        fail cov_invalid_field_error(
+            "Coverage data must be a JSON object",
+            "The top-level JSON value is not an object."
+        )
+    }
+    let version_text = match root.get("version") {
+        .Some(v) => cov_version_text(v),
+        .None => "None"
+    }
+    let version_ok = match root.get("version") {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n == COVERAGE_DATA_VERSION,
+            .None => false
+        },
+        .None => false
+    }
+    if !version_ok {
+        let message = "[Error] Unsupported coverage data version: ${version_text}\n  Cause: Expected version 1, got ${version_text}.\n  Fix: Regenerate the coverage data with the current version of gd-tools."
+        fail CoveragePlanError.Message(message)
+    }
+    let files_node = match root.get("files") {
+        .Some(n) => n,
+        .None => fail cov_missing_field_error("files")
+    }
+    if !files_node.is_array() {
+        fail cov_invalid_field_error(
+            "Coverage data 'files' field must be a list",
+            "The 'files' field is not a JSON array."
+        )
+    }
+    let files: Vec<FileCoverage> = []
+    let i: u64 = 0
+    while i < files_node.len() {
+        let entry = match files_node.at(i) {
+            .Some(e) => e,
+            .None => {
+                i += 1
+                continue
+            }
+        }
+        if !entry.is_object() {
+            fail cov_invalid_field_error(
+                "Invalid coverage file entry",
+                "An entry in the 'files' array is not a JSON object."
+            )
+        }
+        let fid_node = match entry.get("file_id") {
+            .Some(n) => n,
+            .None => fail cov_missing_field_error("file_id")
+        }
+        let file_id = match fid_node.as_u64() {
+            .Some(n) => n,
+            .None => match fid_node.as_i64() {
+                .Some(n) => {
+                    if n < 0 {
+                        fail cov_invalid_field_error(
+                            "Coverage data file entry 'file_id' must be an integer",
+                            "The 'file_id' is not a non-negative integer."
+                        )
+                    }
+                    n.to_u64()
+                },
+                .None => fail cov_invalid_field_error(
+                    "Coverage data file entry 'file_id' must be an integer",
+                    "The 'file_id' is not an integer."
+                )
+            }
+        }
+        let hits_node = match entry.get("hits") {
+            .Some(n) => n,
+            .None => fail cov_missing_field_error("hits")
+        }
+        if !hits_node.is_object() {
+            fail cov_invalid_field_error(
+                "Coverage 'hits' field must be a dict",
+                "The 'hits' field is not a JSON object."
+            )
+        }
+        let hits = std.Map.new<str, i64>()
+        let fields = hits_node.fields()
+        loop {
+            match std.json.DocFields.next(mut fields, hits_node) {
+                .Some(field) => {
+                    let key = field.key_str().clone()
+                    let value = match field.value.as_i64() {
+                        .Some(n) => n,
+                        .None => match field.value.as_u64() {
+                            .Some(n) => n.to_i64(),
+                            .None => 0i64
+                        }
+                    }
+                    hits.insert(key, value)
+                },
+                .None => break
+            }
+        }
+        files.push(FileCoverage { file_id: file_id, hits: hits })
+        i += 1
+    }
+    let generated_at: Option<str> = match root.get("generated_at") {
+        .Some(v) => match v.as_str() {
+            .Some(s) => Option.Some(s.clone()),
+            .None => Option.None
+        },
+        .None => Option.None
+    }
+    let omitted = cov_read_omitted(root)?
+    return CoverageData {
+        version: COVERAGE_DATA_VERSION,
+        generated_at: generated_at,
+        files: files,
+        omitted: omitted
+    }
+}
+
+/// Read and validate a coverage data JSON file.
+priv fn read_coverage_json(path: str) -> CoverageData needs { std.sys.Fs } fails { CoveragePlanError, std.sys.IoError } {
+    if !std.sys.Fs.exists(path.clone())? {
+        let message = "[Error] Coverage data file not found: ${path}\n  Cause: The file does not exist at the specified path.\n  Fix: Ensure the coverage data file was generated by 'gd-tools coverage run' and the path is correct."
+        fail CoveragePlanError.Message(message)
+    }
+    let text = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        std.Malformed { .. } => {
+            let message = "[Error] Invalid JSON in coverage data file\n  Cause: Expecting value\n  Fix: Ensure the file is valid JSON generated by 'gd-tools coverage run'."
+            fail CoveragePlanError.Message(message)
+        },
+        _ => ?
+    }
+    return try {
+        parse_coverage_payload(text)?
+    } catch {
+        std.json.Bad { .. } => {
+            let message = "[Error] Invalid JSON in coverage data file\n  Cause: Expecting value\n  Fix: Ensure the file is valid JSON generated by 'gd-tools coverage run'."
+            fail CoveragePlanError.Message(message)
+        },
+        _ => ?
+    }
+}
+
+/// Serialize `CoverageData` in upstream's exact indent-2 key order, without
+/// a trailing newline (matching `json.dumps(indent=2)`).
+priv fn coverage_data_to_json(data: CoverageData) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"version\": ")
+    out.push_str(cov_u64_str(data.version))
+    out.push_str(",\n  \"generated_at\": ")
+    match data.generated_at {
+        .Some(ts) => out.push_str(cov_json_str(ts)),
+        .None => out.push_str("null")
+    }
+    out.push_str(",\n  \"files\": [")
+    for i in 0..data.files.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        let fc = data.files[i]
+        out.push_str("\n    {\n      \"file_id\": ")
+        out.push_str(cov_u64_str(fc.file_id))
+        out.push_str(",\n      \"hits\": {")
+        let keys = fc.hits.keys_view()
+        for k in 0..keys.len() {
+            if k > 0 {
+                out.push_str(",")
+            }
+            let key = keys[k].clone()
+            let count: i64 = match fc.hits.lookup(key.clone()) {
+                .Some(v) => v,
+                .None => 0
+            }
+            out.push_str("\n        ")
+            out.push_str(cov_json_str(key))
+            out.push_str(": ")
+            out.push_str(cov_i64_str(count))
+        }
+        if keys.len() > 0 {
+            out.push_str("\n      ")
+        }
+        out.push_str("}\n    }")
+    }
+    if data.files.len() > 0 {
+        out.push_str("\n  ")
+    }
+    out.push_str("]")
+    if data.omitted.len() > 0 {
+        out.push_str(",\n  \"omitted\": [")
+        for i in 0..data.omitted.len() {
+            if i > 0 {
+                out.push_str(",")
+            }
+            let target = data.omitted[i]
+            out.push_str("\n    {\n      \"file_id\": ")
+            out.push_str(cov_u64_str(target.file_id))
+            out.push_str(",\n      \"path\": ")
+            out.push_str(cov_json_str(target.path.clone()))
+            out.push_str(",\n      \"reason\": ")
+            out.push_str(cov_json_str(target.reason.clone()))
+            out.push_str(",\n      \"fix\": ")
+            out.push_str(cov_json_str(target.fix.clone()))
+            out.push_str("\n    }")
+        }
+        out.push_str("\n  ]")
+    }
+    out.push_str("\n}")
+    out.finish()
+}
+
+/// Atomically write `CoverageData` as JSON, returning the emitted text.
+priv fn write_coverage_json(data: CoverageData, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let body = coverage_data_to_json(data)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?
+    body
+}
+
+/// Merge multiple coverage data files (for parallel CI shards). Sums hit
+/// counts per `file_id`/`line_id` in first-seen insertion order, takes the
+/// first non-None `generated_at`, and deduplicates omitted targets.
+priv fn merge_coverage_data(paths: Vec<str>) -> CoverageData needs { std.sys.Fs } fails { CoveragePlanError, std.sys.IoError } {
+    if paths.is_empty() {
+        return CoverageData {
+            version: COVERAGE_DATA_VERSION,
+            generated_at: Option.None,
+            files: [],
+            omitted: []
+        }
+    }
+    let merged_files = std.Map.new<u64, std.Map<str, i64>>()
+    let generated_at: Option<str> = Option.None
+    let merged_omitted: Vec<OmittedTarget> = []
+    for i in 0..paths.len() {
+        let data = read_coverage_json(paths[i].clone())?
+        if generated_at is .None {
+            generated_at = data.generated_at
+        }
+        for j in 0..data.omitted.len() {
+            let omission = data.omitted[j].clone()
+            let seen = false
+            for k in 0..merged_omitted.len() {
+                let existing = merged_omitted[k]
+                if existing.file_id == omission.file_id
+                    && existing.path == omission.path
+                    && existing.reason == omission.reason
+                    && existing.fix == omission.fix {
+                    seen = true
+                    break
+                }
+            }
+            if !seen {
+                merged_omitted.push(omission)
+            }
+        }
+        for j in 0..data.files.len() {
+            let fc = data.files[j]
+            let hits = match merged_files.lookup(fc.file_id) {
+                .Some(existing) => existing,
+                .None => std.Map.new<str, i64>()
+            }
+            let keys = fc.hits.keys_view()
+            for k in 0..keys.len() {
+                let key = keys[k].clone()
+                let count: i64 = match fc.hits.lookup(key.clone()) {
+                    .Some(v) => v,
+                    .None => 0
+                }
+                let prev: i64 = match hits.lookup(key.clone()) {
+                    .Some(v) => v,
+                    .None => 0
+                }
+                hits.insert(key, prev + count)
+            }
+            merged_files.insert(fc.file_id, hits)
+        }
+    }
+    let result_files: Vec<FileCoverage> = []
+    let fids = merged_files.keys_view()
+    for i in 0..fids.len() {
+        let fid = fids[i]
+        let hits = match merged_files.lookup(fid) {
+            .Some(h) => h,
+            .None => std.Map.new<str, i64>()
+        }
+        result_files.push(FileCoverage { file_id: fid, hits: hits })
+    }
+    return CoverageData {
+        version: COVERAGE_DATA_VERSION,
+        generated_at: generated_at,
+        files: result_files,
+        omitted: merged_omitted
+    }
+}
+
+// --- Coverage computation (FR-4) ---
+
+/// Compute per-file line and branch metrics against a plan.
+priv fn compute_file_summary(file_plan: FilePlan, file_data: FileCoverage) -> FileSummary {
+    let line_to_max_hit = std.Map.new<u64, i64>()
+    let covered_branches: u64 = 0
+    let total_branches: u64 = 0
+    let uncovered_branches: Vec<u64> = []
+    let uncovered_branch_types: Vec<str> = []
+    for i in 0..file_plan.lines.len() {
+        let lp = file_plan.lines[i]
+        let key = cov_u64_str(lp.id)
+        let hit_count: i64 = match file_data.hits.lookup(key) {
+            .Some(v) => v,
+            .None => 0
+        }
+        let prev: i64 = match line_to_max_hit.lookup(lp.line) {
+            .Some(v) => v,
+            .None => 0
+        }
+        line_to_max_hit.insert(lp.line, if hit_count > prev { hit_count } else { prev })
+        if lp.type == "branch" {
+            total_branches += 1
+            if hit_count > 0 {
+                covered_branches += 1
+            } else {
+                uncovered_branches.push(lp.line)
+                let arm_type = match lp.branch_type {
+                    .Some(bt) => bt.clone(),
+                    .None => "unknown"
+                }
+                uncovered_branch_types.push(arm_type)
+            }
+        }
+    }
+    let covered_lines: u64 = 0
+    let uncovered_lines: Vec<u64> = []
+    let keys = line_to_max_hit.keys_view()
+    for i in 0..keys.len() {
+        let line = keys[i]
+        let hits = match line_to_max_hit.lookup(line) {
+            .Some(v) => v,
+            .None => 0
+        }
+        if hits > 0 {
+            covered_lines += 1
+        } else {
+            uncovered_lines.push(line)
+        }
+    }
+    uncovered_lines.sort()
+    let total_lines = line_to_max_hit.len()
+    let line_rate = if total_lines > 0 {
+        covered_lines.to_f64() / total_lines.to_f64()
+    } else {
+        0.0
+    }
+    let branch_rate = if total_branches > 0 {
+        covered_branches.to_f64() / total_branches.to_f64()
+    } else {
+        0.0
+    }
+    return FileSummary {
+        file_id: file_plan.file_id,
+        path: file_plan.path.clone(),
+        line_rate: line_rate,
+        branch_rate: branch_rate,
+        covered_lines: covered_lines,
+        total_lines: total_lines,
+        covered_branches: covered_branches,
+        total_branches: total_branches,
+        uncovered_lines: uncovered_lines,
+        uncovered_branches: uncovered_branches,
+        uncovered_branch_types: uncovered_branch_types
+    }
+}
+
+/// Compute one `FileSummary` per plan file, in plan order. Files absent from
+/// `data` are treated as zero hits.
+priv fn compute_file_summaries(plan: CoveragePlan, data: CoverageData) -> Vec<FileSummary> {
+    let coverage_by_id = std.Map.new<u64, FileCoverage>()
+    for i in 0..data.files.len() {
+        let fc = data.files[i]
+        coverage_by_id.insert(fc.file_id, fc.clone())
+    }
+    let summaries: Vec<FileSummary> = []
+    for i in 0..plan.files.len() {
+        let file_plan = plan.files[i]
+        let file_data = match coverage_by_id.lookup(file_plan.file_id) {
+            .Some(fc) => fc,
+            .None => FileCoverage {
+                file_id: file_plan.file_id,
+                hits: std.Map.new<str, i64>()
+            }
+        }
+        summaries.push(compute_file_summary(file_plan, file_data))
+    }
+    summaries
+}
+
+/// Aggregate overall coverage across file summaries. `exclude_ids` drops
+/// plan `file_id` values (used for the instrumented-set figure);
+/// `file_summaries` may be `.None` to compute them from `plan` and `data`.
+priv fn compute_summary(
+    plan: CoveragePlan,
+    data: CoverageData,
+    exclude_ids: Vec<u64>,
+    file_summaries: Option<Vec<FileSummary>>
+) -> CoverageSummary {
+    let summaries = match file_summaries {
+        .Some(s) => s,
+        .None => compute_file_summaries(plan, data)
+    }
+    let total_covered_lines: u64 = 0
+    let total_lines: u64 = 0
+    let total_covered_branches: u64 = 0
+    let total_branches: u64 = 0
+    for i in 0..summaries.len() {
+        let fs = summaries[i]
+        if exclude_ids.contains(fs.file_id) {
+            continue
+        }
+        total_covered_lines += fs.covered_lines
+        total_lines += fs.total_lines
+        total_covered_branches += fs.covered_branches
+        total_branches += fs.total_branches
+    }
+    let line_rate = if total_lines > 0 {
+        total_covered_lines.to_f64() / total_lines.to_f64()
+    } else {
+        0.0
+    }
+    let branch_rate = if total_branches > 0 {
+        total_covered_branches.to_f64() / total_branches.to_f64()
+    } else {
+        0.0
+    }
+    return CoverageSummary {
+        line_rate: line_rate,
+        branch_rate: branch_rate,
+        covered_lines: total_covered_lines,
+        total_lines: total_lines,
+        covered_branches: total_covered_branches,
+        total_branches: total_branches
+    }
+}
+
+/// Coalesce sorted, deduplicated line numbers into range tokens
+/// (e.g. `[1, 2, 3, 5, 6]` -> `["1-3", "5-6"]`).
+priv fn line_range_tokens(lines: Vec<u64>) -> Vec<str> {
+    let sorted_lines = lines.clone()
+    sorted_lines.sort()
+    let tokens: Vec<str> = []
+    let i: u64 = 0
+    while i < sorted_lines.len() {
+        if i > 0 && sorted_lines[i] == sorted_lines[i - 1] {
+            i += 1
+            continue
+        }
+        let start = sorted_lines[i]
+        let end = start
+        let j = i + 1
+        while j < sorted_lines.len() && sorted_lines[j] == end + 1 {
+            end = sorted_lines[j]
+            j += 1
+        }
+        if start == end {
+            tokens.push(cov_u64_str(start))
+        } else {
+            tokens.push("${cov_u64_str(start)}-${cov_u64_str(end)}")
+        }
+        i = j
+    }
+    tokens
+}
+
+/// Format line numbers as a human-readable range string.
+priv fn format_line_ranges(lines: Vec<u64>) -> str {
+    std.text.join(line_range_tokens(lines), ", ")
+}
+
+/// Build one compact uncovered summary for a file.
+priv fn build_uncovered_summary(fs: FileSummary) -> UncoveredSummary {
+    let ranges = line_range_tokens(fs.uncovered_lines.clone())
+    let branch_lines_set = std.Set.new<u64>()
+    for i in 0..fs.uncovered_branches.len() {
+        branch_lines_set.insert(fs.uncovered_branches[i])
+    }
+    let branch_lines: Vec<u64> = []
+    let bl_keys = branch_lines_set.items_view()
+    for i in 0..bl_keys.len() {
+        branch_lines.push(bl_keys[i])
+    }
+    branch_lines.sort()
+    let annotation = ""
+    if !branch_lines.is_empty() {
+        let parts: Vec<str> = []
+        for i in 0..branch_lines.len() {
+            parts.push(cov_u64_str(branch_lines[i]))
+        }
+        annotation = "[branch ${std.text.join(parts, ", ")}]"
+    }
+    let summary = fs.path.clone()
+    if !ranges.is_empty() {
+        summary = "${fs.path}: ${std.text.join(ranges.clone(), ", ")}"
+    }
+    if !annotation.is_empty() {
+        summary = "${summary} ${annotation}"
+    }
+    let branches: Vec<UncoveredBranch> = []
+    let count = if fs.uncovered_branches.len() > fs.uncovered_branch_types.len() {
+        fs.uncovered_branches.len()
+    } else {
+        fs.uncovered_branch_types.len()
+    }
+    for i in 0..count {
+        let line = if i < fs.uncovered_branches.len() { fs.uncovered_branches[i] } else { 0 }
+        let arm_type = if i < fs.uncovered_branch_types.len() { fs.uncovered_branch_types[i].clone() } else { "unknown" }
+        branches.push(UncoveredBranch {
+            line: line,
+            r#type: branch_type_display(arm_type)
+        })
+    }
+    return UncoveredSummary {
+        path: fs.path.clone(),
+        uncovered_lines: std.text.join(ranges.clone(), ", "),
+        uncovered_line_ranges: ranges,
+        uncovered_branches: branches,
+        branch_annotation: annotation.clone(),
+        summary: summary
+    }
+}
+
+/// Build compact uncovered summaries sorted by path, omitting fully covered files.
+priv fn build_uncovered_summaries(file_summaries: Vec<FileSummary>) -> Vec<UncoveredSummary> {
+    let summaries: Vec<UncoveredSummary> = []
+    for i in 0..file_summaries.len() {
+        let fs = file_summaries[i]
+        if !fs.uncovered_lines.is_empty() || !fs.uncovered_branches.is_empty() {
+            summaries.push(build_uncovered_summary(fs))
+        }
+    }
+    summaries.sort_by(|a: UncoveredSummary, b: UncoveredSummary| -> std.Ordering {
+        if a.path < b.path { return std.Ordering.Less }
+        if a.path > b.path { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    summaries
+}
+
+/// Render plain-text uncovered panels (the Rich panel equivalent for text
+/// consumers), excluding fully covered files.
+priv fn render_uncovered_panels(file_summaries: Vec<FileSummary>, plan: CoveragePlan) -> str {
+    let by_id = std.Map.new<u64, FilePlan>()
+    for i in 0..plan.files.len() {
+        let fp = plan.files[i]
+        by_id.insert(fp.file_id, fp.clone())
+    }
+    let out = std.text.Builder.new()
+    for i in 0..file_summaries.len() {
+        let fs = file_summaries[i]
+        if fs.uncovered_lines.is_empty() && fs.uncovered_branches.is_empty() {
+            continue
+        }
+        let parts: Vec<str> = []
+        if !fs.uncovered_lines.is_empty() {
+            parts.push("Uncovered lines: ${format_line_ranges(fs.uncovered_lines.clone())}")
+        }
+        if !fs.uncovered_branches.is_empty() {
+            let branch_parts: Vec<str> = []
+            let count = if fs.uncovered_branches.len() > fs.uncovered_branch_types.len() {
+                fs.uncovered_branches.len()
+            } else {
+                fs.uncovered_branch_types.len()
+            }
+            for k in 0..count {
+                let line = if k < fs.uncovered_branches.len() { fs.uncovered_branches[k] } else { 0 }
+                let arm_type = if k < fs.uncovered_branch_types.len() { fs.uncovered_branch_types[k].clone() } else { "unknown" }
+                branch_parts.push("${cov_u64_str(line)} (${branch_type_display(arm_type)})")
+            }
+            parts.push("Uncovered branches: ${std.text.join(branch_parts, ", ")}")
+        }
+        out.push_str("+")
+        for _ in 0..fs.path.len() + 4 {
+            out.push_str("-")
+        }
+        out.push_str("+\n| ${fs.path} |\n+")
+        for _ in 0..fs.path.len() + 4 {
+            out.push_str("-")
+        }
+        out.push_str("+\n")
+        for k in 0..parts.len() {
+            out.push_str("${parts[k]}\n")
+        }
+    }
+    out.finish()
+}
+
+/// Render GitHub Actions workflow commands for uncovered files and gate failure.
+priv fn render_github_actions_annotations(
+    summary: CoverageSummary,
+    file_summaries: Vec<FileSummary>,
+    min_percent: Option<i64>,
+    gate_failed: bool
+) -> str {
+    let threshold = match min_percent {
+        .Some(p) => p,
+        .None => return ""
+    }
+    let out = std.text.Builder.new()
+    if gate_failed {
+        let pct = std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)
+        let message = "Total coverage ${pct}% is below minimum ${cov_i64_str(threshold)}%"
+        out.push_str("::error title=Coverage gate::${escape_gh_message_data(message)}\n")
+    }
+    let sorted = file_summaries.clone()
+    sorted.sort_by(|a: FileSummary, b: FileSummary| -> std.Ordering {
+        if a.path < b.path { return std.Ordering.Less }
+        if a.path > b.path { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    let emitted: u64 = 0
+    for i in 0..sorted.len() {
+        let fs = sorted[i]
+        let pct = std.text.fmt_f64_fixed(fs.line_rate * 100.0, 1)
+        if fs.line_rate * 100.0 < threshold.to_f64() {
+            let repo_path = std.text.replace(res_path_to_repo_path(fs.path.clone()), "\\", "/")
+            let prop = escape_gh_property(repo_path)
+            let message = "Coverage ${pct}% below minimum ${cov_i64_str(threshold)}%"
+            out.push_str("::warning file=${prop}::${escape_gh_message_data(message)}\n")
+            emitted += 1
+        }
+    }
+    if emitted == 0 && !gate_failed {
+        return ""
+    }
+    out.finish()
+}
