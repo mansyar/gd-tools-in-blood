@@ -1,0 +1,56 @@
+namespace gdtools;
+
+// Unit tests for the `gdtools coverage` CLI group (FR-6, AC-6).
+
+test "coverage arg parser handles repeated options, attached values, and positionals" {
+    let parsed = cov_parse_args(
+        ["--report-format", "text,json", "--report-format=html", "--html-open", "a.json", "--", "--b.json"],
+        [],
+        ["--html-open", "--compact"],
+        ["--report-format"]
+    )
+    assert parsed.error is .None
+    assert cov_opt_get(parsed.clone(), "--report-format") is .Some("html")
+    let formats = cov_opt_all(parsed.clone(), "--report-format")
+    assert formats.len() == 2
+    assert formats[0] == "text,json"
+    assert formats[1] == "html"
+    assert cov_has_flag(parsed.clone(), "--html-open")
+    assert !cov_has_flag(parsed.clone(), "--compact")
+    assert parsed.positional.len() == 2
+    assert parsed.positional[0] == "a.json"
+    assert parsed.positional[1] == "--b.json"
+}
+
+test "coverage arg parser reports unknown options and missing values" {
+    let unknown = cov_parse_args(["--nope"], ["--base"], ["--compact"], [])
+    assert unknown.error is .Some("No such option: --nope")
+    let missing = cov_parse_args(["--base"], ["--base"], [], [])
+    assert missing.error is .Some("Option '--base' requires an argument.")
+    let with_value = cov_parse_args(["--compact=1"], [], ["--compact"], [])
+    assert with_value.error is .Some("Option '--compact' does not take a value.")
+}
+
+test "coverage help texts list every subcommand and option" {
+    let group = cov_help_text("coverage")
+    assert std.text.contains(group, "Coverage reporting commands.")
+    assert std.text.contains(group, "  diff           Compare current coverage against a baseline.")
+    assert std.text.contains(group, "  merge          Merge multiple coverage files.")
+    assert std.text.contains(group, "  report         Generate a coverage report.")
+    assert std.text.contains(group, "  save-baseline  Save the latest coverage run as the diff baseline.")
+    assert std.text.contains(group, "  show           Show coverage summary.")
+    assert !std.text.contains(group, "  run")
+
+    assert std.text.contains(cov_help_text("report"), "--report-format TEXT")
+    assert std.text.contains(cov_help_text("merge"), "[OPTIONS] [FILES]...")
+    assert std.text.contains(cov_help_text("show"), "--min-branch INTEGER")
+    assert std.text.contains(cov_help_text("save-baseline"), "Save the latest coverage run as the diff baseline.")
+    assert std.text.contains(cov_help_text("diff"), "--patch-fail-under FLOAT")
+}
+
+test "coverage usage errors match Click formatting" {
+    let text = cov_usage_text("report", "Invalid value for --report-format: 'xml'. Choose from: text, html, lcov, cobertura, json, github-actions.")
+    assert text == "Usage: python -m gd_tools coverage report [OPTIONS]\nTry 'python -m gd_tools coverage report --help' for help.\n\nError: Invalid value for --report-format: 'xml'. Choose from: text, html, lcov, cobertura, json, github-actions.\n"
+    let merge_text = cov_usage_text("merge", "Missing argument '[FILES]'.")
+    assert std.text.starts_with(merge_text, "Usage: python -m gd_tools coverage merge [OPTIONS] [FILES]...\nTry 'python -m gd_tools coverage merge --help' for help.\n\nError: Missing argument '[FILES]'.\n")
+}
