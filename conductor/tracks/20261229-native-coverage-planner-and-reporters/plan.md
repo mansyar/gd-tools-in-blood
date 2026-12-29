@@ -14,7 +14,7 @@
 - **Covers:** FR-11, NFR-2, AC-1
 - **Touches:** `compat/fixtures/coverage/`, `compat/goldens/coverage_additive/`, `compat/tests/test_coverage_additive_vectors.py`
 - **Verification:** `compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P1.T1: Inventory frozen coverage goldens** — covers: FR-11, AC-1
   - [x] **P1.T1.1: Confirm 13 `compat/goldens/coverage/plans/*.json` and `baseline.json` hashes remain unchanged**
@@ -25,6 +25,10 @@
 - [x] **P1.T3: Add opt-in additive vector test module** — covers: FR-11, NFR-2
   - [x] **P1.T3.1: Gate Blood comparisons on `GDTOOLS_NATIVE_COMPARE=1` so baseline verification stays green during earlier phases**
   - [x] **P1.T3.2: Cover planner, report formats, coverage CLI subcommands, diff/patch, and live Godot collector paths**
+**Result:** verified
+**Checkpoint:** ebf216f
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-1.md
+
 
 ## Phase 2: `[coverage]` Config, CLI Flag Surface & Validation Rules
 
@@ -33,7 +37,7 @@
 - **Covers:** FR-1, FR-9, NFR-2, AC-2, AC-9
 - **Touches:** `blood/packages/gdtools/config_schema.blood`, `blood/packages/gdtools/config_tests.blood`, `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_validation_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P2.T1: Implement `[coverage]` config schema** — covers: FR-1, AC-2
   - [x] **P2.T1.1: Model `enabled`, `min_percent`, `format`, `output_dir`, `exclude`, `test_dirs` with `extra="forbid"`**
@@ -47,6 +51,10 @@
   - [x] **P2.T3.1: Mirror PRE_CONFIG/POST_CONFIG/PRE_DISPATCH exclusivity with `--watch`/`--changed` and coverage addon gate**
   - [x] **P2.T3.2: Preserve upstream `Error: ` prefix and first-violation-wins ordering**
   - [x] **P2.T3.3: Add validation rule tests**
+**Result:** verified
+**Checkpoint:** 901788f
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-2.md
+
 
 ## Phase 3: Static Coverage Plan Generator & Instrument Cache
 
@@ -55,7 +63,7 @@
 - **Covers:** FR-2, AC-1
 - **Touches:** `blood/packages/gdtools/coverage_plan.blood`, `blood/packages/gdtools/coverage_plan_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P3.T1: Implement plan JSON schema and versioned cache** — covers: FR-2, AC-1
   - [x] **P3.T1.1: Implement `generate_plan`, `write_plan_json`, `read_plan_json`, `parse_plan_payload` with `PLAN_VERSION = 10` and `INSTRUMENT_CACHE_VERSION = 1`**
@@ -68,6 +76,10 @@
 - [x] **P3.T3: Implement threshold-gated parallel planning and unit tests** — covers: FR-2, NFR-6
   - [x] **P3.T3.1: Dispatch process workers only at ≥4 files and ≥32 KiB with `min(8, cpu_count or 1)` workers**
   - [x] **P3.T3.2: Add Blood unit tests for cache invalidation, malformed sources, and empty projects**
+**Result:** verified
+**Checkpoint:** 47fc6ad
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-3.md
+
 
 ## Phase 4: Coverage Data Model & Six Report Formats
 
@@ -76,7 +88,7 @@
 - **Covers:** FR-4, FR-5, NFR-5, AC-5
 - **Touches:** `blood/packages/gdtools/coverage_data.blood`, `blood/packages/gdtools/coverage_data_tests.blood`, `blood/packages/gdtools/coverage_report.blood`, `blood/packages/gdtools/coverage_report_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P4.T1: Implement coverage JSON parsing, merging, and summaries** — covers: FR-4, NFR-5
   - [x] **P4.T1.1: Implement `parse_coverage_payload`, `read_coverage_json`, `write_coverage_json`, `merge_coverage_data`**
@@ -87,6 +99,10 @@
   - [x] **P4.T2.2: Implement `--report-format` repeatable/comma-separated parsing, deprecated `--format` alias, and conflict/empty/unknown errors**
   - [x] **P4.T2.3: Implement uncovered panels, GitHub Actions annotations, and `--html-open` gated on interactive stdout**
   - [x] **P4.T2.4: Implement `--min`/`--min-branch` threshold footer and pass/fail return codes**
+**Result:** verified
+**Checkpoint:** 1da9634
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-4.md
+
 
 ## Phase 5: Test & Check Stage Runtime Coverage Collection
 
@@ -95,7 +111,7 @@
 - **Covers:** FR-3, NFR-2, AC-3, AC-4
 - **Touches:** `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_command_tests.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `blood/packages/gdtools/test_orchestrator_tests.blood`, `blood/packages/gdtools/test_process.blood`, `blood/packages/gdtools/test_process_tests.blood`, `blood/packages/gdtools/test_io.blood`, `blood/packages/gdtools/test_io_tests.blood`, `blood/packages/gdtools/test_protocol.blood`, `blood/packages/gdtools/test_protocol_tests.blood`, `blood/packages/gdtools/test_results.blood`, `blood/packages/gdtools/test_results_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P5.T1: Generate and propagate coverage plan/output env** — covers: FR-3
   - [x] **P5.T1.1: Generate instrumented plan before suite dispatch and set `GD_TOOLS_COVERAGE_PLAN`, `GD_TOOLS_COVERAGE_OUTPUT`, `GD_TOOLS_NATIVE_COVERAGE` in isolated and batched workers**
@@ -107,6 +123,10 @@
 - [x] **P5.T3: Wire `check --coverage` and add Blood/oracle tests** — covers: FR-3, FR-9, AC-4
   - [x] **P5.T3.1: Reuse test-stage collection in `check --coverage` with upstream failure semantics**
   - [x] **P5.T3.2: Add Blood unit tests for env propagation, addon gate, and threshold failures**
+**Result:** verified
+**Checkpoint:** abcdf70
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-5.md
+
 
 ## Phase 6: `gdtools coverage` Command Group & Diff/Patch
 
@@ -115,7 +135,7 @@
 - **Covers:** FR-6, FR-7, NFR-2, AC-6, AC-7
 - **Touches:** `blood/packages/gdtools/cli.blood`, `blood/packages/gdtools/coverage_command.blood`, `blood/packages/gdtools/coverage_command_tests.blood`, `blood/packages/gdtools/coverage_diff.blood`, `blood/packages/gdtools/coverage_diff_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P6.T1: Register `coverage` command group and basic subcommands** — covers: FR-6, AC-6
   - [x] **P6.T1.1: Register `coverage` in root CLI help and dispatch `report`, `merge`, `show`, `save-baseline`**
@@ -125,6 +145,10 @@
   - [x] **P6.T2.1: Compare current coverage with saved baseline (`--base`, `--show-lines`, `--report-format`, `--fail-on-regression`)**
   - [x] **P6.T2.2: Compute git merge-base/diff changed lines for `--patch` and enforce `--patch-fail-under` and `--patch-annotations`**
   - [x] **P6.T2.3: Emit exact upstream incompatibility errors and handle detached HEAD/merge-base failure**
+**Result:** verified
+**Checkpoint:** b7581a0
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-6.md
+
 
 ## Phase 7: Playtest Runner & Clean/Help Parity
 
@@ -133,7 +157,7 @@
 - **Covers:** FR-8, FR-10, AC-8, AC-10
 - **Touches:** `blood/packages/gdtools/coverage_playtest.blood`, `blood/packages/gdtools/coverage_playtest_tests.blood`, `blood/packages/gdtools/clean.blood`, `blood/packages/gdtools/cli_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P7.T1: Implement `coverage run` playtest** — covers: FR-8, AC-8
   - [x] **P7.T1.1: Resolve `--scene` or `run/main_scene` from `project.godot` and emit `[Error] No scene to playtest.` when absent**
@@ -142,6 +166,10 @@
 - [x] **P7.T2: Align `clean` and root help** — covers: FR-10, AC-10
   - [x] **P7.T2.1: Ensure `clean --cache`/`--all` inventory `.gd-tools/coverage` consistently with upstream targets**
   - [x] **P7.T2.2: Verify root `--help` advertises `coverage` and update CLI help tests**
+**Result:** verified
+**Checkpoint:** f107389
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-7.md
+
 
 ## Phase 8: Integrated Verification & Doc Sync
 
@@ -150,7 +178,7 @@
 - **Covers:** FR-11, FR-12, NFR-1, NFR-2, NFR-3, NFR-4, NFR-5, NFR-6, AC-1, AC-11, AC-12
 - **Touches:** `docs/native-coverage.md`, `docs/cli-contract.md`, `docs/native-test-runner.md`, `README.md`, `conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools && blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && blood build lintprobe.main -o .blood/bin/lintprobe && blood build formatprobe.main -o .blood/bin/formatprobe) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle`
-- **Status:** pending
+- **Status:** verified
 
 - [x] **P8.T1: Run full verification matrix and record evidence** — covers: FR-11, NFR-2, NFR-3, NFR-4, AC-11
   - [x] **P8.T1.1: Run the exact Phase 8 verification command and capture results in `verification/integrated.md`**
@@ -158,10 +186,6 @@
 - [x] **P8.T2: Sync documentation** — covers: FR-12, AC-12
   - [x] **P8.T2.1: Write `docs/native-coverage.md` describing planner, config, CLI, layout, caches, and verification**
   - [x] **P8.T2.2: Retire coverage-deferred notices in `docs/cli-contract.md`, `docs/native-test-runner.md`, and `README.md`**
-
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
-**Evidence:** conductor/tracks/<track-id>/verification/phase-<n>.md
--->
+**Checkpoint:** 1f2a78b
+**Evidence:** conductor/tracks/20261229-native-coverage-planner-and-reporters/verification/phase-8.md
