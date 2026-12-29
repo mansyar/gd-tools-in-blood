@@ -89,21 +89,24 @@ Tasks:
   ```bash
   (cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json
   ```
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `ca415a8`
+- **Evidence:** `conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/integrated.md`, `verification/phase-4.md`
 
 Tasks:
-- [ ] **P4.T1: Retire RM-19 and RM-21 in `conductor/roadmap.md`** — covers: FR-6, AC-7
-- [ ] **P4.T2: Run the exact Phase 4 verification command and capture results in `verification/integrated.md`** — covers: NFR-2, NFR-3, NFR-4, NFR-5, AC-8, AC-9, AC-10, AC-11
-- [ ] **P4.T3: Audit the track diff against RM-10's touch boundary and record the result in `verification/integrated.md`** — covers: NFR-2, AC-11, AC-12
+- [x] **P4.T1: Retire RM-19 and RM-21 in `conductor/roadmap.md`** — covers: FR-6, AC-7
+- [x] **P4.T2: Run the exact Phase 4 verification command and capture results in `verification/integrated.md`** — covers: NFR-2, NFR-3, NFR-4, NFR-5, AC-8, AC-9, AC-10, AC-11
+- [x] **P4.T3: Audit the track diff against RM-10's touch boundary and record the result in `verification/integrated.md`** — covers: NFR-2, AC-11, AC-12
 
 ## Result
 
-- **Status:** pending
+- **Status:** verified
 
 ## Checkpoint
 
-- **Commit:** pending
+- **Commit:** `ca415a8`
 
 ## Evidence
 
-- `verification/phase-1.md`, `verification/phase-2.md`, `verification/phase-3.md`, `verification/integrated.md`
+- `verification/phase-1.md`, `verification/phase-2.md`, `verification/phase-3.md`, `verification/phase-4.md`, `verification/integrated.md`

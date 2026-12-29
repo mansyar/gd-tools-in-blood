@@ -8,7 +8,7 @@
     "20261223-shared-cli-contract"
   ],
   "created_at": "2026-12-29T07:45:57Z",
-  "updated_at": "2026-12-29T16:00:00Z",
+  "updated_at": "2026-12-29T16:45:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261229-shared-cli-repr-and-discovery-parity",
@@ -16,11 +16,11 @@
   "base_sha": "f65120b33f6ac4798ef88b3c32cd4c445980f02b",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 3,
+    "phases_verified": 4,
     "tasks_total": 27,
-    "tasks_done": 24
+    "tasks_done": 27
   },
-  "last_checkpoint": "4c8ce3f",
+  "last_checkpoint": "ca415a8",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",
