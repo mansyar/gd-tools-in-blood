@@ -498,24 +498,14 @@ def _additive_specs() -> tuple[dict[str, Any], ...]:
             category="flag_validation",
             fixture=pass_fixture,
         ),
-        # Deferred flags remain unknown options with the exact Click wording.
-        _deferred_spec(
-            "cli_rm9a_deferred_coverage",
-            ["--json", "test", "--coverage"],
-            "--coverage is deferred to RM-10 and rejected as unknown.",
-            "--coverage",
-        ),
+        # The remaining deferred flag is still an unknown option with the
+        # exact Click wording (--coverage landed in RM-10, --changed in RM-9/RM-11
+        # option parsing; only --watch remains deferred to RM-11).
         _deferred_spec(
             "cli_rm9a_deferred_watch",
             ["--json", "test", "--watch"],
             "--watch is deferred to RM-11 and rejected as unknown.",
             "--watch",
-        ),
-        _deferred_spec(
-            "cli_rm9a_deferred_changed",
-            ["--json", "test", "--changed"],
-            "--changed is deferred to RM-11 and rejected as unknown.",
-            "--changed",
         ),
         # RM-9b: shard selection (valid, empty, and invalid forms).
         _spec(
@@ -929,7 +919,7 @@ class AdditiveOracleVectorTests(unittest.TestCase):
             if specs[vector["id"]]["category"] == "flag_validation"
             and "native_expected" in specs[vector["id"]]
         ]
-        self.assertEqual(len(deferred), 3)
+        self.assertEqual(len(deferred), 1)
         for vector in deferred:
             expected = specs[vector["id"]]["native_expected"]
             self.assertEqual(vector["expected"], expected)
