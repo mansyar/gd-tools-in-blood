@@ -1,0 +1,231 @@
+namespace gdtools;
+
+// Phase 4 data-model coverage: JSON round-tripping, merging, summaries,
+// omitted targets, line ranges, uncovered panels, and GH annotations.
+
+priv fn additive_file(name: str, rel: str) -> str
+needs { std.sys.Fs }
+fails { std.sys.IoError, std.Malformed, std.json.Bad, CoveragePlanError } {
+    let text = coverage_read("../compat/goldens/coverage_additive/${name}.json")?
+    let doc = std.json.Doc.parse(text)?
+    let root = doc.root()
+    let capture = match root.get("capture") {
+        .Some(v) => v,
+        .None => fail CoveragePlanError.Message("golden missing capture")
+    }
+    let files = match capture.get("files") {
+        .Some(v) => v,
+        .None => fail CoveragePlanError.Message("golden missing files")
+    }
+    match files.get(rel) {
+        .Some(v) => match v.as_str() {
+            .Some(s) => s.clone(),
+            .None => fail CoveragePlanError.Message("golden file is not a string: ${rel}")
+        },
+        .None => fail CoveragePlanError.Message("golden missing file: ${rel}")
+    }
+}
+
+priv fn basic_plan() -> CoveragePlan
+needs { std.sys.Fs }
+fails { std.sys.IoError, std.Malformed, std.json.Bad, CoveragePlanError } {
+    return parse_plan_payload(additive_file("report_text", ".gd-tools/coverage/plan.json")?)?
+}
+
+priv fn basic_data() -> CoverageData
+needs { std.sys.Fs }
+fails { std.sys.IoError, std.Malformed, std.json.Bad, CoveragePlanError } {
+    return parse_coverage_payload(additive_file("report_text", ".gd-tools/coverage/coverage.json")?)?
+}
+
+test "parse and serialize empty coverage payloads" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let empty = parse_coverage_payload("{\"version\":1,\"files\":[]}")?
+        assert empty.version == COVERAGE_DATA_VERSION
+        assert empty.generated_at is .None
+        assert empty.files.is_empty()
+        assert empty.omitted.is_empty()
+        assert coverage_data_to_json(empty) == "{\n  \"version\": 1,\n  \"generated_at\": null,\n  \"files\": []\n}"
+        assert merge_coverage_data([])?.files.is_empty()
+    }
+}
+
+test "parse rejects duplicate and corrupt coverage payloads" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let bad_version = try {
+            parse_coverage_payload("{\"version\":2,\"files\":[]}")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Unsupported coverage data version"),
+            _ => ?
+        }
+        assert bad_version
+
+        let missing_files = try {
+            parse_coverage_payload("{\"version\":1}")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Missing required field: files"),
+            _ => ?
+        }
+        assert missing_files
+
+        let not_object = try {
+            parse_coverage_payload("[]")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Coverage data must be a JSON object"),
+            _ => ?
+        }
+        assert not_object
+
+        let bad_entry = try {
+            parse_coverage_payload("{\"version\":1,\"files\":[{\"file_id\":0}]}")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Missing required field: hits"),
+            _ => ?
+        }
+        assert bad_entry
+
+        let bad_omitted = try {
+            parse_coverage_payload("{\"version\":1,\"files\":[],\"omitted\":[{\"file_id\":0}]}")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "An omitted entry does not contain"),
+            _ => ?
+        }
+        assert bad_omitted
+
+        let bad_hits = try {
+            parse_coverage_payload("{\"version\":1,\"files\":[{\"file_id\":0,\"hits\":[]}]}")?
+            false
+        } catch {
+            CoveragePlanError.Message(msg) => std.text.contains(msg, "Coverage 'hits' field must be a dict"),
+            _ => ?
+        }
+        assert bad_hits
+    }
+}
+
+test "coverage data parses additive golden JSON and round-trips stably" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let expected = additive_file("report_text", ".gd-tools/coverage/coverage.json")?
+        let data = parse_coverage_payload(expected.clone())?
+        assert data.version == 1
+        assert data.generated_at is .Some("2026-01-01T00:00:00+00:00")
+        assert data.files.len() == 1
+        assert data.files[0].file_id == 0
+        assert data.files[0].hits.len() == 14
+        let body = coverage_data_to_json(data)
+        assert coverage_data_to_json(parse_coverage_payload(body.clone())?) == body
+    }
+}
+
+test "read_coverage_json reports missing and invalid files" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cov-data")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let missing = std.path.join(tmp.path(), "missing.json")
+        let missing_msg = try {
+            read_coverage_json(missing)?
+            ""
+        } catch {
+            CoveragePlanError.Message(msg) => msg,
+            _ => ?
+        }
+        assert std.text.contains(missing_msg, "Coverage data file not found")
+
+        let corrupt = coverage_write(tmp.path(), "corrupt.json", "{not json")?
+        let corrupt_msg = try {
+            read_coverage_json(corrupt)?
+            ""
+        } catch {
+            CoveragePlanError.Message(msg) => msg,
+            _ => ?
+        }
+        assert std.text.contains(corrupt_msg, "Invalid JSON in coverage data file")
+    }
+}
+
+test "merge_coverage_data sums hits, preserves omission, and dedupes" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cov-merge")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let a = coverage_write(tmp.path(), "a.json", "{\"version\":1,\"generated_at\":\"t1\",\"files\":[{\"file_id\":0,\"hits\":{\"1\":2,\"2\":3}}],\"omitted\":[{\"file_id\":1,\"path\":\"res://b.gd\",\"reason\":\"skip\",\"fix\":\"fix\"}]}")?
+        let b = coverage_write(tmp.path(), "b.json", "{\"version\":1,\"generated_at\":\"t2\",\"files\":[{\"file_id\":0,\"hits\":{\"2\":4,\"3\":1}},{\"file_id\":2,\"hits\":{\"5\":7}}],\"omitted\":[{\"file_id\":1,\"path\":\"res://b.gd\",\"reason\":\"skip\",\"fix\":\"fix\"},{\"file_id\":3,\"path\":\"res://c.gd\",\"reason\":\"bad\",\"fix\":\"\"}]}")?
+        let merged = merge_coverage_data([a, b])?
+        assert merged.generated_at is .Some("t1")
+        assert merged.files.len() == 2
+        assert merged.omitted.len() == 2
+        let f0 = merged.files[0]
+        assert f0.file_id == 0
+        assert f0.hits.len() == 3
+        assert f0.hits.get("1")? == 2i64
+        assert f0.hits.get("2")? == 7i64
+        assert f0.hits.get("3")? == 1i64
+        let out = std.path.join(tmp.path(), "merged.json")
+        let body = write_coverage_json(merged, out)?
+        assert body.contains("\"hits\": {\n        \"1\": 2,\n        \"2\": 7,\n        \"3\": 1")
+        assert coverage_read(out)? == body
+    }
+}
+
+test "compute_summary and file summaries match additive golden report" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let fs = compute_file_summaries(plan.clone(), data.clone())
+        assert fs.len() == 2
+        assert fs[0].total_lines == 15
+        assert fs[1].total_lines == 4
+        let summary = compute_summary(plan.clone(), data.clone(), [], Option.Some(fs.clone()))
+        assert summary.total_lines == 19
+        assert summary.covered_lines == 7
+        assert summary.total_branches == 13
+        assert summary.covered_branches == 6
+        assert fs.len() == 2
+        assert fs[0].path == "res://scripts/player.gd"
+        assert fs[0].total_lines == 15
+        assert fs[0].uncovered_lines == [8, 9, 10, 12, 17, 18, 19, 22]
+        assert fs[1].path == "res://scripts/no_cover.gd"
+        assert fs[1].uncovered_branches == [8]
+        assert fs[1].uncovered_branch_types == ["if_true"]
+        let excluded = compute_summary(plan, data, [1], Option.None)
+        assert excluded.total_lines == 15
+        assert excluded.covered_lines == 7
+        assert excluded.total_branches == 12
+    }
+}
+
+test "line range tokens and uncovered summaries match upstream" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        assert std.text.join(line_range_tokens([5, 1, 3, 2, 8, 9, 10]), ", ") == "1-3, 5, 8-10"
+        assert format_line_ranges([8, 9, 10, 12, 17, 18, 19, 22]) == "8-10, 12, 17-19, 22"
+        assert format_line_ranges([]) == ""
+        let fs = compute_file_summaries(basic_plan()?, basic_data()?)
+        let uncovered = build_uncovered_summaries(fs.clone())
+        assert uncovered.len() == 2
+        assert uncovered[0].path == "res://scripts/no_cover.gd"
+        assert uncovered[0].uncovered_line_ranges == ["5", "8-10"]
+        assert uncovered[0].branch_annotation == "[branch 8]"
+        assert uncovered[0].summary == "res://scripts/no_cover.gd: 5, 8-10 [branch 8]"
+        assert uncovered[1].path == "res://scripts/player.gd"
+        assert uncovered[1].summary == "res://scripts/player.gd: 8-10, 12, 17-19, 22 [branch 8, 10, 12, 17, 19, 21]"
+        let panels = render_uncovered_panels(fs, basic_plan()?)
+        assert std.text.contains(panels, "res://scripts/no_cover.gd")
+        assert std.text.contains(panels, "Uncovered branches: 8 (if)")
+    }
+}
+
+test "github actions annotations escape and sort deterministically" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let plan = basic_plan()?
+        let data = basic_data()?
+        let fs = compute_file_summaries(plan, data)
+        let summary = compute_summary(plan, data.clone(), [], Option.Some(fs.clone()))
+        assert render_github_actions_annotations(summary, fs.clone(), Option.None, false) == ""
+        let annotations = render_github_actions_annotations(summary, fs, Option.Some(50i64), true)
+        assert annotations == "::error title=Coverage gate::Total coverage 36.8%25 is below minimum 50%25\n::warning file=scripts/no_cover.gd::Coverage 0.0%25 below minimum 50%25\n::warning file=scripts/player.gd::Coverage 46.7%25 below minimum 50%25\n"
+    }
+}
