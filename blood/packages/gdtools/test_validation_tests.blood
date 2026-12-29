@@ -455,3 +455,131 @@ test "RM-9b watch flag from the parser reaches PRE_CONFIG rules" {
         "--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern."
     )
 }
+
+test "coverage flags wire declarative rules in first-violation-wins order" {
+    let combined = parse_test_leaf_args(.None, false, false, ["--changed", "--watch", "--coverage", "--min", "75", "--show-uncovered"], false)
+    let options = match combined {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(.None, false, false, false)
+    }
+    let state = test_flag_state_from_options(options)
+    val_check_bool(state.coverage)
+    val_check_bool(state.min_coverage)
+    val_check_bool(state.show_uncovered)
+    val_check_bool(state.changed)
+    val_check_bool(state.watch)
+    val_check_bool(!state.base)
+    val_check_str(
+        validate_test_flags(state.clone(), TestRuleStage.PreConfig, "").errors[0].clone().message,
+        "--changed and --watch cannot be combined; --watch already selects suites per change."
+    )
+
+    // `--base` without `--changed` loses to `--changed`/`--watch` in table order.
+    let base_outcome = parse_test_leaf_args(.None, false, false, ["--base", "main", "--watch"], false)
+    let base_options = match base_outcome {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(.None, false, false, false)
+    }
+    let base_state = test_flag_state_from_options(base_options)
+    val_check_bool(base_state.base)
+    val_check_str(
+        validate_test_flags(base_state, TestRuleStage.PreConfig, "").errors[0].clone().message,
+        "--base requires --changed."
+    )
+
+    let warned = parse_test_leaf_args(.None, false, false, ["--min", "80", "--show-uncovered"], false)
+    let warned_options = match warned {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(.None, false, false, false)
+    }
+    let warnings = validate_test_flags(test_flag_state_from_options(warned_options), TestRuleStage.PostConfig, "").warnings
+    val_check_eq(warnings.len(), 2)
+    val_check_str(warnings[0].clone(), "--min is only valid with --coverage; ignoring.")
+    val_check_str(warnings[1].clone(), "--show-uncovered is only valid with --coverage; ignoring.")
+
+    // Upstream uses `bool(FlagState.min)`, so `--min 0` is treated as unset.
+    let zero = parse_test_leaf_args(.None, false, false, ["--min", "0", "--show-uncovered"], false)
+    let zero_options = match zero {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(.None, false, false, false)
+    }
+    let zero_warnings = validate_test_flags(test_flag_state_from_options(zero_options), TestRuleStage.PostConfig, "").warnings
+    val_check_eq(zero_warnings.len(), 1)
+    val_check_str(zero_warnings[0].clone(), "--show-uncovered is only valid with --coverage; ignoring.")
+}
+
+test "coverage settings resolve CLI values over config defaults" {
+    let config = match validation_config("[coverage]\nenabled = true\nmin_percent = 70\nformat = \"lcov\"\noutput_dir = \"build/cov\"\nexclude = [\"vendor\"]\ntest_dirs = [\"spec\"]\n") {
+        .Some(value) => value.clone(),
+        .None => default_config()
+    }
+    let defaults = resolve_effective_coverage(config.clone(), empty_test_options(.None, false, false, false))
+    val_check_bool(defaults.enabled)
+    val_check_eq(defaults.min_percent, 70)
+    val_check_str(defaults.format, "lcov")
+    val_check_str(defaults.output_dir, "build/cov")
+    val_check_eq(defaults.exclude.len(), 1)
+    val_check_str(defaults.exclude[0].clone(), "vendor")
+    val_check_str(defaults.test_dirs[0].clone(), "spec")
+    val_check_bool(!defaults.no_cache)
+
+    let outcome = parse_test_leaf_args(.None, false, false, ["--coverage", "--min", "85", "--min-branch", "60", "--show-uncovered", "--no-coverage-cache"], false)
+    let options = match outcome {
+        TestParseOutcome.Parsed { options } => options.clone(),
+        _ => empty_test_options(.None, false, false, false)
+    }
+    let resolved = resolve_effective_coverage(config, options)
+    val_check_bool(resolved.enabled)
+    val_check_eq(resolved.min_percent, 85)
+    val_check_eq(resolved.min_branch_percent.unwrap_or(0), 60)
+    val_check_bool(resolved.show_uncovered)
+    val_check_bool(resolved.no_cache)
+    val_check_str(resolved.format, "lcov")
+
+    let fallback = resolve_effective_coverage(default_config(), empty_test_options(.None, false, false, false))
+    val_check_bool(!fallback.enabled)
+    val_check_eq(fallback.min_percent, 0)
+    val_check_str(fallback.format, "html")
+    val_check_str(fallback.output_dir, ".gd-tools/coverage")
+    val_check_eq(fallback.exclude.len(), 4)
+    val_check_eq(fallback.test_dirs.len(), 2)
+}
+
+test "coverage addon gate emits upstream refusals in addon order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-gate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("project")?
+        std.sys.Fs.make_dir_all(root.clone())?
+
+        let missing = coverage_addon_gate_refusal(root.clone(), false)
+        val_check_str(
+            missing.unwrap_or(""),
+            "Error: Coverage addon version file not found (deployed version unknown, v${release_version()} installed). Run `gd-tools init` to deploy the addon. Aborted before running tests."
+        )
+        val_check_bool(coverage_addon_gate_refusal(root.clone(), true) is .None)
+
+        let cov_dir = std.path.join(root.clone(), "addons/gd-tools-coverage")
+        let test_dir = std.path.join(root.clone(), "addons/gd-tools-test")
+        std.sys.Fs.make_dir_all(cov_dir.clone())?
+        std.sys.Fs.make_dir_all(test_dir.clone())?
+        std.sys.write_text(std.path.join(cov_dir.clone(), "_version.txt"), "0.0.9\n")?
+        std.sys.write_text(std.path.join(test_dir.clone(), "_version.txt"), "${release_version()}\n")?
+        let stale = coverage_addon_gate_refusal(root.clone(), false)
+        val_check_str(
+            stale.unwrap_or(""),
+            "Error: Coverage addon is outdated (v0.0.9 deployed, v${release_version()} installed). Run `gd-tools init` to update. Aborted before running tests."
+        )
+
+        std.sys.write_text(std.path.join(cov_dir.clone(), "_version.txt"), "${release_version()}\n")?
+        std.sys.write_text(std.path.join(test_dir.clone(), "_version.txt"), "invalid\n")?
+        let stale_native = coverage_addon_gate_refusal(root.clone(), false)
+        val_check_str(
+            stale_native.unwrap_or(""),
+            "Error: Native test addon is outdated (vinvalid deployed, v${release_version()} installed). Run `gd-tools init` to update. Aborted before running tests."
+        )
+
+        std.sys.write_text(std.path.join(test_dir.clone(), "_version.txt"), "${release_version()}\n")?
+        val_check_bool(coverage_addon_gate_refusal(root.clone(), false) is .None)
+    }
+}

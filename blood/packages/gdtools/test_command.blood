@@ -455,6 +455,17 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     if pre_dispatch is .Some(code) {
         return TestSetupOutcome.Failed { code: code }
     }
+    if options.coverage {
+        let skip_update_check = (std.sys.Env.var("GD_TOOLS_NO_UPDATE_CHECK") ?? "") == "1"
+        let refusal = coverage_addon_gate_refusal(root.clone(), skip_update_check)
+        if refusal is .Some(message) {
+            write_stderr("${message.clone()}\n")
+            if root_json {
+                write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), command_error_entry("test", 2)))
+            }
+            return TestSetupOutcome.Failed { code: 2 }
+        }
+    }
     return TestSetupOutcome.Ready { root: root.clone(), config: config.clone(), settings: settings.clone(), godot: godot.clone() }
 }
 
