@@ -117,14 +117,14 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests -k coverage`
 - **Status:** pending
 
-- [ ] **P6.T1: Register `coverage` command group and basic subcommands** — covers: FR-6, AC-6
-  - [ ] **P6.T1.1: Register `coverage` in root CLI help and dispatch `report`, `merge`, `show`, `save-baseline`**
-  - [ ] **P6.T1.2: Match upstream option names, help text, stdout/stderr, and exit codes**
-  - [ ] **P6.T1.3: Add Blood unit tests for report/merge/show/baseline flows**
-- [ ] **P6.T2: Implement `coverage diff` and `diff --patch`** — covers: FR-7, AC-7
-  - [ ] **P6.T2.1: Compare current coverage with saved baseline (`--base`, `--show-lines`, `--report-format`, `--fail-on-regression`)**
-  - [ ] **P6.T2.2: Compute git merge-base/diff changed lines for `--patch` and enforce `--patch-fail-under` and `--patch-annotations`**
-  - [ ] **P6.T2.3: Emit exact upstream incompatibility errors and handle detached HEAD/merge-base failure**
+- [x] **P6.T1: Register `coverage` command group and basic subcommands** — covers: FR-6, AC-6
+  - [x] **P6.T1.1: Register `coverage` in root CLI help and dispatch `report`, `merge`, `show`, `save-baseline`**
+  - [x] **P6.T1.2: Match upstream option names, help text, stdout/stderr, and exit codes**
+  - [x] **P6.T1.3: Add Blood unit tests for report/merge/show/baseline flows**
+- [x] **P6.T2: Implement `coverage diff` and `diff --patch`** — covers: FR-7, AC-7
+  - [x] **P6.T2.1: Compare current coverage with saved baseline (`--base`, `--show-lines`, `--report-format`, `--fail-on-regression`)**
+  - [x] **P6.T2.2: Compute git merge-base/diff changed lines for `--patch` and enforce `--patch-fail-under` and `--patch-annotations`**
+  - [x] **P6.T2.3: Emit exact upstream incompatibility errors and handle detached HEAD/merge-base failure**
 
 ## Phase 7: Playtest Runner & Clean/Help Parity
 
