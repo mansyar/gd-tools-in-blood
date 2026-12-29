@@ -101,6 +101,27 @@ def oracle_environment(
     return env
 
 
+def _normalize_fixture_entry_order(work: Path) -> None:
+    """Recreate files in reverse name order per directory.
+
+    Upstream ``os.walk`` preserves raw ``readdir`` order, which the pinned
+    coverage goldens recorded on the author's filesystem (reverse-sorted file
+    names for the basic fixture). A fresh git checkout on another filesystem
+    (for example ext4 on CI) returns ascending creation order and would make
+    even the pinned Python oracle captures mismatch. Recreating file entries
+    in reverse name order preserves every byte and permission while making
+    directory entry order reproducible across filesystems.
+    """
+    for dirpath, _dirnames, filenames in os.walk(work):
+        for name in sorted(filenames, reverse=True):
+            path = Path(dirpath) / name
+            data = path.read_bytes()
+            mode = path.stat().st_mode
+            path.unlink()
+            path.write_bytes(data)
+            path.chmod(mode)
+
+
 def materialize_vector(
     root: Path,
     catalog: dict[str, Any],
@@ -110,6 +131,7 @@ def materialize_vector(
     """Copy a vector fixture into an isolated work directory."""
     fixture = root / catalog["fixtures_root"] / vector["fixture"]
     shutil.copytree(fixture, work, dirs_exist_ok=True)
+    _normalize_fixture_entry_order(work)
     for rel_path, content in vector.get("files", {}).items():
         target = work / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
