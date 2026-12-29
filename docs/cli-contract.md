@@ -240,8 +240,20 @@ Load and validation rules (matching the pinned Pydantic behavior):
 - Validation issues follow Pydantic model field order (`godot`, `test`,
   `lint`, `format`, `coverage`), independent of TOML declaration order;
   unknown keys are appended after section/field issues. `input_value` uses
-  Python `repr()` quote selection and escaping (`\\`, chosen quote, `\n`, `\r`,
-  `\t`, `\xNN` for other controls, raw non-ASCII).
+  pinned CPython `repr()` escaping over Unicode codepoints (`.chars()`):
+  - Quote selection is `'` unless the value contains `'` and does not contain
+    `"`, in which case `"`. `\\` and the chosen quote are escaped with a
+    backslash; `\t`, `\n`, and `\r` use their short forms.
+  - All other C0/C1 controls (`Cc`) and non-printable codepoints in U+00A0..U+00FF
+    use lowercase `\xNN`; other non-printable BMP codepoints use lowercase
+    `\uNNNN`; non-printable astral codepoints use lowercase `\UNNNNNNNN`.
+  - Printable Unicode (letters, marks, numbers, punctuation, symbols, and
+    U+0020 space) is emitted raw as UTF-8. Printability follows CPython
+    `str.isprintable()`, so U+00A0 NBSP is non-printable and escaped as
+    `\xa0`, while non-ASCII spaces such as U+2000 and U+3000 are likewise
+    escaped (`\u2000`, `\u3000`).
+  - The generated non-printable range table in `config_unicode.blood` covers
+    `Cc`, `Cf`, `Cs`, `Co`, `Cn`, `Zl`, and `Zp` without runtime Python or FFI.
 - Coercions: integers accept integral floats, booleans (true→1/false→0), and
   whitespace-trimmed integer strings; fractional floats and unparseable strings
   fail. Numbers accept integers, booleans, and numeric strings. Booleans accept
@@ -394,16 +406,21 @@ algorithm:
 - Symlinked directories are not followed for recursion (classification of the
   entry follows symlinks only to avoid treating links as files).
 
-Note on traversal order: production discovery uses `std.sys.Fs.list`, which on
-Linux returns entries name-sorted, so the public `discover_gd_files` API
-produces deterministic per-directory sorted-order traversal. The oracle
-baseline capture applies the same deterministic per-directory sort to `os.walk`
-directory and file entries, so committed goldens do not depend on host
-filesystem enumeration order. The unmodified Python source at runtime preserves
-raw `os.walk`/`os.scandir` listing order, so native output may still differ from
-the source on hosts whose enumeration is not name-sorted; this deterministic
-sorted-order divergence is tracked as Medium debt (FR-6/AC-4 partial, RM-21).
-Contents, exclusions, and dedup match all 20 oracle discovery cases.
+Note on traversal order (RM-21, accepted intentional divergence): production
+discovery uses `std.sys.Fs.list`, which on Linux returns entries name-sorted, so
+the public `discover_gd_files` API produces deterministic per-directory
+sorted-order traversal: files in name order within each directory, then
+subdirectories depth-first in name order. The oracle baseline capture applies
+the same deterministic per-directory sort to `os.walk` directory and file
+entries, so all 20 committed discovery cases and goldens match on contents,
+exclusions, and dedup without depending on host filesystem enumeration order.
+Raw `os.walk`/`os.scandir` enumeration order in the unmodified Python source at
+runtime is deliberately **not** reproduced; sorted-order traversal is the
+intended pure-Blood behavior on Linux, retiring RM-21 rather than tracking it
+as open debt. The additive discovery-order vector under
+`compat/fixtures/discovery_order/` and the Blood unit tests in
+`blood/packages/gdtools/discovery_order_tests.blood` pin this deterministic
+order and its hidden/ignored exclusion and dedup rules.
 
 ## Hidden `--smoke`
 
@@ -464,10 +481,12 @@ oracle suite (see divergences below for the remaining deferred surface).
 - **Linux-first; Windows deferred.** Linux is the authoritative platform and
   is what is verified. Windows path behavior is written with portable
   primitives in mind, but Windows runtime validation is deferred under RM-18.
-- **Discovery traversal order.** As described above, native lists entries in
-  sorted name order on Linux, matching the deterministic sorted-order oracle
-  baseline, versus raw `os.walk`/`os.scandir` order in the unmodified source at
-  runtime (RM-21); all 20 discovery cases' contents, exclusions, and dedup match.
+- **Discovery traversal order (RM-21, accepted intentional divergence).** As
+  described above, native lists entries in sorted name order on Linux, matching
+  the deterministic sorted-order oracle baseline; raw `os.walk`/`os.scandir`
+  order in the unmodified Python source at runtime is intentionally not
+  reproduced. All 20 discovery cases' contents, exclusions, and dedup match, and
+  the additive sorted-order vector pins the accepted behavior.
 - **Simplified human output.** Help text and human tables may be simpler where
   contract vectors use `exit_only`/`ignore`. All exact JSON, TOML, schema,
   envelope, error, and data payload surfaces are byte-compatible.

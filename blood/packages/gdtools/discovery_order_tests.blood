@@ -1,0 +1,149 @@
+namespace gdtools;
+
+/// Create parent directories for `file_path`, ignoring a missing parent.
+priv fn order_make_parent(file_path: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let parent = std.path.parent(file_path)?
+    std.sys.Fs.make_dir_all(parent)?
+}
+
+/// Create a fixture file below `work`, creating its parent directories.
+priv fn order_write(work: str, rel: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    order_make_parent(path.clone())?
+    std.sys.write_text(path, content)?
+}
+
+/// Assert an exact ordered file list.
+priv fn assert_order_files(actual: Vec<str>, expected: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("file count", actual.len(), expected.len())
+    for i in 0..expected.len() {
+        std.test.assert_eq("sorted file path", actual[i].clone(), expected[i].clone())
+    }
+}
+
+/// Build the mixed-case synthetic tree shared by the sorted-order tests.
+priv fn order_fixture_tree(work: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    // Deliberately write files in reverse of the sorted traversal order.
+    order_write(work.clone(), "search/z.gd", "extends Node\n")?
+    order_write(work.clone(), "search/a.gd", "extends Node\n")?
+    order_write(work.clone(), "search/Upper.GD", "extends Node\n")?
+    order_write(work.clone(), "search/Z.gd", "extends Node\n")?
+    order_write(work.clone(), "search/scene.tscn", "[gd_scene]\n")?
+    order_write(work.clone(), "search/shader.gdshader", "shader_type canvas_item;\n")?
+    order_write(work.clone(), "search/Mixed.GDSHADER", "shader_type canvas_item;\n")?
+    order_write(work.clone(), "search/beta/G.gd", "extends Node\n")?
+    order_write(work.clone(), "search/beta/Inner/H.gd", "extends Node\n")?
+    order_write(work.clone(), "search/alpha/d.gd", "extends Node\n")?
+    order_write(work.clone(), "search/alpha/D.gd", "extends Node\n")?
+    order_write(work.clone(), "search/Alpha/Inner/c.gd", "extends Node\n")?
+    order_write(work.clone(), "search/Alpha/Inner/C.gd", "extends Node\n")?
+    order_write(work.clone(), "search/Alpha/Inner/deep.tscn", "[gd_scene]\n")?
+    order_write(work.clone(), "search/Alpha/Inner/deep.gdshader", "shader_type canvas_item;\n")?
+    order_write(work.clone(), "search/Alpha/b.gd", "extends Node\n")?
+    order_write(work.clone(), "search/Alpha/B.gd", "extends Node\n")?
+    order_write(work.clone(), "search/.godot/cache.gd", "extends Node\n")?
+    order_write(work.clone(), "search/.git/hooks.gd", "extends Node\n")?
+    order_write(work.clone(), "search/.gd-tools/tool.gd", "extends Node\n")?
+    order_write(work.clone(), "search/addons/plugin.gd", "extends Node\n")?
+    order_write(work.clone(), "search/.gitignore", "ignored_by_gitignore.gd\n")?
+    order_write(work.clone(), "search/ignored_by_gitignore.gd", "extends Node\n")?
+}
+
+test "discovery_order mixed case sorted files then depth first directories" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        order_fixture_tree(work.clone())?
+        let found = discover_gd_files_in("search", Option.None, work.clone())
+        let expected: Vec<str> = [
+            "search/Upper.GD",
+            "search/Z.gd",
+            "search/a.gd",
+            "search/ignored_by_gitignore.gd",
+            "search/z.gd",
+            "search/Alpha/B.gd",
+            "search/Alpha/b.gd",
+            "search/Alpha/Inner/C.gd",
+            "search/Alpha/Inner/c.gd",
+            "search/alpha/D.gd",
+            "search/alpha/d.gd",
+            "search/beta/G.gd",
+            "search/beta/Inner/H.gd"
+        ]
+        assert_order_files(found, expected)
+    }
+}
+
+test "discovery_order hidden ignored and gitignore excluded or included" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        order_fixture_tree(work.clone())?
+        let defaults = discover_gd_files_in("search", Option.None, work.clone())
+        // .godot, .git, .gd-tools, and addons are pruned; .gitignore is not honored.
+        assert_order_files(defaults, [
+            "search/Upper.GD",
+            "search/Z.gd",
+            "search/a.gd",
+            "search/ignored_by_gitignore.gd",
+            "search/z.gd",
+            "search/Alpha/B.gd",
+            "search/Alpha/b.gd",
+            "search/Alpha/Inner/C.gd",
+            "search/Alpha/Inner/c.gd",
+            "search/alpha/D.gd",
+            "search/alpha/d.gd",
+            "search/beta/G.gd",
+            "search/beta/Inner/H.gd"
+        ])
+        let no_excludes: Option<Vec<str>> = Option.Some([])
+        let all = discover_gd_files_in("search", no_excludes, work.clone())
+        assert_order_files(all, [
+            "search/Upper.GD",
+            "search/Z.gd",
+            "search/a.gd",
+            "search/ignored_by_gitignore.gd",
+            "search/z.gd",
+            "search/.gd-tools/tool.gd",
+            "search/.git/hooks.gd",
+            "search/.godot/cache.gd",
+            "search/Alpha/B.gd",
+            "search/Alpha/b.gd",
+            "search/Alpha/Inner/C.gd",
+            "search/Alpha/Inner/c.gd",
+            "search/addons/plugin.gd",
+            "search/alpha/D.gd",
+            "search/alpha/d.gd",
+            "search/beta/G.gd",
+            "search/beta/Inner/H.gd"
+        ])
+    }
+}
+
+test "discovery_order many overlapping paths dedup first seen" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-discovery-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        order_fixture_tree(work.clone())?
+        let paths: Vec<str> = [
+            "search/Alpha",
+            "search/Alpha/Inner",
+            "search/alpha",
+            "search/Alpha",
+            "search/Alpha/B.gd"
+        ]
+        let found = discover_gd_files_many_in(paths, Option.None, work.clone())
+        let expected: Vec<str> = [
+            "search/Alpha/B.gd",
+            "search/Alpha/b.gd",
+            "search/Alpha/Inner/C.gd",
+            "search/Alpha/Inner/c.gd",
+            "search/alpha/D.gd",
+            "search/alpha/d.gd"
+        ]
+        assert_order_files(found, expected)
+    }
+}

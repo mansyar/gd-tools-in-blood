@@ -1,0 +1,7 @@
+bogus = "a\u00adb\u200b"
+
+[test]
+runtime = "it's \ufeff\ue000"
+
+[lint]
+extra = "x\u0085y\u3000z"

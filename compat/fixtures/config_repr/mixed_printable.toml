@@ -1,0 +1,2 @@
+[test]
+runtime = "café中😀\u00ad\u2028"

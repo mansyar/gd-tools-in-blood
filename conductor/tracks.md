@@ -16,3 +16,4 @@
 - [x] **Track: Implement persistent lint/format caches and parallel workers (RM-28 + RM-29)** — [20261228-lint-format-caches-and-parallel-workers](./archive/20261228-lint-format-caches-and-parallel-workers/index.md) — feature — medium
 - [x] **Track: Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)** — [20261228-test-runner-selection-ordering-artifacts](./archive/20261228-test-runner-selection-ordering-artifacts/index.md) — feature — high
 - [x] **Track: Implement native coverage planner, runtime collection, reporters, and CLI (RM-10)** — [20261229-native-coverage-planner-and-reporters](./archive/20261229-native-coverage-planner-and-reporters/index.md) — feature — high
+- [x] **Track: Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)** — [20261229-shared-cli-repr-and-discovery-parity](./archive/20261229-shared-cli-repr-and-discovery-parity/index.md) — bug — medium

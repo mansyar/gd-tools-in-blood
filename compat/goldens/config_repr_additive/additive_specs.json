@@ -1,0 +1,1256 @@
+[
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (--json config show)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (config show --json)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (--json config validate)",
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_root_validate"
+  }
+]

@@ -1,0 +1,1541 @@
+[
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\x00\\x01\\x07\\x08\\t\\n\\x0c', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\x00\\\\x01\\\\x07\\\\x08\\\\t\\\\n\\\\x0c', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\x00\\\\x01\\\\x07\\\\x08\\\\t\\\\n\\\\x0c', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\x00\\x01\\x07\\x08\\t\\n\\x0c', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_low (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u0000\\u0001\\u0007\\b\\t\\n\\f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_low_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\r\\x1b\\x1f\\x7f', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\r\\\\x1b\\\\x1f\\\\x7f', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\r\\\\x1b\\\\x1f\\\\x7f', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\r\\x1b\\x1f\\x7f', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c0_controls_high (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\r\\u001b\\u001f\\u007f\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c0_controls_high_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\x80b\\x85c\\x9fd', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\x80b\\\\x85c\\\\x9fd', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\x80b\\\\x85c\\\\x9fd', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\x80b\\x85c\\x9fd', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for c1_controls (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0080b\\u0085c\\u009fd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_c1_controls_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\xad\\u200b\\u200d', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\xad\\\\u200b\\\\u200d', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\xad\\\\u200b\\\\u200d', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\xad\\u200b\\u200d', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_bmp (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u00ad\\u200b\\u200d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\u2060\\ufeff\\U0001d173', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\u2060\\\\ufeff\\\\U0001d173', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\u2060\\\\ufeff\\\\U0001d173', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\u2060\\ufeff\\U0001d173', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for format_cf_astral (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\u2060\\ufeff\\U0001d173\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_format_cf_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\u2028b\\u2029c', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\u2028b\\\\u2029c', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\u2028b\\\\u2029c', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\u2028b\\u2029c', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for line_paragraph_separators (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u2028b\\u2029c\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_line_paragraph_separators_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\xa0b\\u2000c\\u3000d', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\xa0b\\\\u2000c\\\\u3000d', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\xa0b\\\\u2000c\\\\u3000d', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\xa0b\\u2000c\\u3000d', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for non_ascii_spaces (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u00a0b\\u2000c\\u3000d\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_non_ascii_spaces_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\ue000\\uf8ff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\ue000\\\\uf8ff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\ue000\\\\uf8ff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\ue000\\uf8ff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_bmp (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\ue000\\uf8ff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\U000f0000\\U0010fffd', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\U000f0000\\\\U0010fffd', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\U000f0000\\\\U0010fffd', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\U000f0000\\U0010fffd', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for private_use_astral (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U000f0000\\U0010fffd\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_private_use_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\u0378b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\u0378b', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\\u0378b', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\\u0378b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_bmp (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\u0378b\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_bmp_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='𱍊\\U0010ffff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='𱍊\\\\U0010ffff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='𱍊\\\\U0010ffff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='𱍊\\U0010ffff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for unassigned_astral (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\U0003134a\\U0010ffff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_unassigned_astral_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='café中😀\\xad\\u2028', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='café中😀\\\\xad\\\\u2028', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='café中😀\\\\xad\\\\u2028', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='café中😀\\xad\\u2028', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_printable (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café中😀\\u00ad\\u2028\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_printable_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=\"it's \\u200b\\u2028\\ue000\\xa0ok\", input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=\\\"it's \\\\u200b\\\\u2028\\\\ue000\\\\xa0ok\\\", input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=\\\"it's \\\\u200b\\\\u2028\\\\ue000\\\\xa0ok\\\", input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=\"it's \\u200b\\u2028\\ue000\\xa0ok\", input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for double_quote_branch (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"it's \\u200b\\u2028\\ue000\\u00a0ok\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_double_quote_branch_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\"b\\'c\\\\d\\x85\\u2028\\ufeff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\"b\\\\'c\\\\\\\\d\\\\x85\\\\u2028\\\\ufeff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='a\\\"b\\\\'c\\\\\\\\d\\\\x85\\\\u2028\\\\ufeff', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='a\"b\\'c\\\\d\\x85\\u2028\\ufeff', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for single_quote_branch (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"a\\\"b'c\\\\d\\u0085\\u2028\\ufeff\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_single_quote_branch_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\\\\"\\'\\\\\\u200b\\\\\\u2029', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\\\\\\\\"\\\\'\\\\\\\\\\\\u200b\\\\\\\\\\\\u2029', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='\\\\\\\\\\\"\\\\'\\\\\\\\\\\\u200b\\\\\\\\\\\\u2029', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='\\\\\"\\'\\\\\\u200b\\\\\\u2029', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for backslash_combos (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"\\\\\\\"'\\\\\\u200b\\\\\\u2029\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_backslash_combos_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='café\\xad中\\ufeff😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='café\\\\xad中\\\\ufeff😀', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value='café\\\\xad中\\\\ufeff😀', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value='café\\xad中\\ufeff😀', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for literal_utf8_unicode (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nruntime = \"café­中﻿😀\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_literal_utf8_unicode_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.a­b​c de\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.a­b​c de\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.a­b​c de\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.a­b​c de\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_dict (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ Unknown key 'test.a­b​c de': not a recognized configuration field — valid keys: test_dirs, prefix, suffix, runtime, timeout_seconds, retries, tags, parallel, durations, random_order, seed, strict_orphans, snapshot_check\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"Unknown key 'test.a­b​c de': not a recognized configuration field — valid keys: test_dirs, prefix, suffix, runtime, timeout_seconds, retries, tags, parallel, durations, random_order, seed, strict_orphans, snapshot_check\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "test = { \"a\\u00adb\\u200bc\\u2028d\\ue000e\" = true }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_dict_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.prefix\n  Input should be a valid string [type=string_type, input_value={'k\\x85\\u2028\\u3000\\U0010ffff': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.prefix\\n  Input should be a valid string [type=string_type, input_value={'k\\\\x85\\\\u2028\\\\u3000\\\\U0010ffff': 1}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\\ntest.prefix\\n  Input should be a valid string [type=string_type, input_value={'k\\\\x85\\\\u2028\\\\u3000\\\\U0010ffff': 1}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.prefix\n  Input should be a valid string [type=string_type, input_value={'k\\x85\\u2028\\u3000\\U0010ffff': 1}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for key_position_section (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.prefix: Input should be a valid string\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 1 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.prefix: Input should be a valid string\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "[test]\nprefix = { \"k\\u0085\\u2028\\u3000\\U0010ffff\" = 1 }\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_key_position_section_root_validate"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "show"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (--json config show)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 3 validation errors for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=\"it's \\ufeff\\ue000\", input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\nlint.extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value='x\\x85y\\u3000z', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\nbogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\xadb\\u200b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {\"format\": \"table\", \"config\": null, \"error\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 3 validation errors for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=\\\"it's \\\\ufeff\\\\ue000\\\", input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\\nlint.extra\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='x\\\\x85y\\\\u3000z', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\\nbogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\\\xadb\\\\u200b', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\"}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 3 validation errors for GdToolsConfig\\ntest.runtime\\n  Input should be 'native' [type=literal_error, input_value=\\\"it's \\\\ufeff\\\\ue000\\\", input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\\nlint.extra\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='x\\\\x85y\\\\u3000z', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\\nbogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\\\xadb\\\\u200b', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_root_show"
+  },
+  {
+    "argv": [
+      "config",
+      "show",
+      "--json"
+    ],
+    "category": "config_show",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (config show --json)",
+    "expected": {
+      "exit_code": 2,
+      "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/project/gd-tools.toml: 3 validation errors for GdToolsConfig\ntest.runtime\n  Input should be 'native' [type=literal_error, input_value=\"it's \\ufeff\\ue000\", input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error\nlint.extra\n  Extra inputs are not permitted [type=extra_forbidden, input_value='x\\x85y\\u3000z', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\nbogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value='a\\xadb\\u200b', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+      "stdout": ""
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_local_show"
+  },
+  {
+    "argv": [
+      "--json",
+      "config",
+      "validate"
+    ],
+    "category": "config_validate",
+    "compare": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "cwd": "project",
+    "description": "RM-19 additive input_value parity for mixed_sections (--json config validate)",
+    "expected": {
+      "exit_code": 1,
+      "stderr": "Schema Errors:\n  ✗ test.runtime: Input should be 'native'\n  ✗ Unknown key 'lint.extra': not a recognized configuration field — valid keys: exclude, jobs, cache\n  ✗ Unknown key 'bogus': not a recognized configuration field — valid keys: godot, test, lint, format, coverage\nConfiguration file: <TEMP_DIR>/work/project/gd-tools.toml\nSections validated: 5 (godot, test, lint, format, coverage)\nFound: 3 schema error(s), 0 path warning(s)\n",
+      "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 1, \"data\": {\"config_file\": \"<TEMP_DIR>/work/project/gd-tools.toml\", \"valid\": false, \"schema_errors\": [\"test.runtime: Input should be 'native'\", \"Unknown key 'lint.extra': not a recognized configuration field — valid keys: exclude, jobs, cache\", \"Unknown key 'bogus': not a recognized configuration field — valid keys: godot, test, lint, format, coverage\"], \"path_warnings\": [], \"using_defaults\": false}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'config' exited with status 1.\", \"hint\": null}]}\n"
+    },
+    "fixture": {
+      "files": {
+        "project/gd-tools.toml": "bogus = \"a\\u00adb\\u200b\"\n\n[test]\nruntime = \"it's \\ufeff\\ue000\"\n\n[lint]\nextra = \"x\\u0085y\\u3000z\"\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    },
+    "id": "config_repr_mixed_sections_root_validate"
+  }
+]
