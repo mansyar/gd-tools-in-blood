@@ -133,6 +133,7 @@ def materialize_fixture(root: Path, work: Path) -> None:
     directory is materialized explicitly in every isolated copy.
     """
     shutil.copytree(root / FIXTURE_DIR, work, dirs_exist_ok=True)
+    (work / ".git").mkdir(parents=True, exist_ok=True)
     (work / ".git" / "ignored_vcs.gd").write_text(
         "extends Node\n\nfunc compute_vcs(x: int) -> int:\n"
         "\tvar unused_vcs: int = 42\n\treturn x\n",
