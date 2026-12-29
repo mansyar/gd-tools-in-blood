@@ -687,3 +687,75 @@ test "snapshot environment switches follow effective settings in isolated and ba
         i = i + 1
     }
 }
+
+// FR-3 / AC-3: the instrumented plan and coverage shard output must reach both
+// isolated suite workers and batched workers, overriding stale inherited values.
+test "coverage plan and output env reach isolated and batched workers" {
+    let base = native_run_context("/root", "/godot", "/run", "run-fixed", 10)
+    let coverage = NativeCoverage {
+        enabled: true,
+        plan_path: Option.Some("/root/.gd-tools/coverage/plan.json"),
+        output_path: Option.Some("/root/.gd-tools/coverage/coverage.json")
+    }
+    let ctx = native_run_context_with_coverage(base.clone(), coverage)
+    let exec = native_execution_options(.None, false, false, true, false, false, .None)
+    let inherited: Vec<(str, str)> = [
+        ("GD_TOOLS_COVERAGE_PLAN", "/stale/plan.json"),
+        ("GD_TOOLS_COVERAGE_OUTPUT", "/stale/coverage.json"),
+        ("GD_TOOLS_NATIVE_COVERAGE", "0"),
+        ("OUNCE_KEEP", "yes")
+    ]
+    let isolated = std.text.join(native_suite_env(
+        ctx, exec, "/run/suite-0000.manifest.json", "/run/suite-0000.result.json",
+        "/run/suite-0000.events.ndjson", "/run/suite-0000.log", "/run/suite-0000", 0,
+        Option.Some("demo"), inherited
+    ), "\n")
+    assert preflight_test_env_line(isolated, "GD_TOOLS_COVERAGE_PLAN=/root/.gd-tools/coverage/plan.json")
+    assert preflight_test_env_line(isolated, "GD_TOOLS_COVERAGE_OUTPUT=/root/.gd-tools/coverage/coverage.json")
+    assert preflight_test_env_line(isolated, "GD_TOOLS_NATIVE_COVERAGE=1")
+    assert preflight_test_env_line(isolated, "GD_TOOLS_COVERAGE_PLAN=/stale/plan.json") == false
+    assert preflight_test_env_line(isolated, "GD_TOOLS_COVERAGE_OUTPUT=/stale/coverage.json") == false
+    assert preflight_test_env_line(isolated, "GD_TOOLS_NATIVE_COVERAGE=0") == false
+    assert preflight_test_env_line(isolated, "OUNCE_KEEP=yes")
+
+    let batched = std.text.join(native_suite_env(
+        ctx, exec, "/run/suite-0000.manifest.json", "/run/suite-0000.result.json",
+        "/run/suite-0000.events.ndjson", "/run/suite-0000.log", "/run/suite-0000", 1,
+        Option.None, inherited
+    ), "\n")
+    assert preflight_test_env_line(batched, "GD_TOOLS_COVERAGE_PLAN=/root/.gd-tools/coverage/plan.json")
+    assert preflight_test_env_line(batched, "GD_TOOLS_COVERAGE_OUTPUT=/root/.gd-tools/coverage/coverage.json")
+    assert preflight_test_env_line(batched, "GD_TOOLS_NATIVE_COVERAGE=1")
+    assert preflight_test_env_line(batched, "GD_TOOLS_WORKER_SLOT=1")
+
+    let disabled = std.text.join(native_suite_env(
+        base, exec, "/run/suite-0000.manifest.json", "/run/suite-0000.result.json",
+        "/run/suite-0000.events.ndjson", "/run/suite-0000.log", "/run/suite-0000", 0,
+        Option.None, []
+    ), "\n")
+    assert preflight_test_env_has(disabled, "GD_TOOLS_COVERAGE_PLAN") == false
+    assert preflight_test_env_has(disabled, "GD_TOOLS_COVERAGE_OUTPUT") == false
+    assert preflight_test_env_has(disabled, "GD_TOOLS_NATIVE_COVERAGE") == false
+}
+
+// FR-3: every manifest points at its own per-suite coverage shard.
+test "isolated and batched manifests carry per-suite coverage shard paths" {
+    let base = native_run_context("/root", "/godot", "/run", "run-fixed", 10)
+    let coverage = NativeCoverage {
+        enabled: true,
+        plan_path: Option.Some("/root/.gd-tools/coverage/plan.json"),
+        output_path: Option.Some("/root/.gd-tools/coverage/coverage.json")
+    }
+    let ctx = native_run_context_with_coverage(base, coverage)
+    let first = orchestrator_test_suite_with("demo", "res://demo/a.gd", 2.5, 3)
+    let second = orchestrator_test_suite_with("demo", "res://demo/b.gd", 2.5, 3)
+    let first_manifest = native_suite_manifest(ctx, 0, first)
+    let second_manifest = native_suite_manifest(ctx, 1, second)
+    assert first_manifest.coverage.enabled
+    assert first_manifest.coverage.plan_path == Option.Some("/root/.gd-tools/coverage/plan.json")
+    assert first_manifest.coverage.output_path == Option.Some("/run/suite-0000.coverage.json")
+    assert second_manifest.coverage.output_path == Option.Some("/run/suite-0001.coverage.json")
+    let batch_manifest_coverage = native_manifest_coverage(ctx, Option.Some("/run/batch-0000.coverage.json"))
+    assert batch_manifest_coverage.enabled
+    assert batch_manifest_coverage.output_path == Option.Some("/run/batch-0000.coverage.json")
+}
