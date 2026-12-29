@@ -751,3 +751,43 @@ exclude = ["addons", "missing_cov"]
     }
 }
 
+test "coverage config accepts every valid format and min_percent boundary" {
+    let formats = ["html", "lcov", "cobertura", "text", "json", "github-actions"]
+    for i in 0..formats.len() {
+        let text = "[coverage]\nformat = \"${formats[i]}\"\n"
+        let parsed = parsed_config(text)
+        assert parsed is .Some(_)
+        let cfg = match parsed {
+            .Some(value) => value.clone(),
+            .None => default_config()
+        }
+        assert cfg.coverage.format == formats[i]
+    }
+    let low = parsed_config("[coverage]\nmin_percent = 0\n")
+    assert low is .Some(_)
+    let high = parsed_config("[coverage]\nmin_percent = 100\n")
+    assert high is .Some(_)
+    match high {
+        .Some(cfg) => assert cfg.coverage.min_percent == 100,
+        .None => assert false
+    }
+}
+
+test "coverage config forbids unknown keys and out-of-range values" {
+    let extra = issue_messages("[coverage]\nbogus = true\n")
+    assert extra.len() == 1
+    assert extra[0] == "Unknown key 'coverage.bogus': not a recognized configuration field — valid keys: enabled, min_percent, format, output_dir, exclude, test_dirs"
+
+    let low = issue_messages("[coverage]\nmin_percent = -1\n")
+    assert low.len() == 1
+    assert low[0] == "coverage: Value error, min_percent must be 0-100, got -1"
+
+    let high = issue_messages("[coverage]\nmin_percent = 101\n")
+    assert high.len() == 1
+    assert high[0] == "coverage: Value error, min_percent must be 0-100, got 101"
+
+    let bad_format = issue_messages("[coverage]\nformat = \"xml\"\n")
+    assert bad_format.len() == 1
+    assert bad_format[0] == "coverage: Value error, Invalid coverage format: xml. Valid values: html, lcov, cobertura, text, json, github-actions"
+}
+
