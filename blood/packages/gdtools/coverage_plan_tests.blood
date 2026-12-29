@@ -273,6 +273,35 @@ test "planner discovery keeps vendor scripts in raw directory order" {
     }
 }
 
+test "planner discovery order is independent of filesystem entry order" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let a = std.test.TempDir.with_prefix("gdtools-coverage-order-a")?
+        defer std.test.TempDir.close_quiet(move a)
+        let b = std.test.TempDir.with_prefix("gdtools-coverage-order-b")?
+        defer std.test.TempDir.close_quiet(move b)
+        coverage_write(a.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        coverage_write(a.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(b.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(b.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        let entries_a = plan_list_entries_raw(std.path.join(a.path(), "scripts"))
+        let entries_b = plan_list_entries_raw(std.path.join(b.path(), "scripts"))
+        assert entries_a.len() == 2
+        assert entries_b.len() == 2
+        assert entries_a[0].name == entries_b[0].name
+        assert entries_a[0].name == "player.gd"
+        assert entries_a[1].name == entries_b[1].name
+        assert entries_a[1].name == "no_cover.gd"
+        let found_a = plan_discover_files(a.path(), Option.None, Option.None)
+        let found_b = plan_discover_files(b.path(), Option.None, Option.None)
+        assert found_a.len() == 2
+        assert found_b.len() == 2
+        assert found_a[0] == std.path.join(a.path(), "scripts/player.gd")
+        assert found_a[1] == std.path.join(a.path(), "scripts/no_cover.gd")
+        assert found_b[0] == std.path.join(b.path(), "scripts/player.gd")
+        assert found_b[1] == std.path.join(b.path(), "scripts/no_cover.gd")
+    }
+}
+
 test "planner emits warning_ignores and right boolop operand span" {
     provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
         let tmp = std.test.TempDir.with_prefix("gdtools-coverage-ignores")?

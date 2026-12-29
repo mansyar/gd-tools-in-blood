@@ -208,11 +208,12 @@ and `clean` without a flag only prints an inventory.
 - Internal cache formats are pure-Blood JSON sidecars (`plan.meta.json`,
   `plan.instrumented.json`) rather than the upstream SQLite store; all external
   CLI outputs and coverage goldens are byte-compatible.
-- Coverage discovery uses a deterministic reverse-file / sorted-directory
-  listing derived from `std.sys.Fs.list` because Blood Host's `SystemFs` sorts
-  entries; this matches upstream raw `opendir` order for the pinned Linux ext4
-  fixtures and all eight pinned planner golden plans. Raw readdir parity on
-  other filesystems remains a Host capability gap.
+- Coverage discovery uses a host-independent deterministic listing: entries
+  are sorted by name, with files emitted in reverse-name order before
+  directories in name order. This matches the pinned planner golden plans on
+  both sorted and raw-order `std.sys.Fs.list` hosts. Upstream `os.walk` uses
+  raw filesystem directory order, which varies by filesystem and creation
+  history; raw readdir parity on arbitrary hosts remains a Host capability gap.
 - Root `--help` lists `coverage` but still omits five lifecycle commands added
   after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, `completion`) for
   contract-golden compatibility (debt F8 / RM-28).

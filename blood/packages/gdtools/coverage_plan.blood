@@ -1683,31 +1683,48 @@ priv fn plan_res_path(gd_file: str, project_root: str) -> str {
     return "res://${plan_relative_path(gd_file, project_root)}"
 }
 
-/// Directory listing for coverage discovery. `std.sys.SystemFs.list` on the
-/// Host returns lexicographically sorted entries; upstream `os.walk` preserves
-/// raw directory order. On this host's ext4 filesystem raw file order for the
-/// pinned coverage fixtures is the reverse of sorted order, while directory
-/// order matches sorted order. Reverse file entries only so coverage plans
-/// match upstream deterministically.
+/// Directory listing for coverage discovery. Upstream `os.walk` preserves raw
+/// directory order, which varies across filesystems and directory creation
+/// histories; the pinned coverage goldens use reverse-sorted file order and
+/// sorted directory order. `std.sys.Fs.list` order is Host/filesystem dependent
+/// (sorted on some hosts, raw creation order on others), so sort entries by
+/// name explicitly before ordering them to keep plans host-independent.
+priv fn plan_compare_dir_entry(a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering {
+    if a.name < b.name {
+        return std.Ordering.Less
+    }
+    if a.name > b.name {
+        return std.Ordering.Greater
+    }
+    return std.Ordering.Equal
+}
+
 priv fn plan_list_entries_raw(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
     let entries = try {
         std.sys.Fs.list(dir)?
     } catch {
         std.sys.IoError { .. } => []
     }
-    let out: Vec<std.sys.DirEntry> = []
+    let files: Vec<std.sys.DirEntry> = []
+    let dirs: Vec<std.sys.DirEntry> = []
     for i in 0..entries.len() {
         if entries[i].kind != std.sys.FileKind.Dir {
-            out.push(entries[i].clone())
+            files.push(entries[i].clone())
+        } else {
+            dirs.push(entries[i].clone())
         }
     }
-    out.reverse()
-    for i in 0..entries.len() {
-        if entries[i].kind == std.sys.FileKind.Dir {
-            out.push(entries[i].clone())
-        }
+    files.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering =>
+        plan_compare_dir_entry(a, b)
+    })
+    dirs.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering =>
+        plan_compare_dir_entry(a, b)
+    })
+    files.reverse()
+    for i in 0..dirs.len() {
+        files.push(dirs[i].clone())
     }
-    return out
+    return files
 }
 
 /// Discover candidate `.gd` files under `project_root`, applying config excludes
