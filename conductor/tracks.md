@@ -15,4 +15,4 @@
 - [x] **Track: Doctor legacy-GUT fidelity and live doc sync** — [20261227-doctor-gut-fidelity-and-doc-sync](./archive/20261227-doctor-gut-fidelity-and-doc-sync/index.md) — bug — medium
 - [x] **Track: Implement persistent lint/format caches and parallel workers (RM-28 + RM-29)** — [20261228-lint-format-caches-and-parallel-workers](./archive/20261228-lint-format-caches-and-parallel-workers/index.md) — feature — medium
 - [x] **Track: Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)** — [20261228-test-runner-selection-ordering-artifacts](./archive/20261228-test-runner-selection-ordering-artifacts/index.md) — feature — high
-- [ ] **Track: Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)** — [20261229-shared-cli-repr-and-discovery-parity](./tracks/20261229-shared-cli-repr-and-discovery-parity/index.md) — bug — medium
+- [~] **Track: Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)** — [20261229-shared-cli-repr-and-discovery-parity](./tracks/20261229-shared-cli-repr-and-discovery-parity/index.md) — bug — medium
