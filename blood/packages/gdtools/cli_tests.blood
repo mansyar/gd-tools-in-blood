@@ -392,3 +392,17 @@ test "hidden smoke option is absent from help" {
     assert !std.text.contains(config_help_text(), "--smoke")
     assert smoke_message() == "gdtools-dev-smoke-ok\n"
 }
+
+test "clean target inventory includes tool cache in canonical order" {
+    let targets = clean_target_paths("/proj")
+    assert targets.len() == 6
+    assert targets[0].name == "coverage"
+    assert targets[1].name == "artifacts"
+    assert targets[2].name == "baselines"
+    assert targets[3].name == "cache"
+    assert targets[4].name == "tool_cache"
+    assert targets[5].name == "snapshots"
+    assert targets[3].path == "/proj/.gd-tools/native"
+    assert targets[4].path == "/proj/.gd-tools/cache"
+    assert targets[4].label == ".gd-tools/cache"
+}

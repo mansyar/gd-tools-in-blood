@@ -1,0 +1,238 @@
+namespace gdtools;
+
+// Shared fail-open versioned per-file cache store for lint and format
+// (FR-1, NFR-1, NFR-5, AC-7).
+//
+// Entries live under `<project_root>/.gd-tools/cache/{lint,format}/` as
+// `<sha256(canonical_key)>.json`, guarded by one `.lock` file per tool. A
+// non-blocking advisory lock makes concurrent workers and separate processes
+// safe without waiting, and every decode, stat, lock, or write failure
+// degrades to a cache miss without stderr noise or new exit codes. The cache
+// is purely an optimization; `clean --cache` removes the whole
+// `.gd-tools/cache` tree.
+
+/// Schema version of every persisted cache entry.
+priv const TOOL_CACHE_SCHEMA_VERSION: u64 = 1
+
+/// Source path plus its version/configuration identity for one tool.
+priv struct ToolCacheSource {
+    path: str,
+    identity: str
+}
+
+/// Coordinates of one cached tool result: tool cache directory, canonical
+/// resolved path key, version/config identity, and the path to stat/hash.
+priv struct ToolCacheKey {
+    cache_dir: str,
+    key: str,
+    identity: str,
+    path: str
+}
+
+/// Versioned envelope persisted for one canonical source path.
+///
+/// `identity` binds the entry to the tool, gd-tools version, gdtoolkit
+/// version, and tool-specific configuration (normalized config hash for lint,
+/// max line length for format). `payload` is tool-specific JSON so each
+/// runner can decode its own typed result without coupling this store to a
+/// particular finding type.
+@derive(std.Json)
+priv struct ToolCacheEntry {
+    schema: u64,
+    path: str,
+    identity: str,
+    mtime_ns: i64,
+    size: u64,
+    sha256: str,
+    payload: str
+}
+
+/// Outcome of checking a stored entry against the current file state.
+///
+/// `fast` marks a stat-only hit where neither the source bytes nor the cache
+/// file were rewritten; a non-fast hit matched on SHA-256 after the stat
+/// signature changed (a `touch`) and callers may refresh the stored stat.
+priv enum ToolCacheLookup {
+    Hit { entry: ToolCacheEntry, fast: bool },
+    Miss
+}
+
+/// Resolve `path` to its canonical absolute key, mirroring upstream
+/// `Path(file_path).resolve()`. Unresolvable paths yield `.None` so callers
+/// simply skip the cache.
+priv fn tool_cache_canonical_key(path: str) -> Option<str> needs { std.sys.Fs } {
+    return try {
+        .Some(std.path.resolve(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+/// Directory holding all cache entries for `tool` beneath `project_root`.
+/// Only "lint" and "format" are used; anything else maps to "lint".
+priv fn tool_cache_dir(project_root: str, tool: str) -> str {
+    let name = if tool == "format" {
+        "format"
+    } else {
+        "lint"
+    }
+    return std.path.join(std.path.join(std.path.join(project_root, ".gd-tools"), "cache"), name)
+}
+
+/// Stable identity hash for the tool version and tool-specific config inputs.
+priv fn tool_cache_identity(parts: Vec<str>) -> str {
+    return cache_hash_text(std.text.join(parts, "\n"))
+}
+
+/// Build cache coordinates for `path`. Returns `.None` if `path` cannot be
+/// resolved, so callers fail open on missing or inaccessible sources.
+priv fn tool_cache_key(
+    project_root: str,
+    tool: str,
+    move source: ToolCacheSource
+) -> Option<ToolCacheKey> needs { std.sys.Fs } {
+    let canonical = tool_cache_canonical_key(source.path)
+    if canonical is .None {
+        return .None
+    }
+    let key = canonical ?? ""
+    return .Some(ToolCacheKey {
+        cache_dir: tool_cache_dir(project_root, tool),
+        key: key.clone(),
+        identity: source.identity,
+        path: key
+    })
+}
+
+/// Deterministic filename for a canonical key.
+priv fn tool_cache_entry_path(cache_dir: str, key: str) -> str {
+    return std.path.join(cache_dir, "${cache_hash_text(key)}.json")
+}
+
+/// Path of the non-blocking advisory lock file for `cache_dir`, creating the
+/// directory on demand. The lock file is never renamed over, so readers and
+/// atomic writers always contend on the same inode.
+priv fn tool_cache_lock_path(cache_dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(cache_dir)?
+    return std.path.join(cache_dir, ".lock")
+}
+
+/// Read and validate the entry named by `target`, returning `.None` on corrupt
+/// JSON, wrong schema, missing fields, identity mismatch, or lock contention.
+priv fn tool_cache_get(target: ToolCacheKey) -> Option<ToolCacheEntry> needs { std.sys.Fs } {
+    let entry_path = tool_cache_entry_path(target.cache_dir, target.key)
+    let loaded = try {
+        let lock = tool_cache_lock_path(target.cache_dir)?
+        std.sys.Fs.with_lock(lock, std.os.FlockMode.ExclusiveNonBlocking, { => {
+            let text = try {
+                std.sys.Fs.read_text(entry_path)?
+            } catch {
+                std.sys.IoError { .. } => return Option.None,
+                std.Malformed { .. } => return Option.None
+            }
+            let parsed = try {
+                std.json.decode<ToolCacheEntry>(text)?
+            } catch {
+                std.json.Bad { .. } => return Option.None
+            }
+            if parsed.schema != TOOL_CACHE_SCHEMA_VERSION || parsed.path != target.key || parsed.identity != target.identity {
+                return Option.None
+            }
+            if parsed.sha256.len() != 64 || parsed.mtime_ns < 0 {
+                return Option.None
+            }
+            return Option.Some(parsed)
+        } })?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    return loaded
+}
+
+/// Atomically persist one validated entry, failing open on any I/O or lock
+/// error. Returns whether the entry was written.
+priv fn tool_cache_set(cache_dir: str, move entry: ToolCacheEntry) -> bool needs { std.sys.Fs } {
+    if entry.schema != TOOL_CACHE_SCHEMA_VERSION || entry.sha256.len() != 64 || entry.identity.len() == 0 {
+        return false
+    }
+    let target = tool_cache_entry_path(cache_dir, entry.path)
+    let body = std.json.encode(entry)
+    let written = try {
+        let lock = tool_cache_lock_path(cache_dir)?
+        std.sys.Fs.with_lock(lock, std.os.FlockMode.ExclusiveNonBlocking, { => cache_write_text(target, body) })?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    return written
+}
+
+/// Resolve a cached entry against `target.path` using the upstream
+/// invalidation order: exact `(mtime_ns, size)` stat fast-hit, then SHA-256
+/// fallback when only the timestamp or size changed. A stat-only hit never
+/// rewrites the cache.
+priv fn tool_cache_lookup(target: ToolCacheKey) -> ToolCacheLookup needs { std.sys.Fs } {
+    let entry_opt = tool_cache_get(target)
+    if entry_opt is .None {
+        return .Miss
+    }
+    let entry = entry_opt ?? ToolCacheEntry {
+        schema: 0,
+        path: "",
+        identity: "",
+        mtime_ns: 0,
+        size: 0,
+        sha256: "",
+        payload: ""
+    }
+    let sig_opt = cache_stat_signature(target.path)
+    if sig_opt is .None {
+        return .Miss
+    }
+    let sig = sig_opt ?? (0, 0)
+    if entry.mtime_ns == sig.0 && entry.size == sig.1 {
+        return .Hit { entry: entry, fast: true }
+    }
+    let digest = cache_hash_file(target.path)
+    if digest == "absent" || digest != entry.sha256 {
+        return .Miss
+    }
+    return .Hit { entry: entry, fast: false }
+}
+
+/// Store a full entry for `target.path`, recomputing its stat signature and
+/// SHA-256. Fails open when the source or cache is unreadable/unwritable.
+priv fn tool_cache_put(move target: ToolCacheKey, payload: str) -> bool needs { std.sys.Fs } {
+    let sig_opt = cache_stat_signature(target.path)
+    if sig_opt is .None {
+        return false
+    }
+    let sig = sig_opt ?? (0, 0)
+    let digest = cache_hash_file(target.path)
+    if digest == "absent" {
+        return false
+    }
+    let entry = ToolCacheEntry {
+        schema: TOOL_CACHE_SCHEMA_VERSION,
+        path: target.key,
+        identity: target.identity,
+        mtime_ns: sig.0,
+        size: sig.1,
+        sha256: digest,
+        payload: payload.clone()
+    }
+    return tool_cache_set(target.cache_dir, move entry)
+}
+
+/// Encode a tool-specific cache payload as JSON.
+priv fn tool_cache_encode<T: std.Json>(value: T) -> str {
+    return std.json.encode(value)
+}
+
+/// Decode a tool-specific cache payload, returning `.None` on malformed JSON.
+priv fn tool_cache_decode<T: std.Json>(text: str) -> Option<T> {
+    return try {
+        .Some(std.json.decode<T>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}

@@ -33,6 +33,67 @@ priv fn lint_result(errors: Vec<LintIssue>, warnings: Vec<LintIssue>, checked: u
     }
 }
 
+priv fn lint_test_options(jobs: u64, use_cache: bool, cache_root: str) -> LintRunOptions {
+    LintRunOptions {
+        jobs: jobs,
+        use_cache: use_cache,
+        cache_root: cache_root.clone()
+    }
+}
+
+/// Shared assertion helper (the `check` prefix satisfies assertless_test).
+priv fn check_lint_test(ok: bool, label: str) needs { std.r#test.Asserts } {
+    process_test_check(ok, label)
+}
+
+/// Exact rendered data payload plus diagnostic warnings for byte comparison.
+priv fn lint_test_fingerprint(outcome: LintRunOutcome) -> str {
+    let lines: Vec<str> = [lint_data_json(outcome.result)]
+    let i: u64 = 0
+    while i < outcome.warnings.len() {
+        lines.push(outcome.warnings[i].clone())
+        i += 1u64
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Small source with deterministic lint errors used by cache tests.
+priv fn lint_test_source(marker: str) -> str {
+    "func BadName():\n\tvar unused_${marker} = 1\n\tpass\n"
+}
+
+/// Large source (>8 KiB) used to cross the parallel dispatch byte threshold.
+priv fn lint_test_large_source(marker: str) -> str {
+    let out = std.text.Builder.new()
+    let i: u64 = 0
+    while i < 90 {
+        out.push_str("# ${marker} padding ${i} ....................................................................\n")
+        i += 1u64
+    }
+    out.push_str("func BadName():\n\tpass\n")
+    out.finish()
+}
+
+/// Raw cache JSON on disk for `target` (empty when absent).
+priv fn lint_test_raw_entry(target: ToolCacheKey) -> str needs { std.sys.Fs } {
+    let path = tool_cache_entry_path(target.cache_dir, target.key)
+    cache_read_text(path) ?? ""
+}
+
+/// Stage arbitrary raw JSON at `path` for the store (bypasses writer schema checks).
+priv fn lint_test_stage_raw(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        atomic_write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn lint_test_plain_options() -> LintCommandOptions {
+    empty_lint_options(Option.None, false, false, false)
+}
+
 test "lint help and root help expose the command" {
     let text = lint_help_text()
     assert std.text.contains(text.clone(), "Usage: cli lint")
@@ -223,7 +284,8 @@ test "serial lint runner preserves discovery order and maps issues" {
             gdtoolkit.default_config(),
             ["project"],
             default_excludes(),
-            work.clone()
+            work.clone(),
+            lint_test_options(1u64, false, work.clone())
         )
         let result = outcome.result.clone()
         assert result.files_checked == 3
@@ -248,7 +310,8 @@ test "serial lint runner preserves discovery order and maps issues" {
             gdtoolkit.default_config(),
             ["project/lint_issues.gd", "project/invalid_indent.gd"],
             default_excludes(),
-            work.clone()
+            work.clone(),
+            lint_test_options(1u64, false, work.clone())
         )
         let ordered_result = ordered.result.clone()
         assert ordered_result.files_checked == 2
@@ -260,7 +323,8 @@ test "serial lint runner preserves discovery order and maps issues" {
             gdtoolkit.default_config(),
             ["project/invalid_indent.gd", "project/invalid_indent.gd", "project/addons/ignored.gd"],
             default_excludes(),
-            work.clone()
+            work.clone(),
+            lint_test_options(1u64, false, work.clone())
         )
         let deduped_result = deduped.result.clone()
         assert deduped_result.files_checked == 1
@@ -284,7 +348,8 @@ test "serial lint runner skips invalid UTF-8 with a warning and excludes it" {
             gdtoolkit.default_config(),
             ["project"],
             default_excludes(),
-            work.clone()
+            work.clone(),
+            lint_test_options(1u64, false, work.clone())
         )
         assert outcome.result.clone().files_checked == 1
         assert outcome.result.clone().errors.len() == 0
@@ -476,4 +541,224 @@ test "root json data payload has pinned compact shape" {
     let data = lint_data_json(lint_result(errors, warnings, 1))
     let expected = "{\"files_checked\": 1, \"error_count\": 1, \"warning_count\": 0, \"errors\": [{\"file\": \"a.gd\", \"line\": 1, \"column\": 2, \"rule\": \"rule\", \"message\": \"msg \\\"q\\\"\", \"severity\": \"error\"}], \"warnings\": []}"
     assert data == expected
+}
+
+test "lint cache cold warm touch content config and schema changes match no-cache" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lint-cache")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        let a_path = std.path.join(work.clone(), "a.gd")
+        lint_write(work.clone(), "a.gd", lint_test_source("alpha"))?
+        lint_write(work.clone(), "b.gd", lint_test_source("beta"))?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let config = gdtoolkit.default_config()
+        let baseline = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, false, work.clone()))
+        let expected = lint_test_fingerprint(baseline)
+        check_lint_test(baseline.result.errors.len() > 0, "fixture produces lint errors")
+        check_lint_test(baseline.warnings.len() == 0, "fixture has no warnings")
+
+        let cold = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+        check_lint_test(lint_test_fingerprint(cold) == expected, "cold cache equals no-cache")
+
+        let identity = lint_cache_identity(lint_config_hash(config))
+        let target_opt = tool_cache_key(work.clone(), "lint", ToolCacheSource {
+            path: a_path.clone(),
+            identity: identity.clone()
+        })
+        if target_opt is .Some(target) {
+            if tool_cache_get(target.clone()) is .Some(entry) {
+                check_lint_test(entry.schema == TOOL_CACHE_SCHEMA_VERSION, "entry uses schema 1")
+                check_lint_test(entry.path == target.key, "entry stores canonical path")
+                let raw_cold = lint_test_raw_entry(target.clone())
+                let warm = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(warm) == expected, "warm stat hit equals no-cache")
+                check_lint_test(lint_test_raw_entry(target.clone()) == raw_cold, "warm stat hit does not rewrite cache")
+
+                let stale_mtime = if entry.mtime_ns > 1000000 { entry.mtime_ns - 1000000 } else { entry.mtime_ns + 1000000 }
+                let touched = ToolCacheEntry {
+                    schema: entry.schema,
+                    path: entry.path.clone(),
+                    identity: entry.identity.clone(),
+                    mtime_ns: stale_mtime,
+                    size: entry.size,
+                    sha256: entry.sha256.clone(),
+                    payload: entry.payload.clone()
+                }
+                check_lint_test(tool_cache_set(target.cache_dir.clone(), touched), "stale stat entry staged")
+                let raw_touched = lint_test_raw_entry(target.clone())
+                let after_touch = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(after_touch) == expected, "touch SHA-256 hit equals no-cache")
+                check_lint_test(lint_test_raw_entry(target.clone()) != raw_touched, "touch SHA-256 hit refreshes stored stat")
+                if tool_cache_lookup(target.clone()) is .Hit { entry: refreshed, fast: refresh_fast } {
+                    check_lint_test(refresh_fast, "touch hit refreshes stored stat")
+                } else {
+                    check_lint_test(false, "touch refreshed entry hits")
+                }
+
+                lint_write(work.clone(), "b.gd", lint_test_source("gamma"))?
+                let changed_baseline = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, false, work.clone()))
+                let changed_expected = lint_test_fingerprint(changed_baseline)
+                let changed_cached = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(changed_cached) == changed_expected, "changed content invalidates cache")
+
+                let changed_config = gdtoolkit.default_config()
+                changed_config.max_line_length = 12u64
+                let config_baseline = run_lint_files(changed_config, paths, excludes, work.clone(), lint_test_options(1u64, false, work.clone()))
+                let config_cached = run_lint_files(changed_config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(config_cached) == lint_test_fingerprint(config_baseline), "changed config invalidates cache")
+
+                let wrong_schema = ToolCacheEntry {
+                    schema: 99u64,
+                    path: entry.path.clone(),
+                    identity: entry.identity.clone(),
+                    mtime_ns: entry.mtime_ns,
+                    size: entry.size,
+                    sha256: entry.sha256.clone(),
+                    payload: entry.payload.clone()
+                }
+                check_lint_test(lint_test_stage_raw(
+                    tool_cache_entry_path(target.cache_dir.clone(), target.key.clone()),
+                    std.json.encode(wrong_schema)
+                ), "wrong schema entry staged")
+                let schema_run = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(schema_run) == changed_expected, "wrong schema entry is a miss")
+                if tool_cache_get(target.clone()) is .Some(repaired) {
+                    check_lint_test(repaired.schema == TOOL_CACHE_SCHEMA_VERSION, "wrong schema entry replaced")
+                } else {
+                    check_lint_test(false, "wrong schema entry replaced")
+                }
+            } else {
+                check_lint_test(false, "cold run populates cache entry")
+            }
+        } else {
+            check_lint_test(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "jobs 1 and 4 produce byte-identical lint output above worker thresholds" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lint-workers")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        lint_write(work.clone(), "a.gd", lint_test_large_source("a"))?
+        lint_write(work.clone(), "b.gd", lint_test_large_source("b"))?
+        lint_write(work.clone(), "c.gd", lint_test_large_source("c"))?
+        lint_write(work.clone(), "d.gd", lint_test_large_source("d"))?
+        lint_write(work.clone(), "e.gd", lint_test_large_source("e"))?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let config = gdtoolkit.default_config()
+        let serial = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, false, work.clone()))
+        let workers = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(4u64, false, work.clone()))
+        let workers_cached = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(4u64, true, work.clone()))
+        check_lint_test(serial.result.files_checked == 5u64, "all five files checked")
+        check_lint_test(serial.result.errors.len() >= 5u64, "large fixtures produce lint errors")
+        check_lint_test(lint_test_fingerprint(workers) == lint_test_fingerprint(serial), "jobs=4 matches jobs=1")
+        check_lint_test(lint_test_fingerprint(workers_cached) == lint_test_fingerprint(serial), "jobs=4 cached matches jobs=1")
+        check_lint_test(format_lint_text(workers.result.clone()) == format_lint_text(serial.result.clone()), "text report bytes identical")
+        check_lint_test(format_lint_json(workers.result.clone()) == format_lint_json(serial.result.clone()), "json report bytes identical")
+        check_lint_test(workers.warnings.len() == 0, "worker dispatch emits no extra warnings")
+    }
+}
+
+test "lint jobs precedence and cache bypass flags match config and cli" {
+    let cfg = default_config()
+    let plain = lint_test_plain_options()
+    check_lint_test(lint_use_cache(plain, cfg), "cache enabled by default")
+    check_lint_test(lint_effective_jobs(plain, cfg) == LINT_MAX_DEFAULT_JOBS, "default jobs capped at 8")
+    cfg.lint.jobs = .Some(3i64)
+    check_lint_test(lint_effective_jobs(plain, cfg) == 3u64, "lint.jobs overrides default")
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["-j", "5"]), false) {
+        LintParseOutcome.Parsed { options } => {
+            check_lint_test(lint_effective_jobs(options, cfg) == 5u64, "cli -j overrides lint.jobs")
+            check_lint_test(lint_use_cache(options, cfg), "plain -j keeps cache")
+        }
+        _ => check_lint_test(false, "-j parsed")
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--jobs=2", "--no-cache"]), false) {
+        LintParseOutcome.Parsed { options } => {
+            check_lint_test(lint_effective_jobs(options, cfg) == 2u64, "cli --jobs=2 overrides lint.jobs")
+            check_lint_test(!lint_use_cache(options, cfg), "--no-cache bypasses cache")
+        }
+        _ => check_lint_test(false, "--jobs=2 --no-cache parsed")
+    }
+    match parse_lint_leaf_args(Option.None, false, false, lint_argv(["--fix"]), false) {
+        LintParseOutcome.Parsed { options } => {
+            check_lint_test(!lint_use_cache(options, cfg), "--fix bypasses cache")
+        }
+        _ => check_lint_test(false, "--fix parsed")
+    }
+    cfg.lint.cache = false
+    check_lint_test(!lint_use_cache(plain, cfg), "lint.cache=false bypasses cache")
+}
+
+test "corrupt locked or stale identity lint cache fails open with identical output" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-lint-corrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.path().clone()
+        let a_path = std.path.join(work.clone(), "a.gd")
+        lint_write(work.clone(), "a.gd", lint_test_source("alpha"))?
+        lint_write(work.clone(), "b.gd", lint_test_source("beta"))?
+        let paths: Vec<str> = [work.clone()]
+        let excludes: Vec<str> = []
+        let config = gdtoolkit.default_config()
+        let baseline = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, false, work.clone()))
+        let expected = lint_test_fingerprint(baseline)
+        let target_opt = tool_cache_key(work.clone(), "lint", ToolCacheSource {
+            path: a_path.clone(),
+            identity: lint_cache_identity(lint_config_hash(config))
+        })
+        if target_opt is .Some(target) {
+            let entry_path = tool_cache_entry_path(target.cache_dir.clone(), target.key.clone())
+            let staged = try {
+                atomic_write_text(entry_path.clone(), "{corrupt json")?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            check_lint_test(staged, "corrupt cache entry staged")
+            let corrupt_run = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+            check_lint_test(lint_test_fingerprint(corrupt_run) == expected, "corrupt entry fails open")
+            check_lint_test(corrupt_run.warnings.len() == 0, "corrupt entry emits no warnings")
+
+            if cache_stat_signature(a_path.clone()) is .Some(sig) {
+                let stale_identity = ToolCacheEntry {
+                    schema: TOOL_CACHE_SCHEMA_VERSION,
+                    path: target.key.clone(),
+                    identity: "stale-identity",
+                    mtime_ns: sig.0,
+                    size: sig.1,
+                    sha256: cache_hash_file(a_path.clone()),
+                    payload: "[]"
+                }
+                check_lint_test(tool_cache_set(target.cache_dir.clone(), stale_identity), "stale identity entry staged")
+                let stale_run = run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                check_lint_test(lint_test_fingerprint(stale_run) == expected, "stale identity entry is a miss")
+                if tool_cache_get(target.clone()) is .Some(repaired) {
+                    check_lint_test(repaired.identity == target.identity, "stale identity entry replaced")
+                } else {
+                    check_lint_test(false, "stale identity entry replaced")
+                }
+            } else {
+                check_lint_test(false, "source stat is readable")
+            }
+
+            let lock_path = std.path.join(target.cache_dir.clone(), ".lock")
+            std.sys.Fs.make_dir_all(target.cache_dir.clone())?
+            let locked_run = try {
+                std.sys.Fs.with_lock(lock_path, std.os.FlockMode.ExclusiveNonBlocking, { => {
+                    run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+                }})?
+            } catch {
+                std.sys.IoError { .. } => run_lint_files(config, paths, excludes, work.clone(), lint_test_options(1u64, true, work.clone()))
+            }
+            check_lint_test(lint_test_fingerprint(locked_run) == expected, "locked cache store fails open")
+        } else {
+            check_lint_test(false, "canonical cache key resolves")
+        }
+    }
 }

@@ -13,4 +13,5 @@
 - [x] **Track: Native lifecycle commands, version, and doctor contract** — [20261227-native-lifecycle-version-doctor](./archive/20261227-native-lifecycle-version-doctor/index.md) — feature — high
 - [x] **Track: Test-runner execution and flag parity (RM-9a)** — [20261227-test-runner-execution-parity](./archive/20261227-test-runner-execution-parity/index.md) — feature — high
 - [x] **Track: Doctor legacy-GUT fidelity and live doc sync** — [20261227-doctor-gut-fidelity-and-doc-sync](./archive/20261227-doctor-gut-fidelity-and-doc-sync/index.md) — bug — medium
+- [x] **Track: Implement persistent lint/format caches and parallel workers (RM-28 + RM-29)** — [20261228-lint-format-caches-and-parallel-workers](./archive/20261228-lint-format-caches-and-parallel-workers/index.md) — feature — medium
 - [x] **Track: Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)** — [20261228-test-runner-selection-ordering-artifacts](./archive/20261228-test-runner-selection-ordering-artifacts/index.md) — feature — high

@@ -1,0 +1,306 @@
+namespace gdtools;
+
+// Unit tests for the shared fail-open versioned per-file cache store
+// (FR-1, NFR-1, NFR-5, AC-7).
+
+/// Shared assertion helper (the `check` prefix satisfies assertless_test).
+priv fn tool_cache_test_check(ok: bool, label: str) needs { std.r#test.Asserts } {
+    process_test_check(ok, label)
+}
+
+/// Deterministic source text used by the cache fixtures.
+priv fn tool_cache_test_source() -> str {
+    return "const VALUE = 1\n"
+}
+
+/// Identity string used by the cache fixtures.
+priv fn tool_cache_test_identity(move tool: str) -> str {
+    return tool_cache_identity([tool, "0.1.0", "4.8.0", "config-hash"])
+}
+
+/// Stage raw JSON at the exact filename the store reads for `target`.
+priv fn tool_cache_test_stage(target: ToolCacheKey, text: str) -> bool needs { std.sys.Fs } {
+    let entry_path = tool_cache_entry_path(target.cache_dir, target.key)
+    return try {
+        atomic_write_text(entry_path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Read the raw JSON currently stored for `target` (empty when absent).
+priv fn tool_cache_test_raw(target: ToolCacheKey) -> str needs { std.sys.Fs } {
+    let entry_path = tool_cache_entry_path(target.cache_dir, target.key)
+    return cache_read_text(entry_path) ?? ""
+}
+
+test "corrupt JSON wrong schema and missing fields degrade to empty cache" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-corrupt")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let identity = tool_cache_test_identity("lint")
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: identity.clone()
+        })
+        if target_opt is .Some(target) {
+            let bad_payloads: Vec<str> = [
+                "{not json",
+                "{\"schema\": 2, \"path\": \"${target.key}\", \"identity\": \"${identity}\", \"mtime_ns\": 0, \"size\": 16, \"sha256\": \"${cache_hash_text("x")}\", \"payload\": \"{}\"}",
+                "{\"schema\": 1, \"identity\": \"${identity}\", \"mtime_ns\": 0, \"size\": 16, \"sha256\": \"${cache_hash_text("x")}\", \"payload\": \"{}\"}",
+                "{\"schema\": 1, \"path\": \"${target.key}\", \"identity\": \"${identity}\", \"mtime_ns\": \"bad\", \"size\": 16, \"sha256\": \"${cache_hash_text("x")}\", \"payload\": \"{}\"}"
+            ]
+            loop (i: u64 = 0) {
+                if i >= bad_payloads.len() {
+                    break
+                }
+                if bad_payloads.get_cloned(i) is .Some(payload) {
+                    let staged = tool_cache_test_stage(target, payload)
+                    tool_cache_test_check(staged, "bad payload staged")
+                    let found = tool_cache_get(target)
+                    tool_cache_test_check(found is .None, "corrupt or invalid entry is a cache miss")
+                } else {
+                    tool_cache_test_check(false, "bad payload present")
+                }
+                continue(i + 1)
+            }
+            tool_cache_test_check(tool_cache_put(target.clone(), "{\"issues\": []}"), "valid entry overwrites corrupt payload")
+            let lookup = tool_cache_lookup(target)
+            if lookup is .Hit { entry: entry, fast: fast } {
+                tool_cache_test_check(fast, "recovered entry is a stat fast hit")
+                tool_cache_test_check(entry.payload == "{\"issues\": []}", "recovered payload is readable")
+            } else {
+                tool_cache_test_check(false, "recovered entry is readable")
+            }
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "an unwritable cache directory degrades to miss and failed write" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-readonly")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("lint")
+        })
+        if target_opt is .Some(target) {
+            let blocking_file = std.path.join(root.clone(), ".gd-tools/cache/lint")
+            io_ensure_parent_dir(blocking_file.clone())?
+            atomic_write_text(blocking_file, "not a directory")?
+            tool_cache_test_check(tool_cache_get(target) is .None, "blocked cache dir reads as miss")
+            tool_cache_test_check(!tool_cache_put(target.clone(), "{}"), "blocked cache dir write fails open")
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "lock contention fails open without blocking or corrupting entries" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-locked")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("lint")
+        })
+        if target_opt is .Some(target) {
+            tool_cache_test_check(tool_cache_put(target.clone(), "{\"marker\": 1}"), "entry written before lock")
+            let before = tool_cache_test_raw(target)
+            let lock_path = std.path.join(target.cache_dir, ".lock")
+            let _held = try {
+                std.sys.Fs.with_lock(lock_path, std.os.FlockMode.ExclusiveNonBlocking, { => {
+                    tool_cache_test_check(tool_cache_get(target) is .None, "contended read fails open")
+                    tool_cache_test_check(!tool_cache_put(target.clone(), "{\"marker\": 2}"), "contended write fails open")
+                } })?
+            }
+            tool_cache_test_check(tool_cache_test_raw(target) == before, "contention leaves cached entry intact")
+            tool_cache_test_check(tool_cache_lookup(target) is .Hit { .. }, "cache works after lock release")
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "path spelling normalization shares one canonical key" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-key")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        std.sys.Fs.make_dir_all(std.path.join(root.clone(), "sub"))?
+        let identity = tool_cache_test_identity("lint")
+        let source_key = tool_cache_canonical_key(source.clone())
+        let spelled_key = tool_cache_canonical_key(std.path.join(root.clone(), "sub/..//./script.gd"))
+        if source_key is .Some(k) {
+            if spelled_key is .Some(k2) {
+                tool_cache_test_check(k == k2, "path spellings canonicalize identically")
+            } else {
+                tool_cache_test_check(false, "spelled path resolves")
+            }
+        } else {
+            tool_cache_test_check(false, "source path resolves")
+        }
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: identity.clone()
+        })
+        if target_opt is .Some(target) {
+            tool_cache_test_check(tool_cache_put(target.clone(), "{\"issues\": []}"), "entry stored for canonical path")
+            let spelled_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+                path: std.path.join(root.clone(), "sub/..//./script.gd"),
+                identity: identity.clone()
+            })
+            if spelled_opt is .Some(spelled_target) {
+                tool_cache_test_check(spelled_target.key == target.key, "normalized path uses the same key")
+                if tool_cache_lookup(spelled_target) is .Hit { entry: entry, fast: fast } {
+                    tool_cache_test_check(fast, "normalized path is a stat fast hit")
+                    tool_cache_test_check(entry.path == target.key, "entry stores canonical path")
+                } else {
+                    tool_cache_test_check(false, "normalized path hits cached entry")
+                }
+            } else {
+                tool_cache_test_check(false, "normalized path resolves")
+            }
+            let wrong_identity = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+                path: std.path.join(root.clone(), "sub/..//./script.gd"),
+                identity: "different-config"
+            })
+            if wrong_identity is .Some(other) {
+                tool_cache_test_check(tool_cache_lookup(other) is .Miss, "identity mismatch is a cache miss")
+            } else {
+                tool_cache_test_check(false, "identity-mismatch key resolves")
+            }
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "a touch stat change hits via SHA-256 without rewriting and refreshes on put" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-touch")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("lint")
+        })
+        if target_opt is .Some(target) {
+            if cache_stat_signature(source.clone()) is .Some(sig) {
+                // Simulate a `touch` that changed only mtime_ns while leaving
+                // the source bytes (and thus the SHA-256 and size) intact.
+                let stale_mtime = if sig.0 > 1000000 { sig.0 - 1000000 } else { sig.0 + 1000000 }
+                let touched = ToolCacheEntry {
+                    schema: 1,
+                    path: target.key.clone(),
+                    identity: target.identity.clone(),
+                    mtime_ns: stale_mtime,
+                    size: sig.1,
+                    sha256: cache_hash_file(source.clone()),
+                    payload: "{\"issues\": []}"
+                }
+                let staged = tool_cache_test_stage(target, std.json.encode(touched))
+                tool_cache_test_check(staged, "stale-stat entry staged")
+                let before = tool_cache_test_raw(target)
+                if tool_cache_lookup(target) is .Hit { entry: entry, fast: fast } {
+                    tool_cache_test_check(!fast, "changed stat falls back to SHA-256 hit")
+                    tool_cache_test_check(entry.payload == "{\"issues\": []}", "SHA-256 hit keeps payload")
+                } else {
+                    tool_cache_test_check(false, "SHA-256 fallback hits")
+                }
+                tool_cache_test_check(tool_cache_test_raw(target) == before, "SHA-256 hit does not rewrite cache")
+            } else {
+                tool_cache_test_check(false, "source stat is readable")
+            }
+            tool_cache_test_check(tool_cache_put(target.clone(), "{\"issues\": []}"), "touch hit refreshes stat")
+            let after_refresh = tool_cache_test_raw(target)
+            if tool_cache_lookup(target) is .Hit { entry: refreshed, fast: refresh_fast } {
+                tool_cache_test_check(refresh_fast, "refreshed entry is a stat fast hit")
+                tool_cache_test_check(refreshed.payload == "{\"issues\": []}", "refreshed entry keeps payload")
+            } else {
+                tool_cache_test_check(false, "refreshed entry hits")
+            }
+            tool_cache_test_check(tool_cache_test_raw(target) == after_refresh, "stat hit does not rewrite cache")
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "changed source bytes invalidate the cache" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-changed")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let target_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("lint")
+        })
+        if target_opt is .Some(target) {
+            tool_cache_test_check(tool_cache_put(target.clone(), "{\"issues\": []}"), "entry stored")
+            atomic_write_text(source.clone(), "const VALUE = 99\n")?
+            tool_cache_test_check(tool_cache_lookup(target) is .Miss, "changed digest invalidates entry")
+        } else {
+            tool_cache_test_check(false, "canonical cache key resolves")
+        }
+    }
+}
+
+test "lint and format use separate cache directories" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-cache-tools")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let source = std.path.join(root.clone(), "script.gd")
+        atomic_write_text(source.clone(), tool_cache_test_source())?
+        let lint_opt = tool_cache_key(root.clone(), "lint", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("lint")
+        })
+        let format_opt = tool_cache_key(root.clone(), "format", ToolCacheSource {
+            path: source.clone(),
+            identity: tool_cache_test_identity("format")
+        })
+        if lint_opt is .Some(lint_target) {
+            if format_opt is .Some(format_target) {
+                tool_cache_test_check(lint_target.cache_dir != format_target.cache_dir, "tool cache dirs differ")
+                tool_cache_test_check(tool_cache_put(lint_target.clone(), "{\"issues\": [1]}"), "lint entry stored")
+                tool_cache_test_check(tool_cache_put(format_target.clone(), "{\"clean\": true}"), "format entry stored")
+                if tool_cache_lookup(lint_target) is .Hit { entry: lint_entry, fast: lint_fast } {
+                    tool_cache_test_check(lint_fast, "lint entry is a fast hit")
+                    tool_cache_test_check(lint_entry.payload == "{\"issues\": [1]}", "lint payload isolated")
+                } else {
+                    tool_cache_test_check(false, "lint entry hits")
+                }
+                if tool_cache_lookup(format_target) is .Hit { entry: format_entry, fast: format_fast } {
+                    tool_cache_test_check(format_fast, "format entry is a fast hit")
+                    tool_cache_test_check(format_entry.payload == "{\"clean\": true}", "format payload isolated")
+                } else {
+                    tool_cache_test_check(false, "format entry hits")
+                }
+            } else {
+                tool_cache_test_check(false, "format key resolves")
+            }
+        } else {
+            tool_cache_test_check(false, "lint key resolves")
+        }
+    }
+}

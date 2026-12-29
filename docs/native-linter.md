@@ -189,8 +189,8 @@ Options:
   --fix                           Accepted for compatibility; gdlint is
                                   read-only.
   --lint-config PATH              Path to a gdlint configuration file.
-  -j, --jobs INTEGER              Worker count to validate (execution is
-                                  deterministic serial).
+  -j, --jobs INTEGER              Worker count (at least 1; default capped at 8;
+                                  overrides lint.jobs).
   --no-cache                      Disable the lint result cache.
   --help                          Show this message and exit.
 ```
@@ -211,10 +211,27 @@ Option behavior:
 - `--lint-config PATH` selects the explicit config described above. Missing
   values are `BadOptionUsage` (exit 2).
 - `-j/--jobs INTEGER` must be an integer `>= 1`; otherwise `BadParameter`
-  (exit 2). It is validated but execution remains deterministic and serial.
-- `--no-cache` is accepted (and `lint.cache` / `lint.jobs` from
-  `gd-tools.toml` are validated by the shared config model); the native runner
-  has no persistent cache and performs no parallel worker scheduling.
+  (exit 2). It overrides `lint.jobs` from `gd-tools.toml` (whose default is
+  capped at 8; an explicit `-j/--jobs` value may dispatch up to the uncached
+  file count). Bounded parallel dispatch activates only when `jobs > 1` and the
+  uncached set has at least 4 files and at least 32768 bytes; otherwise files
+  are processed serially. Dispatch uses deterministic bounded fibers with
+  serialized parser calls, so result ordering is deterministic discovery order
+  rather than the upstream process pool's completion order.
+- `--no-cache` disables reading and writing the persistent lint cache for this
+  invocation; `lint.cache = false` in `gd-tools.toml` disables it by default.
+  `--fix` also bypasses the cache because gdlint is read-only.
+- The persistent lint cache lives under `.gd-tools/cache/lint/` with schema-1
+  JSON entries named `<sha256(canonical_key)>.json` plus `.lock` sidecars. Each
+  entry binds the canonical resolved path, a config/tool-version identity
+  (schema version, tool version, `gdtoolkit` version, lint mode, config hash
+  including `max_line_length` and the enabled/disabled rule set), `mtime_ns`,
+  `size`, `sha256`, and the cached issues. A matching `(mtime_ns, size)` is a
+  fast hit that avoids reading source; a mismatch falls back to comparing the
+  file's SHA-256 digest, refreshing the stored stat/digest/payload when the
+  content still matches. Corrupt, locked, or read-only cache stores fail open
+  by linting normally. `clean --cache` / `clean --all` remove
+  `.gd-tools/cache` along with `.gd-tools/native`.
 - Unknown options fail as `NoSuchOption` (exit 2). `--help` prints the block
   above and exits 0.
 
@@ -234,8 +251,10 @@ the development comparator and tests to pin deterministic non-TTY capture.
   contract, deduplicates exact path strings, and keeps deterministic
   first-seen/sorted traversal order. Relative paths are resolved against the
   current working directory for reading.
-- Each discovered file is read and linted sequentially in discovery order.
-  Unreadable files and invalid UTF-8 files are skipped with a warning on stderr
+- Each discovered file is linted in deterministic discovery order; cache hits
+  reuse stored issues, while uncached or invalidated files are read and linted
+  (serially or through bounded deterministic fibers when the worker gate is
+  met). Unreadable files and invalid UTF-8 files are skipped with a warning on stderr
   and are not counted in `files_checked`; exit semantics are unchanged. The
   warning line is `Warning: Skipping <display_path>: <detail>\n`, where
   `<display_path>` is the path as discovered and `<detail>` reproduces Python's
@@ -411,21 +430,24 @@ with or endorsed by the upstream projects.
   rendering depends on terminal detection and styling and is not reproduced;
   the pinned non-TTY bytes for `text`, `json`, `sarif`, and `github-actions`
   are strict, as are root `--json` envelopes.
-- **Deterministic serial execution without persistent cache.** Files are linted
-  one at a time in deterministic discovery order with no on-disk lint cache and
-  no parallel worker pool. `--jobs`/`-j`, `--no-cache`, `lint.jobs`, and
-  `lint.cache` are accepted and validated for CLI/config compatibility, but
-  cache hits and parallel scheduling are intentionally not implemented.
+- **Schema-1 JSON cache store and deterministic workers.** The upstream cache
+  is a SQLite WAL database and its process pool emits completion-ordered
+  results; native uses schema-1 JSON entries plus `.lock` sidecars under
+  `.gd-tools/cache/lint/` and deterministic bounded fibers with serialized
+  parser calls. Cache hit/miss semantics, invalidation, `--no-cache`,
+  `lint.cache`, fail-open behavior, and the worker threshold gate match the
+  upstream contract, while raw cache files and completion order are not
+  byte-identical.
 - **Read-only `--fix`.** `gdlint` is read-only and `--fix` only emits the pinned
-  warning; it never rewrites files.
+  warning; it never rewrites files and bypasses the cache.
 - **No standalone `gdlint` executable.** The user-facing surface is
   `gdtools lint`; `gdtoolkit` is an internal pure-Blood library and
   `lintprobe` is dev-only.
 - **Deferred surfaces.** This track implements the linter vertical slice
-  (engine/config/directives, `gdtools lint`, four report formats, root
-  envelope, probe/comparator, CI/Docs). Persistent lint cache and parallel
-  worker execution are follow-up optimization debt. Formatter, test, check, and
-  lifecycle commands remain separate tracks and deferred surfaces.
+  (engine/config/directives, `gdtools lint`, four report formats, persistent
+  cache, bounded parallel workers, root envelope, probe/comparator, CI/Docs).
+  Formatter, test, check, and lifecycle commands remain separate tracks and
+  deferred surfaces.
 - **Discovery ordering note.** Native discovery uses deterministic
   name-sorted traversal on Linux, matching the committed sorted-order oracle
   baseline; see [`cli-contract.md`](cli-contract.md) for the shared discovery

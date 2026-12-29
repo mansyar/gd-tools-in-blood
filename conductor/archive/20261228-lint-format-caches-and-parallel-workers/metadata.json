@@ -1,0 +1,31 @@
+{
+  "id": "20261228-lint-format-caches-and-parallel-workers",
+  "title": "Implement persistent lint/format caches and parallel workers (RM-28 + RM-29)",
+  "type": "feature",
+  "status": "complete",
+  "priority": "medium",
+  "depends_on": [],
+  "created_at": "2026-12-28T10:48:29Z",
+  "updated_at": "2026-12-28T14:35:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20261228-lint-format-caches-and-parallel-workers",
+  "base_branch": "main",
+  "base_sha": "e632654125644bfff3e25a81fc7005b45b6388d1",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 4,
+    "tasks_total": 36,
+    "tasks_done": 36
+  },
+  "last_checkpoint": "acc576d",
+  "review_verdict": "PASS",
+  "review_rounds": 1,
+  "doc_sync": "none",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/15",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2026-12-28T14:35:00Z",
+  "archive_path": "conductor/archive/20261228-lint-format-caches-and-parallel-workers"
+}

@@ -23,6 +23,81 @@ priv enum FormatSourceRead {
     Skip(str)
 }
 
+/// Maximum default parallel formatting workers (upstream
+/// `min(8, os.cpu_count() or 1)`; libc CPU count is unavailable in `Host`,
+/// so the cap of 8 is used directly).
+priv const FORMAT_MAX_DEFAULT_JOBS: u64 = 8
+
+/// Minimum uncached file count and total uncached bytes for worker dispatch.
+priv const FORMAT_MIN_FILES_FOR_WORKERS: u64 = 4
+priv const FORMAT_MIN_BYTES_FOR_WORKERS: u64 = 32768
+
+/// Worker, cache, and cache-root settings resolved by the format command.
+pub struct FormatRunOptions {
+    pub jobs: u64,
+    pub use_cache: bool,
+    pub cache_root: str
+}
+
+/// Payload of a clean-only format cache entry.
+@derive(std.Json)
+priv struct FormatCachePayload {
+    clean: bool
+}
+
+/// One uncached file read once before dispatch. `size` is the raw on-disk
+/// byte count (upstream `stat.st_size`) used for the worker byte threshold.
+priv struct FormatWorkItem {
+    display_path: str,
+    source: str,
+    size: u64
+}
+
+/// Outcome of formatting one file in any mode.
+priv struct FormatFileOutcome {
+    warning: str,
+    changed: bool,
+    diff_str: str,
+    verbose: bool
+}
+
+/// One discovered file: either resolved from cache or scheduled as work.
+priv struct FormatPreparedFile {
+    outcome: Option<FormatFileOutcome>,
+    work: Option<FormatWorkItem>,
+    target: Option<ToolCacheKey>
+}
+
+/// Identity binding a format cache entry to schema 1, both tool versions,
+/// and the effective `max_line_length`.
+priv fn format_cache_identity(max_line_length: u64) -> str {
+    tool_cache_identity([
+        "gd-tools",
+        release_version(),
+        "gdtoolkit",
+        "0.1.0",
+        "format",
+        "schema-1",
+        "${max_line_length}"
+    ])
+}
+
+/// Decode a clean-only cache payload into a format outcome.
+priv fn format_hydrate_hit(entry: ToolCacheEntry) -> Option<FormatFileOutcome> {
+    let decoded: Option<FormatCachePayload> = tool_cache_decode(entry.payload.clone())
+    if decoded is .Some(payload) {
+        if payload.clean {
+            return .Some(FormatFileOutcome {
+                warning: "",
+                changed: false,
+                diff_str: "",
+                verbose: true
+            })
+        }
+    }
+    .None
+}
+
 priv fn empty_format_result() -> FormatRunResult {
     let paths: Vec<str> = []
     let diffs: Vec<str> = []
@@ -519,25 +594,39 @@ pub fn format_unified_diff(original: str, formatted: str, file_path: str) -> str
 }
 
 /// Process one discovered file in the pinned runner order.
-/// Returns `(warning, changed, diff_str, verbose)`.
 priv fn format_one_file(
     file_path: str,
     original: str,
     max_line_length: u64,
     check: bool,
     diff: bool
-) -> (Option<str>, bool, Option<str>, bool) needs { std.sys.Fs } {
+) -> FormatFileOutcome needs { std.sys.Fs } {
     let formatted: str = match gdtoolkit.format_code(original.clone(), max_line_length, .None, .None, .None) {
         gdtoolkit.FormatResult.Ok { code } => code.clone(),
         gdtoolkit.FormatResult.SyntaxError { error } => {
-            return (.Some("Warning: Skipping $file_path: ${format_syntax_error_message(error.clone())}"), false, .None, true)
+            return FormatFileOutcome {
+                warning: "Warning: Skipping $file_path: ${format_syntax_error_message(error.clone())}",
+                changed: false,
+                diff_str: "",
+                verbose: true
+            }
         }
     }
     if formatted == original {
-        return (.None, false, .None, true)
+        return FormatFileOutcome {
+            warning: "",
+            changed: false,
+            diff_str: "",
+            verbose: true
+        }
     }
     if check {
-        return (.None, true, .None, true)
+        return FormatFileOutcome {
+            warning: "",
+            changed: true,
+            diff_str: "",
+            verbose: true
+        }
     }
     let safety = gdtoolkit.check_formatting_safety(
         original.clone(),
@@ -551,34 +640,196 @@ priv fn format_one_file(
     )
     let violation = format_safety_error_message(safety)
     if violation is .Some(detail) {
-        return (.Some("Warning: Skipping $file_path: $detail"), false, .None, true)
+        return FormatFileOutcome {
+            warning: "Warning: Skipping $file_path: $detail",
+            changed: false,
+            diff_str: "",
+            verbose: true
+        }
     }
     if diff {
         let diff_str = format_unified_diff(original.clone(), formatted.clone(), file_path.clone())
-        return (.None, true, .Some(diff_str), true)
+        return FormatFileOutcome {
+            warning: "",
+            changed: true,
+            diff_str: diff_str,
+            verbose: true
+        }
     }
     let _write_result = try {
         std.sys.Fs.write(file_path.clone(), std.bytes.of_str(formatted.clone()))?
     } catch {
         std.sys.IoError { kind, .. } => {
-            return (.Some(io_error_warning(file_path, kind)), false, .None, true)
+            return FormatFileOutcome {
+                warning: io_error_warning(file_path, kind),
+                changed: false,
+                diff_str: "",
+                verbose: true
+            }
         }
     }
-    (.None, true, .None, true)
+    FormatFileOutcome {
+        warning: "",
+        changed: true,
+        diff_str: "",
+        verbose: true
+    }
 }
 
-/// Discover and format `.gd` files serially with pinned mode semantics.
-/// `paths`, `excludes`, `max_line_length`, `check`, and `diff` mirror the pinned
-/// runner; `jobs` and `use_cache` are accepted by the caller after validation
-/// but intentionally do not spawn workers or create a persistent cache.
+/// Resolve a clean cache hit before reading the source, or prepare one work
+/// item for a cache miss. A SHA-256 fallback hit refreshes the stored stat.
+priv fn format_prepare_file(
+    display_path: str,
+    cwd: str,
+    cache_root: str,
+    identity: str,
+    use_cache: bool
+) -> FormatPreparedFile needs { std.sys.Fs } {
+    let full_path = resolve_lint_path(display_path.clone(), cwd.clone())
+    let target: Option<ToolCacheKey> = .None
+    if use_cache {
+        let source = ToolCacheSource {
+            path: full_path.clone(),
+            identity: identity.clone()
+        }
+        let key = tool_cache_key(cache_root.clone(), "format", move source)
+        if key is .Some(resolved) {
+            match tool_cache_lookup(resolved.clone()) {
+                ToolCacheLookup.Hit { entry, fast } => {
+                    let hydrated = format_hydrate_hit(entry)
+                    if hydrated is .Some(outcome) {
+                        if !fast {
+                            tool_cache_put(resolved.clone(), "{\"clean\":true}")
+                        }
+                        return FormatPreparedFile {
+                            outcome: .Some(outcome),
+                            work: .None,
+                            target: .None
+                        }
+                    }
+                }
+                ToolCacheLookup.Miss => {}
+            }
+            target = key
+        }
+    }
+    match read_format_source(display_path.clone(), full_path.clone()) {
+        FormatSourceRead.Skip(warning) => FormatPreparedFile {
+            outcome: .Some(FormatFileOutcome {
+                warning: warning,
+                changed: false,
+                diff_str: "",
+                verbose: false
+            }),
+            work: .None,
+            target: .None
+        },
+        FormatSourceRead.Read(original) => {
+            let stat_opt = cache_stat_signature(full_path)
+            let size = if stat_opt is .Some(sig) {
+                sig.1
+            } else {
+                original.len()
+            }
+            FormatPreparedFile {
+                outcome: .None,
+                work: .Some(FormatWorkItem {
+                    display_path: display_path.clone(),
+                    source: original,
+                    size: size
+                }),
+                target: target
+            }
+        }
+    }
+}
+
+/// Split work into contiguous, near-even chunks in discovery order.
+priv fn format_chunk_work(items: Vec<FormatWorkItem>, chunks: u64) -> Vec<Vec<FormatWorkItem>> {
+    if items.len() == 0 {
+        return []
+    }
+    let count = std.num.max(1u64, std.num.min(chunks, items.len()))
+    let size = items.len() / count
+    let remainder = items.len() % count
+    let groups: Vec<Vec<FormatWorkItem>> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let end = start + size + if i < remainder { 1u64 } else { 0u64 }
+        groups.push(items.slice(start, end))
+        start = end
+        i += 1u64
+    }
+    groups
+}
+
+/// Format one chunk of work items in order.
+priv fn format_run_chunk(
+    items: Vec<FormatWorkItem>,
+    max_line_length: u64,
+    check: bool,
+    diff: bool
+) -> Vec<FormatFileOutcome> needs { std.sys.Fs } {
+    let results: Vec<FormatFileOutcome> = []
+    for i in 0..items.len() {
+        let item = items[i].clone()
+        results.push(format_one_file(
+            item.display_path,
+            item.source,
+            max_line_length,
+            check,
+            diff
+        ))
+    }
+    results
+}
+
+/// Format one chunk while holding the shared parser lock (gdtoolkit's
+/// Lark-based parser and safety checker are not thread-safe).
+priv fn format_locked_chunk(
+    lock: std.sync.Shared<std.sync.Mutex<u64>>,
+    chunks: Vec<Vec<FormatWorkItem>>,
+    i: u64,
+    max_line_length: u64,
+    check: bool,
+    diff: bool
+) -> Vec<FormatFileOutcome> needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(lock, { mut _guard =>
+        format_run_chunk(chunks[i], max_line_length, check, diff)
+    })
+}
+
+/// Dispatch chunks to bounded deterministic workers with an explicit parser
+/// lock, returning chunk outcomes in chunk order for aggregation.
+priv fn format_dispatch_chunks(
+    chunks: Vec<Vec<FormatWorkItem>>,
+    max_line_length: u64,
+    check: bool,
+    diff: bool,
+    workers: u64
+) -> Vec<Vec<FormatFileOutcome>> needs { std.tasks.Tasks, std.sys.Fs } {
+    let parse_lock = std.sync.Shared.new_mutex(0u64)
+    let results = std.tasks.for_n_bounded(chunks.len(), workers, { (i: u64) -> Vec<FormatFileOutcome> =>
+        format_locked_chunk(parse_lock, chunks, i, max_line_length, check, diff)
+    })
+    std.sync.Shared.release_mutex(move parse_lock)
+    results
+}
+
+/// Discover and format `.gd` files in discovery order with clean-only
+/// versioned caching and threshold-gated parallel workers. Unreadable and
+/// non-UTF-8 files are skipped with a warning and are not counted as checked.
 pub fn run_format_files(
     paths: Vec<str>,
     excludes: Vec<str>,
     max_line_length: u64,
     check: bool,
-    diff: bool
+    diff: bool,
+    options: FormatRunOptions
 ) -> FormatRunOutcome needs { std.sys.Fs } {
-    let gd_files = discover_gd_files_many(paths, .Some(excludes.clone()))
+    let cwd = current_directory()
+    let gd_files = discover_gd_files_many(paths.clone(), .Some(excludes.clone()))
     let warnings: Vec<str> = []
     let verbose_lines: Vec<str> = []
     if gd_files.len() == 0u64 {
@@ -588,44 +839,106 @@ pub fn run_format_files(
             verbose_lines: verbose_lines
         }
     }
+    let cache_root = if options.cache_root.len() > 0 {
+        options.cache_root.clone()
+    } else {
+        lint_common_cache_root(paths.clone(), cwd.clone())
+    }
+    let identity = format_cache_identity(max_line_length)
+    let prepared: Vec<FormatPreparedFile> = []
+    for i in 0..gd_files.len() {
+        prepared.push(format_prepare_file(
+            gd_files[i],
+            cwd,
+            cache_root,
+            identity,
+            options.use_cache
+        ))
+    }
+
+    let work: Vec<FormatWorkItem> = []
+    for i in 0..prepared.len() {
+        if prepared[i].work is .Some(item) {
+            work.push(item.clone())
+        }
+    }
+
+    let outcomes_by_work: Vec<FormatFileOutcome> = []
+    if work.len() > 0 {
+        let total_bytes: u64 = 0
+        for i in 0..work.len() {
+            total_bytes += work[i].size
+        }
+        if options.jobs > 1u64
+            && work.len() >= FORMAT_MIN_FILES_FOR_WORKERS
+            && total_bytes >= FORMAT_MIN_BYTES_FOR_WORKERS
+        {
+            let workers = std.num.min(options.jobs, work.len())
+            let chunks = format_chunk_work(work, workers)
+            let chunk_results = provide { std.tasks.Tasks.Deterministic } {
+                format_dispatch_chunks(chunks, max_line_length, check, diff, workers)
+            }
+            for i in 0..chunk_results.len() {
+                let part = chunk_results[i].clone()
+                for j in 0..part.len() {
+                    outcomes_by_work.push(part[j].clone())
+                }
+            }
+        } else {
+            for i in 0..work.len() {
+                let item = work[i].clone()
+                outcomes_by_work.push(format_one_file(
+                    item.display_path,
+                    item.source,
+                    max_line_length,
+                    check,
+                    diff
+                ))
+            }
+        }
+    }
+
+    let work_index: u64 = 0
+    for i in 0..prepared.len() {
+        if prepared[i].work is .Some(_) {
+            prepared[i].outcome = .Some(outcomes_by_work[work_index].clone())
+            work_index += 1u64
+        }
+    }
+
     let result = empty_format_result()
     let files_skipped: u64 = 0
-    let i: u64 = 0
-    while i < gd_files.len() {
-        let file_path = gd_files[i].clone()
-        let full_path = resolve_lint_path(file_path.clone(), current_directory())
-        let outcome: (Option<str>, bool, Option<str>, bool) = match read_format_source(file_path.clone(), full_path) {
-            FormatSourceRead.Skip(warning) => (.Some(warning), false, .None, false),
-            FormatSourceRead.Read(original) => format_one_file(
-                file_path.clone(),
-                original,
-                max_line_length,
-                check,
-                diff
-            )
+    for i in 0..prepared.len() {
+        let display_path = gd_files[i].clone()
+        let outcome = prepared[i].outcome ?? FormatFileOutcome {
+            warning: "",
+            changed: false,
+            diff_str: "",
+            verbose: false
         }
-        if outcome.3 {
-            verbose_lines.push("Formatting: ${file_path.clone()}")
+        if outcome.verbose {
+            verbose_lines.push("Formatting: ${display_path.clone()}")
         }
-        if outcome.0 is .Some(warning) {
-            warnings.push(warning.clone())
+        if outcome.warning.len() > 0 {
+            warnings.push(outcome.warning.clone())
             files_skipped += 1u64
-            i += 1
             continue
         }
-        if outcome.1 {
+        if outcome.changed {
             if check {
                 result.files_needing_format += 1u64
-                result.files_needing_format_paths.push(file_path.clone())
+                result.files_needing_format_paths.push(display_path.clone())
             } else if diff {
-                if outcome.2 is .Some(diff_str) {
-                    result.diffs.push(diff_str.clone())
+                if outcome.diff_str.len() > 0 {
+                    result.diffs.push(outcome.diff_str.clone())
                 }
             } else {
                 result.files_formatted += 1u64
             }
         }
-        i += 1
+        if prepared[i].target is .Some(target) && !outcome.changed {
+            tool_cache_put(target.clone(), "{\"clean\":true}")
+        }
     }
     verbose_lines.push("Elapsed: 0.00s")
     result.files_checked = gd_files.len() - files_skipped
