@@ -9,7 +9,7 @@ language.
 GDScript lexer/parser (`gdscript`), the native linter/search and formatter
 toolkit (`gdtoolkit`), the shared config/CLI/discovery slice, native test
 runner, and lifecycle commands (`gdtools`, including `gdtools lint`,
-`gdtools format`, `gdtools test`, `version`, `doctor`, `init`, `addons`,
+`gdtools format`, `gdtools test`, `gdtools coverage`, `version`, `doctor`, `init`, `addons`,
 `clean`, `install-hooks`, and `completion`), the dev-only
 parser/linter/formatter observation probes (`gdscriptprobe`, `lintprobe`,
 `formatprobe`), and runtime capability probes (`runtimeprobes`) are implemented
@@ -24,9 +24,11 @@ and tested on Linux. The pinned Python/gdtoolkit compatibility harness under
 is exercised through the remote. Doctor's `Legacy GUT` check is byte-faithful
 to the pinned Python oracle for arbitrary `extends ... GutTest` whitespace and
 `addons/gut` directory-kind, verified by six additive lifecycle vectors outside
-the unchanged golden baseline. The coverage planner is the remaining product
-work (persistent lint/format caches and parallel workers are deferred
-optimization debt); Windows validation is `Unverified` and deferred (RM-18).
+the unchanged golden baseline. The native coverage planner, runtime collection,
+six report formats, and `coverage` command group are implemented and verified
+against the pinned coverage goldens (persistent lint/format caches and parallel
+workers are deferred optimization debt); Windows validation is `Unverified` and
+deferred (RM-18).
 Local Linux verification with pinned Godot 4.8 for the real-Godot integration
 suite is the authoritative evidence; no specific live GitHub Actions run
 status is asserted here.
@@ -38,6 +40,9 @@ rules/directives, CLI, formats, probe/comparator, divergences),
 [`docs/native-formatter.md`](docs/native-formatter.md) (formatter engine API,
 safety gates, config/CLI, probe/comparator, divergences),
 [`docs/cli-contract.md`](docs/cli-contract.md) (shared config/CLI contract),
+[`docs/native-coverage.md`](docs/native-coverage.md) (coverage planner,
+`[coverage]` config, runtime collection, six reports, `coverage` CLI group,
+caches, and verification),
 [`docs/native-lifecycle.md`](docs/native-lifecycle.md) (lifecycle commands,
 release identity, doctor, and native-only divergences), and
 [`docs/runtime-capabilities.md`](docs/runtime-capabilities.md) (Linux runtime

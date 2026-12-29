@@ -23,6 +23,7 @@ Implemented commands:
 | `lint` | Lint GDScript files with the native linter (see [`native-linter.md`](native-linter.md)). |
 | `format` | Format GDScript files with the native formatter (see [`native-formatter.md`](native-formatter.md)). |
 | `test` | Run the native GdToolsTest suites (see [`native-test-runner.md`](native-test-runner.md)). |
+| `coverage` | Generate, report, merge, diff, and playtest GDScript coverage (see [`native-coverage.md`](native-coverage.md)). |
 | `version` | Display release identity and component version information. |
 | `doctor` | Check the environment and optionally fix managed project files (`--fix`). |
 | `init` | Install or update managed addons and `_GDTCoverage` autoload. |
@@ -31,7 +32,9 @@ Implemented commands:
 | `install-hooks` | Write `.pre-commit-hooks.yaml` and merge `.pre-commit-config.yaml` idempotently (`--all`, `--hooks`, `--non-interactive`). |
 | `completion` | Emit a Click-compatible shell completion script for `bash`, `zsh`, `fish`, or `powershell`. |
 
-Root usage (frozen help text, byte-verified by `compat/goldens/contract/`):
+Live native root usage (the frozen Phase 1 Python-snapshot root help vector in
+`compat/goldens/contract/` lists 15 commands and compares stdout `exit_only`,
+so root help text is not byte-matched across implementations):
 
 ```text
 Usage: cli [OPTIONS] COMMAND [ARGS]...
@@ -45,10 +48,19 @@ Options:
 
 Commands:
   config         Configuration management commands.
-  lint           Lint GDScript files.
+  coverage       Coverage reporting commands.
+  doctor         Check the environment for required tools.
   format         Format GDScript files.
+  lint           Lint GDScript files.
   test           Run the native test suites.
+  version        Display version information for all components.
 ```
+
+The live root `--help` advertises `coverage` and the implemented lifecycle
+commands `doctor` and `version` while omitting `init`, `addons`, `clean`,
+`install-hooks`, and `completion` (debt F8 / RM-28). Compare `coverage`
+behavior with `compare-native` and `compare-native-test-runner`, and lifecycle
+behavior with `compare-native-lifecycle`.
 
 Command-local options:
 
@@ -97,6 +109,8 @@ Command-local options:
 - `completion`: `SHELL` in `bash`, `zsh`, `fish`, `powershell`, or `--help`.
   An invalid shell exits 2 (`BadParameter`
   `'<shell>' is not one of 'bash', 'zsh', 'fish', 'powershell'.`).
+- `coverage`: `report`, `merge`, `show`, `save-baseline`, `diff`, and `run`.
+  Full option and artifact contract in [`native-coverage.md`](native-coverage.md).
 
 Root flags conflict/parse behavior:
 
@@ -407,22 +421,25 @@ oracle suite (see divergences below for the remaining deferred surface).
   update checks or addon-version notices. This is equivalent to running the
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
-- **Deferred lifecycle surface.** `migrate`, `check`, `watch`, and full coverage
-  collection are not implemented in this track. The parser, linter (`lint`),
-  formatter (`format`), test runner (`test`), `version`, `doctor`, `init`,
+- **Deferred lifecycle surface.** `migrate`, `check`, and `watch` are not
+  implemented in this track. The parser, linter (`lint`), formatter (`format`),
+  test runner (`test`), coverage planner/reporters (`coverage`, plus
+  `test --coverage` / `check --coverage`, see
+  [`native-coverage.md`](native-coverage.md)), `version`, `doctor`, `init`,
   `addons`, `clean`, `install-hooks`, and `completion` are implemented as native
-  vertical slices. The root `--help` command list still omits the five lifecycle
-  commands added after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and
-  `completion`) so the Phase 1 contract golden vectors remain byte-compatible;
-  this is a documented compatibility mapping (debt F8 / RM-28), not a claim
-  that root help lists every implemented command. Root help text is not
-  byte-compared for lifecycle commands, while lifecycle behavior is verified by
+  vertical slices. The root `--help` command list advertises `coverage`,
+  `doctor`, and `version` but still omits the five lifecycle commands added after
+  Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and `completion`) so the
+  Phase 1 contract golden vectors remain byte-compatible; this is a documented
+  compatibility mapping (debt F8 / RM-28), not a claim that root help lists
+  every implemented command. Root help text is not byte-compared for lifecycle
+  commands, while lifecycle behavior is verified by
   `compare-native-lifecycle`. Interactive ANSI styling and standalone
   `gdlint` executable are intentionally not implemented (see
   [`native-linter.md`](native-linter.md)); the `test` command's implemented
-  RM-9a/RM-9b flags, config fallback, ordering, snapshot env, and artifact index
-  alongside the remaining RM-10/RM-11 deferred flags are listed in
-  [`native-test-runner.md`](native-test-runner.md).
+  RM-9a/RM-9b/RM-10 flags, config fallback, ordering, snapshot env, coverage
+  collection, and artifact index alongside the remaining RM-11 deferred flags
+  are listed in [`native-test-runner.md`](native-test-runner.md).
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
   byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
