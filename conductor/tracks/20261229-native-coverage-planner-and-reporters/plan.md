@@ -97,16 +97,16 @@
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
 - **Status:** pending
 
-- [ ] **P5.T1: Generate and propagate coverage plan/output env** — covers: FR-3
-  - [ ] **P5.T1.1: Generate instrumented plan before suite dispatch and set `GD_TOOLS_COVERAGE_PLAN`, `GD_TOOLS_COVERAGE_OUTPUT`, `GD_TOOLS_NATIVE_COVERAGE` in isolated and batched workers**
-  - [ ] **P5.T1.2: Enforce `check_coverage_addon_gate` refusal wording when the coverage addon is missing**
-- [ ] **P5.T2: Collect, merge, and publish coverage artifacts** — covers: FR-3, AC-3
-  - [ ] **P5.T2.1: Read per-suite `suite-XXXX.coverage.json` events and merge into run `coverage.json`**
-  - [ ] **P5.T2.2: Expose `coverage_data_path` on JSON payloads and include realized coverage files in the artifact index**
-  - [ ] **P5.T2.3: Print `--show-uncovered` panels and apply `--min`/`--min-branch` threshold footer and exit code**
-- [ ] **P5.T3: Wire `check --coverage` and add Blood/oracle tests** — covers: FR-3, FR-9, AC-4
-  - [ ] **P5.T3.1: Reuse test-stage collection in `check --coverage` with upstream failure semantics**
-  - [ ] **P5.T3.2: Add Blood unit tests for env propagation, addon gate, and threshold failures**
+- [x] **P5.T1: Generate and propagate coverage plan/output env** — covers: FR-3
+  - [x] **P5.T1.1: Generate instrumented plan before suite dispatch and set `GD_TOOLS_COVERAGE_PLAN`, `GD_TOOLS_COVERAGE_OUTPUT`, `GD_TOOLS_NATIVE_COVERAGE` in isolated and batched workers**
+  - [x] **P5.T1.2: Enforce `check_coverage_addon_gate` refusal wording when the coverage addon is missing**
+- [x] **P5.T2: Collect, merge, and publish coverage artifacts** — covers: FR-3, AC-3
+  - [x] **P5.T2.1: Read per-suite `suite-XXXX.coverage.json` events and merge into run `coverage.json`**
+  - [x] **P5.T2.2: Expose `coverage_data_path` on JSON payloads and include realized coverage files in the artifact index**
+  - [x] **P5.T2.3: Print `--show-uncovered` panels and apply `--min`/`--min-branch` threshold footer and exit code**
+- [x] **P5.T3: Wire `check --coverage` and add Blood/oracle tests** — covers: FR-3, FR-9, AC-4
+  - [x] **P5.T3.1: Reuse test-stage collection in `check --coverage` with upstream failure semantics**
+  - [x] **P5.T3.2: Add Blood unit tests for env propagation, addon gate, and threshold failures**
 
 ## Phase 6: `gdtools coverage` Command Group & Diff/Patch
 
