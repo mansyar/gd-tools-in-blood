@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from typing import Any
 
@@ -101,25 +102,42 @@ def oracle_environment(
     return env
 
 
-def _normalize_fixture_entry_order(work: Path) -> None:
-    """Recreate files in reverse name order per directory.
+_CANONICAL_WALK_BOOTSTRAP = (
+    "import os, runpy, sys\n"
+    "_walk = os.walk\n"
+    "def _canonical_walk(top, *args, **kwargs):\n"
+    "    for root, dirs, files in _walk(top, *args, **kwargs):\n"
+    "        dirs.sort()\n"
+    "        files.sort(reverse=True)\n"
+    "        yield root, dirs, files\n"
+    "os.walk = _canonical_walk\n"
+    "sys.argv[0] = 'python -m gd_tools'\n"
+    "runpy.run_module('gd_tools', run_name='__main__', alter_sys=False)\n"
+)
 
-    Upstream ``os.walk`` preserves raw ``readdir`` order, which the pinned
-    coverage goldens recorded on the author's filesystem (reverse-sorted file
-    names for the basic fixture). A fresh git checkout on another filesystem
-    (for example ext4 on CI) returns ascending creation order and would make
-    even the pinned Python oracle captures mismatch. Recreating file entries
-    in reverse name order preserves every byte and permission while making
-    directory entry order reproducible across filesystems.
+
+@contextlib.contextmanager
+def _canonical_walk():
+    """Make upstream os.walk discovery order independent of the filesystem.
+
+    The pinned coverage goldens recorded the author's raw readdir order:
+    reverse-sorted file names and sorted directory names. That order depends
+    on filesystem hash seeds and creation history, so a CI checkout can
+    return a different order from the same fixture. Canonicalizing discovery
+    order for oracle captures keeps the byte-exact golden assertions while
+    making them reproducible on every host; the native Blood planner uses
+    the same explicit name ordering.
     """
-    for dirpath, _dirnames, filenames in os.walk(work):
-        for name in sorted(filenames, reverse=True):
-            path = Path(dirpath) / name
-            data = path.read_bytes()
-            mode = path.stat().st_mode
-            path.unlink()
-            path.write_bytes(data)
-            path.chmod(mode)
+    real_walk = os.walk
+
+    def canonical(top, *args, **kwargs):
+        for root, dirs, files in real_walk(top, *args, **kwargs):
+            dirs.sort()
+            files.sort(reverse=True)
+            yield root, dirs, files
+
+    with unittest.mock.patch("os.walk", canonical):
+        yield
 
 
 def materialize_vector(
@@ -131,7 +149,6 @@ def materialize_vector(
     """Copy a vector fixture into an isolated work directory."""
     fixture = root / catalog["fixtures_root"] / vector["fixture"]
     shutil.copytree(fixture, work, dirs_exist_ok=True)
-    _normalize_fixture_entry_order(work)
     for rel_path, content in vector.get("files", {}).items():
         target = work / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -197,7 +214,7 @@ def capture_planner_vector(
     try:
         with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(
             stderr_buf
-        ):
+        ), _canonical_walk():
             try:
                 plan = generate_plan(
                     str(cwd),
@@ -249,8 +266,8 @@ def capture_cli_vector(
     else:
         argv = [
             str(root / "compat" / ".venv" / "bin" / "python"),
-            "-m",
-            "gd_tools",
+            "-c",
+            _CANONICAL_WALK_BOOTSTRAP,
         ]
     for setup in vector.get("setup_argv", []):
         subprocess.run(
