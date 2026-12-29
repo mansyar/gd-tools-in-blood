@@ -3401,6 +3401,10 @@ priv fn instrumented_cache_miss_reason(
             return Option.Some("instrumentation cache incomplete")
         }
         let fs_path = plan_res_to_fs_path(project_root, file_plan.path.clone())
+        let current_raw = "sha256:${cache_hash_file(fs_path.clone())}"
+        if entry.raw_sha256 != current_raw {
+            return Option.Some("instrumentation cache stale for source")
+        }
         let stat = plan_file_state(fs_path)
         let (mtime_ns, size) = match stat {
             Option.Some(signature) => signature,

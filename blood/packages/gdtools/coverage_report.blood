@@ -90,32 +90,51 @@ priv fn parse_report_formats(values: Vec<str>) -> Vec<str> fails { ReportFormatE
     return formats
 }
 
+/// Validate Click's deprecated `--format` Choice and its mutual exclusion with
+/// `--report-format` before project config is loaded; returns the lowercased
+/// alias when present.
+priv fn validate_report_format_args(report_format: Vec<str>, format_alias: Option<str>) -> Option<str> fails { ReportFormatError } {
+    let allowed = supported_report_formats()
+    let choices: Vec<str> = []
+    for i in 0..allowed.len() {
+        choices.push("'${allowed[i]}'".clone())
+    }
+    let choice_text = std.text.join(choices, ", ")
+    // Click validates the deprecated `--format` Choice before the command's
+    // mutual-exclusion check, even when `--report-format` is also present.
+    let normalized: Option<str> = match format_alias {
+        .Some(alias) => {
+            let fmt = alias.lower()
+            if !allowed.contains(fmt.clone()) {
+                fail ReportFormatError.Usage("Invalid value for '--format': '${alias}' is not one of ${choice_text}.")
+            }
+            Option.Some(fmt)
+        },
+        .None => Option.None<str>
+    }
+    if !report_format.is_empty() && normalized is .Some(_) {
+        fail ReportFormatError.Usage("Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format.")
+    }
+    return normalized
+}
+
 /// Resolve `--report-format`, deprecated `--format`, and the configured
 /// default into an ordered format list, rejecting alias conflicts.
 priv fn resolve_report_formats(report_format: Vec<str>, format_alias: Option<str>, default_format: str) -> Vec<str> fails { ReportFormatError } {
     let allowed = supported_report_formats()
-    if !report_format.is_empty() && format_alias is .Some(_) {
-        fail ReportFormatError.Usage("Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format.")
-    }
+    let alias_format = validate_report_format_args(report_format.clone(), format_alias)?
     if !report_format.is_empty() {
         return parse_report_formats(report_format)?
     }
-    match format_alias {
-        .Some(alias) => {
-            let fmt = alias.lower()
-            if !allowed.contains(fmt.clone()) {
-                fail ReportFormatError.Usage("Invalid value for --format: '${fmt}'. Choose from: ${std.text.join(allowed, ", ")}.")
-            }
-            return [fmt]
-        },
-        .None => {
-            let fmt = default_format.lower()
-            if !allowed.contains(fmt.clone()) {
-                fail ReportFormatError.Usage("Invalid value for --report-format: '${fmt}'. Choose from: ${std.text.join(allowed, ", ")}.")
-            }
-            return [fmt]
-        }
+    match alias_format {
+        .Some(fmt) => return [fmt],
+        .None => {}
     }
+    let fmt = default_format.lower()
+    if !allowed.contains(fmt.clone()) {
+        fail ReportFormatError.Usage("Invalid value for --report-format: '${fmt}'. Choose from: ${std.text.join(allowed, ", ")}.")
+    }
+    return [fmt]
 }
 
 /// Whether `--html-open` should actually launch a browser.

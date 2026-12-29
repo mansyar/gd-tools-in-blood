@@ -189,6 +189,36 @@ test "instrument cache hits, rebuilds, and fails open" {
     }
 }
 
+test "instrument cache invalidates on raw sha256 mismatch with matching mtime and size" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-instr-raw")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let source_path = coverage_write(tmp.path(), "a.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        let plan_path = std.path.join(tmp.path(), "plan.json")
+        let first = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !first.hit
+        let warm = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert warm.hit
+
+        // Forge `raw_sha256` while keeping mtime_ns and size identical to the
+        // on-disk source (Blood 0.0.19 has no mtime setter for such a rewrite).
+        let cache_path = instrumented_cache_path(plan_path.clone())
+        let body = coverage_read(cache_path.clone())?
+        let current_raw = "sha256:${cache_hash_file(source_path)}"
+        let forged_raw = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        assert current_raw != forged_raw
+        std.sys.Fs.write_atomic(cache_path.clone(), std.bytes.of_str(body.replace(current_raw, forged_raw)))?
+        let miss = instrumented_cache_miss_reason(cache_path.clone(), plan.clone(), tmp.path(), "1.0.0", "4.3", NATIVE_TRACKER_NAME)
+        assert miss is .Some("instrumentation cache stale for source")
+
+        let rebuilt = prepare_instrumented_cache(plan.clone(), tmp.path(), plan_path.clone(), "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert !rebuilt.hit
+        let warm_again = prepare_instrumented_cache(plan, tmp.path(), plan_path, "1.0.0", "4.3", NATIVE_TRACKER_NAME, true)
+        assert warm_again.hit
+    }
+}
+
 test "planner parallel threshold matches upstream constants and chunking" {
     assert PLAN_VERSION == 10
     assert INSTRUMENT_CACHE_VERSION == 1

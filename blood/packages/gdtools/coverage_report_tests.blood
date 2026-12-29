@@ -132,7 +132,36 @@ test "format parsing handles repeatable, comma separated, aliases and errors" {
         } catch {
             ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
         }
-        assert bad_alias == "Error: Invalid value for --format: 'xml'. Choose from: text, html, lcov, cobertura, json, github-actions."
+        assert bad_alias == "Error: Invalid value for '--format': 'xml' is not one of 'text', 'html', 'lcov', 'cobertura', 'json', 'github-actions'."
+    }
+}
+
+test "deprecated --format validation matches Click wording and precedes mutual exclusion" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let bad_alias = try {
+            resolve_report_formats([], Option.Some("xml"), "text")?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert bad_alias == "Error: Invalid value for '--format': 'xml' is not one of 'text', 'html', 'lcov', 'cobertura', 'json', 'github-actions'."
+        assert cov_usage_text("report", "Invalid value for '--format': 'xml' is not one of 'text', 'html', 'lcov', 'cobertura', 'json', 'github-actions'.") == "Usage: python -m gd_tools coverage report [OPTIONS]\nTry 'python -m gd_tools coverage report --help' for help.\n\nError: Invalid value for '--format': 'xml' is not one of 'text', 'html', 'lcov', 'cobertura', 'json', 'github-actions'.\n"
+
+        let precedence = try {
+            resolve_report_formats(["html"], Option.Some("xml"), "text")?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert precedence == "Error: Invalid value for '--format': 'xml' is not one of 'text', 'html', 'lcov', 'cobertura', 'json', 'github-actions'."
+
+        let conflict = try {
+            resolve_report_formats(["text"], Option.Some("html"), "text")?
+            ""
+        } catch {
+            ReportFormatError.Usage(msg) => format_error_message(ReportFormatError.Usage(msg))
+        }
+        assert conflict == "Error: Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format."
     }
 }
 

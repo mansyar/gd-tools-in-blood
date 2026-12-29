@@ -267,8 +267,20 @@ fn cov_cmd_report(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 need
     let format_alias = cov_opt_get(parsed.clone(), "--format")
     let output_override = cov_opt_get(parsed.clone(), "--output-dir")
     let html_open = cov_has_flag(parsed.clone(), "--html-open")
-    if !format_values.is_empty() && format_alias is .Some(_) {
-        return cov_print_usage_error("report", "Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format.")
+    // Click parses `--format` and rejects alias conflicts before config load.
+    let _ = try {
+        validate_report_format_args(format_values.clone(), format_alias.clone())?
+    } catch {
+        ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+    }
+    let explicit_formats: Option<Vec<str>> = if !format_values.is_empty() {
+        Option.Some(try {
+            parse_report_formats(format_values.clone())?
+        } catch {
+            ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+        })
+    } else {
+        Option.None<Vec<str>>
     }
     let cfg = match cov_resolve_config(proj.clone()) {
         CovConfigOutcome.Failed { message } => {
@@ -278,10 +290,13 @@ fn cov_cmd_report(args: Vec<str>, proj: Option<str>, root_json: bool) -> u8 need
         CovConfigOutcome.Ok { root, config } => (root.clone(), config.clone())
     }
     let cfg = cfg
-    let formats = try {
-        resolve_report_formats(format_values.clone(), format_alias.clone(), cfg.1.coverage.format.clone())?
-    } catch {
-        ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+    let formats = match explicit_formats {
+        Option.Some(list) => list,
+        Option.None => try {
+            resolve_report_formats([], format_alias.clone(), cfg.1.coverage.format.clone())?
+        } catch {
+            ReportFormatError.Usage(msg) => return cov_print_usage_error("report", msg.clone())
+        }
     }
     let effective_dir = match output_override {
         .Some(value) => value.clone(),
