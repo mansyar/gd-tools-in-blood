@@ -1689,14 +1689,13 @@ priv fn plan_res_path(gd_file: str, project_root: str) -> str {
 /// sorted directory order. `std.sys.Fs.list` order is Host/filesystem dependent
 /// (sorted on some hosts, raw creation order on others), so sort entries by
 /// name explicitly before ordering them to keep plans host-independent.
-priv fn plan_compare_dir_entry(a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering {
-    if a.name < b.name {
-        return std.Ordering.Less
+priv fn plan_dir_entry_by_name(entries: Vec<std.sys.DirEntry>, name: str) -> std.sys.DirEntry {
+    for i in 0..entries.len() {
+        if entries[i].name == name {
+            return entries[i].clone()
+        }
     }
-    if a.name > b.name {
-        return std.Ordering.Greater
-    }
-    return std.Ordering.Equal
+    return entries[0].clone()
 }
 
 priv fn plan_list_entries_raw(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
@@ -1705,26 +1704,26 @@ priv fn plan_list_entries_raw(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys
     } catch {
         std.sys.IoError { .. } => []
     }
-    let files: Vec<std.sys.DirEntry> = []
-    let dirs: Vec<std.sys.DirEntry> = []
+    let file_names: Vec<str> = []
+    let dir_names: Vec<str> = []
     for i in 0..entries.len() {
         if entries[i].kind != std.sys.FileKind.Dir {
-            files.push(entries[i].clone())
+            file_names.push(entries[i].name.clone())
         } else {
-            dirs.push(entries[i].clone())
+            dir_names.push(entries[i].name.clone())
         }
     }
-    files.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering =>
-        plan_compare_dir_entry(a, b)
-    })
-    dirs.sort_by({ (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering =>
-        plan_compare_dir_entry(a, b)
-    })
-    files.reverse()
-    for i in 0..dirs.len() {
-        files.push(dirs[i].clone())
+    file_names.sort()
+    dir_names.sort()
+    file_names.reverse()
+    let out: Vec<std.sys.DirEntry> = []
+    for i in 0..file_names.len() {
+        out.push(plan_dir_entry_by_name(entries, file_names[i].clone()))
     }
-    return files
+    for i in 0..dir_names.len() {
+        out.push(plan_dir_entry_by_name(entries, dir_names[i].clone()))
+    }
+    return out
 }
 
 /// Discover candidate `.gd` files under `project_root`, applying config excludes
