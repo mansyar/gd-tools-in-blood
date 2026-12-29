@@ -583,3 +583,18 @@ test "coverage addon gate emits upstream refusals in addon order" {
         val_check_bool(coverage_addon_gate_refusal(root.clone(), false) is .None)
     }
 }
+
+test "coverage addon version prereleases rank below their final release" {
+    val_check_eq(coverage_addon_version_triple("1.0.0rc1"), (1u64, 0u64, 0u64))
+    val_check_eq(coverage_addon_version_triple("1.2.3b2"), (1u64, 2u64, 3u64))
+    val_check_eq(coverage_addon_version_triple("invalid"), (0u64, 0u64, 0u64))
+
+    val_check_bool(coverage_addon_version_is_older("1.0.0rc1", "1.0.0"))
+    val_check_bool(coverage_addon_version_is_older("1.0.0dev1", "1.0.0a1"))
+    val_check_bool(coverage_addon_version_is_older("1.0.0a1", "1.0.0b1"))
+    val_check_bool(coverage_addon_version_is_older("1.0.0b1", "1.0.0rc1"))
+    val_check_bool(coverage_addon_version_is_older("1.0.0rc1", "1.0.0rc2"))
+    val_check_bool(!coverage_addon_version_is_older("1.0.0", "1.0.0rc1"))
+    val_check_bool(!coverage_addon_version_is_older("1.0.0rc2", "1.0.0rc1"))
+    val_check_bool(coverage_addon_version_is_older("invalid", "1.0.0rc1"))
+}

@@ -456,39 +456,115 @@ priv fn resolve_effective_coverage(config: GdToolsConfig, options: TestCommandOp
     }
 }
 
+/// Parse an all-digit string into `u64`, saturating on overflow; empty or
+/// non-digit input is `Option.None`.
+priv fn coverage_version_digits_u64(text: str) -> Option<u64> {
+    if text.is_empty() {
+        return Option.None
+    }
+    let value: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 {
+            return Option.None
+        }
+        let digit = (b - 48u8).to_u64()
+        if value > (std.u64.MAX - digit) / 10u64 {
+            return Option.Some(std.u64.MAX)
+        }
+        value = value * 10u64 + digit
+        i += 1
+    }
+    return Option.Some(value)
+}
+
+/// Byte length of the leading ASCII digit run in `text`.
+priv fn coverage_version_leading_len(text: str) -> u64 {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+/// Strict numeric component of a version, defaulting to `0` when malformed.
+priv fn coverage_addon_version_component(parts: Vec<str>, idx: u64) -> u64 {
+    if parts.len() <= idx {
+        return 0
+    }
+    return try {
+        std.num.parse_u64(std.text.trim(parts[idx].clone()))?
+    } catch {
+        std.Malformed { .. } => 0,
+        std.Overflow { .. } => 0
+    }
+}
+
+/// PEP 440 prerelease `(rank, serial)` for `<major>.<minor>.<patch><tag>[N]`,
+/// where `dev < a < b < rc` and final releases rank above all prereleases.
+priv fn coverage_addon_version_prerelease(version: str) -> Option<(u64, u64)> {
+    let parts = version.split(".")
+    if parts.len() != 3 {
+        return Option.None
+    }
+    let patch = std.text.trim(parts[2].clone()).lower()
+    let leading = coverage_version_leading_len(patch)
+    if leading == 0 {
+        return Option.None
+    }
+    let suffix = patch[leading..patch.len()].clone()
+    let tags: Vec<(str, u64)> = [
+        ("dev", 0u64),
+        ("a", 1u64),
+        ("b", 2u64),
+        ("rc", 3u64),
+        ("c", 3u64),
+        ("pre", 3u64),
+        ("preview", 3u64)
+    ]
+    for i in 0..tags.len() {
+        let tag = tags[i].0.clone()
+        if suffix.starts_with(tag.clone()) {
+            let serial_text = suffix[tag.len()..suffix.len()].clone()
+            let serial = if serial_text.is_empty() {
+                Option.Some(0u64)
+            } else {
+                coverage_version_digits_u64(serial_text)
+            }
+            if serial is .Some(_) {
+                return Option.Some((tags[i].1, serial.unwrap_or(0)))
+            }
+        }
+    }
+    return Option.None
+}
+
+/// Prerelease comparison key; final releases use rank 4 with max serial.
+priv fn coverage_addon_version_prerelease_rank(version: str) -> (u64, u64) {
+    match coverage_addon_version_prerelease(version) {
+        Option.Some(rank) => rank,
+        Option.None => (4u64, std.u64.MAX)
+    }
+}
+
 /// Numeric version triple used for the coverage addon gate; unparseable
 /// versions parse to `(0, 0, 0)` and are treated as stale, matching upstream.
+/// Prerelease suffixes such as `1.0.0rc1` keep their numeric triple and are
+/// ranked below final releases by `coverage_addon_version_is_older`.
 priv fn coverage_addon_version_triple(version: str) -> (u64, u64, u64) {
     let parts = version.split(".")
-    let major = if parts.len() > 0 {
-        try {
-            std.num.parse_u64(std.text.trim(parts[0].clone()))?
-        } catch {
-            std.Malformed { .. } => 0,
-            std.Overflow { .. } => 0
-        }
+    let major = coverage_addon_version_component(parts.clone(), 0)
+    let minor = coverage_addon_version_component(parts.clone(), 1)
+    let patch = if coverage_addon_version_prerelease(version.clone()) is .Some(_) {
+        let leading = coverage_version_leading_len(std.text.trim(parts[2].clone()))
+        coverage_version_digits_u64(std.text.trim(parts[2].clone())[0..leading].clone()).unwrap_or(0)
     } else {
-        0
-    }
-    let minor = if parts.len() > 1 {
-        try {
-            std.num.parse_u64(std.text.trim(parts[1].clone()))?
-        } catch {
-            std.Malformed { .. } => 0,
-            std.Overflow { .. } => 0
-        }
-    } else {
-        0
-    }
-    let patch = if parts.len() > 2 {
-        try {
-            std.num.parse_u64(std.text.trim(parts[2].clone()))?
-        } catch {
-            std.Malformed { .. } => 0,
-            std.Overflow { .. } => 0
-        }
-    } else {
-        0
+        coverage_addon_version_component(parts, 2)
     }
     (major, minor, patch)
 }
@@ -502,7 +578,15 @@ priv fn coverage_addon_version_is_older(deployed: str, current: str) -> bool {
     if a.1 != b.1 {
         return a.1 < b.1
     }
-    a.2 < b.2
+    if a.2 != b.2 {
+        return a.2 < b.2
+    }
+    let pa = coverage_addon_version_prerelease_rank(deployed)
+    let pb = coverage_addon_version_prerelease_rank(current)
+    if pa.0 != pb.0 {
+        return pa.0 < pb.0
+    }
+    pa.1 < pb.1
 }
 
 /// Upstream refusal text, including the `Error: ` prefix.

@@ -139,8 +139,11 @@ produce compact uncovered panels.
 
 `--report-format` is repeatable and comma-separated; deprecated `--format` is
 accepted as an alias, and combining `--format` with `--report-format` exits 2.
-`--html-open` opens the HTML report only on an interactive stdout. GitHub Actions
-annotations are emitted for below-threshold files when a minimum percent is set.
+`--html-open` opens the HTML report when `html` is among the generated formats;
+Blood 0.0.19 has no `isatty` capability in `std.sys.Stdio`, so native approximates
+upstream's `sys.stdout.isatty()` gate using the `CI` environment variable
+(suppressed when `CI` is set and non-empty). GitHub Actions annotations are
+emitted for below-threshold files when a minimum percent is set.
 
 ## `gdtools coverage` command group
 
