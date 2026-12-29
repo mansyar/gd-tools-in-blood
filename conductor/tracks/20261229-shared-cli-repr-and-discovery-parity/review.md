@@ -101,7 +101,7 @@ Pre-existing Pydantic 50-character `input_value` truncation, non-JSON local `con
 
 ## Doc sync
 
-`pending` — post-review documentation sync follows in `conductor-implement`.
+`none` — no further product, guidelines, tech-stack, or CLI-contract doc changes were required by the review fixes; `spec.md` AC-2/AC-3 wording was corrected in Phase R1 (`240e3da`), and `conductor/tech-stack.md` already records RM-19/RM-21 resolution (`217b4b9`).
 
 ## History
 
