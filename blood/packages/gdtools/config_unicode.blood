@@ -711,8 +711,12 @@ pub const UNICODE_NONPRINTABLE_RANGES: [(u32, u32); 700] = [
 /// True iff `cp` is non-printable under the pinned Python 3.11 `str.isprintable()`
 /// rule. Binary search over the sorted generated range table.
 pub fn is_unicode_nonprintable(cp: u32) -> bool {
+    let count: u64 = UNICODE_NONPRINTABLE_RANGES.len()
+    if count == 0 {
+        return false
+    }
     let lo: u64 = 0
-    let hi: u64 = 699
+    let hi: u64 = count - 1
     while lo <= hi {
         let mid = lo + (hi - lo) / 2
         let range = UNICODE_NONPRINTABLE_RANGES[mid]

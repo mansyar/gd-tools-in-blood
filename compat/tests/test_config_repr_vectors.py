@@ -639,6 +639,16 @@ class AdditiveOracleVectorTests(unittest.TestCase):
             )
         )
 
+    def test_exhaustive_codepoint_universe_matches_scalar_count(self) -> None:
+        """The exhaustive runner covers every non-surrogate Unicode scalar."""
+        expected_scalar_count = (
+            CODEPOINT_LIMIT - (SURROGATE_END - SURROGATE_START)
+        )
+        self.assertEqual(expected_scalar_count, 1112064)
+        self.assertEqual(
+            len(_codepoints_excluding_surrogates()), expected_scalar_count
+        )
+
     def test_pinned_98_vector_comparator_unchanged(self) -> None:
         """Pinned contract vectors and their expected bytes stay byte-stable."""
         vectors = self.contract_baseline["cli_vectors"]
@@ -700,7 +710,14 @@ class AdditiveNativeComparatorTests(unittest.TestCase):
         """Every Unicode scalar value matches pinned ``repr()`` byte-exact."""
         assert self.binary is not None
         report = run_exhaustive_codepoint_check(self.root, self.binary)
-        self.assertEqual(report["codepoints_checked"], 1110016)
+        self.assertEqual(
+            report["codepoints_checked"],
+            len(_codepoints_excluding_surrogates()),
+        )
+        self.assertEqual(
+            report["expected_codepoints"],
+            len(_codepoints_excluding_surrogates()),
+        )
         self.assertEqual(report["mismatch_count"], 0)
         self.assertEqual(report["mismatches"], [])
 

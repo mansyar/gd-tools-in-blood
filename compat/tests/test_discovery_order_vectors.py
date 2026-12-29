@@ -11,7 +11,8 @@ pinned Python oracle with per-directory ``os.walk`` sorting (the same
 sorted-order oracle traversal used for the 20 immutable pinned discovery
 cases). When ``GDTOOLS_NATIVE_COMPARE=1``, the built native binary is compared
 to those goldens byte-exact on ``exit_code``, ``stdout``, and ``stderr``.
-No pinned fixture, golden, or baseline is modified.
+No pinned fixture, golden, or baseline is modified. Goldens must be committed;
+regeneration is only performed via the explicit ``--regenerate`` entry point.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -138,24 +140,41 @@ def materialize_fixture(root: Path, work: Path) -> None:
     )
 
 
-def load_or_capture_golden(
+def load_committed_golden(
     root: Path, spec: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the committed golden and the freshly derived oracle capture."""
+) -> dict[str, Any]:
+    """Return a committed additive golden; never create a missing one."""
     path = golden_path(root, spec["id"])
+    assert path.is_file(), f"missing committed golden {path}"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def derive_sorted_oracle_vector(
+    root: Path, spec: dict[str, Any]
+) -> dict[str, Any]:
+    """Derive one vector from the sorted-order pinned Python oracle."""
     with tempfile.TemporaryDirectory() as tmp:
         temp_base = Path(tmp).resolve()
         work = temp_base / "work"
         work.mkdir()
         materialize_fixture(root, work)
-        derived = capture_sorted_oracle_vector(spec, work, temp_base)
-    if not path.is_file():
+        return capture_sorted_oracle_vector(spec, work, temp_base)
+
+
+def regenerate_committed_goldens(root: Path) -> list[str]:
+    """Explicitly regenerate all committed additive discovery-order goldens."""
+    catalog = load_catalog(root)
+    written: list[str] = []
+    for spec in catalog["vectors"]:
+        derived = derive_sorted_oracle_vector(root, spec)
+        path = golden_path(root, spec["id"])
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
             json.dumps(derived, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
-    return json.loads(path.read_text(encoding="utf-8")), derived
+        written.append(spec["id"])
+    return written
 
 
 def run_native_vector(
@@ -187,19 +206,28 @@ class DiscoveryOrderVectorTests(unittest.TestCase):
         cls.catalog = load_catalog(cls.root)
         cls.binary = cls.root / NATIVE_BINARY
         cls.goldens = {
-            spec["id"]: load_or_capture_golden(cls.root, spec)
+            spec["id"]: load_committed_golden(cls.root, spec)
             for spec in cls.catalog["vectors"]
         }
 
+    def test_committed_goldens_exist(self) -> None:
+        for spec in self.catalog["vectors"]:
+            with self.subTest(vector=spec["id"]):
+                self.assertTrue(
+                    golden_path(self.root, spec["id"]).is_file(),
+                    f"missing committed golden {spec['id']}",
+                )
+
     def test_goldens_derive_from_sorted_order_oracle(self) -> None:
-        for vector_id, (golden, derived) in self.goldens.items():
-            with self.subTest(vector=vector_id):
-                self.assertEqual(golden, derived)
+        for spec in self.catalog["vectors"]:
+            with self.subTest(vector=spec["id"]):
+                derived = derive_sorted_oracle_vector(self.root, spec)
+                self.assertEqual(self.goldens[spec["id"]], derived)
 
     def test_order_exclusions_and_dedup_assertions(self) -> None:
         excluded = (".godot/", ".git/", ".gd-tools/", "addons/")
         for spec in self.catalog["vectors"]:
-            golden, _ = self.goldens[spec["id"]]
+            golden = self.goldens[spec["id"]]
             relative = [_relativize(path) for path in golden["discovery_files"]]
             self.assertEqual(relative, spec["expected_relative_files"])
             self.assertEqual(len(relative), len(set(relative)))
@@ -210,7 +238,7 @@ class DiscoveryOrderVectorTests(unittest.TestCase):
                 )
         root_relative = [
             _relativize(path)
-            for path in self.goldens["discovery_order_root_json"][0][
+            for path in self.goldens["discovery_order_root_json"][
                 "discovery_files"
             ]
         ]
@@ -228,7 +256,7 @@ class DiscoveryOrderVectorTests(unittest.TestCase):
             self.binary.is_file(), f"native binary missing: {self.binary}"
         )
         for spec in self.catalog["vectors"]:
-            golden, _ = self.goldens[spec["id"]]
+            golden = self.goldens[spec["id"]]
             with self.subTest(vector=spec["id"]):
                 with tempfile.TemporaryDirectory() as tmp:
                     temp_base = Path(tmp).resolve()
@@ -256,5 +284,16 @@ class DiscoveryOrderVectorTests(unittest.TestCase):
                 )
 
 
+def main(argv: list[str]) -> int:
+    """Regenerate committed goldens explicitly, or run the unittest suite."""
+    if "--regenerate" in argv:
+        root = paths.installed_repo_root()
+        written = regenerate_committed_goldens(root)
+        print(f"regenerated {len(written)} additive discovery-order goldens")
+        return 0
+    unittest.main(argv=["test_discovery_order_vectors", *argv])
+    return 0
+
+
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(main(sys.argv[1:]))
