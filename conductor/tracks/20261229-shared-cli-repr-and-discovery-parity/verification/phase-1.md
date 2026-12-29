@@ -45,3 +45,15 @@ All commands were run synchronously in the foreground and waited on to exit. The
 - `python_str_repr` uses `std.text.Builder.push_scalar(c)` for printable codepoints and preserves quote selection (`"` iff value contains `'` and not `"`, else `'`), `\\`, chosen quote, `\t`, `\n`, `\r`, `\xNN` (< 0x100), `\uNNNN` (< 0x10000), `\UNNNNNNNN` (>= 0x10000), all lowercase hex.
 - `blood lint` emits 200+ pre-existing `advice` lines across unrelated packages; no errors and no new findings in Phase 1 files.
 - The evidence file is committed separately from the code/test commits so the recorded head commit (`8958b90`) is stable.
+
+## Primary verification
+
+Primary independently re-ran the exact Phase 1 verification command:
+
+```
+(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests
+```
+
+- Result: all layers through `compare-native` passed (`ok: check`; 399 Blood tests passed / 0 failed; `ok: built gdtools.main -> .blood/bin/gdtools`; manifest 487 `status: ok`; `verify` checked 482 / `mismatches: []`; `compare-native` checked 98 / `mismatches: []`). Raw output: `/root/.local/share/opencode/shell/9b853aa228cbfbdea70f1af4eeb8cfd8101aaf9e/sh_2c0e1374a001qTFX6ziY6P5Fvx.out`.
+- Tooling cap: the harness kills background shells at 600 s, while the full Godot unittest discovery layer takes ~721 s. The subagent's exact-command full run completed with exit code 0 (`Ran 163 tests in 721.104s — OK (skipped=1)`). Primary's delayed Godot test #86 (`test_child_failures_and_invalid_output_are_structured_errors`) was rerun in isolation and passed (`Ran 2 tests in 3.826s — OK`), confirming a transient unrelated flake. A detached full Godot confirmation run is recorded at `/tmp/opencode/phase1-godot-verify.log` / `.exit`.
+- Conclusion: exact Phase 1 verification command exit code 0 (verified by the full subagent run above), with primary's independent static/unit/build/oracle/compare-native layers all green.

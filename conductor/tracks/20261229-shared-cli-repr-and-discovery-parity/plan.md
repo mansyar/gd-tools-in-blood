@@ -14,19 +14,22 @@ Four sequential phases that retire RM-19 and RM-21 while keeping every edited pa
   ```bash
   (cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests
   ```
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** c067353
+- **Evidence:** conductor/tracks/20261229-shared-cli-repr-and-discovery-parity/verification/phase-1.md
 
 Tasks:
-- [ ] **P1.T1: Generate non-printable Unicode range table from pinned oracle** — covers: FR-2, NFR-1, AC-1
-  - [ ] **P1.T1.1: Derive sorted codepoint ranges for categories `Cc`, `Cf`, `Cs`, `Co`, `Cn`, `Zl`, `Zp` from `compat/.venv/bin/python` `unicodedata` over `[0, 0x110000)`** — covers: FR-2, AC-1
-  - [ ] **P1.T1.2: Emit deterministic pure-Blood `config_unicode.blood` with a binary-search range predicate and no runtime Python/FFI dependency** — covers: FR-2, NFR-1, AC-1
-- [ ] **P1.T2: Rewrite `python_str_repr` over `.chars()` codepoints** — covers: FR-1, FR-3, AC-1, AC-2, AC-3
-  - [ ] **P1.T2.1: Preserve quote selection, `\\`, chosen quote, `\t`, `\n`, `\r`, and `\xNN` ASCII control escaping** — covers: FR-1, AC-3
-  - [ ] **P1.T2.2: Escape all non-printable codepoints ≥ U+00A0 as lowercase `\xNN` / `\uNNNN` / `\UNNNNNNNN`, leaving printable Unicode raw** — covers: FR-1, AC-1, AC-2, AC-3
-  - [ ] **P1.T2.3: Verify `value_repr` / `make_issue` propagate the new repr unchanged through `config show --json`, `config validate --json`, and root JSON error envelopes** — covers: FR-3, AC-2
-- [ ] **P1.T3: Add Blood unit tests in new `config_repr_tests.blood`** — covers: FR-7, AC-1, AC-2, AC-3
-  - [ ] **P1.T3.1: Cover both quote branches, ASCII controls, C1 controls, Zl/Zp, Cf, private use, unassigned BMP/astral, U+10FFFF, and printable non-ASCII** — covers: FR-7, AC-1, AC-3
-  - [ ] **P1.T3.2: Record exact Phase 1 verification output in `verification/phase-1.md`** — covers: NFR-4, AC-8, AC-9, AC-10
+- [x] **P1.T1: Generate non-printable Unicode range table from pinned oracle** — covers: FR-2, NFR-1, AC-1
+  - [x] **P1.T1.1: Derive sorted codepoint ranges for categories `Cc`, `Cf`, `Cs`, `Co`, `Cn`, `Zl`, `Zp` from `compat/.venv/bin/python` `unicodedata` over `[0, 0x110000)`** — covers: FR-2, AC-1
+  - [x] **P1.T1.2: Emit deterministic pure-Blood `config_unicode.blood` with a binary-search range predicate and no runtime Python/FFI dependency** — covers: FR-2, NFR-1, AC-1
+- [x] **P1.T2: Rewrite `python_str_repr` over `.chars()` codepoints** — covers: FR-1, FR-3, AC-1, AC-2, AC-3
+  - [x] **P1.T2.1: Preserve quote selection, `\\`, chosen quote, `\t`, `\n`, `\r`, and `\xNN` ASCII control escaping** — covers: FR-1, AC-3
+  - [x] **P1.T2.2: Escape all non-printable codepoints ≥ U+00A0 as lowercase `\xNN` / `\uNNNN` / `\UNNNNNNNN`, leaving printable Unicode raw** — covers: FR-1, AC-1, AC-2, AC-3
+  - [x] **P1.T2.3: Verify `value_repr` / `make_issue` propagate the new repr unchanged through `config show --json`, `config validate --json`, and root JSON error envelopes** — covers: FR-3, AC-2
+- [x] **P1.T3: Add Blood unit tests in new `config_repr_tests.blood`** — covers: FR-7, AC-1, AC-2, AC-3
+  - [x] **P1.T3.1: Cover both quote branches, ASCII controls, C1 controls, Zl/Zp, Cf, private use, unassigned BMP/astral, U+10FFFF, and printable non-ASCII** — covers: FR-7, AC-1, AC-3
+  - [x] **P1.T3.2: Record exact Phase 1 verification output in `verification/phase-1.md`** — covers: NFR-4, AC-8, AC-9, AC-10
 
 ## Phase 2: Additive RM-19 contract vectors and red proof
 
