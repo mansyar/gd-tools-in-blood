@@ -1,0 +1,3398 @@
+namespace gdtools;
+
+// Static coverage plan generator and versioned instrument-source cache
+// (FR-2, NFR-1, NFR-5, NFR-6, AC-1).
+//
+// Mirrors `gd_tools.coverage.plan_generator` against the native GDScript CST
+// parser. Plan JSON is emitted with upstream's exact compact key order so the
+// 13 pinned goldens match byte-for-byte. Caches are pure optimizations: every
+// read, decode, stat, and write failure fails open.
+
+/// Schema version of `plan.json`.
+pub const PLAN_VERSION: u64 = 10
+/// Schema version of `plan.instrumented.json`.
+pub const INSTRUMENT_CACHE_VERSION: u64 = 1
+/// Filename of the instrumented-source cache beside `plan.json`.
+pub const INSTRUMENT_CACHE_FILENAME: str = "plan.instrumented.json"
+/// Native coverage tracker singleton emitted into instrumented sources.
+pub const NATIVE_TRACKER_NAME: str = "GdToolsNativeCoverage"
+/// Playtest coverage tracker singleton used by the pinned addon.
+pub const PLAYTEST_TRACKER_NAME: str = "GdToolsCoverage"
+/// Exact `# gd-tools: no cover` marker.
+pub const ANNOTATION_TOKEN: str = "# gd-tools: no cover"
+/// Schema version of the `plan.meta.json` sidecar.
+pub const PLAN_META_VERSION: u64 = 1
+
+pub const FILE_TRACKED: str = "tracked"
+pub const FILE_SYNTAX_SKIP: str = "syntax_skip"
+pub const FILE_EMPTY_SKIP: str = "empty_skip"
+pub const FILE_SKIPPED: str = "skipped"
+
+/// Default worker cap: `min(8, cpu_count or 1)`.
+pub const DEFAULT_JOBS: u64 = 8
+/// Minimum file count before parallel parsing is worthwhile.
+pub const PROCESS_POOL_MIN_FILES: u64 = 4
+/// Minimum total source bytes before parallel parsing is worthwhile.
+pub const PROCESS_POOL_MIN_TOTAL_BYTES: u64 = 32768
+
+/// One trackable point in a GDScript source file.
+pub struct LinePlan {
+    pub line: u64,
+    pub id: u64,
+    pub type: str,
+    pub branch_type: Option<str>,
+    pub operand_span: Option<Vec<u64>>
+}
+
+/// A `@warning_ignore` annotation required by an instrumented statement.
+pub struct WarningIgnore {
+    pub line: u64,
+    pub warning: str
+}
+
+/// Per-file coverage plan.
+pub struct FilePlan {
+    pub file_id: u64,
+    pub path: str,
+    pub source_hash: str,
+    pub lines: Vec<LinePlan>,
+    pub excluded_lines: Vec<u64>,
+    pub warning_ignores: Vec<WarningIgnore>
+}
+
+/// Top-level coverage plan.
+pub struct CoveragePlan {
+    pub version: u64,
+    pub generated_by: str,
+    pub files: Vec<FilePlan>
+}
+
+/// Plan JSON validation error.
+pub enum CoveragePlanError {
+    Message(str)
+}
+
+/// Outcome of a cached plan generation attempt.
+pub struct CacheStatus {
+    pub hit: bool,
+    pub reason: str
+}
+
+/// Outcome of preparing the instrumented-source cache.
+pub struct InstrumentedCacheStatus {
+    pub hit: bool,
+    pub reason: str
+}
+
+/// One file's parse result plus skip/warning metadata.
+priv struct ParsedPlanFile {
+    file_plan: Option<FilePlan>,
+    mtime_ns: i64,
+    size: u64,
+    source_hash: str,
+    status: str,
+    console_warnings: Vec<str>,
+    stderr_warnings: Vec<str>
+}
+
+/// One entry in the instrumented-source cache.
+pub struct InstrumentedFileEntry {
+    pub file_id: u64,
+    pub path: str,
+    pub source_hash: str,
+    pub raw_sha256: str,
+    pub mtime_ns: i64,
+    pub size: u64,
+    pub instrumented: str
+}
+
+/// Envelope of `plan.instrumented.json`.
+pub struct InstrumentedCachePayload {
+    pub cache_version: u64,
+    pub plan_version: u64,
+    pub addon_version: str,
+    pub godot_version: str,
+    pub tracker: str,
+    pub plan_digest: str,
+    pub files: Vec<InstrumentedFileEntry>
+}
+
+/// One cached source stat/hash/status record in `plan.meta.json`.
+priv struct PlanMetaEntry {
+    mtime_ns: i64,
+    size: u64,
+    sha256: str,
+    status: str
+}
+
+/// Configuration and per-file entries of `plan.meta.json`.
+priv struct PlanMeta {
+    meta_version: u64,
+    plan_version: u64,
+    gd_tools_version: str,
+    gdtoolkit_version: str,
+    exclude_dirs: Vec<str>,
+    test_dirs: Vec<str>,
+    files: std.Map<str, PlanMetaEntry>
+}
+
+/// One `(1-based line, "start" | "end" | "")` no-cover annotation.
+priv struct Annotation {
+    lineno: u64,
+    kind: str
+}
+
+/// One source span `(start_line, start_col, end_line, end_col)`.
+@derive(Copy, Eq)
+priv struct OpSpan {
+    start_line: u64,
+    start_col: u64,
+    end_line: u64,
+    end_col: u64
+}
+
+/// One textual operand replacement span in character offsets.
+priv struct WrapSpan {
+    start: u64,
+    end: u64,
+    kind: str,
+    id: u64,
+    true_id: u64,
+    false_id: u64
+}
+
+/// Flattened boolean-operator chain for one `and`/`or` expression.
+priv struct BoolChain {
+    op: str,
+    operands: Vec<u64>,
+    whole: u64
+}
+
+// --- Small helpers ---
+
+/// Convert a `CoveragePlanError` into its upstream message.
+priv fn coverage_plan_error_message(error: CoveragePlanError) -> str {
+    return match error {
+        Message(msg) => msg.clone()
+    }
+}
+
+/// Format `u64` compactly.
+priv fn u64_str(value: u64) -> str {
+    return std.text.show(value)
+}
+
+/// Format `i64` compactly.
+priv fn i64_str(value: i64) -> str {
+    return std.text.show(value)
+}
+
+/// JSON-quote a string using the standard encoder.
+priv fn json_str(value: str) -> str {
+    return std.json.encode(value)
+}
+
+/// Split source into lines with Python `splitlines()` semantics after
+/// universal newline translation (CRLF/CR -> LF).
+priv fn split_source_lines(source: str) -> Vec<str> {
+    let normalized = std.text.replace(source, "\r\n", "\n")
+    let normalized = std.text.replace(normalized, "\r", "\n")
+    let parts = normalized.split("\n")
+    if parts.len() > 0 && parts[parts.len() - 1].is_empty() {
+        parts.truncate(parts.len() - 1)
+    }
+    return parts
+}
+
+/// Build the `sha256:`-prefixed hash of normalized source text.
+priv fn source_hash(source: str) -> str {
+    return "sha256:${cache_hash_text(source)}"
+}
+
+/// Format the warning shown for a skipped file.
+priv fn skip_warning(path: str, reason: str) -> str {
+    return "Warning: Skipping '${path}' — ${reason}"
+}
+
+/// Format stderr annotation warnings with file context.
+priv fn annotation_warning(path: str, warning: str) -> str {
+    return "Warning: '${path}' ${warning}"
+}
+
+/// True when `text` starts with `[whitespace](static whitespace)?func` as a
+/// word, mirroring `^\\s*(?:static\\s+)?func\\b`.
+priv fn is_func_def_line(text: str) -> bool {
+    let len = text.len()
+    let i: u64 = 0
+    while i < len && is_ascii_space(text.byte(i)) {
+        i += 1
+    }
+    if text[i..len].starts_with("static") {
+        let j = i + 6
+        if j < len && is_ascii_space(text.byte(j)) {
+            while j < len && is_ascii_space(text.byte(j)) {
+                j += 1
+            }
+            if text[j..len].starts_with("func") {
+                return !plan_is_word_byte(text, j + 4)
+            }
+        }
+    }
+    if text[i..len].starts_with("func") {
+        return !plan_is_word_byte(text, i + 4)
+    }
+    return false
+}
+
+/// ASCII whitespace (`\\s` in the upstream regex over GDScript sources).
+priv fn is_ascii_space(b: u8) -> bool {
+    return b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == 0x0b || b == 0x0c
+}
+
+/// True when `index` is inside an identifier/number word.
+priv fn plan_is_word_byte(text: str, index: u64) -> bool {
+    if index >= text.len() {
+        return false
+    }
+    let b = text.byte(index)
+    return (b >= '0' && b <= '9')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= 'a' && b <= 'z')
+        || b == '_'
+}
+
+/// Find `needle` in `text` at or after `from`, returning `Option.None` when absent.
+priv fn str_find_from(text: str, needle: str, from: u64) -> Option<u64> {
+    let index = try {
+        Option.Some(text.find_from(needle.clone(), from)?)
+    } catch {
+        NotFound => Option.None<u64>
+    }
+    return index
+}
+
+/// Number of leading whitespace characters in `line`.
+priv fn indent_width(line: str) -> u64 {
+    let i: u64 = 0
+    while i < line.len() && is_ascii_space(line.byte(i)) {
+        i += 1
+    }
+    return i
+}
+
+/// Leading spaces/tabs of `line`, mirroring `_gd_extract_indent`.
+priv fn extract_indent(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && (line.byte(i) == ' ' || line.byte(i) == '\t') {
+        i += 1
+    }
+    return line[0..i].clone()
+}
+
+/// Return the last 1-based line of the function whose `def` is at 0-based
+/// `def_idx`, mirroring `_func_span_end`.
+priv fn func_span_end(lines: Vec<str>, def_idx: u64) -> u64 {
+    let def_indent = indent_width(lines[def_idx].clone())
+    let end: u64 = def_idx
+    let j = def_idx + 1
+    while j < lines.len() {
+        let line = lines[j].clone()
+        if line.trim().is_empty() {
+            j += 1
+            continue
+        }
+        if indent_width(line.clone()) <= def_indent {
+            break
+        }
+        end = j
+        j += 1
+    }
+    return end + 1
+}
+
+// --- JSON I/O ---
+
+/// Serialize a `CoveragePlan` in upstream's exact compact key order.
+priv fn plan_to_json(plan: CoveragePlan) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"version\":")
+    out.push_str(u64_str(plan.version))
+    out.push_str(",\"generated_by\":")
+    out.push_str(json_str(plan.generated_by.clone()))
+    out.push_str(",\"files\":[")
+    for i in 0..plan.files.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        let fp = plan.files[i]
+        out.push_str("{\"file_id\":")
+        out.push_str(u64_str(fp.file_id))
+        out.push_str(",\"path\":")
+        out.push_str(json_str(fp.path.clone()))
+        out.push_str(",\"source_hash\":")
+        out.push_str(json_str(fp.source_hash.clone()))
+        out.push_str(",\"excluded_lines\":[")
+        for k in 0..fp.excluded_lines.len() {
+            if k > 0 {
+                out.push_str(",")
+            }
+            out.push_str(u64_str(fp.excluded_lines[k]))
+        }
+        out.push_str("],\"lines\":[")
+        for k in 0..fp.lines.len() {
+            if k > 0 {
+                out.push_str(",")
+            }
+            let lp = fp.lines[k]
+            out.push_str("{\"line\":")
+            out.push_str(u64_str(lp.line))
+            out.push_str(",\"id\":")
+            out.push_str(u64_str(lp.id))
+            out.push_str(",\"type\":")
+            out.push_str(json_str(lp.type.clone()))
+            out.push_str(",\"branch_type\":")
+            match lp.branch_type {
+                .Some(bt) => out.push_str(json_str(bt)),
+                .None => out.push_str("null")
+            }
+            out.push_str(",\"operand_span\":")
+            match lp.operand_span {
+                .Some(span) => {
+                    out.push_str("[")
+                    for s in 0..span.len() {
+                        if s > 0 {
+                            out.push_str(",")
+                        }
+                        out.push_str(u64_str(span[s]))
+                    }
+                    out.push_str("]")
+                },
+                .None => out.push_str("null")
+            }
+            out.push_str("}")
+        }
+        out.push_str("]")
+        if !fp.warning_ignores.is_empty() {
+            out.push_str(",\"warning_ignores\":[")
+            for k in 0..fp.warning_ignores.len() {
+                if k > 0 {
+                    out.push_str(",")
+                }
+                let wi = fp.warning_ignores[k]
+                out.push_str("{\"line\":")
+                out.push_str(u64_str(wi.line))
+                out.push_str(",\"warning\":")
+                out.push_str(json_str(wi.warning.clone()))
+                out.push_str("}")
+            }
+            out.push_str("]")
+        }
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    return out.finish()
+}
+
+/// Atomically write a plan as compact JSON, crashing safely.
+priv fn write_plan_json(plan: CoveragePlan, output_path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let body = plan_to_json(plan)
+    std.sys.Fs.write_atomic(output_path, std.bytes.of_str(body))?
+    return body
+}
+
+/// Read and validate a plan JSON file.
+priv fn read_plan_json(path: str) -> CoveragePlan needs { std.sys.Fs } fails { std.sys.IoError, CoveragePlanError, std.json.Bad } {
+    if !std.sys.Fs.exists(path.clone())? {
+        fail CoveragePlanError.Message("Plan file not found: ${path}")
+    }
+    let text = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        std.Malformed { .. } => fail CoveragePlanError.Message("Invalid JSON in plan file: ${path}"),
+        _ => ?
+    }
+    return parse_plan_payload(text)?
+}
+
+/// Validate an already-decoded plan JSON text and build a `CoveragePlan`.
+priv fn parse_plan_payload(text: str) -> CoveragePlan fails { CoveragePlanError, std.json.Bad } {
+    let doc = std.json.Doc.parse(text)?
+    let root = doc.root()
+    if !root.is_object() {
+        fail CoveragePlanError.Message( "Plan JSON must be a JSON object" )
+    }
+    let version = match root.get("version") {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => u64_str(n),
+            .None => match v.as_str() {
+                .Some(s) => s.clone(),
+                .None => "null"
+            }
+        },
+        .None => "None"
+    }
+    let version_node_opt = root.get("version")
+    let version_ok = match version_node_opt {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n == PLAN_VERSION,
+            .None => false
+        },
+        .None => false
+    }
+    if !version_ok {
+        fail CoveragePlanError.Message("Unsupported plan version: ${version} (expected ${PLAN_VERSION}). Delete this plan file or re-run gd-tools to regenerate it.")
+    }
+    if root.get("generated_by") is .None {
+        fail CoveragePlanError.Message( "Missing required field: generated_by" )
+    }
+    let files_node_opt = root.get("files")
+    let files_node = match files_node_opt {
+        .Some(node) => node,
+        .None => fail CoveragePlanError.Message( "Missing required field: files" )
+    }
+    if !files_node.is_array() {
+        fail CoveragePlanError.Message( "Plan 'files' field must be a list" )
+    }
+    let files: Vec<FilePlan> = []
+    let i: u64 = 0
+    while i < files_node.len() {
+        let entry = match files_node.at(i) {
+            .Some(e) => e,
+            .None => {
+                i += 1
+                continue
+            }
+        }
+        if !entry.is_object() {
+            fail CoveragePlanError.Message( "Each file entry must be a JSON object" )
+        }
+        let file_id_opt = entry.get("file_id")
+        let path_opt = entry.get("path")
+        let hash_opt = entry.get("source_hash")
+        match file_id_opt {
+            .Some(_) => {},
+            .None => fail CoveragePlanError.Message( "Missing required field in file entry: file_id" )
+        }
+        match path_opt {
+            .Some(_) => {},
+            .None => fail CoveragePlanError.Message( "Missing required field in file entry: path" )
+        }
+        match hash_opt {
+            .Some(_) => {},
+            .None => fail CoveragePlanError.Message( "Missing required field in file entry: source_hash" )
+        }
+        let lines_node_opt = entry.get("lines")
+        let lines: Vec<LinePlan> = []
+        match lines_node_opt {
+            .Some(ln) => {
+                let k: u64 = 0
+                while k < ln.len() {
+                    match ln.at(k) {
+                        .Some(lp) => {
+                            lines.push(LinePlan {
+                                line: doc_node_u64(lp, "line"),
+                                id: doc_node_u64(lp, "id"),
+                                type: doc_node_str(lp, "type"),
+                                branch_type: doc_node_opt_str(lp, "branch_type"),
+                                operand_span: doc_node_span(lp, "operand_span")
+                            })
+                        },
+                        .None => {}
+                    }
+                    k += 1
+                }
+            },
+            .None => {}
+        }
+        let excluded: Vec<u64> = match entry.get("excluded_lines") {
+            .Some(ex) => {
+                let out: Vec<u64> = []
+                let k: u64 = 0
+                while k < ex.len() {
+                    match ex.at(k) {
+                        .Some(v) => match v.as_u64() {
+                            .Some(n) => out.push(n),
+                            .None => {}
+                        },
+                        .None => {}
+                    }
+                    k += 1
+                }
+                out
+            },
+            .None => []
+        }
+        let warning_ignores: Vec<WarningIgnore> = []
+        match entry.get("warning_ignores") {
+            .Some(wi) => {
+                let k: u64 = 0
+                while k < wi.len() {
+                    match wi.at(k) {
+                        .Some(item) => {
+                            warning_ignores.push(WarningIgnore {
+                                line: doc_node_u64(item, "line"),
+                                warning: doc_node_str(item, "warning")
+                            })
+                        },
+                        .None => {}
+                    }
+                    k += 1
+                }
+            },
+            .None => {}
+        }
+        files.push(FilePlan {
+            file_id: doc_node_u64(entry, "file_id"),
+            path: doc_node_str(entry, "path"),
+            source_hash: doc_node_str(entry, "source_hash"),
+            lines: lines,
+            excluded_lines: excluded,
+            warning_ignores: warning_ignores
+        })
+        i += 1
+    }
+    let generated_by = match root.get("generated_by") {
+        .Some(v) => doc_node_str(root, "generated_by"),
+        .None => ""
+    }
+    return CoveragePlan {
+        version: PLAN_VERSION,
+        generated_by: generated_by,
+        files: files
+    }
+}
+
+/// Read a required unsigned integer field from a JSON document node.
+priv fn doc_node_u64(node: std.json.DocNode, key: str) -> u64 {
+    return match node.get(key) {
+        .Some(v) => match v.as_u64() {
+            .Some(n) => n,
+            .None => 0
+        },
+        .None => 0
+    }
+}
+
+/// Read a required string field from a JSON document node.
+priv fn doc_node_str(node: std.json.DocNode, key: str) -> str {
+    return match node.get(key) {
+        .Some(v) => match v.as_str() {
+            .Some(s) => s.clone(),
+            .None => ""
+        },
+        .None => ""
+    }
+}
+
+/// Read an optional string field from a JSON document node.
+priv fn doc_node_opt_str(node: std.json.DocNode, key: str) -> Option<str> {
+    return match node.get(key) {
+        .Some(v) => match v.as_str() {
+            .Some(s) => Option.Some(s.clone()),
+            .None => Option.None
+        },
+        .None => Option.None
+    }
+}
+
+/// Read an optional 4-element `operand_span` from a JSON document node.
+priv fn doc_node_span(node: std.json.DocNode, key: str) -> Option<Vec<u64>> {
+    return match node.get(key) {
+        .Some(v) => {
+            if !v.is_array() || v.len() != 4 {
+                return Option.None
+            }
+            let out: Vec<u64> = []
+            let i: u64 = 0
+            while i < 4 {
+                match v.at(i) {
+                    .Some(x) => match x.as_u64() {
+                        .Some(n) => out.push(n),
+                        .None => return Option.None
+                    },
+                    .None => return Option.None
+                }
+                i += 1
+            }
+            Option.Some(out)
+        },
+        .None => Option.None
+    }
+}
+
+// --- `# gd-tools: no cover` annotations ---
+
+/// Match `^gd-tools:\s*no cover(?:\s+(start|end))?$` on a comment body.
+/// Returns `"line"`, `"start"`, `"end"`, or `""` when it does not match.
+priv fn match_annotation(comment: str) -> str {
+    let body = comment.trim()
+    let prefix = "gd-tools:"
+    if !body.starts_with(prefix) {
+        return ""
+    }
+    let after_colon = body[prefix.len()..body.len()].clone()
+    let k: u64 = 0
+    while k < after_colon.len() && is_ascii_space(after_colon.byte(k)) {
+        k += 1
+    }
+    let head = "no cover"
+    if !after_colon[k..after_colon.len()].starts_with(head) {
+        return ""
+    }
+    let tail_start = k + head.len()
+    if tail_start >= after_colon.len() {
+        return "line"
+    }
+    if !is_ascii_space(after_colon.byte(tail_start)) {
+        return ""
+    }
+    let kind = after_colon[tail_start..after_colon.len()].trim()
+    if kind == "start" || kind == "end" {
+        return kind.clone()
+    }
+    if kind.is_empty() {
+        return "line"
+    }
+    return ""
+}
+
+/// Scan source lines for real `# gd-tools: no cover` comment annotations,
+/// skipping single- and triple-quoted string literals.
+priv fn scan_annotations(source: str) -> Vec<Annotation> {
+    let annotations: Vec<Annotation> = []
+    let in_triple: str = ""
+    let lines = split_source_lines(source)
+    let lineno: u64 = 0
+    for raw in lines {
+        lineno += 1
+        let text: str = raw.clone()
+        if !in_triple.is_empty() {
+            match str_find_from(text.clone(), in_triple.clone(), 0) {
+                .Some(end_idx) => {
+                    text = text[end_idx + in_triple.len()..text.len()].clone()
+                    in_triple = ""
+                },
+                .None => continue
+            }
+        }
+        let comment_opt: Option<str> = Option.None
+        let i: u64 = 0
+        while i < text.len() {
+            let b = text.byte(i)
+            if b == '"' || b == '\'' {
+                let triple = if b == '"' { "\"\"\"" } else { "'''" }
+                if text[i..text.len()].starts_with(triple) {
+                    match str_find_from(text.clone(), triple.clone(), i + 3) {
+                        .Some(j) => {
+                            i = j + 3
+                            continue
+                        },
+                        .None => {
+                            in_triple = triple.clone()
+                            break
+                        }
+                    }
+                }
+                i += 1
+                let closed = false
+                while i < text.len() {
+                    let c = text.byte(i)
+                    if c == '\\' {
+                        i += 2
+                        continue
+                    }
+                    if c == b {
+                        i += 1
+                        closed = true
+                        break
+                    }
+                    i += 1
+                }
+                if !closed {
+                    break
+                }
+                continue
+            }
+            if b == '#' {
+                comment_opt = Option.Some(text[i + 1..text.len()].clone())
+                break
+            }
+            i += 1
+        }
+        match comment_opt {
+            .Some(comment) => {
+                let kind = match_annotation(comment)
+                if !kind.is_empty() {
+                    annotations.push(Annotation { lineno: lineno, kind: kind })
+                }
+            },
+            .None => {}
+        }
+    }
+    return annotations
+}
+
+/// Resolve `# gd-tools: no cover` annotations into sorted excluded line
+/// numbers and flat first-match warning messages.
+priv fn find_excluded_lines(source: str) -> (Vec<u64>, Vec<str>) {
+    if !source.contains("gd-tools:") {
+        return ([], [])
+    }
+    let lines = split_source_lines(source)
+    let annotations = scan_annotations(source)
+    let func_spans: std.Map<u64, u64> = std.Map.new()
+    let idx: u64 = 0
+    for line in lines.clone() {
+        if is_func_def_line(line.clone()) {
+            func_spans.insert(idx + 1, func_span_end(lines, idx))
+        }
+        idx += 1
+    }
+    let excluded: std.Set<u64> = std.Set.new()
+    let consumed: std.Set<u64> = std.Set.new()
+    let warnings: Vec<str> = []
+    for ann in annotations.clone() {
+        match func_spans.lookup(ann.lineno) {
+            .Some(span_end) => {
+                if ann.kind == "line" || ann.kind == "start" {
+                    let ln = ann.lineno
+                    while ln <= span_end {
+                        excluded.insert(ln)
+                        ln += 1
+                    }
+                    consumed.insert(ann.lineno)
+                }
+            },
+            .None => {}
+        }
+    }
+    let open_start: u64 = 0
+    for ann in annotations {
+        if consumed.contains(ann.lineno) || excluded.contains(ann.lineno) {
+            continue
+        }
+        if ann.kind == "start" {
+            if open_start == 0 {
+                open_start = ann.lineno
+            } else {
+                warnings.push("line ${ann.lineno}: nested '${ANNOTATION_TOKEN} start' ignored")
+            }
+        } else if ann.kind == "end" {
+            if open_start != 0 {
+                let ln = open_start
+                while ln <= ann.lineno {
+                    excluded.insert(ln)
+                    ln += 1
+                }
+                open_start = 0
+            } else {
+                warnings.push("line ${ann.lineno}: '${ANNOTATION_TOKEN} end' without matching start ignored")
+            }
+        } else if ann.kind == "line" {
+            excluded.insert(ann.lineno)
+        }
+    }
+    if open_start != 0 {
+        warnings.push("line ${open_start}: unterminated '${ANNOTATION_TOKEN} start' - excluding to end of file")
+        let ln = open_start
+        while ln <= lines.len() {
+            excluded.insert(ln)
+            ln += 1
+        }
+    }
+    let sorted = std.Set.items(excluded)
+    sorted.sort()
+    return (sorted, warnings)
+}
+
+// --- Continuation and illegal insertion lines ---
+
+/// Collect 1-based line numbers that continue an expression from an earlier
+/// line (open brackets or backslash continuation), mirroring
+/// `_collect_continuation_lines`.
+priv fn collect_continuation_lines(source: str) -> std.Set<u64> {
+    let illegal: std.Set<u64> = std.Set.new()
+    let depth: u64 = 0
+    let quote: u8 = 0
+    let escaped = false
+    let line: u64 = 1
+    let i: u64 = 0
+    let n = source.len()
+    while i < n {
+        let ch = source.byte(i)
+        if quote != 0 {
+            if escaped {
+                escaped = false
+            } else if ch == '\\' {
+                escaped = true
+            } else if ch == quote {
+                quote = 0
+            }
+            i += 1
+            continue
+        }
+        if ch == '"' || ch == '\'' {
+            let triple = if ch == '"' { "\"\"\"" } else { "'''" }
+            if source[i..n].starts_with(triple) {
+                match str_find_from(source, triple, i + 3) {
+                    .Some(end) => {
+                        let segment = source[i..end + 3].clone()
+                        let k: u64 = 0
+                        while k < segment.len() {
+                            if segment.byte(k) == '\n' {
+                                line += 1
+                            }
+                            k += 1
+                        }
+                        i = end + 3
+                        continue
+                    },
+                    .None => break
+                }
+            }
+            quote = ch
+            i += 1
+            continue
+        }
+        if ch == '#' {
+            while i < n && source.byte(i) != '\n' {
+                i += 1
+            }
+            continue
+        }
+        if ch == '(' || ch == '[' || ch == '{' {
+            depth += 1
+        } else if ch == ')' || ch == ']' || ch == '}' {
+            if depth > 0 {
+                depth -= 1
+            }
+        } else if ch == '\n' {
+            let ends_backslash = i > 0 && source.byte(i - 1) == '\\'
+            if depth > 0 || ends_backslash {
+                illegal.insert(line + 1)
+            }
+            line += 1
+        }
+        i += 1
+    }
+    return illegal
+}
+
+/// Collect 1-based lines where no tracker may be injected: class-level member
+/// declarations and function signature headers.
+priv struct WalkFrame {
+    id: u64,
+    in_func: bool
+}
+
+priv fn cst_illegal_lines(cst: gdscript.Cst, source: str) -> std.Set<u64> {
+    let illegal: std.Set<u64> = std.Set.new()
+    let stack: Vec<WalkFrame> = [WalkFrame { id: cst.root, in_func: false }]
+    while (try stack.pop()).ok() is .Some(frame) {
+        let kind_opt = cst.node_kind(frame.id)
+        let in_func = frame.in_func
+            || (match kind_opt {
+                .Some(kind) => kind == gdscript.CstNodeKind.FuncDef || kind == gdscript.CstNodeKind.Lambda,
+                .None => false
+            })
+        match kind_opt {
+            .Some(kind) => {
+                if kind == gdscript.CstNodeKind.VarDecl && !in_func {
+                    match cst.node_span(frame.id) {
+                        .Some(span) => illegal.insert(gdscript.location_at(source, span.start).line),
+                        .None => {}
+                    }
+                } else if kind == gdscript.CstNodeKind.FuncDef {
+                    let start_line_opt: Option<u64> = match cst.node_span(frame.id) {
+                        .Some(span) => Option.Some(gdscript.location_at(source, span.start).line),
+                        .None => Option.None
+                    }
+                    let header_end: u64 = 0
+                    for tok in cst.node_tokens(frame.id) {
+                        if tok.kind == gdscript.TokenKind.Colon {
+                            header_end = tok.location.line
+                            break
+                        }
+                    }
+                    match start_line_opt {
+                        .Some(start_line) => {
+                            let end_line = if header_end > 0 { header_end } else { start_line }
+                            let ln = start_line
+                            while ln <= end_line {
+                                illegal.insert(ln)
+                                ln += 1
+                            }
+                        },
+                        .None => {}
+                    }
+                }
+            },
+            .None => {}
+        }
+        let count = cst.node_child_count(frame.id)
+        let k: u64 = 0
+        while k < count {
+            match cst.child_at(frame.id, k) {
+                .Some(gdscript.CstChild.Node(child_id)) => {
+                    stack.push(WalkFrame { id: child_id, in_func: in_func })
+                },
+                .Some(gdscript.CstChild.Leaf(_)) => {},
+                .None => {}
+            }
+            k += 1
+        }
+    }
+    return illegal
+}
+
+// --- CST coverage visitor ---
+
+/// One entry in the preorder anchor-resolution stack.
+priv struct AnchorFrame {
+    id: u64,
+    enclosing: Option<u64>,
+    in_func: bool
+}
+
+/// Accumulated state of one CST visitor pass.
+priv struct VisitorState {
+    points: Vec<LinePlan>,
+    warning_ignores: Vec<WarningIgnore>,
+    next_id: u64,
+    excluded: std.Set<u64>,
+    illegal: std.Set<u64>,
+    anchors: std.Map<u64, u64>,
+    func_vars: std.Set<u64>,
+    operand_spans: std.Map<u64, Vec<OpSpan>>
+}
+
+/// 1-based starting line of a CST node.
+priv fn cst_node_line(cst: gdscript.Cst, source: str, id: u64) -> u64 {
+    return match cst.node_span(id) {
+        .Some(span) => gdscript.location_at(source, span.start).line,
+        .None => 1
+    }
+}
+
+/// 1-based, exclusive-end source span of a CST node, as upstream `_node_span`.
+/// Uses token bounds so leading/trailing trivia is excluded like Lark's `meta`.
+priv fn cst_node_span(cst: gdscript.Cst, source: str, id: u64) -> OpSpan {
+    let nodes = cst.walk_preorder(id)
+    let start_byte = source.len()
+    let end_byte = 0
+    for n in nodes {
+        for tok in cst.node_tokens(n) {
+            if !tok.synthetic {
+                if tok.span.start < start_byte {
+                    start_byte = tok.span.start
+                }
+                if tok.span.end > end_byte {
+                    end_byte = tok.span.end
+                }
+            }
+        }
+    }
+    if start_byte > end_byte {
+        return OpSpan {
+            start_line: 1,
+            start_col: 1,
+            end_line: 1,
+            end_col: 1
+        }
+    }
+    let start = gdscript.location_at(source, start_byte)
+    let end = gdscript.location_at(source, end_byte)
+    return OpSpan {
+        start_line: start.line,
+        start_col: start.column,
+        end_line: end.line,
+        end_col: end.column
+    }
+}
+
+/// True when `inner` lies entirely within `outer` (inclusive start, exclusive end).
+priv fn op_span_contains(outer: OpSpan, inner: OpSpan) -> bool {
+    let starts_inside = inner.start_line > outer.start_line
+        || (inner.start_line == outer.start_line && inner.start_col >= outer.start_col)
+    let ends_inside = inner.end_line < outer.end_line
+        || (inner.end_line == outer.end_line && inner.end_col <= outer.end_col)
+    return starts_inside && ends_inside
+}
+
+/// Direct node children of `id`, in source order.
+priv fn cst_direct_nodes(cst: gdscript.Cst, id: u64) -> Vec<u64> {
+    let nodes: Vec<u64> = []
+    let count = cst.node_child_count(id)
+    let k: u64 = 0
+    while k < count {
+        match cst.child_at(id, k) {
+            .Some(gdscript.CstChild.Node(child_id)) => nodes.push(child_id),
+            .Some(gdscript.CstChild.Leaf(_)) => {},
+            .None => {}
+        }
+        k += 1
+    }
+    return nodes
+}
+
+/// Boolean operator family of a `BinaryExpr` (`"and"`, `"or"`, or `""`).
+priv fn cst_bool_op(cst: gdscript.Cst, id: u64) -> str {
+    for tok in cst.node_tokens(id) {
+        if tok.kind == gdscript.TokenKind.KeywordAnd || tok.kind == gdscript.TokenKind.AmpAmp {
+            return "and"
+        }
+        if tok.kind == gdscript.TokenKind.KeywordOr || tok.kind == gdscript.TokenKind.PipePipe {
+            return "or"
+        }
+    }
+    return ""
+}
+
+/// True when a `VarDecl` uses inferred-type `:=` assignment.
+priv fn cst_is_var_inf(cst: gdscript.Cst, id: u64) -> bool {
+    for tok in cst.node_tokens(id) {
+        if tok.kind == gdscript.TokenKind.ColonEqual {
+            return true
+        }
+    }
+    return false
+}
+
+/// True when a CST kind may anchor expression points (upstream `ANCHOR_NODES`).
+priv fn cst_is_anchor_kind(kind: gdscript.CstNodeKind, in_func: bool) -> bool {
+    return kind == gdscript.CstNodeKind.ReturnStmt
+        || kind == gdscript.CstNodeKind.ExprStmt
+        || kind == gdscript.CstNodeKind.BreakStmt
+        || kind == gdscript.CstNodeKind.ContinueStmt
+        || kind == gdscript.CstNodeKind.IfStmt
+        || kind == gdscript.CstNodeKind.WhileStmt
+        || kind == gdscript.CstNodeKind.ForStmt
+        || kind == gdscript.CstNodeKind.MatchStmt
+        || kind == gdscript.CstNodeKind.IfBranch
+        || kind == gdscript.CstNodeKind.ElifBranch
+        || kind == gdscript.CstNodeKind.ElseBranch
+        || kind == gdscript.CstNodeKind.MatchBranch
+        || (kind == gdscript.CstNodeKind.VarDecl && in_func)
+}
+
+/// Resolve expression anchor lines, function-local var declarations, and
+/// illegal insertion lines in one preorder walk, mirroring
+/// `_map_expression_anchors` and `_collect_illegal_lines`.
+priv fn plan_pre_analysis(
+    cst: gdscript.Cst,
+    source: str
+) -> (std.Map<u64, u64>, std.Set<u64>, std.Set<u64>) {
+    let anchors: std.Map<u64, u64> = std.Map.new()
+    let func_vars: std.Set<u64> = std.Set.new()
+    let illegal: std.Set<u64> = cst_illegal_lines(cst, source.clone())
+    let stack: Vec<AnchorFrame> = [AnchorFrame {
+        id: cst.root,
+        enclosing: Option.None<u64>,
+        in_func: false
+    }]
+    while (try stack.pop()).ok() is .Some(frame) {
+        let kind_opt = cst.node_kind(frame.id)
+        let in_func = frame.in_func
+            || (match kind_opt {
+                .Some(kind) => kind == gdscript.CstNodeKind.FuncDef || kind == gdscript.CstNodeKind.Lambda,
+                .None => false
+            })
+        let enclosing = match kind_opt {
+            .Some(kind) => {
+                if cst_is_anchor_kind(kind, frame.in_func) {
+                    Option.Some(cst_node_line(cst, source, frame.id))
+                } else {
+                    frame.enclosing
+                }
+            },
+            .None => frame.enclosing
+        }
+        match kind_opt {
+            .Some(gdscript.CstNodeKind.TernaryExpr) => {
+                match enclosing {
+                    .Some(line) => anchors.insert(frame.id, line),
+                    .None => {}
+                }
+            },
+            .Some(gdscript.CstNodeKind.BinaryExpr) => {
+                if !cst_bool_op(cst, frame.id).is_empty() {
+                    match enclosing {
+                        .Some(line) => anchors.insert(frame.id, line),
+                        .None => {}
+                    }
+                }
+            },
+            .Some(gdscript.CstNodeKind.VarDecl) => {
+                if frame.in_func {
+                    func_vars.insert(frame.id)
+                }
+            },
+            .Some(_) => {},
+            .None => {}
+        }
+        let count = cst.node_child_count(frame.id)
+        let k: u64 = 0
+        while k < count {
+            match cst.child_at(frame.id, k) {
+                .Some(gdscript.CstChild.Node(child_id)) => {
+                    stack.push(AnchorFrame {
+                        id: child_id,
+                        enclosing: enclosing,
+                        in_func: in_func
+                    })
+                },
+                .Some(gdscript.CstChild.Leaf(_)) => {},
+                .None => {}
+            }
+            k += 1
+        }
+    }
+    return (anchors, func_vars, illegal)
+}
+
+/// Append one trackable point unless the line is excluded or illegal.
+priv fn visitor_add_point(
+    cst: gdscript.Cst,
+    source: str,
+    mut state: VisitorState,
+    id: u64,
+    point_type: str,
+    branch_type: Option<str>,
+    line: Option<u64>,
+    operand_span: Option<OpSpan>
+) {
+    let resolved_line = match line {
+        .Some(l) => l,
+        .None => cst_node_line(cst, source, id)
+    }
+    if state.excluded.contains(resolved_line) || state.illegal.contains(resolved_line) {
+        return
+    }
+    let span_vec: Option<Vec<u64>> = match operand_span {
+        .Some(s) => Option.Some([s.start_line, s.start_col, s.end_line, s.end_col]),
+        .None => Option.None
+    }
+    state.points.push(LinePlan {
+        line: resolved_line,
+        id: state.next_id,
+        type: point_type.clone(),
+        branch_type: branch_type.clone(),
+        operand_span: span_vec
+    })
+    match operand_span {
+        .Some(s) => {
+            let existing = match state.operand_spans.lookup(s.start_line) {
+                .Some(v) => v,
+                .None => []
+            }
+            let start_line = s.start_line
+            existing.push(s)
+            state.operand_spans.insert(start_line, existing)
+        },
+        .None => {}
+    }
+    state.next_id += 1
+}
+
+/// Collect flattened left-associative `BinaryExpr` operands for one operator.
+priv fn cst_bool_chain(cst: gdscript.Cst, source: str, id: u64, op: str) -> Vec<u64> {
+    let operands: Vec<u64> = []
+    let current: u64 = id
+    loop {
+        let nodes = cst_direct_nodes(cst, current)
+        if nodes.len() < 2 {
+            break
+        }
+        let left = nodes[0]
+        match cst.node_kind(left) {
+            .Some(gdscript.CstNodeKind.BinaryExpr) => {
+                if cst_bool_op(cst, left) == op {
+                    operands.push(nodes[1])
+                    current = left
+                    continue
+                }
+            },
+            .Some(_) => {},
+            .None => {}
+        }
+        operands.push(nodes[0])
+        operands.push(nodes[1])
+        break
+    }
+    operands.reverse()
+    return operands
+}
+
+/// Handle one CST node in postorder, emitting upstream-matching coverage points.
+priv fn visitor_handle_node(
+    cst: gdscript.Cst,
+    source: str,
+    mut state: VisitorState,
+    id: u64
+) {
+    let kind = match cst.node_kind(id) {
+        .Some(k) => k,
+        .None => return
+    }
+    if kind == gdscript.CstNodeKind.ReturnStmt
+        || kind == gdscript.CstNodeKind.ExprStmt
+        || kind == gdscript.CstNodeKind.BreakStmt
+        || kind == gdscript.CstNodeKind.ContinueStmt
+    {
+        visitor_add_point(cst, source, mut state, id, "statement", Option.None, Option.None, Option.None)
+        return
+    }
+    if kind == gdscript.CstNodeKind.VarDecl && state.func_vars.contains(id) {
+        visitor_add_point(cst, source, mut state, id, "statement", Option.None, Option.None, Option.None)
+        if cst_is_var_inf(cst, id) {
+            let stmt_span = cst_node_span(cst, source.clone(), id)
+            let has_wrapped = false
+            let ln = stmt_span.start_line
+            while ln <= stmt_span.end_line {
+                match state.operand_spans.lookup(ln) {
+                    .Some(spans) => {
+                        for s in spans {
+                            if op_span_contains(stmt_span, s) {
+                                has_wrapped = true
+                                break
+                            }
+                        }
+                    },
+                    .None => {}
+                }
+                ln += 1
+            }
+            if has_wrapped {
+                state.warning_ignores.push(WarningIgnore {
+                    line: cst_node_line(cst, source.clone(), id),
+                    warning: "inference_on_variant"
+                })
+            }
+        }
+        return
+    }
+    let branch_type: str = if kind == gdscript.CstNodeKind.IfBranch {
+        "if_true"
+    } else if kind == gdscript.CstNodeKind.ElifBranch {
+        "elif_true"
+    } else if kind == gdscript.CstNodeKind.ElseBranch {
+        "if_false"
+    } else if kind == gdscript.CstNodeKind.WhileStmt || kind == gdscript.CstNodeKind.ForStmt {
+        "loop_body"
+    } else if kind == gdscript.CstNodeKind.MatchBranch {
+        "match_case"
+    } else {
+        ""
+    }
+    if !branch_type.is_empty() {
+        visitor_add_point(
+            cst,
+            source,
+            mut state,
+            id,
+            "branch",
+            Option.Some(branch_type.clone()),
+            Option.None,
+            Option.None
+        )
+        return
+    }
+    if kind == gdscript.CstNodeKind.TernaryExpr {
+        match state.anchors.lookup(id) {
+            .Some(anchor) => {
+                let nodes = cst_direct_nodes(cst, id)
+                if nodes.len() >= 3 {
+                    let true_span = cst_node_span(cst, source.clone(), nodes[0])
+                    let false_span = cst_node_span(cst, source.clone(), nodes[2])
+                    visitor_add_point(
+                        cst, source, mut state, id, "branch",
+                        Option.Some("ternary_true"), Option.Some(anchor),
+                        Option.Some(true_span)
+                    )
+                    visitor_add_point(
+                        cst, source, mut state, id, "branch",
+                        Option.Some("ternary_false"), Option.Some(anchor),
+                        Option.Some(false_span)
+                    )
+                }
+            },
+            .None => {}
+        }
+        return
+    }
+    if kind == gdscript.CstNodeKind.CallExpr {
+        let nodes = cst_direct_nodes(cst, id)
+        if nodes.len() >= 2 && cst.node_text(source.clone(), nodes[0]) == "assert" {
+            let span = cst_node_span(cst, source.clone(), nodes[1])
+            visitor_add_point(
+                cst, source, mut state, id, "branch",
+                Option.Some("assert_true"), Option.None, Option.Some(span)
+            )
+            visitor_add_point(
+                cst, source, mut state, id, "branch",
+                Option.Some("assert_false"), Option.None, Option.Some(span)
+            )
+        }
+        return
+    }
+    if kind == gdscript.CstNodeKind.BinaryExpr {
+        let op = cst_bool_op(cst, id)
+        if op.is_empty() {
+            return
+        }
+        // Suppress inner links of a same-operator chain: the outermost
+        // `BinaryExpr` emits the flattened Lark `and_test`/`or_test` points.
+        let nodes = cst_direct_nodes(cst, id)
+        if nodes.len() >= 2 {
+            match cst.node_kind(nodes[0]) {
+                .Some(gdscript.CstNodeKind.BinaryExpr) => {
+                    if cst_bool_op(cst, nodes[0]) == op {
+                        return
+                    }
+                },
+                .Some(_) => {},
+                .None => {}
+            }
+        }
+        match state.anchors.lookup(id) {
+            .Some(anchor) => {
+                let whole = cst_node_span(cst, source.clone(), id)
+                visitor_add_point(
+                    cst, source, mut state, id, "site",
+                    Option.Some("${op}_site"), Option.Some(anchor),
+                    Option.Some(whole)
+                )
+                let operands = cst_bool_chain(cst, source.clone(), id, op.clone())
+                let k: u64 = 1
+                while k < operands.len() {
+                    let operand_span = cst_node_span(cst, source, operands[k])
+                    visitor_add_point(
+                        cst, source, mut state, id, "branch",
+                        Option.Some("${op}_right"), Option.Some(anchor),
+                        Option.Some(operand_span)
+                    )
+                    visitor_add_point(
+                        cst, source, mut state, id, "branch",
+                        Option.Some("${op}_short"), Option.Some(anchor),
+                        Option.None
+                    )
+                    k += 1
+                }
+            },
+            .None => {}
+        }
+        return
+    }
+}
+
+/// Collect direct child node IDs in reverse order, expanding Blood-only
+/// `Suite` and `SimpleStmt` wrappers so BFS depth matches Lark's AST.
+priv fn plan_bfs_children(cst: gdscript.Cst, id: u64, mut out: Vec<u64>) {
+    let count = cst.node_child_count(id)
+    let i = count
+    while i > 0 {
+        i -= 1
+        match cst.child_at(id, i) {
+            .Some(gdscript.CstChild.Node(child)) => {
+                let kind = cst.node_kind(child)
+                if kind is .Some(gdscript.CstNodeKind.Suite)
+                    || kind is .Some(gdscript.CstNodeKind.SimpleStmt) {
+                    plan_bfs_children(cst, child, mut out)
+                } else {
+                    out.push(child)
+                }
+            },
+            _ => {}
+        }
+    }
+}
+
+priv struct PlanVisitItem {
+    level: u64,
+    seq: u64,
+    id: u64
+}
+
+priv struct PlanBfsEntry {
+    id: u64,
+    level: u64,
+    stage: u64,
+    offset: u64,
+    from_var: bool
+}
+
+/// True for expression nodes that emit coverage points and sit one CST level
+/// shallower than Lark's expression rules inside control-flow headers.
+priv fn plan_is_expr_point(cst: gdscript.Cst, source: str, id: u64) -> bool {
+    let kind = cst.node_kind(id)
+    return match kind {
+        .Some(gdscript.CstNodeKind.TernaryExpr) => true,
+        .Some(gdscript.CstNodeKind.BinaryExpr) => !cst_bool_op(cst, id).is_empty(),
+        .Some(gdscript.CstNodeKind.CallExpr) => {
+            let nodes = cst_direct_nodes(cst, id)
+            nodes.len() >= 2 && cst.node_text(source, nodes[0]) == "assert"
+        },
+        _ => false
+    }
+}
+
+/// Node visit ordering mirroring Lark's `Visitor.visit` (`iter_subtrees`):
+/// BFS with reversed children, then reversed. Function-local `VarDecl` nodes
+/// pass through synthetic `func_var_stmt`, `func_var_assigned`, and `expr`
+/// levels so their initializer expressions match Lark's BFS ordering.
+priv fn plan_visit_order(
+    cst: gdscript.Cst,
+    source: str,
+    func_vars: std.Set<u64>
+) -> Vec<PlanVisitItem> {
+    let items: Vec<PlanVisitItem> = [PlanVisitItem { level: 0, seq: 0, id: cst.root }]
+    let level_counts: std.Map<u64, u64> = std.Map.new()
+    level_counts.insert(0, 1)
+    let queue: Vec<PlanBfsEntry> = [
+        PlanBfsEntry { id: cst.root, level: 0, stage: 0, offset: 0, from_var: false }
+    ]
+    let index = 0
+    while index < queue.len() {
+        let entry = queue[index]
+        index += 1
+        let children: Vec<u64> = []
+        plan_bfs_children(cst, entry.id, mut children)
+        if entry.stage == 1 {
+            let level = entry.level + 1
+            let seq = match level_counts.get_cloned(level) {
+                .Some(count) => count,
+                .None => 0
+            }
+            level_counts.insert(level, seq + 1)
+            items.push(PlanVisitItem { level: level, seq: seq, id: entry.id })
+            queue.push(PlanBfsEntry {
+                id: entry.id,
+                level: level,
+                stage: 2,
+                offset: 0,
+                from_var: true
+            })
+            continue
+        }
+        if entry.stage == 2 {
+            for child in children {
+                queue.push(PlanBfsEntry {
+                    id: child,
+                    level: entry.level + 1,
+                    stage: 3,
+                    offset: 0,
+                    from_var: true
+                })
+            }
+            continue
+        }
+        if entry.stage == 3 {
+            let level = entry.level + 1
+            let seq = match level_counts.get_cloned(level) {
+                .Some(count) => count,
+                .None => 0
+            }
+            level_counts.insert(level, seq + 1)
+            items.push(PlanVisitItem { level: level, seq: seq, id: entry.id })
+            for child in children {
+                let child_level = level + 1
+                let child_seq = match level_counts.get_cloned(child_level) {
+                    .Some(count) => count,
+                    .None => 0
+                }
+                level_counts.insert(child_level, child_seq + 1)
+                items.push(PlanVisitItem { level: child_level, seq: child_seq, id: child })
+                queue.push(PlanBfsEntry {
+                    id: child,
+                    level: child_level,
+                    stage: 0,
+                    offset: 0,
+                    from_var: true
+                })
+            }
+            continue
+        }
+        for child in children {
+            let kind = cst.node_kind(child)
+            if kind is .Some(gdscript.CstNodeKind.VarDecl) && func_vars.contains(child) {
+                queue.push(PlanBfsEntry {
+                    id: child,
+                    level: entry.level + 1,
+                    stage: 1,
+                    offset: entry.offset,
+                    from_var: false
+                })
+                continue
+            }
+            if kind is .Some(gdscript.CstNodeKind.Suite)
+                || kind is .Some(gdscript.CstNodeKind.SimpleStmt) {
+                continue
+            }
+            let bump = if entry.offset == 0 && !entry.from_var
+                && plan_is_expr_point(cst, source, child) {
+                1
+            } else {
+                0
+            }
+            let level = entry.level + 1 + bump
+            let offset = entry.offset + bump
+            let seq = match level_counts.get_cloned(level) {
+                .Some(count) => count,
+                .None => 0
+            }
+            level_counts.insert(level, seq + 1)
+            items.push(PlanVisitItem { level: level, seq: seq, id: child })
+            queue.push(PlanBfsEntry {
+                id: child,
+                level: level,
+                stage: 0,
+                offset: offset,
+                from_var: entry.from_var
+            })
+        }
+    }
+    items.sort_by({ (a: PlanVisitItem, b: PlanVisitItem) -> std.Ordering =>
+        if a.level != b.level {
+            if a.level < b.level { std.Ordering.Less } else { std.Ordering.Greater }
+        } else if a.seq != b.seq {
+            if a.seq < b.seq { std.Ordering.Less } else { std.Ordering.Greater }
+        } else {
+            std.Ordering.Equal
+        }
+    })
+    items.reverse()
+    return items
+}
+
+/// Walk the CST in Lark `Visitor.visit` order and collect coverage points.
+priv fn visit_cst(
+    cst: gdscript.Cst,
+    source: str,
+    move excluded: std.Set<u64>
+) -> (Vec<LinePlan>, Vec<WarningIgnore>) {
+    let (anchors, func_vars, illegal) = plan_pre_analysis(cst, source.clone())
+    let order = plan_visit_order(cst, source.clone(), func_vars)
+    let state = VisitorState {
+        points: [],
+        warning_ignores: [],
+        next_id: 0,
+        excluded: excluded,
+        illegal: illegal,
+        anchors: anchors,
+        func_vars: func_vars,
+        operand_spans: std.Map.new()
+    }
+    for i in 0..order.len() {
+        visitor_handle_node(cst, source, mut state, order[i].id)
+    }
+    return (state.points, state.warning_ignores)
+}
+
+// --- Discovery and plan generation (FR-2, NFR-6) ---
+
+/// Effective worker cap: `min(8, cpu_count or 1)`'s upper bound, matching
+/// `format_runner.blood` where libc CPU count is unavailable in `Host`.
+priv fn default_jobs() -> u64 {
+    return DEFAULT_JOBS
+}
+
+/// Default excluded directory names from `gd_tools.config.DEFAULT_EXCLUDES`.
+priv fn plan_default_exclude_dirs() -> Vec<str> {
+    return default_excludes()
+}
+
+/// Default test directory names (`["test", "tests"]`).
+priv fn plan_default_test_dirs() -> Vec<str> {
+    let out: Vec<str> = ["test", "tests"]
+    return out
+}
+
+/// True when any path component is a configured test directory.
+priv fn has_test_dir_component(rel_path: str, test_dirs: Vec<str>) -> bool {
+    let parts = path_segments(rel_path)
+    for i in 0..parts.len() {
+        if test_dirs.contains(parts[i]) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Relative slash-normalized path of `gd_file` under `project_root`.
+priv fn plan_relative_path(gd_file: str, project_root: str) -> str {
+    let normalized = std.text.replace(gd_file, "\\", "/")
+    let root = std.text.replace(project_root, "\\", "/")
+    let end: u64 = root.len()
+    while end > 0 && root.byte(end - 1) == '/' {
+        end -= 1
+    }
+    let trimmed = root[0..end]
+    let base = if trimmed.is_empty() && root.starts_with("/") { "/" } else { trimmed }
+    if normalized.starts_with(base) {
+        let rest = normalized[base.len()..normalized.len()]
+        if rest.starts_with("/") {
+            return rest[1..rest.len()].clone()
+        }
+        return rest.clone()
+    }
+    return normalized
+}
+
+/// `res://` path of a discovered file.
+priv fn plan_res_path(gd_file: str, project_root: str) -> str {
+    return "res://${plan_relative_path(gd_file, project_root)}"
+}
+
+/// Discover candidate `.gd` files under `project_root`, applying config excludes
+/// and test-directory pruning in deterministic walk order.
+priv fn plan_discover_files(
+    project_root: str,
+    exclude_dirs: Option<Vec<str>>,
+    test_dirs: Option<Vec<str>>
+) -> Vec<str> needs { std.sys.Fs } {
+    let excludes = match exclude_dirs {
+        Option.Some(list) => list.clone(),
+        Option.None => plan_default_exclude_dirs()
+    }
+    let tests = match test_dirs {
+        Option.Some(list) => list.clone(),
+        Option.None => plan_default_test_dirs()
+    }
+    let combined: Vec<str> = excludes.clone()
+    for i in 0..tests.len() {
+        let entry = tests[i].clone()
+        if !entry.contains("/") && !entry.contains("\\") {
+            combined.push(entry)
+        }
+    }
+    let found = discover_gd_files(project_root, Option.Some(combined))
+    let out: Vec<str> = []
+    for i in 0..found.len() {
+        let gd_file = found[i].clone()
+        let rel = plan_relative_path(gd_file, project_root)
+        if !has_test_dir_component(rel, tests) {
+            out.push(gd_file)
+        }
+    }
+    return out
+}
+
+/// `(mtime_ns, size)` stat signature, or `.None` when unreadable.
+priv fn plan_file_state(path: str) -> Option<(i64, u64)> needs { std.sys.Fs } {
+    return cache_stat_signature(path)
+}
+
+/// Normalize CRLF and CR line endings to LF, matching upstream source reading.
+priv fn plan_normalize_newlines(source: str) -> str {
+    let normalized = std.text.replace(source, "\r\n", "\n")
+    return std.text.replace(normalized, "\r", "\n")
+}
+
+/// Parse one discovered file into a `ParsedPlanFile`, never failing on I/O.
+priv fn plan_parse_file(gd_file: str, project_root: str) -> ParsedPlanFile needs { std.sys.Fs } {
+    let raw = try {
+        Option.Some(std.sys.Fs.read_text(gd_file)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    let content = match raw {
+        Option.Some(text) => text,
+        Option.None => {
+            return ParsedPlanFile {
+                file_plan: Option.None,
+                mtime_ns: 0,
+                size: 0,
+                source_hash: "sha256:",
+                status: FILE_SKIPPED,
+                console_warnings: [],
+                stderr_warnings: []
+            }
+        }
+    }
+    let source = plan_normalize_newlines(content)
+    let hash = source_hash(source.clone())
+    let stat = plan_file_state(gd_file)
+    let (mtime_ns, size) = match stat {
+        Option.Some(signature) => signature,
+        Option.None => (0i64, source.len())
+    }
+    let parsed = gdscript.parse_strict(source.clone())
+    if !parsed.is_ok() {
+        return ParsedPlanFile {
+            file_plan: Option.None,
+            mtime_ns: mtime_ns,
+            size: size,
+            source_hash: hash,
+            status: FILE_SYNTAX_SKIP,
+            console_warnings: [skip_warning(gd_file, "syntax error prevents coverage parsing.")],
+            stderr_warnings: []
+        }
+    }
+    let (excluded_lines, annotation_warnings) = find_excluded_lines(source.clone())
+    let stderr_warnings: Vec<str> = []
+    for i in 0..annotation_warnings.len() {
+        stderr_warnings.push(annotation_warning(gd_file, annotation_warnings[i]))
+    }
+    let excluded: std.Set<u64> = std.Set.new()
+    for i in 0..excluded_lines.len() {
+        excluded.insert(excluded_lines[i])
+    }
+    let (points, warning_ignores) = visit_cst(parsed.cst, source, move excluded)
+    if points.is_empty_linear() {
+        return ParsedPlanFile {
+            file_plan: Option.None,
+            mtime_ns: mtime_ns,
+            size: size,
+            source_hash: hash,
+            status: FILE_EMPTY_SKIP,
+            console_warnings: [skip_warning(gd_file, "no trackable coverage points.")],
+            stderr_warnings: stderr_warnings
+        }
+    }
+    let plan = FilePlan {
+        file_id: 0,
+        path: plan_res_path(gd_file, project_root),
+        source_hash: hash.clone(),
+        lines: points,
+        excluded_lines: excluded_lines,
+        warning_ignores: warning_ignores
+    }
+    return ParsedPlanFile {
+        file_plan: Option.Some(plan),
+        mtime_ns: mtime_ns,
+        size: size,
+        source_hash: hash.clone(),
+        status: FILE_TRACKED,
+        console_warnings: [],
+        stderr_warnings: stderr_warnings
+    }
+}
+
+/// Split `files` into `chunks` contiguous near-even groups.
+priv fn plan_chunk_files(files: Vec<str>, chunks: u64) -> Vec<Vec<str>> {
+    let count = if chunks < 1 { 1 } else { chunks }
+    let n = if count < files.len() { count } else { files.len() }
+    let base = files.len() / n
+    let extra = files.len() % n
+    let out: Vec<Vec<str>> = []
+    let start: u64 = 0
+    for i in 0..n {
+        let width = base + if i < extra { 1 } else { 0 }
+        let group: Vec<str> = []
+        for k in 0..width {
+            group.push(files[start + k].clone())
+        }
+        out.push(group)
+        start += width
+    }
+    return out
+}
+
+/// Total on-disk size of `gd_files`, treating stat errors as zero.
+priv fn plan_total_file_bytes(gd_files: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    for i in 0..gd_files.len() {
+        match plan_file_state(gd_files[i]) {
+            Option.Some((_, size)) => total += size,
+            Option.None => {}
+        }
+    }
+    return total
+}
+
+/// True when the file count and total byte thresholds justify parallel parsing.
+priv fn plan_should_use_process_pool(gd_files: Vec<str>, jobs: u64) -> bool needs { std.sys.Fs } {
+    return jobs > 1
+        && gd_files.len() >= PROCESS_POOL_MIN_FILES
+        && plan_total_file_bytes(gd_files) >= PROCESS_POOL_MIN_TOTAL_BYTES
+}
+
+/// Parse one contiguous chunk in discovery order.
+priv fn plan_parse_chunk(files: Vec<str>, project_root: str) -> Vec<ParsedPlanFile> needs { std.sys.Fs } {
+    let out: Vec<ParsedPlanFile> = []
+    for i in 0..files.len() {
+        out.push(plan_parse_file(files[i].clone(), project_root))
+    }
+    return out
+}
+
+/// Parse all files in discovery order, using bounded scoped workers only when
+/// the upstream file-count and byte-size thresholds are met.
+priv fn plan_parse_files_in_order(
+    gd_files: Vec<str>,
+    project_root: str,
+    jobs: u64
+) -> Vec<ParsedPlanFile> needs { std.sys.Fs, std.tasks.Tasks } {
+    if plan_should_use_process_pool(gd_files.clone(), jobs) {
+        let worker_count = if jobs < gd_files.len() { jobs } else { gd_files.len() }
+        let chunks = plan_chunk_files(gd_files, worker_count)
+        let groups: Vec<Vec<ParsedPlanFile>> = std.tasks.for_n_bounded(
+            chunks.len(),
+            worker_count,
+            { (index: u64) -> Vec<ParsedPlanFile> =>
+                plan_parse_chunk(chunks[index].clone(), project_root)
+            }
+        )
+        let out: Vec<ParsedPlanFile> = []
+        for i in 0..groups.len() {
+            out.append_cloned(groups[i].clone())
+        }
+        return out
+    }
+    return plan_parse_chunk(gd_files, project_root)
+}
+
+/// Emit warnings, failing open when stdout is unavailable.
+priv fn plan_emit_warnings_failopen(parsed: Vec<ParsedPlanFile>) -> bool needs { std.sys.Stdio } {
+    let emitted = try {
+        plan_emit_warnings(parsed)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    return emitted
+}
+
+/// Emit stderr annotation warnings first, then console skip warnings in order.
+priv fn plan_emit_warnings(parsed: Vec<ParsedPlanFile>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..parsed.len() {
+        let warnings = parsed[i].stderr_warnings.clone()
+        for k in 0..warnings.len() {
+            std.sys.Stdio.eprintln(warnings[k].clone())
+        }
+    }
+    for i in 0..parsed.len() {
+        let warnings = parsed[i].console_warnings.clone()
+        for k in 0..warnings.len() {
+            std.sys.Stdio.write_out("${warnings[k]}\n")?
+        }
+    }
+}
+
+/// Generate a `PLAN_VERSION = 10` coverage plan for `project_root`.
+priv fn generate_plan(
+    project_root: str,
+    exclude_dirs: Option<Vec<str>>,
+    test_dirs: Option<Vec<str>>,
+    jobs: Option<u64>
+) -> CoveragePlan needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CoveragePlanError, std.sys.IoError } {
+    let worker_jobs = match jobs {
+        Option.Some(value) => value,
+        Option.None => default_jobs()
+    }
+    if worker_jobs < 1 {
+        fail CoveragePlanError.Message("jobs must be at least 1")
+    }
+    let gd_files = plan_discover_files(project_root, exclude_dirs, test_dirs)
+    let parsed = plan_parse_files_in_order(gd_files, project_root, worker_jobs)
+    plan_emit_warnings(parsed.clone())?
+    let files: Vec<FilePlan> = []
+    let file_id: u64 = 0
+    for i in 0..parsed.len() {
+        match parsed[i].file_plan {
+            Option.Some(fp) => {
+                let assigned = fp.clone()
+                assigned.file_id = file_id
+                files.push(assigned)
+                file_id += 1
+            },
+            Option.None => {}
+        }
+    }
+    return CoveragePlan {
+        version: PLAN_VERSION,
+        generated_by: "gd-tools",
+        files: files
+    }
+}
+
+// --- Versioned plan cache (`plan.meta.json`, NFR-1, FR-2) ---
+
+/// CLI tool version recorded in the plan sidecar identity.
+pub const PLAN_GD_TOOLS_VERSION: str = "0.1.0"
+/// GDScript parser version recorded in the plan sidecar identity.
+pub const PLAN_GDSCRIPT_VERSION: str = "0.0.19"
+
+/// Directory containing `path`, or `"."` when at the filesystem root.
+priv fn plan_parent_dir(path: str) -> str {
+    let parent = try {
+        Option.Some(std.path.parent(path)?)
+    } catch {
+        std.NotFound => Option.None<str>
+    }
+    return match parent {
+        Option.Some(dir) => dir.clone(),
+        Option.None => "."
+    }
+}
+
+/// Replace the filename of `path` with `filename`, preserving its directory.
+priv fn plan_with_filename(path: str, filename: str) -> str {
+    let parent = plan_parent_dir(path.clone())
+    if parent == "." {
+        return filename.clone()
+    }
+    return std.path.join(parent, filename)
+}
+
+/// Path of the `plan.meta.json` sidecar beside `cache_path`.
+priv fn plan_meta_path(cache_path: str) -> str {
+    return plan_with_filename(cache_path, "plan.meta.json")
+}
+
+/// Compact JSON representation of one `PlanMetaEntry`.
+priv fn plan_meta_entry_to_json(entry: PlanMetaEntry) -> str {
+    return "{\"mtime_ns\":${i64_str(entry.mtime_ns)},\"size\":${u64_str(entry.size)},\"sha256\":${json_str(entry.sha256.clone())},\"status\":${json_str(entry.status.clone())}}"
+}
+
+/// Parse one `PlanMetaEntry` from a JSON document node.
+priv fn plan_meta_entry_from_node(node: std.json.DocNode) -> Option<PlanMetaEntry> {
+    if !node.is_object() {
+        return Option.None
+    }
+    let mtime_opt = match node.get("mtime_ns") {
+        Option.Some(v) => v.as_i64(),
+        Option.None => Option.None<i64>
+    }
+    let size_opt = match node.get("size") {
+        Option.Some(v) => v.as_u64(),
+        Option.None => Option.None<u64>
+    }
+    let sha_opt = match node.get("sha256") {
+        Option.Some(v) => v.as_str(),
+        Option.None => Option.None<str>
+    }
+    let status_opt = match node.get("status") {
+        Option.Some(v) => v.as_str(),
+        Option.None => Option.None<str>
+    }
+    return match (mtime_opt, size_opt, sha_opt, status_opt) {
+        (.Some(mtime), .Some(size), .Some(sha), .Some(status)) => Option.Some(PlanMetaEntry {
+            mtime_ns: mtime,
+            size: size,
+            sha256: sha.clone(),
+            status: status.clone()
+        }),
+        _ => Option.None
+    }
+}
+
+/// Parse `plan.meta.json` into a `PlanMeta`, failing open on any defect.
+priv fn plan_read_meta(path: str) -> Option<PlanMeta> needs { std.sys.Fs } {
+    let text = try {
+        Option.Some(std.sys.Fs.read_text(path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    let content = match text {
+        Option.Some(value) => value,
+        Option.None => return Option.None
+    }
+    let doc = try {
+        Option.Some(std.json.Doc.parse(content)?)
+    } catch {
+        std.json.Bad { .. } => Option.None<std.json.Doc>
+    }
+    let parsed = match doc {
+        Option.Some(value) => value,
+        Option.None => return Option.None
+    }
+    let root = parsed.root()
+    if !root.is_object() {
+        return Option.None
+    }
+    let meta_version = match root.get("meta_version") {
+        Option.Some(v) => match v.as_u64() {
+            Option.Some(n) => n,
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let plan_version = match root.get("plan_version") {
+        Option.Some(v) => match v.as_u64() {
+            Option.Some(n) => n,
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let gd_tools_version = match root.get("gd_tools_version") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let gdscript_version = match root.get("gdtoolkit_version") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let excludes = plan_read_meta_str_list(root.get("exclude_dirs"))
+    let tests = plan_read_meta_str_list(root.get("test_dirs"))
+    let files_node = match root.get("files") {
+        Option.Some(v) => v,
+        Option.None => return Option.None
+    }
+    if !files_node.is_object() {
+        return Option.None
+    }
+    let entries: std.Map<str, PlanMetaEntry> = std.Map.new()
+    let fields = files_node.fields()
+    loop {
+        match std.json.DocFields.next(mut fields, files_node) {
+            Option.Some(field) => {
+                let name = field.key_str().clone()
+                match plan_meta_entry_from_node(field.value) {
+                    Option.Some(entry) => { entries.insert(name, entry) },
+                    Option.None => return Option.None
+                }
+            },
+            Option.None => break
+        }
+    }
+    return Option.Some(PlanMeta {
+        meta_version: meta_version,
+        plan_version: plan_version,
+        gd_tools_version: gd_tools_version,
+        gdtoolkit_version: gdscript_version,
+        exclude_dirs: match excludes {
+            Option.Some(list) => list,
+            Option.None => return Option.None
+        },
+        test_dirs: match tests {
+            Option.Some(list) => list,
+            Option.None => return Option.None
+        },
+        files: entries
+    })
+}
+
+/// Read an array of strings from a JSON document node.
+priv fn plan_read_meta_str_list(node: Option<std.json.DocNode>) -> Option<Vec<str>> {
+    let entry = match node {
+        Option.Some(value) => value,
+        Option.None => return Option.None
+    }
+    if !entry.is_array() {
+        return Option.None
+    }
+    let out: Vec<str> = []
+    let elems = entry.elems()
+    loop {
+        match std.json.DocElems.next(mut elems, entry) {
+            Option.Some(elem) => match elem.as_str() {
+                Option.Some(s) => out.push(s.clone()),
+                Option.None => return Option.None
+            },
+            Option.None => break
+        }
+    }
+    return Option.Some(out)
+}
+
+/// Serialize `plan.meta.json` with sorted file keys.
+priv fn plan_meta_to_json(meta: PlanMeta) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"exclude_dirs\":[")
+    for i in 0..meta.exclude_dirs.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(json_str(meta.exclude_dirs[i].clone()))
+    }
+    out.push_str("],\"files\":{")
+    let keys = meta.files.keys()
+    keys.sort()
+    for i in 0..keys.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(json_str(keys[i].clone()))
+        out.push_str(":")
+        match meta.files.get_cloned(keys[i].clone()) {
+            Option.Some(entry) => out.push_str(plan_meta_entry_to_json(entry)),
+            Option.None => {}
+        }
+    }
+    out.push_str("},\"gd_tools_version\":")
+    out.push_str(json_str(meta.gd_tools_version.clone()))
+    out.push_str(",\"gdtoolkit_version\":")
+    out.push_str(json_str(meta.gdtoolkit_version.clone()))
+    out.push_str(",\"meta_version\":")
+    out.push_str(u64_str(meta.meta_version))
+    out.push_str(",\"plan_version\":")
+    out.push_str(u64_str(meta.plan_version))
+    out.push_str(",\"test_dirs\":[")
+    for i in 0..meta.test_dirs.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(json_str(meta.test_dirs[i].clone()))
+    }
+    out.push_str("]}")
+    return out.finish()
+}
+
+/// Atomically write the sidecar, failing open on I/O errors.
+priv fn plan_write_meta(path: str, meta: PlanMeta) -> bool needs { std.sys.Fs } {
+    let body = plan_meta_to_json(meta)
+    return try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(body))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// True when sidecar tool/config identity still matches the current run.
+priv fn plan_meta_is_valid(meta: PlanMeta, exclude_dirs: Vec<str>, test_dirs: Vec<str>) -> bool {
+    return meta.meta_version == PLAN_META_VERSION
+        && meta.plan_version == PLAN_VERSION
+        && meta.gd_tools_version == PLAN_GD_TOOLS_VERSION
+        && meta.gdtoolkit_version == PLAN_GDSCRIPT_VERSION
+        && meta.exclude_dirs == exclude_dirs
+        && meta.test_dirs == test_dirs
+}
+
+/// Build a sidecar payload from discovery config and per-file cache entries.
+priv fn plan_build_meta(
+    exclude_dirs: Vec<str>,
+    test_dirs: Vec<str>,
+    entries: std.Map<str, PlanMetaEntry>
+) -> PlanMeta {
+    return PlanMeta {
+        meta_version: PLAN_META_VERSION,
+        plan_version: PLAN_VERSION,
+        gd_tools_version: PLAN_GD_TOOLS_VERSION,
+        gdtoolkit_version: PLAN_GDSCRIPT_VERSION,
+        exclude_dirs: exclude_dirs.clone(),
+        test_dirs: test_dirs.clone(),
+        files: entries.clone()
+    }
+}
+
+/// Full rebuild used on cache misses, invalidations, or disabled cache.
+priv fn plan_rebuild_cached(
+    gd_files: Vec<str>,
+    project_root: str,
+    exclude_dirs: Vec<str>,
+    test_dirs: Vec<str>,
+    meta_path: Option<str>,
+    jobs: u64,
+    reason: str
+) -> (CoveragePlan, CacheStatus) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let parsed = plan_parse_files_in_order(gd_files, project_root, jobs)
+    plan_emit_warnings_failopen(parsed.clone())
+    let files: Vec<FilePlan> = []
+    let entries: std.Map<str, PlanMetaEntry> = std.Map.new()
+    let file_id: u64 = 0
+    for i in 0..parsed.len() {
+        let res_path = plan_res_path(gd_files[i].clone(), project_root)
+        let item = parsed[i].clone()
+        let status = match item.file_plan {
+            Option.Some(_) => FILE_TRACKED,
+            Option.None => FILE_SKIPPED
+        }
+        entries.insert(res_path.clone(), PlanMetaEntry {
+            mtime_ns: item.mtime_ns,
+            size: item.size,
+            sha256: item.source_hash.clone(),
+            status: status
+        })
+        match item.file_plan {
+            Option.Some(fp) => {
+                let assigned = fp.clone()
+                assigned.file_id = file_id
+                files.push(assigned)
+                file_id += 1
+            },
+            Option.None => {}
+        }
+    }
+    let plan = CoveragePlan { version: PLAN_VERSION, generated_by: "gd-tools", files: files }
+    match meta_path {
+        Option.Some(path) => {
+            let written = try {
+                write_plan_json(plan.clone(), plan_with_filename(path.clone(), "plan.json"))?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if written {
+                plan_write_meta(path, plan_build_meta(exclude_dirs, test_dirs, entries))
+            }
+        },
+        Option.None => {}
+    }
+    return (plan, CacheStatus { hit: false, reason: reason.clone() })
+}
+
+/// Cached plan generation with `(mtime_ns, size)` fast hits and source
+/// `sha256` fallback on stat changes; any cache defect triggers a full rebuild.
+priv fn generate_plan_cached(
+    project_root: str,
+    exclude_dirs: Option<Vec<str>>,
+    test_dirs: Option<Vec<str>>,
+    cache_path: Option<str>,
+    use_cache: bool,
+    jobs: Option<u64>
+) -> (CoveragePlan, CacheStatus) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { CoveragePlanError, std.sys.IoError } {
+    let worker_jobs = match jobs {
+        Option.Some(value) => value,
+        Option.None => default_jobs()
+    }
+    if worker_jobs < 1 {
+        fail CoveragePlanError.Message("jobs must be at least 1")
+    }
+    let excludes = match exclude_dirs {
+        Option.Some(list) => list.clone(),
+        Option.None => plan_default_exclude_dirs()
+    }
+    let tests = match test_dirs {
+        Option.Some(list) => list.clone(),
+        Option.None => plan_default_test_dirs()
+    }
+    let gd_files = plan_discover_files(project_root, Option.Some(excludes.clone()), Option.Some(tests.clone()))
+    let meta_path = match cache_path {
+        Option.Some(path) => Option.Some(plan_meta_path(path.clone())),
+        Option.None => Option.None<str>
+    }
+    if !use_cache {
+        return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache disabled")
+    }
+    let plan_path = match cache_path {
+        Option.Some(path) => path.clone(),
+        Option.None => return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "no cache path provided")
+    }
+    let exists = std.sys.Fs.exists(plan_path.clone())?
+    if !exists {
+        return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache file missing")
+    }
+    let text = try {
+        Option.Some(std.sys.Fs.read_text(plan_path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    let body = match text {
+        Option.Some(value) => value,
+        Option.None => return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache file corrupt or invalid")
+    }
+    let doc = try {
+        Option.Some(std.json.Doc.parse(body.clone())?)
+    } catch {
+        std.json.Bad { .. } => Option.None<std.json.Doc>
+    }
+    let parsed_doc = match doc {
+        Option.Some(value) => value,
+        Option.None => return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache file corrupt or invalid")
+    }
+    let root = parsed_doc.root()
+    if root.is_object() {
+        match root.get("version") {
+            Option.Some(v) => {
+                let cached_version = match v.as_u64() {
+                    Option.Some(n) => u64_str(n),
+                    Option.None => match v.as_str() {
+                        Option.Some(s) => s.clone(),
+                        Option.None => "null"
+                    }
+                }
+                let version_matches = match v.as_u64() {
+                    Option.Some(n) => n == PLAN_VERSION,
+                    Option.None => false
+                }
+                if !version_matches && !(v.is_str() && cached_version == u64_str(PLAN_VERSION)) {
+                    let reason = "cache plan version outdated (found ${cached_version}, expected ${u64_str(PLAN_VERSION)})"
+                    return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, reason)
+                }
+            },
+            Option.None => {}
+        }
+    }
+    let cached_plan = try {
+        Option.Some(parse_plan_payload(body)?)
+    } catch {
+        CoveragePlanError.Message(_) => Option.None<CoveragePlan>,
+        std.json.Bad { .. } => Option.None<CoveragePlan>
+    }
+    let plan = match cached_plan {
+        Option.Some(value) => value,
+        Option.None => return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache file corrupt or invalid")
+    }
+    let meta = match meta_path {
+        Option.Some(path) => plan_read_meta(path.clone()),
+        Option.None => Option.None<PlanMeta>
+    }
+    let meta = match meta {
+        Option.Some(value) => value,
+        Option.None => return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache sidecar missing or invalid")
+    }
+    if !plan_meta_is_valid(meta.clone(), excludes.clone(), tests) {
+        return plan_rebuild_cached(gd_files, project_root, excludes, tests, meta_path, worker_jobs, "cache metadata invalidated by version or config change")
+    }
+    let cached_by_path: std.Map<str, FilePlan> = std.Map.new()
+    for i in 0..plan.files.len() {
+        cached_by_path.insert(plan.files[i].path.clone(), plan.files[i].clone())
+    }
+    let new_entries: std.Map<str, PlanMetaEntry> = std.Map.new()
+    let reusable: std.Map<str, FilePlan> = std.Map.new()
+    let current_paths: std.Set<str> = std.Set.new()
+    let pending_paths: Vec<str> = []
+    let pending_files: Vec<str> = []
+    let plan_changed = false
+    let meta_changed = false
+    let touched = false
+    let added: u64 = 0
+    let deleted: u64 = 0
+    let changed: u64 = 0
+
+    for i in 0..gd_files.len() {
+        let gd_file = gd_files[i].clone()
+        let res_path = plan_res_path(gd_file, project_root)
+        current_paths.insert(res_path.clone())
+        let state = plan_file_state(gd_file)
+        let entry = meta.files.get_cloned(res_path.clone())
+        if match entry { Option.None => true, Option.Some(_) => false } || match state { Option.None => true, Option.Some(_) => false } {
+            if match entry { Option.None => true, Option.Some(_) => false } {
+                added += 1
+            }
+            pending_paths.push(res_path.clone())
+            pending_files.push(gd_file)
+            continue
+        }
+        let (mtime_ns, size) = match state { Option.Some(s) => s, Option.None => (0i64, 0u64) }
+        let cached_entry = match entry { Option.Some(e) => e, Option.None => PlanMetaEntry { mtime_ns: 0, size: 0, sha256: "", status: "" } }
+        if mtime_ns == cached_entry.mtime_ns && size == cached_entry.size {
+            let valid_plan = plan_reusable_for(cached_by_path.clone(), res_path.clone(), cached_entry.clone())
+            let in_cached = cached_by_path.contains(res_path.clone())
+            if !in_cached || (match valid_plan { Option.None => true, Option.Some(_) => false }
+                && (cached_entry.status == FILE_TRACKED || in_cached)) {
+                if in_cached { changed += 1 } else { added += 1 }
+                plan_changed = true
+                pending_paths.push(res_path.clone())
+                pending_files.push(gd_file)
+                continue
+            }
+            new_entries.insert(res_path.clone(), cached_entry.clone())
+            match valid_plan {
+                Option.Some(fp) => { reusable.insert(res_path.clone(), fp) },
+                Option.None => {}
+            }
+            continue
+        }
+        let raw = try {
+            Option.Some(std.sys.Fs.read_text(gd_file)?)
+        } catch {
+            std.sys.IoError { .. } => Option.None<str>,
+            std.Malformed { .. } => Option.None<str>
+        }
+        let source = match raw {
+            Option.Some(value) => value,
+            Option.None => {
+                pending_paths.push(res_path.clone())
+                pending_files.push(gd_file)
+                continue
+            }
+        }
+        if source_hash(plan_normalize_newlines(source)) == cached_entry.sha256 {
+            touched = true
+            let updated = PlanMetaEntry {
+                mtime_ns: mtime_ns,
+                size: size,
+                sha256: cached_entry.sha256.clone(),
+                status: cached_entry.status.clone()
+            }
+            let valid_plan = plan_reusable_for(cached_by_path.clone(), res_path.clone(), updated.clone())
+            let in_cached = cached_by_path.contains(res_path.clone())
+            if !in_cached || (match valid_plan { Option.None => true, Option.Some(_) => false }
+                && (updated.status == FILE_TRACKED || in_cached)) {
+                if in_cached { changed += 1 } else { added += 1 }
+                plan_changed = true
+                pending_paths.push(res_path.clone())
+                pending_files.push(gd_file)
+                continue
+            }
+            new_entries.insert(res_path.clone(), updated.clone())
+            match valid_plan {
+                Option.Some(fp) => { reusable.insert(res_path.clone(), fp) },
+                Option.None => {}
+            }
+        } else {
+            changed += 1
+            pending_paths.push(res_path.clone())
+            pending_files.push(gd_file)
+        }
+    }
+
+    if !pending_files.is_empty_linear() {
+        let parsed_pending = plan_parse_files_in_order(pending_files, project_root, worker_jobs)
+        for i in 0..parsed_pending.len() {
+            let res_path = pending_paths[i].clone()
+            let item = parsed_pending[i].clone()
+            plan_emit_warnings_failopen([item.clone()])
+            let status = match item.file_plan {
+                Option.Some(_) => FILE_TRACKED,
+                Option.None => FILE_SKIPPED
+            }
+            new_entries.insert(res_path.clone(), PlanMetaEntry {
+                mtime_ns: item.mtime_ns,
+                size: item.size,
+                sha256: item.source_hash.clone(),
+                status: status
+            })
+            match item.file_plan {
+                Option.Some(fp) => {
+                    plan_changed = true
+                    reusable.insert(res_path.clone(), fp)
+                },
+                Option.None => {
+                    if cached_by_path.contains(res_path.clone()) {
+                        plan_changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    let old_paths = meta.files.keys()
+    for i in 0..old_paths.len() {
+        if !current_paths.contains(old_paths[i].clone()) {
+            deleted += 1
+            if cached_by_path.contains(old_paths[i].clone()) {
+                plan_changed = true
+            }
+        }
+    }
+    for i in 0..plan.files.len() {
+        let path = plan.files[i].path.clone()
+        if !current_paths.contains(path.clone()) && !old_paths.contains(path.clone()) {
+            deleted += 1
+            plan_changed = true
+        }
+    }
+
+    if !plan_changed {
+        if meta_changed || touched || new_entries.len() != meta.files.len() {
+            match meta_path {
+                Option.Some(path) => {
+                    plan_write_meta(path, plan_build_meta(excludes, tests, new_entries))
+                },
+                Option.None => {}
+            }
+        }
+        return (plan, CacheStatus { hit: true, reason: "${u64_str(plan.files.len())} files unchanged" })
+    }
+
+    let plan_files: Vec<FilePlan> = []
+    let file_id: u64 = 0
+    for i in 0..gd_files.len() {
+        let res_path = plan_res_path(gd_files[i].clone(), project_root)
+        match reusable.get_cloned(res_path) {
+            Option.Some(fp) => {
+                let assigned = fp.clone()
+                assigned.file_id = file_id
+                plan_files.push(assigned)
+                file_id += 1
+            },
+            Option.None => {}
+        }
+    }
+    match meta_path {
+        Option.Some(path) => {
+            plan_write_meta(path, plan_build_meta(excludes, tests, new_entries))
+        },
+        Option.None => {}
+    }
+    let parts: Vec<str> = []
+    if added > 0 { parts.push("${u64_str(added)} added") }
+    if deleted > 0 { parts.push("${u64_str(deleted)} deleted") }
+    if changed > 0 { parts.push("${u64_str(changed)} changed") }
+    let reason = if parts.is_empty_linear() { "file set changed" } else { std.text.join(parts, ", ") }
+    return (
+        CoveragePlan { version: PLAN_VERSION, generated_by: "gd-tools", files: plan_files },
+        CacheStatus { hit: false, reason: reason }
+    )
+}
+
+/// Return a cached `FilePlan` only when the sidecar vouches for its hash/status.
+priv fn plan_reusable_for(
+    cached_by_path: std.Map<str, FilePlan>,
+    res_path: str,
+    entry: PlanMetaEntry
+) -> Option<FilePlan> {
+    let file_plan = cached_by_path.get_cloned(res_path)
+    return match file_plan {
+        Option.Some(fp) => {
+            if entry.status != FILE_TRACKED || entry.sha256 != fp.source_hash {
+                Option.None
+            } else {
+                Option.Some(fp)
+            }
+        },
+        Option.None => Option.None
+    }
+}
+
+// --- Instrumented-source cache (FR-2, NFR-1, NFR-5) ---
+
+/// Path of `plan.instrumented.json` beside `plan_path`.
+priv fn instrumented_cache_path(plan_path: str) -> str {
+    return plan_with_filename(plan_path, INSTRUMENT_CACHE_FILENAME)
+}
+
+/// Deployed coverage addon version, falling back to the CLI version.
+priv fn coverage_addon_version(project_root: str) -> str needs { std.sys.Fs } {
+    let addon_dir = std.path.join(project_root, "addons")
+    let version_file = std.path.join(std.path.join(addon_dir, "gd-tools-coverage"), "_version.txt")
+    let raw = try {
+        Option.Some(std.sys.Fs.read_text(version_file)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    return match raw {
+        Option.Some(text) => {
+            let trimmed = text.trim()
+            if trimmed.is_empty() { PLAN_GD_TOOLS_VERSION } else { trimmed.clone() }
+        },
+        Option.None => PLAN_GD_TOOLS_VERSION
+    }
+}
+
+/// Map a `res://` path back onto the project filesystem.
+priv fn plan_res_to_fs_path(project_root: str, res_path: str) -> str {
+    let relative = if res_path.starts_with("res://") {
+        res_path[6..res_path.len()].clone()
+    } else {
+        res_path.clone()
+    }
+    return std.path.join(project_root, relative)
+}
+
+/// Hash the plan's instrumentation surface in canonical sorted-key JSON.
+priv fn plan_digest(plan: CoveragePlan) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"files\":[")
+    for i in 0..plan.files.len() {
+        if i > 0 { out.push_str(",") }
+        let fp = plan.files[i]
+        out.push_str("{\"file_id\":")
+        out.push_str(u64_str(fp.file_id))
+        out.push_str(",\"lines\":[")
+        for k in 0..fp.lines.len() {
+            if k > 0 { out.push_str(",") }
+            let lp = fp.lines[k]
+            out.push_str("[")
+            out.push_str(u64_str(lp.line))
+            out.push_str(",")
+            out.push_str(u64_str(lp.id))
+            out.push_str(",")
+            out.push_str(json_str(lp.type.clone()))
+            out.push_str(",")
+            match lp.branch_type {
+                Option.Some(bt) => out.push_str(json_str(bt)),
+                Option.None => out.push_str("null")
+            }
+            out.push_str(",")
+            match lp.operand_span {
+                Option.Some(span) => {
+                    out.push_str("[")
+                    for s in 0..span.len() {
+                        if s > 0 { out.push_str(",") }
+                        out.push_str(u64_str(span[s]))
+                    }
+                    out.push_str("]")
+                },
+                Option.None => out.push_str("null")
+            }
+            out.push_str("]")
+        }
+        out.push_str("],\"path\":")
+        out.push_str(json_str(fp.path.clone()))
+        out.push_str(",\"source_hash\":")
+        out.push_str(json_str(fp.source_hash.clone()))
+        out.push_str(",\"warning_ignores\":[")
+        for k in 0..fp.warning_ignores.len() {
+            if k > 0 { out.push_str(",") }
+            let wi = fp.warning_ignores[k]
+            out.push_str("{\"line\":")
+            out.push_str(u64_str(wi.line))
+            out.push_str(",\"warning\":")
+            out.push_str(json_str(wi.warning.clone()))
+            out.push_str("}")
+        }
+        out.push_str("]}")
+    }
+    out.push_str("],\"version\":")
+    out.push_str(u64_str(plan.version))
+    out.push_str("}")
+    return "sha256:${cache_hash_text(out.finish())}"
+}
+
+/// Character-offset of each line start in `source`.
+priv fn plan_compute_line_offsets(source: str) -> Vec<u64> {
+    let offsets: Vec<u64> = [0]
+    let byte_pos: u64 = 0
+    let char_pos: u64 = 0
+    while byte_pos < source.len() {
+        let decoded = std.text.decode_char(source, byte_pos)
+        let ch = source[byte_pos..byte_pos + decoded.len]
+        if ch == "\n" {
+            offsets.push(char_pos + 1)
+        }
+        byte_pos += decoded.len
+        char_pos += 1
+    }
+    return offsets
+}
+
+/// Character offset of a 1-based `(line, col)` position, or `-1` when invalid.
+priv fn plan_offset_from_offsets(
+    line_offsets: Vec<u64>,
+    source_char_len: u64,
+    line: u64,
+    col: u64
+) -> i64 {
+    if line < 1 || line > line_offsets.len() || col < 1 {
+        return -1
+    }
+    let target = line_offsets[line - 1] + (col - 1)
+    if target > source_char_len {
+        return -1
+    }
+    return target.to_i64()
+}
+
+/// Slice `source` by 1-based code-point offsets `[start, end)`.
+priv fn plan_slice_chars(source: str, start: u64, end: u64) -> str {
+    if end <= start {
+        return ""
+    }
+    let out = std.text.Builder.new()
+    let byte_pos: u64 = 0
+    let char_pos: u64 = 0
+    while byte_pos < source.len() && char_pos < end {
+        let decoded = std.text.decode_char(source, byte_pos)
+        if char_pos >= start {
+            out.push_str(source[byte_pos..byte_pos + decoded.len])
+        }
+        byte_pos += decoded.len
+        char_pos += 1
+    }
+    return out.finish()
+}
+
+/// Indent of the first non-empty line after `pattern_index`, else header + tab.
+priv fn plan_gd_detect_body_indent(lines: Vec<str>, pattern_index: u64) -> str {
+    let index = pattern_index + 1
+    while index < lines.len() {
+        let line = lines[index].clone()
+        if !line.trim().is_empty() {
+            return extract_indent(line)
+        }
+        index += 1
+    }
+    if pattern_index < lines.len() {
+        return "${extract_indent(lines[pattern_index].clone())}\t"
+    }
+    return "\t"
+}
+
+/// Lex lines from `start_index` to find the line with a trailing top-level colon.
+priv fn plan_gd_find_header_end(lines: Vec<str>, start_index: u64) -> i64 {
+    let size = lines.len()
+    if start_index >= size {
+        return -1
+    }
+    let depth: i64 = 0
+    let in_single: str = ""
+    let in_triple: str = ""
+    let escaped = false
+    let i = start_index
+    while i < size {
+        let line = lines[i].clone()
+        let last_code: str = ""
+        let j: u64 = 0
+        while j < line.len() {
+            let step = std.text.decode_char(line, j).len
+            let ch = line[j..j + step]
+            if !in_triple.is_empty() {
+                if escaped {
+                    escaped = false
+                    j += step
+                    continue
+                }
+                if ch == "\\" {
+                    escaped = true
+                    j += step
+                    continue
+                }
+                if line[j..j + in_triple.len()].clone() == in_triple {
+                    in_triple = ""
+                    j += in_triple.len()
+                    continue
+                }
+                j += step
+                continue
+            }
+            if !in_single.is_empty() {
+                if escaped {
+                    escaped = false
+                    j += step
+                    continue
+                }
+                if ch == "\\" {
+                    escaped = true
+                    j += step
+                    continue
+                }
+                if ch == in_single {
+                    in_single = ""
+                    j += step
+                    continue
+                }
+                j += step
+                continue
+            }
+            if ch == "#" {
+                break
+            }
+            if ch == "\"" || ch == "'" {
+                let triple = "${ch}${ch}${ch}"
+                if line.len() >= j + triple.len() && line[j..j + triple.len()].clone() == triple {
+                    in_triple = triple.clone()
+                    escaped = false
+                    j += triple.len()
+                    continue
+                }
+                in_single = ch.clone()
+                escaped = false
+                j += step
+                continue
+            }
+            if ch == "(" || ch == "[" || ch == "{" {
+                depth += 1
+                last_code = ch.clone()
+                j += step
+                continue
+            }
+            if ch == ")" || ch == "]" || ch == "}" {
+                if depth > 0 { depth -= 1 }
+                last_code = ch.clone()
+                j += step
+                continue
+            }
+            if ch == ":" {
+                if depth == 0 {
+                    let rest = line[j + step..line.len()].clone().trim()
+                    if rest.is_empty() || rest.starts_with("#") {
+                        return i.to_i64()
+                    }
+                }
+                last_code = ch.clone()
+                j += step
+                continue
+            }
+            if ch == " " || ch == "\t" || ch == "\r" {
+                j += step
+                continue
+            }
+            if ch == "\\" {
+                last_code = ch.clone()
+                j += step
+                continue
+            }
+            last_code = ch.clone()
+            j += step
+        }
+        if !in_single.is_empty() {
+            in_single = ""
+            escaped = false
+        } else {
+            escaped = false
+        }
+        if depth > 0 || last_code == "\\" {
+            i += 1
+            continue
+        }
+        return -1
+    }
+    return -1
+}
+
+/// Sort operand wrap spans by `(start, -end)` using insertion order.
+priv fn plan_sort_wrap_spans(spans: Vec<WrapSpan>) -> Vec<WrapSpan> {
+    let sorted: Vec<WrapSpan> = []
+    for i in 0..spans.len() {
+        let item = spans[i].clone()
+        let pos = sorted.len()
+        sorted.push(item)
+        let k = pos
+        while k > 0 {
+            let prev = sorted[k - 1].clone()
+            let curr = sorted[k].clone()
+            let before = prev.start > curr.start
+                || (prev.start == curr.start && prev.end < curr.end)
+            if !before { break }
+            sorted[k] = prev
+            sorted[k - 1] = curr
+            k -= 1
+        }
+    }
+    return sorted
+}
+
+/// Append `source[start_from..to]` with nested `spans[index..]` wrapped.
+priv fn plan_append_wrapped_spans(
+    source: str,
+    file_id: u64,
+    spans: Vec<WrapSpan>,
+    index: u64,
+    start_from: u64,
+    to: u64,
+    tracker_name: str,
+    mut out: std.text.Builder
+) {
+    let cursor = start_from
+    let i = index
+    while i < spans.len() {
+        let span = spans[i].clone()
+        if span.start >= to || span.end > to {
+            break
+        }
+        if span.start < cursor {
+            i += 1
+            continue
+        }
+        let children: Vec<WrapSpan> = []
+        let j = i + 1
+        while j < spans.len() && spans[j].end <= span.end {
+            children.push(spans[j].clone())
+            j += 1
+        }
+        if span.kind == "bool" {
+            out.push_str(plan_slice_chars(source, cursor, span.start))
+            out.push_str("${tracker_name}.hit_bool(${u64_str(file_id)}, ${u64_str(span.true_id)}, ${u64_str(span.false_id)}, ")
+            plan_append_wrapped_spans(source, file_id, children, 0, span.start, span.end, tracker_name, mut out)
+            out.push_str(")")
+        } else {
+            out.push_str(plan_slice_chars(source, cursor, span.start))
+            out.push_str("${tracker_name}.hit_ret(${u64_str(file_id)}, ${u64_str(span.id)}, ")
+            plan_append_wrapped_spans(source, file_id, children, 0, span.start, span.end, tracker_name, mut out)
+            out.push_str(")")
+        }
+        cursor = span.end
+        i = j
+    }
+    out.push_str(plan_slice_chars(source, cursor, to))
+}
+
+/// Wrap tracked ternary/boolean/assert operands in place.
+priv fn plan_wrap_expression_operands(
+    source: str,
+    file_id: u64,
+    lines: Vec<LinePlan>,
+    tracker_name: str
+) -> str {
+    let line_offsets = plan_compute_line_offsets(source)
+    let source_char_len = std.text.char_count(source)
+    let spans: Vec<WrapSpan> = []
+    let assert_keys: Vec<Vec<u64>> = []
+    let assert_true: std.Map<Vec<u64>, u64> = std.Map.new()
+    let assert_false: std.Map<Vec<u64>, u64> = std.Map.new()
+    for i in 0..lines.len() {
+        let entry = lines[i].clone()
+        match entry.branch_type {
+            Option.Some(bt) => {
+                if bt == "assert_true" || bt == "assert_false" {
+                    match entry.operand_span {
+                        Option.Some(span) => {
+                            if !assert_keys.contains(span.clone()) {
+                                assert_keys.push(span.clone())
+                            }
+                            if bt == "assert_true" {
+                                assert_true.insert(span.clone(), entry.id)
+                            } else {
+                                assert_false.insert(span.clone(), entry.id)
+                            }
+                        },
+                        Option.None => {}
+                    }
+                    continue
+                }
+            },
+            Option.None => {}
+        }
+        match entry.operand_span {
+            Option.None => continue,
+            Option.Some(span) => {
+                if span.len() < 4 { continue }
+                let start = plan_offset_from_offsets(line_offsets, source_char_len, span[0], span[1])
+                let end = plan_offset_from_offsets(line_offsets, source_char_len, span[2], span[3])
+                if start < 0 || end < 0 || start >= end || end.to_u64() > source_char_len {
+                    continue
+                }
+                spans.push(WrapSpan {
+                    start: start.to_u64(),
+                    end: end.to_u64(),
+                    kind: "ret",
+                    id: entry.id,
+                    true_id: 0,
+                    false_id: 0
+                })
+            }
+        }
+    }
+    for i in 0..assert_keys.len() {
+        let span = assert_keys[i].clone()
+        let true_id = assert_true.get_cloned(span.clone())
+        let false_id = assert_false.get_cloned(span.clone())
+        if match true_id { Option.None => true, Option.Some(_) => false }
+            || match false_id { Option.None => true, Option.Some(_) => false } {
+            continue
+        }
+        let start = plan_offset_from_offsets(line_offsets, source_char_len, span[0], span[1])
+        let end = plan_offset_from_offsets(line_offsets, source_char_len, span[2], span[3])
+        if start < 0 || end < 0 || start >= end || end.to_u64() > source_char_len {
+            continue
+        }
+        spans.push(WrapSpan {
+            start: start.to_u64(),
+            end: end.to_u64(),
+            kind: "bool",
+            id: 0,
+            true_id: match true_id { Option.Some(v) => v, Option.None => 0 },
+            false_id: match false_id { Option.Some(v) => v, Option.None => 0 }
+        })
+    }
+    if spans.is_empty_linear() {
+        return source.clone()
+    }
+    let sorted = plan_sort_wrap_spans(spans)
+    let out = std.text.Builder.new()
+    plan_append_wrapped_spans(source, file_id, sorted, 0, 0, source_char_len, tracker_name, mut out)
+    return out.finish()
+}
+
+/// Inject tracker calls into GDScript source while preserving line numbers.
+priv fn plan_inject_trackers(
+    source: str,
+    file_id: u64,
+    lines: Vec<LinePlan>,
+    warning_ignores: Vec<WarningIgnore>,
+    tracker_name: str
+) -> str {
+    let wrapped = plan_wrap_expression_operands(source, file_id, lines.clone(), tracker_name.clone())
+    let source_lines = wrapped.split("\n")
+    for i in 0..warning_ignores.len() {
+        let target_index = warning_ignores[i].line - 1
+        let warning = warning_ignores[i].warning.clone()
+        if target_index >= source_lines.len() || warning.is_empty() {
+            continue
+        }
+        let line = source_lines[target_index].clone()
+        let indent = extract_indent(line.clone())
+        source_lines[target_index] = "${indent}@warning_ignore(\"${warning}\") ${line[indent.len()..line.len()]}"
+    }
+    let entries = lines.clone()
+    entries.sort_by({ (a: LinePlan, b: LinePlan) -> std.Ordering =>
+        if a.line > b.line { std.Ordering.Greater }
+        else if a.line < b.line { std.Ordering.Less }
+        else { std.Ordering.Equal }
+    })
+    entries.reverse()
+    let insertions: Vec<Vec<str>> = []
+    for i in 0..(source_lines.len() + 1) {
+        insertions.push([])
+    }
+    let after_line_types: Vec<str> = ["match_case", "if_false", "elif_true", "if_true", "loop_body"]
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        match entry.operand_span {
+            Option.Some(_) => continue,
+            Option.None => {}
+        }
+        let branch_type = match entry.branch_type {
+            Option.Some(bt) => bt.clone(),
+            Option.None => ""
+        }
+        if branch_type.ends_with("_short") {
+            continue
+        }
+        let target_index = entry.line - 1
+        if target_index >= source_lines.len() {
+            continue
+        }
+        let insert_index = target_index
+        let pattern_index: i64 = -1
+        let final_insert = insert_index
+        let final_pattern = pattern_index
+        if after_line_types.contains(branch_type.clone()) {
+            let header_end = plan_gd_find_header_end(source_lines.clone(), target_index)
+            final_pattern = target_index.to_i64()
+            if header_end >= 0 {
+                final_pattern = header_end
+                final_insert = (header_end + 1).to_u64()
+            } else {
+                final_insert = target_index + 1
+            }
+        }
+        let indent = if final_pattern >= 0 {
+            plan_gd_detect_body_indent(source_lines.clone(), final_pattern.to_u64())
+        } else if final_insert < source_lines.len() {
+            extract_indent(source_lines[final_insert].clone())
+        } else {
+            ""
+        }
+        let final_indent = if indent.is_empty() {
+            extract_indent(source_lines[target_index].clone())
+        } else {
+            indent
+        }
+        insertions[final_insert].push("${final_indent}${tracker_name}.hit(${u64_str(file_id)}, ${u64_str(entry.id)})")
+    }
+    let output: Vec<str> = []
+    for index in 0..(source_lines.len() + 1) {
+        let pending = insertions[index].clone()
+        let k = pending.len()
+        while k > 0 {
+            k -= 1
+            output.push(pending[k].clone())
+        }
+        if index < source_lines.len() {
+            output.push(source_lines[index].clone())
+        }
+    }
+    return std.text.join(output, "\n")
+}
+
+/// Instrument one file's normalized source according to its `FilePlan`.
+priv fn instrument_source(source: str, file_plan: FilePlan, tracker_name: str) -> str {
+    return plan_inject_trackers(
+        source,
+        file_plan.file_id,
+        file_plan.lines,
+        file_plan.warning_ignores,
+        tracker_name
+    )
+}
+
+/// Compact JSON representation of one instrumented cache entry.
+priv fn instrumented_entry_to_json(entry: InstrumentedFileEntry) -> str {
+    return "{\"file_id\":${u64_str(entry.file_id)},\"instrumented\":${json_str(entry.instrumented.clone())},\"mtime_ns\":${i64_str(entry.mtime_ns)},\"path\":${json_str(entry.path.clone())},\"raw_sha256\":${json_str(entry.raw_sha256.clone())},\"size\":${u64_str(entry.size)},\"source_hash\":${json_str(entry.source_hash.clone())}}"
+}
+
+/// Compact JSON representation of the instrumented cache payload.
+priv fn instrumented_cache_to_json(payload: InstrumentedCachePayload) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"addon_version\":")
+    out.push_str(json_str(payload.addon_version.clone()))
+    out.push_str(",\"cache_version\":")
+    out.push_str(u64_str(payload.cache_version))
+    out.push_str(",\"files\":[")
+    for i in 0..payload.files.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str(instrumented_entry_to_json(payload.files[i].clone()))
+    }
+    out.push_str("],\"godot_version\":")
+    out.push_str(json_str(payload.godot_version.clone()))
+    out.push_str(",\"plan_digest\":")
+    out.push_str(json_str(payload.plan_digest.clone()))
+    out.push_str(",\"plan_version\":")
+    out.push_str(u64_str(payload.plan_version))
+    out.push_str(",\"tracker\":")
+    out.push_str(json_str(payload.tracker.clone()))
+    out.push_str("}")
+    return out.finish()
+}
+
+/// Build the instrumented-source cache payload for `plan`.
+priv fn build_instrumented_cache(
+    plan: CoveragePlan,
+    project_root: str,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str
+) -> InstrumentedCachePayload needs { std.sys.Fs } {
+    let entries: Vec<InstrumentedFileEntry> = []
+    for i in 0..plan.files.len() {
+        let file_plan = plan.files[i].clone()
+        let fs_path = plan_res_to_fs_path(project_root, file_plan.path.clone())
+        let raw = try {
+            Option.Some(std.sys.Fs.read_text(fs_path.clone())?)
+        } catch {
+            std.sys.IoError { .. } => Option.None<str>,
+            std.Malformed { .. } => Option.None<str>
+        }
+        let content = match raw {
+            Option.Some(value) => value,
+            Option.None => continue
+        }
+        let source = plan_normalize_newlines(content)
+        if source_hash(source.clone()) != file_plan.source_hash {
+            continue
+        }
+        let stat = plan_file_state(fs_path.clone())
+        let (mtime_ns, size) = match stat {
+            Option.Some(signature) => signature,
+            Option.None => (0i64, source.len())
+        }
+        entries.push(InstrumentedFileEntry {
+            file_id: file_plan.file_id,
+            path: file_plan.path.clone(),
+            source_hash: file_plan.source_hash.clone(),
+            raw_sha256: "sha256:${cache_hash_file(fs_path)}",
+            mtime_ns: mtime_ns,
+            size: size,
+            instrumented: instrument_source(source, file_plan, tracker_name)
+        })
+    }
+    return InstrumentedCachePayload {
+        cache_version: INSTRUMENT_CACHE_VERSION,
+        plan_version: plan.version,
+        addon_version: addon_version.clone(),
+        godot_version: godot_version.clone(),
+        tracker: tracker_name.clone(),
+        plan_digest: plan_digest(plan),
+        files: entries
+    }
+}
+
+/// Parse one entry of `plan.instrumented.json` from a JSON document node.
+priv fn plan_cache_entry_from_node(node: std.json.DocNode) -> Option<InstrumentedFileEntry> {
+    if !node.is_object() {
+        return Option.None
+    }
+    let file_id = match node.get("file_id") {
+        Option.Some(v) => match v.as_u64() {
+            Option.Some(n) => n,
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let mtime_ns = match node.get("mtime_ns") {
+        Option.Some(v) => match v.as_i64() {
+            Option.Some(n) => n,
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let size = match node.get("size") {
+        Option.Some(v) => match v.as_u64() {
+            Option.Some(n) => n,
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let path = match node.get("path") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let source_hash = match node.get("source_hash") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let raw_sha256 = match node.get("raw_sha256") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    let instrumented = match node.get("instrumented") {
+        Option.Some(v) => match v.as_str() {
+            Option.Some(s) => s.clone(),
+            Option.None => return Option.None
+        },
+        Option.None => return Option.None
+    }
+    return Option.Some(InstrumentedFileEntry {
+        file_id: file_id,
+        path: path,
+        source_hash: source_hash,
+        raw_sha256: raw_sha256,
+        mtime_ns: mtime_ns,
+        size: size,
+        instrumented: instrumented
+    })
+}
+
+/// Return `Option.None` when the instrumented cache is valid, else its reason.
+priv fn instrumented_cache_miss_reason(
+    cache_path: str,
+    plan: CoveragePlan,
+    project_root: str,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str
+) -> Option<str> needs { std.sys.Fs } {
+    let exists = try {
+        Option.Some(std.sys.Fs.exists(cache_path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<bool>
+    }
+    if match exists { Option.Some(true) => false, _ => true } {
+        return Option.Some("instrumentation cache missing")
+    }
+    let text = try {
+        Option.Some(std.sys.Fs.read_text(cache_path.clone())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None<str>,
+        std.Malformed { .. } => Option.None<str>
+    }
+    let body = match text {
+        Option.Some(value) => value,
+        Option.None => return Option.Some("instrumentation cache corrupt or unreadable")
+    }
+    let doc = try {
+        Option.Some(std.json.Doc.parse(body)?)
+    } catch {
+        std.json.Bad { .. } => Option.None<std.json.Doc>
+    }
+    let parsed = match doc {
+        Option.Some(value) => value,
+        Option.None => return Option.Some("instrumentation cache corrupt or unreadable")
+    }
+    let root = parsed.root()
+    if !root.is_object() {
+        return Option.Some("instrumentation cache corrupt or unreadable")
+    }
+    let cache_version = match root.get("cache_version") {
+        Option.Some(v) => v.as_u64(),
+        Option.None => Option.None<u64>
+    }
+    if match cache_version { Option.Some(n) => n != INSTRUMENT_CACHE_VERSION, Option.None => true } {
+        return Option.Some("instrumentation cache invalidated by cache_version")
+    }
+    let digest = plan_digest(plan.clone())
+    let expected: Vec<(str, str)> = [
+        ("plan_version", u64_str(plan.version)),
+        ("addon_version", addon_version.clone()),
+        ("godot_version", godot_version.clone()),
+        ("tracker", tracker_name.clone()),
+        ("plan_digest", digest)
+    ]
+    for i in 0..expected.len() {
+        let key = expected[i].0.clone()
+        let want = expected[i].1.clone()
+        let actual = match root.get(key.clone()) {
+            Option.Some(v) => match v.as_u64() {
+                Option.Some(n) => Option.Some(u64_str(n)),
+                Option.None => v.as_str()
+            },
+            Option.None => Option.None<str>
+        }
+        let matches = match actual {
+            Option.Some(value) => value == want,
+            Option.None => false
+        }
+        if !matches {
+            return Option.Some("instrumentation cache invalidated by ${key}")
+        }
+    }
+    let files_node = match root.get("files") {
+        Option.Some(v) => v,
+        Option.None => return Option.Some("instrumentation cache incomplete")
+    }
+    if !files_node.is_array() || files_node.len() != plan.files.len() {
+        return Option.Some("instrumentation cache incomplete")
+    }
+    let by_id: std.Map<u64, InstrumentedFileEntry> = std.Map.new()
+    let elems = files_node.elems()
+    loop {
+        match std.json.DocElems.next(mut elems, files_node) {
+            Option.Some(elem) => match plan_cache_entry_from_node(elem) {
+                Option.Some(entry) => { by_id.insert(entry.file_id, entry) },
+                Option.None => return Option.Some("instrumentation cache incomplete")
+            },
+            Option.None => break
+        }
+    }
+    if by_id.len() != plan.files.len() {
+        return Option.Some("instrumentation cache incomplete")
+    }
+    for i in 0..plan.files.len() {
+        let file_plan = plan.files[i].clone()
+        let entry = match by_id.get_cloned(file_plan.file_id) {
+            Option.Some(value) => value,
+            Option.None => return Option.Some("instrumentation cache incomplete")
+        }
+        if entry.path != file_plan.path || entry.source_hash != file_plan.source_hash {
+            return Option.Some("instrumentation cache stale for source")
+        }
+        if entry.raw_sha256.is_empty() || entry.instrumented.is_empty() {
+            return Option.Some("instrumentation cache incomplete")
+        }
+        let fs_path = plan_res_to_fs_path(project_root, file_plan.path.clone())
+        let stat = plan_file_state(fs_path)
+        let (mtime_ns, size) = match stat {
+            Option.Some(signature) => signature,
+            Option.None => return Option.Some("instrumentation cache stale for source")
+        }
+        if entry.mtime_ns != mtime_ns || entry.size != size {
+            return Option.Some("instrumentation cache stale for source")
+        }
+    }
+    return Option.None
+}
+
+/// Ensure `plan.instrumented.json` beside `plan_path` is current; fail open.
+priv fn prepare_instrumented_cache(
+    plan: CoveragePlan,
+    project_root: str,
+    plan_path: str,
+    addon_version: str,
+    godot_version: str,
+    tracker_name: str,
+    use_cache: bool
+) -> InstrumentedCacheStatus needs { std.sys.Fs } {
+    let cache_path = instrumented_cache_path(plan_path)
+    let reason = if !use_cache {
+        Option.Some("instrumentation cache disabled")
+    } else {
+        instrumented_cache_miss_reason(
+            cache_path.clone(),
+            plan.clone(),
+            project_root,
+            addon_version.clone(),
+            godot_version.clone(),
+            tracker_name.clone()
+        )
+    }
+    if match reason { Option.None => true, Option.Some(_) => false } {
+        return InstrumentedCacheStatus {
+            hit: true,
+            reason: "${u64_str(plan.files.len())} instrumented files cached"
+        }
+    }
+    let payload = build_instrumented_cache(
+        plan.clone(),
+        project_root,
+        addon_version.clone(),
+        godot_version.clone(),
+        tracker_name.clone()
+    )
+    let body = instrumented_cache_to_json(payload)
+    let wrote = try {
+        std.sys.Fs.write_atomic(cache_path, std.bytes.of_str(body))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !wrote {
+        return InstrumentedCacheStatus {
+            hit: false,
+            reason: "instrumentation cache failed open: cache unwritable"
+        }
+    }
+    return InstrumentedCacheStatus {
+        hit: false,
+        reason: match reason { Option.Some(r) => r, Option.None => "instrumentation cache rebuilt" }
+    }
+}
+
