@@ -857,6 +857,9 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
             if cmd == "test" {
                 return run_test_command(root_json, proj, v, q, tail)
             }
+            if cmd == "check" {
+                return run_check_command(root_json, proj, v, q, tail)
+            }
             if cmd == "format" {
                 return run_format_command(root_json, proj, v, q, tail)
             }
