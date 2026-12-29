@@ -2,13 +2,13 @@
   "id": "20261229-shared-cli-repr-and-discovery-parity",
   "title": "Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)",
   "type": "bug",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "medium",
   "depends_on": [
     "20261223-shared-cli-contract"
   ],
   "created_at": "2026-12-29T07:45:57Z",
-  "updated_at": "2026-12-29T17:15:00Z",
+  "updated_at": "2026-12-29T17:55:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20261229-shared-cli-repr-and-discovery-parity",
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "none",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/16",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2026-12-29T17:55:00Z",
+  "archive_path": "conductor/archive/20261229-shared-cli-repr-and-discovery-parity"
 }
