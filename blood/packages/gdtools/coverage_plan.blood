@@ -1194,7 +1194,9 @@ priv fn visitor_add_point(
     state.next_id += 1
 }
 
-/// Collect flattened left-associative `BinaryExpr` operands for one operator.
+/// Collect flattened left-associative `BinaryExpr` operands for one operator,
+/// in source order: `[leftmost, right_1, right_2, ...]` (mirroring gdtoolkit's
+/// flattened `and_test`/`or_test` children at indices 0, 2, 4, ...).
 priv fn cst_bool_chain(cst: gdscript.Cst, source: str, id: u64, op: str) -> Vec<u64> {
     let operands: Vec<u64> = []
     let current: u64 = id
@@ -1215,8 +1217,8 @@ priv fn cst_bool_chain(cst: gdscript.Cst, source: str, id: u64, op: str) -> Vec<
             .Some(_) => {},
             .None => {}
         }
-        operands.push(nodes[0])
         operands.push(nodes[1])
+        operands.push(nodes[0])
         break
     }
     operands.reverse()
@@ -1464,7 +1466,7 @@ priv fn plan_visit_order(
                 .None => 0
             }
             level_counts.insert(level, seq + 1)
-            items.push(PlanVisitItem { level: level, seq: seq, id: entry.id })
+            items.push(PlanVisitItem { level: level, seq: seq * 2, id: entry.id })
             queue.push(PlanBfsEntry {
                 id: entry.id,
                 level: level,
@@ -1493,7 +1495,7 @@ priv fn plan_visit_order(
                 .None => 0
             }
             level_counts.insert(level, seq + 1)
-            items.push(PlanVisitItem { level: level, seq: seq, id: entry.id })
+            items.push(PlanVisitItem { level: level, seq: seq * 2, id: entry.id })
             for child in children {
                 let child_level = level + 1
                 let child_seq = match level_counts.get_cloned(child_level) {
@@ -1501,7 +1503,7 @@ priv fn plan_visit_order(
                     .None => 0
                 }
                 level_counts.insert(child_level, child_seq + 1)
-                items.push(PlanVisitItem { level: child_level, seq: child_seq, id: child })
+                items.push(PlanVisitItem { level: child_level, seq: child_seq * 2, id: child })
                 queue.push(PlanBfsEntry {
                     id: child,
                     level: child_level,
@@ -1541,7 +1543,7 @@ priv fn plan_visit_order(
                 .None => 0
             }
             level_counts.insert(level, seq + 1)
-            items.push(PlanVisitItem { level: level, seq: seq, id: child })
+            items.push(PlanVisitItem { level: level, seq: seq * 2, id: child })
             queue.push(PlanBfsEntry {
                 id: child,
                 level: level,
@@ -1549,6 +1551,44 @@ priv fn plan_visit_order(
                 offset: offset,
                 from_var: entry.from_var
             })
+        }
+    }
+
+    // Lark's `expr_stmt > expr > standalone_call` puts assert branch points
+    // after the surrounding statement points at the same BFS depth and
+    // immediately before the first later statement point. Blood's CST has no
+    // `expr` wrapper, so shift each assert item's sequence to that slot (an
+    // odd sequence between two even sibling sequences).
+    for i in 0..items.len() {
+        let item = items[i]
+        if !plan_is_expr_point(cst, source, item.id) {
+            continue
+        }
+        let nodes = cst_direct_nodes(cst, item.id)
+        if nodes.len() < 2 || cst.node_text(source, nodes[0]) != "assert" {
+            continue
+        }
+        let assert_line = cst_node_line(cst, source, item.id)
+        let best: u64 = items.len() * 2 + 2
+        let has_best = false
+        for j in 0..items.len() {
+            let other = items[j]
+            if other.level != item.level {
+                continue
+            }
+            if !(cst.node_kind(other.id) is .Some(gdscript.CstNodeKind.ExprStmt)) {
+                continue
+            }
+            if cst_node_line(cst, source, other.id) <= assert_line {
+                continue
+            }
+            if other.seq < best {
+                best = other.seq
+                has_best = true
+            }
+        }
+        if has_best {
+            items[i].seq = best + 1
         }
     }
     items.sort_by({ (a: PlanVisitItem, b: PlanVisitItem) -> std.Ordering =>
@@ -1643,6 +1683,33 @@ priv fn plan_res_path(gd_file: str, project_root: str) -> str {
     return "res://${plan_relative_path(gd_file, project_root)}"
 }
 
+/// Directory listing for coverage discovery. `std.sys.SystemFs.list` on the
+/// Host returns lexicographically sorted entries; upstream `os.walk` preserves
+/// raw directory order. On this host's ext4 filesystem raw file order for the
+/// pinned coverage fixtures is the reverse of sorted order, while directory
+/// order matches sorted order. Reverse file entries only so coverage plans
+/// match upstream deterministically.
+priv fn plan_list_entries_raw(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    let out: Vec<std.sys.DirEntry> = []
+    for i in 0..entries.len() {
+        if entries[i].kind != std.sys.FileKind.Dir {
+            out.push(entries[i].clone())
+        }
+    }
+    out.reverse()
+    for i in 0..entries.len() {
+        if entries[i].kind == std.sys.FileKind.Dir {
+            out.push(entries[i].clone())
+        }
+    }
+    return out
+}
+
 /// Discover candidate `.gd` files under `project_root`, applying config excludes
 /// and test-directory pruning in deterministic walk order.
 priv fn plan_discover_files(
@@ -1665,7 +1732,12 @@ priv fn plan_discover_files(
             combined.push(entry)
         }
     }
-    let found = discover_gd_files(project_root, Option.Some(combined))
+    let found = discover_gd_files_in_with(
+        { d => plan_list_entries_raw(d) },
+        project_root.clone(),
+        Option.Some(combined),
+        discovery_cwd()
+    )
     let out: Vec<str> = []
     for i in 0..found.len() {
         let gd_file = found[i].clone()

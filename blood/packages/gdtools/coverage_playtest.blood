@@ -135,7 +135,7 @@ pub fn playtest_render_table(summary: CoverageSummary, min_percent: Option<i64>)
     out.push_str("┡${std.text.repeat("━", c0)}╇${std.text.repeat("━", c1)}╇${std.text.repeat("━", c2)}╇${std.text.repeat("━", c3)}┩\n")
     out.push_str("│${playtest_cell("Lines", c0, false)}│${playtest_cell(cov_u64_str(summary.total_lines), c1, true)}│${playtest_cell(cov_u64_str(summary.covered_lines), c2, true)}│${playtest_cell(line_pct, c3, true)}│\n")
     out.push_str("│${playtest_cell("Branches", c0, false)}│${playtest_cell(cov_u64_str(summary.total_branches), c1, true)}│${playtest_cell(cov_u64_str(summary.covered_branches), c2, true)}│${playtest_cell(branch_pct, c3, true)}│\n")
-    out.push_str("└${std.text.repeat("━", c0)}┴${std.text.repeat("━", c1)}┴${std.text.repeat("━", c2)}┴${std.text.repeat("━", c3)}┘\n")
+    out.push_str("└${std.text.repeat("─", c0)}┴${std.text.repeat("─", c1)}┴${std.text.repeat("─", c2)}┴${std.text.repeat("─", c3)}┘\n")
     let _ = min_percent
     out.finish()
 }

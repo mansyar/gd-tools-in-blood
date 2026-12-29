@@ -220,3 +220,99 @@ test "planner respects excludes and test dirs" {
         assert plan.files[0].path == "res://scripts/player.gd"
     }
 }
+
+test "planner discovery keeps vendor scripts in raw directory order" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-vendor-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        coverage_write(tmp.path(), "scripts/player.gd", "extends Node\nfunc f():\n\tprint(1)\n")?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", "extends Node\nfunc g():\n\tprint(2)\n")?
+        coverage_write(tmp.path(), "vendor/skip.gd", "extends Node\nfunc h():\n\tprint(3)\n")?
+        coverage_write(tmp.path(), "tests/test_player.gd", "extends Node\nfunc test_f():\n\tprint(4)\n")?
+        let files = plan_discover_files(tmp.path(), Option.None, Option.None)
+        assert files.len() == 3
+        assert files[0] == std.path.join(tmp.path(), "scripts/player.gd")
+        assert files[1] == std.path.join(tmp.path(), "scripts/no_cover.gd")
+        assert files[2] == std.path.join(tmp.path(), "vendor/skip.gd")
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan.files.len() == 3
+        assert plan.files[0].path == "res://scripts/player.gd"
+        assert plan.files[1].path == "res://scripts/no_cover.gd"
+        assert plan.files[2].path == "res://vendor/skip.gd"
+        assert plan.files[2].lines.len() == 1
+    }
+}
+
+test "planner emits warning_ignores and right boolop operand span" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-ignores")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let player = coverage_read("../compat/fixtures/coverage/projects/basic/scripts/player.gd")?
+        coverage_write(tmp.path(), "scripts/player.gd", player)?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan.files.len() == 1
+        let fp = plan.files[0]
+        assert fp.warning_ignores.len() == 2
+        assert fp.warning_ignores[0].line == 14
+        assert fp.warning_ignores[0].warning == "inference_on_variant"
+        assert fp.warning_ignores[1].line == 21
+        assert fp.warning_ignores[1].warning == "inference_on_variant"
+        let right_span: Option<Vec<u64>> = Option.None
+        let assert_true_idx: u64 = fp.lines.len()
+        let assert_false_idx: u64 = fp.lines.len()
+        let later_stmt_idx: u64 = fp.lines.len()
+        for i in 0..fp.lines.len() {
+            let line = fp.lines[i]
+            if line.branch_type is .Some("and_right") {
+                right_span = line.operand_span.clone()
+            }
+            if line.branch_type is .Some("assert_true") {
+                assert_true_idx = i
+            }
+            if line.branch_type is .Some("assert_false") {
+                assert_false_idx = i
+            }
+            if line.line == 18 && line.type == "statement" {
+                later_stmt_idx = i
+            }
+        }
+        let span = right_span ?? []
+        assert span.len() == 4
+        assert span[0] == 21
+        assert span[1] == 26
+        assert span[2] == 21
+        assert span[3] == 36
+        assert assert_true_idx < assert_false_idx
+        assert assert_false_idx < later_stmt_idx
+    }
+}
+
+test "planner additive basic fixture matches golden plan byte-for-byte" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.Tasks.Deterministic } {
+        let golden_doc = std.json.Doc.parse(coverage_read("../compat/goldens/coverage_additive/run_fake_godot_text.json")?)?
+        let capture = match golden_doc.root().get("capture") {
+            .Some(node) => node,
+            .None => { assert false; golden_doc.root() }
+        }
+        let files = match capture.get("files") {
+            .Some(node) => node,
+            .None => { assert false; capture }
+        }
+        let expected = match files.get(".gd-tools/coverage/plan.json") {
+            .Some(node) => match node.as_str() {
+                .Some(text) => text,
+                .None => { assert false; "" }
+            },
+            .None => { assert false; "" }
+        }
+        let tmp = std.test.TempDir.with_prefix("gdtools-coverage-additive")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = "../compat/fixtures/coverage/projects/basic/"
+        coverage_write(tmp.path(), "scripts/player.gd", coverage_read("${base}scripts/player.gd")?)?
+        coverage_write(tmp.path(), "scripts/no_cover.gd", coverage_read("${base}scripts/no_cover.gd")?)?
+        coverage_write(tmp.path(), "vendor/skip.gd", coverage_read("${base}vendor/skip.gd")?)?
+        coverage_write(tmp.path(), "tests/test_player.gd", coverage_read("${base}tests/test_player.gd")?)?
+        let plan = generate_plan(tmp.path(), Option.None, Option.None, Option.Some(1))?
+        assert plan_to_json(plan) == expected
+    }
+}

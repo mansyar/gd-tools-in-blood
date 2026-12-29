@@ -97,6 +97,7 @@ test "playtest summary table renders centered title and metric rows" {
     assert std.text.starts_with(table, "         Coverage Summary         \n")
     assert std.text.contains(table, "│ Lines    │    20 │  15 │ 75.0% │\n")
     assert std.text.contains(table, "│ Branches │    13 │  12 │ 92.3% │\n")
+    assert std.text.contains(table, "└──────────┴───────┴─────┴───────┘\n")
     assert std.text.contains(print_threshold_footer(summary, Option.Some(80i64), .None), "75.0% line coverage (threshold: 80%)\n")
 }
 
