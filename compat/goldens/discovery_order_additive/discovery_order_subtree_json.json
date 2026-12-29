@@ -1,0 +1,45 @@
+{
+  "id": "discovery_order_subtree_json",
+  "description": "Multiple explicit paths are traversed in argument order with sorted depth-first files under each path.",
+  "argv": [
+    "lint",
+    "--no-cache",
+    "-j",
+    "1",
+    "--report-format",
+    "json",
+    "Alpha",
+    "beta"
+  ],
+  "cwd": ".",
+  "discovery_paths": [
+    "Alpha",
+    "beta"
+  ],
+  "compare": {
+    "exit_code": "exact",
+    "stdout": "exact",
+    "stderr": "exact"
+  },
+  "expected_relative_files": [
+    "Alpha/B.gd",
+    "Alpha/b.gd",
+    "Alpha/Inner/C.gd",
+    "Alpha/Inner/c.gd",
+    "beta/G.gd",
+    "beta/Inner/H.gd"
+  ],
+  "discovery_files": [
+    "Alpha/B.gd",
+    "Alpha/b.gd",
+    "Alpha/Inner/C.gd",
+    "Alpha/Inner/c.gd",
+    "beta/G.gd",
+    "beta/Inner/H.gd"
+  ],
+  "expected": {
+    "exit_code": 1,
+    "stdout": "{\n  \"files_checked\": 6,\n  \"errors\": [\n    {\n      \"file\": \"Alpha/B.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_07'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"Alpha/b.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_08'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"Alpha/Inner/C.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_09'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"Alpha/Inner/c.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_10'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"beta/G.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_15'\",\n      \"severity\": \"error\"\n    },\n    {\n      \"file\": \"beta/Inner/H.gd\",\n      \"line\": 4,\n      \"column\": 6,\n      \"rule\": \"unused-variable\",\n      \"message\": \"unused variable 'unused_16'\",\n      \"severity\": \"error\"\n    }\n  ],\n  \"warnings\": []\n}\n",
+    "stderr": ""
+  }
+}
