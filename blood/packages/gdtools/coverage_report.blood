@@ -1,0 +1,1014 @@
+namespace gdtools;
+
+// Six coverage report renderers, format parsing, uncovered panels, GitHub
+// Actions annotations, and threshold gating (FR-5, NFR-5, AC-5).
+//
+// Mirrors `gd_tools.coverage.{reporter,terminal_reporter,lcov_reporter,
+// cobertura_reporter,html_reporter}` and the `--report-format` handling in
+// `gd_tools.commands.coverage`. Static HTML/CSS/JS is embedded verbatim from
+// the upstream Jinja templates to keep native output byte-identical.
+
+/// Error from parsing `--report-format` / deprecated `--format`.
+pub enum ReportFormatError {
+    Usage(str)
+}
+
+/// Error raised when a coverage gate fails (after writing the report).
+pub enum CoverageThresholdError {
+    Message(str)
+}
+
+/// Exact `# gd-tools: no cover` annotation token.
+pub const EXCLUSION_ANNOTATION: str = "# gd-tools: no cover"
+
+/// One branch arm badge shown on an HTML source line.
+pub struct HtmlArmView {
+    pub label: str,
+    pub hits: i64,
+    pub covered: bool
+}
+
+/// One rendered source line in an HTML per-file report.
+pub struct HtmlLineView {
+    pub number: u64,
+    pub source: str,
+    pub css_class: str,
+    pub hits: Option<i64>,
+    pub excluded: bool,
+    pub annotation: str,
+    pub branches: Vec<HtmlArmView>
+}
+
+// --- Format selection (FR-5) ---
+
+/// Upstream's supported format list in CLI help order.
+priv fn supported_report_formats() -> Vec<str> {
+    ["text", "html", "lcov", "cobertura", "json", "github-actions"]
+}
+
+/// Render a `ReportFormatError` as its upstream CLI `Error:` message.
+priv fn format_error_message(error: ReportFormatError) -> str {
+    return match error {
+        Usage(msg) => "Error: ${msg}".clone()
+    }
+}
+
+/// Render a `CoverageThresholdError` as its upstream `Error:` message.
+priv fn threshold_error_message(error: CoverageThresholdError) -> str {
+    return match error {
+        Message(msg) => msg.clone()
+    }
+}
+
+/// Parse repeatable and/or comma-separated `--report-format` values into
+/// deduplicated lowercase format names in first-seen order.
+priv fn parse_report_formats(values: Vec<str>) -> Vec<str> fails { ReportFormatError } {
+    let allowed = supported_report_formats()
+    let allowed_text = std.text.join(allowed.clone(), ", ")
+    let formats: Vec<str> = []
+    let seen = std.Set.new<str>()
+    for i in 0..values.len() {
+        let value = values[i].trim()
+        if value.is_empty() {
+            fail ReportFormatError.Usage("Invalid value for --report-format: '' is an empty format. Provide one or more of: ${allowed_text}.")
+        }
+        let tokens = value.split(",")
+        for j in 0..tokens.len() {
+            let fmt = tokens[j].trim().lower()
+            if fmt.is_empty() {
+                fail ReportFormatError.Usage("Invalid value for --report-format: empty format in '${values[i]}'. Provide one or more of: ${allowed_text}.")
+            }
+            if !allowed.contains(fmt.clone()) {
+                fail ReportFormatError.Usage("Invalid value for --report-format: '${fmt}'. Choose from: ${allowed_text}.")
+            }
+            if !seen.contains(fmt.clone()) {
+                seen.insert(fmt.clone())
+                formats.push(fmt)
+            }
+        }
+    }
+    return formats
+}
+
+/// Resolve `--report-format`, deprecated `--format`, and the configured
+/// default into an ordered format list, rejecting alias conflicts.
+priv fn resolve_report_formats(report_format: Vec<str>, format_alias: Option<str>, default_format: str) -> Vec<str> fails { ReportFormatError } {
+    let allowed = supported_report_formats()
+    if !report_format.is_empty() && format_alias is .Some(_) {
+        fail ReportFormatError.Usage("Cannot use both --report-format and --format. --format is a deprecated alias; use --report-format.")
+    }
+    if !report_format.is_empty() {
+        return parse_report_formats(report_format)?
+    }
+    match format_alias {
+        .Some(alias) => {
+            let fmt = alias.lower()
+            if !allowed.contains(fmt.clone()) {
+                fail ReportFormatError.Usage("Invalid value for --format: '${fmt}'. Choose from: ${std.text.join(allowed, ", ")}.")
+            }
+            return [fmt]
+        },
+        .None => {
+            let fmt = default_format.lower()
+            if !allowed.contains(fmt.clone()) {
+                fail ReportFormatError.Usage("Invalid value for --report-format: '${fmt}'. Choose from: ${std.text.join(allowed, ", ")}.")
+            }
+            return [fmt]
+        }
+    }
+}
+
+/// Whether `--html-open` should actually launch a browser.
+priv fn should_open_html(formats: Vec<str>, html_open: bool, interactive: bool) -> bool {
+    return html_open && interactive && formats.contains("html")
+}
+
+// --- Shared rendering helpers ---
+
+/// Repeat `text` `count` times.
+priv fn repeat_text(text: str, count: u64) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..count {
+        out.push_str(text)
+    }
+    out.finish()
+}
+
+/// Pad `value` to `width` with spaces, left- or right-aligned.
+priv fn pad_text(value: str, width: u64, right: bool) -> str {
+    if value.len() >= width {
+        return value.clone()
+    }
+    let pad = repeat_text(" ", width - value.len())
+    if right {
+        "${pad}${value}"
+    } else {
+        "${value}${pad}"
+    }
+}
+
+/// Escape text for inclusion in a double-quoted XML attribute.
+priv fn cov_xml_attr(value: str) -> str {
+    let escaped = cov_html_escape(value)
+    std.text.replace(escaped, "&#34;", "&quot;")
+}
+
+/// Format an overall/per-file coverage rate to 4 decimal places.
+priv fn cov_rate_4(rate: f64) -> str {
+    std.text.fmt_f64_fixed(rate, 4)
+}
+
+/// Whether a file's plan contains any branch points (HTML branch flag).
+priv fn html_file_has_branch(plan: CoveragePlan, file_id: u64) -> bool {
+    for i in 0..plan.files.len() {
+        let fp = plan.files[i]
+        if fp.file_id == file_id {
+            for j in 0..fp.lines.len() {
+                if fp.lines[j].type == "branch" {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+    return false
+}
+
+// --- Text / terminal report (Rich ASCII table, width 120, color=False) ---
+
+/// Render upstream's ASCII Rich table plus coverage footer.
+priv fn generate_text_report(plan: CoveragePlan, data: CoverageData, file_summaries: Vec<FileSummary>, summary: CoverageSummary) -> str {
+    let headers: Vec<str> = ["File", "Lines Found", "Lines Hit", "Line %", "Branches Found", "Branches Hit", "Branch %"]
+    let rows: Vec<Vec<str>> = []
+    let by_id = std.Map.new<u64, FileCoverage>()
+    for i in 0..data.files.len() {
+        let fc = data.files[i]
+        by_id.insert(fc.file_id, fc.clone())
+    }
+    for i in 0..plan.files.len() {
+        let fp = plan.files[i]
+        let fs = file_summaries[i]
+        rows.push([
+            fp.path.clone(),
+            cov_u64_str(fs.total_lines),
+            cov_u64_str(fs.covered_lines),
+            cov_percent_text(fs.line_rate),
+            cov_u64_str(fs.total_branches),
+            cov_u64_str(fs.covered_branches),
+            cov_percent_text(fs.branch_rate)
+        ])
+    }
+    let widths: Vec<u64> = []
+    for col in 0..headers.len() {
+        let width = headers[col].len()
+        for i in 0..rows.len() {
+            if rows[i][col].len() > width {
+                width = rows[i][col].len()
+            }
+        }
+        widths.push(width + 2)
+    }
+    let total_width: u64 = 1
+    for col in 0..widths.len() {
+        total_width += widths[col] + 1
+    }
+    let title = "Coverage Report"
+    if title.len() > total_width {
+        total_width = title.len()
+    }
+    let out = std.text.Builder.new()
+    let left_title = (total_width - title.len()) / 2
+    let right_title = total_width - title.len() - left_title
+    out.push_str("${repeat_text(" ", left_title)}${title}${repeat_text(" ", right_title)}\n")
+    let border = "+${repeat_text("-", total_width - 2)}+\n"
+    out.push_str(border)
+    for col in 0..headers.len() {
+        out.push_str("|")
+        out.push_str(" ${pad_text(headers[col], widths[col] - 2, col > 0)} ")
+    }
+    out.push_str("|\n")
+    out.push_str("|")
+    for col in 0..widths.len() {
+        if col > 0 {
+            out.push_str("+")
+        }
+        out.push_str(repeat_text("-", widths[col]))
+    }
+    out.push_str("|\n")
+    for i in 0..rows.len() {
+        for col in 0..headers.len() {
+            out.push_str("|")
+            out.push_str(" ${pad_text(rows[i][col], widths[col] - 2, col > 0)} ")
+        }
+        out.push_str("|\n")
+    }
+    out.push_str(border)
+    out.push_str("\n")
+    out.push_str("Overall Line Coverage: ${cov_percent_text(summary.line_rate)}\n")
+    out.push_str("Overall Branch Coverage: ${cov_percent_text(summary.branch_rate)}\n")
+    let total_excluded: u64 = 0
+    let files_excluded: u64 = 0
+    for i in 0..plan.files.len() {
+        let count = plan.files[i].excluded_lines.len()
+        if count > 0 {
+            total_excluded += count
+            files_excluded += 1
+        }
+    }
+    if total_excluded > 0 {
+        let noun = if total_excluded == 1 { "line" } else { "lines" }
+        let file_noun = if files_excluded == 1 { "file" } else { "files" }
+        out.push_str("Excluded: ${cov_u64_str(total_excluded)} ${noun} across ${cov_u64_str(files_excluded)} ${file_noun}\n")
+    }
+    out.finish()
+}
+
+// --- LCOV report ---
+
+/// Render upstream's LCOV `tracefile` format.
+priv fn generate_lcov_report(plan: CoveragePlan, data: CoverageData) -> str {
+    let by_id = std.Map.new<u64, FileCoverage>()
+    for i in 0..data.files.len() {
+        let fc = data.files[i]
+        by_id.insert(fc.file_id, fc.clone())
+    }
+    let out = std.text.Builder.new()
+    out.push_str("TN:gd-tools\n")
+    for i in 0..plan.files.len() {
+        let fp = plan.files[i]
+        let fc = match by_id.lookup(fp.file_id) {
+            .Some(f) => f,
+            .None => FileCoverage { file_id: fp.file_id, hits: std.Map.new<str, i64>() }
+        }
+        let line_hits = std.Map.new<u64, i64>()
+        let branch_lines = std.Map.new<u64, Vec<i64>>()
+        for j in 0..fp.lines.len() {
+            let lp = fp.lines[j]
+            let key = cov_u64_str(lp.id)
+            let hits: i64 = match fc.hits.lookup(key) {
+                .Some(v) => v,
+                .None => 0
+            }
+            let prev: i64 = match line_hits.lookup(lp.line) {
+                .Some(v) => v,
+                .None => 0
+            }
+            line_hits.insert(lp.line, if hits > prev { hits } else { prev })
+            if lp.type == "branch" {
+                let arms = match branch_lines.lookup(lp.line) {
+                    .Some(v) => v,
+                    .None => []
+                }
+                arms.push(hits)
+                branch_lines.insert(lp.line, arms)
+            }
+        }
+        out.push_str("SF:${res_path_to_repo_path(fp.path.clone())}\n")
+        let line_numbers: Vec<u64> = []
+        let keys = line_hits.keys_view()
+        for k in 0..keys.len() {
+            line_numbers.push(keys[k])
+        }
+        line_numbers.sort()
+        let lf: u64 = 0
+        let lh: u64 = 0
+        for k in 0..line_numbers.len() {
+            let ln = line_numbers[k]
+            let hits: i64 = match line_hits.lookup(ln) {
+                .Some(v) => v,
+                .None => 0
+            }
+            out.push_str("DA:${cov_u64_str(ln)},${cov_i64_str(hits)}\n")
+            lf += 1
+            if hits > 0 {
+                lh += 1
+            }
+        }
+        let brf: u64 = 0
+        let brh: u64 = 0
+        let branch_keys = branch_lines.keys_view()
+        let branch_sorted: Vec<u64> = []
+        for k in 0..branch_keys.len() {
+            branch_sorted.push(branch_keys[k])
+        }
+        branch_sorted.sort()
+        for k in 0..branch_sorted.len() {
+            let ln = branch_sorted[k]
+            let arms: Vec<i64> = match branch_lines.lookup(ln) {
+                .Some(v) => v,
+                .None => []
+            }
+            for idx in 0..arms.len() {
+                out.push_str("BRDA:${cov_u64_str(ln)},0,${cov_u64_str(idx)},${cov_i64_str(arms[idx])}\n")
+                brf += 1
+                if arms[idx] > 0 {
+                    brh += 1
+                }
+            }
+        }
+        out.push_str("BRF:${cov_u64_str(brf)}\n")
+        out.push_str("BRH:${cov_u64_str(brh)}\n")
+        out.push_str("LF:${cov_u64_str(lf)}\n")
+        out.push_str("LH:${cov_u64_str(lh)}\n")
+        out.push_str("end_of_record\n")
+    }
+    out.finish()
+}
+
+// --- Cobertura XML report ---
+
+/// Render upstream's Cobertura XML with ElementTree-compatible 2-space indent.
+priv fn generate_cobertura_report(plan: CoveragePlan, data: CoverageData, file_summaries: Vec<FileSummary>, summary: CoverageSummary) -> str {
+    let by_id = std.Map.new<u64, FileCoverage>()
+    for i in 0..data.files.len() {
+        let fc = data.files[i]
+        by_id.insert(fc.file_id, fc.clone())
+    }
+    let out = std.text.Builder.new()
+    out.push_str("<?xml version='1.0' encoding='utf-8'?>\n")
+    out.push_str("<coverage line-rate=\"${cov_rate_4(summary.line_rate)}\" branch-rate=\"${cov_rate_4(summary.branch_rate)}\" lines-covered=\"${cov_u64_str(summary.covered_lines)}\" lines-valid=\"${cov_u64_str(summary.total_lines)}\" branches-covered=\"${cov_u64_str(summary.covered_branches)}\" branches-valid=\"${cov_u64_str(summary.total_branches)}\">\n")
+    out.push_str("  <packages>\n    <package>\n      <classes>\n")
+    for i in 0..plan.files.len() {
+        let fp = plan.files[i]
+        let fs = file_summaries[i]
+        let fc = match by_id.lookup(fp.file_id) {
+            .Some(f) => f,
+            .None => FileCoverage { file_id: fp.file_id, hits: std.Map.new<str, i64>() }
+        }
+        out.push_str("        <class filename=\"${cov_xml_attr(res_path_to_repo_path(fp.path.clone()))}\" line-rate=\"${cov_rate_4(fs.line_rate)}\" branch-rate=\"${cov_rate_4(fs.branch_rate)}\">\n")
+        out.push_str("          <lines>\n")
+        let line_hits = std.Map.new<u64, i64>()
+        let arm_total = std.Map.new<u64, u64>()
+        let arm_hit = std.Map.new<u64, u64>()
+        for j in 0..fp.lines.len() {
+            let lp = fp.lines[j]
+            let key = cov_u64_str(lp.id)
+            let hits: i64 = match fc.hits.lookup(key) {
+                .Some(v) => v,
+                .None => 0
+            }
+            let prev: i64 = match line_hits.lookup(lp.line) {
+                .Some(v) => v,
+                .None => 0
+            }
+            line_hits.insert(lp.line, if hits > prev { hits } else { prev })
+            if lp.type == "branch" {
+                let total: u64 = match arm_total.lookup(lp.line) {
+                    .Some(v) => v,
+                    .None => 0
+                }
+                let hit: u64 = match arm_hit.lookup(lp.line) {
+                    .Some(v) => v,
+                    .None => 0
+                }
+                arm_total.insert(lp.line, total + 1)
+                if hits > 0 {
+                    arm_hit.insert(lp.line, hit + 1)
+                }
+            }
+        }
+        let line_numbers: Vec<u64> = []
+        let keys = line_hits.keys_view()
+        for k in 0..keys.len() {
+            line_numbers.push(keys[k])
+        }
+        line_numbers.sort()
+        for k in 0..line_numbers.len() {
+            let ln = line_numbers[k]
+            let hits: i64 = match line_hits.lookup(ln) {
+                .Some(v) => v,
+                .None => 0
+            }
+            let total: u64 = match arm_total.lookup(ln) {
+                .Some(v) => v,
+                .None => 0
+            }
+            if total > 0 {
+                let hit: u64 = match arm_hit.lookup(ln) {
+                    .Some(v) => v,
+                    .None => 0
+                }
+                let pct = std.f64.round((hit.to_f64() / total.to_f64()) * 100.0).to_i64()
+                out.push_str("            <line number=\"${cov_u64_str(ln)}\" hits=\"${cov_i64_str(hits)}\" branch=\"true\" condition-coverage=\"${cov_i64_str(pct)}% (${cov_u64_str(hit)}/${cov_u64_str(total)})\" />\n")
+            } else {
+                out.push_str("            <line number=\"${cov_u64_str(ln)}\" hits=\"${cov_i64_str(hits)}\" branch=\"false\" />\n")
+            }
+        }
+        out.push_str("          </lines>\n        </class>\n")
+    }
+    out.push_str("      </classes>\n    </package>\n  </packages>\n</coverage>")
+    out.finish()
+}
+
+// --- JSON report (sorted keys, indent 2, no trailing newline) ---
+
+/// Render upstream's deterministic `coverage_report.json` payload.
+priv fn generate_json_report(summary: CoverageSummary, file_summaries: Vec<FileSummary>) -> str {
+    let sorted = file_summaries.clone()
+    sorted.sort_by(|a: FileSummary, b: FileSummary| -> std.Ordering {
+        if a.path < b.path { return std.Ordering.Less }
+        if a.path > b.path { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    let out = std.text.Builder.new()
+    out.push_str("{\n  \"files\": [")
+    for i in 0..sorted.len() {
+        if i > 0 {
+            out.push_str(",")
+        }
+        let fs = sorted[i]
+        out.push_str("\n    {\n")
+        out.push_str("      \"branch_rate\": ${cov_float_text(fs.branch_rate)},\n")
+        out.push_str("      \"covered_branches\": ${cov_u64_str(fs.covered_branches)},\n")
+        out.push_str("      \"covered_lines\": ${cov_u64_str(fs.covered_lines)},\n")
+        out.push_str("      \"line_rate\": ${cov_float_text(fs.line_rate)},\n")
+        out.push_str("      \"path\": ${cov_json_str(fs.path.clone())},\n")
+        out.push_str("      \"total_branches\": ${cov_u64_str(fs.total_branches)},\n")
+        out.push_str("      \"total_lines\": ${cov_u64_str(fs.total_lines)},\n")
+        out.push_str("      \"uncovered_branches\": [")
+        for j in 0..fs.uncovered_branches.len() {
+            if j > 0 {
+                out.push_str(",")
+            }
+            out.push_str("\n        ${cov_u64_str(fs.uncovered_branches[j])}")
+        }
+        if fs.uncovered_branches.len() > 0 {
+            out.push_str("\n      ")
+        }
+        out.push_str("],\n")
+        out.push_str("      \"uncovered_lines\": [")
+        for j in 0..fs.uncovered_lines.len() {
+            if j > 0 {
+                out.push_str(",")
+            }
+            out.push_str("\n        ${cov_u64_str(fs.uncovered_lines[j])}")
+        }
+        if fs.uncovered_lines.len() > 0 {
+            out.push_str("\n      ")
+        }
+        out.push_str("]\n    }")
+    }
+    if sorted.len() > 0 {
+        out.push_str("\n  ")
+    }
+    out.push_str("],\n  \"totals\": {\n")
+    out.push_str("    \"branch_rate\": ${cov_float_text(summary.branch_rate)},\n")
+    out.push_str("    \"covered_branches\": ${cov_u64_str(summary.covered_branches)},\n")
+    out.push_str("    \"covered_lines\": ${cov_u64_str(summary.covered_lines)},\n")
+    out.push_str("    \"line_rate\": ${cov_float_text(summary.line_rate)},\n")
+    out.push_str("    \"total_branches\": ${cov_u64_str(summary.total_branches)},\n")
+    out.push_str("    \"total_lines\": ${cov_u64_str(summary.total_lines)}\n")
+    out.push_str("  }\n}")
+    out.finish()
+}
+
+// --- HTML report (embedded upstream Jinja templates) ---
+
+/// Read source lines relative to `source_root` (or cwd when empty) for
+/// full-source HTML rendering.
+priv fn read_html_source_lines(file_plan: FilePlan, source_root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rel = res_path_to_repo_path(file_plan.path.clone())
+    let path = if source_root.is_empty() { rel } else { std.path.join(source_root.clone(), rel) }
+    if !std.sys.Fs.exists(path.clone())? {
+        return []
+    }
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.Malformed { .. } => return [],
+        _ => ?
+    }
+    return split_source_lines(text)
+}
+
+/// Build per-line HTML views matching upstream `build_line_views`.
+priv fn build_html_line_views(file_plan: FilePlan, file_data: FileCoverage, source_lines: Vec<str>) -> Vec<HtmlLineView> {
+    let branch_by_line = std.Map.new<u64, Vec<LinePlan>>()
+    let all_by_line = std.Map.new<u64, Vec<LinePlan>>()
+    let primary = std.Map.new<u64, LinePlan>()
+    for i in 0..file_plan.lines.len() {
+        let lp = file_plan.lines[i]
+        let points = match all_by_line.lookup(lp.line) {
+            .Some(v) => v,
+            .None => []
+        }
+        points.push(lp.clone())
+        all_by_line.insert(lp.line, points)
+        if lp.type == "branch" {
+            let arms = match branch_by_line.lookup(lp.line) {
+                .Some(v) => v,
+                .None => []
+            }
+            arms.push(lp.clone())
+            branch_by_line.insert(lp.line, arms)
+            if !primary.contains(lp.line) {
+                primary.insert(lp.line, lp.clone())
+            }
+        } else if !primary.contains(lp.line) {
+            primary.insert(lp.line, lp.clone())
+        }
+    }
+    let excluded = std.Set.new<u64>()
+    for i in 0..file_plan.excluded_lines.len() {
+        excluded.insert(file_plan.excluded_lines[i])
+    }
+    let annotation_text = "Excluded via \"${EXCLUSION_ANNOTATION}\" annotation"
+    let views = std.Map.new<u64, HtmlLineView>()
+    let pkeys = primary.keys_view()
+    for i in 0..pkeys.len() {
+        let line = pkeys[i]
+        let arms: Vec<HtmlArmView> = []
+        let branch_points: Vec<LinePlan> = match branch_by_line.lookup(line) {
+            .Some(v) => v,
+            .None => []
+        }
+        for j in 0..branch_points.len() {
+            let bp = branch_points[j]
+            let key = cov_u64_str(bp.id)
+            let arm_hits: i64 = match file_data.hits.lookup(key) {
+                .Some(v) => v,
+                .None => 0
+            }
+            let arm_type = match bp.branch_type {
+                .Some(t) => t.clone(),
+                .None => "unknown"
+            }
+            arms.push(HtmlArmView {
+                label: branch_arm_label(arm_type),
+                hits: arm_hits,
+                covered: arm_hits > 0
+            })
+        }
+        let max_hits: i64 = 0
+        let points: Vec<LinePlan> = match all_by_line.lookup(line) {
+            .Some(v) => v,
+            .None => []
+        }
+        for j in 0..points.len() {
+            let key = cov_u64_str(points[j].id)
+            let hits: i64 = match file_data.hits.lookup(key) {
+                .Some(v) => v,
+                .None => 0
+            }
+            if hits > max_hits {
+                max_hits = hits
+            }
+        }
+        let is_excluded = excluded.contains(line)
+        let css_class = "covered"
+        let final_hits: Option<i64> = Option.Some(max_hits)
+        if is_excluded {
+            css_class = "excluded"
+            final_hits = Option.None
+        } else if max_hits == 0 {
+            css_class = "uncovered"
+        } else {
+            let all_arms_covered = true
+            for j in 0..arms.len() {
+                if !arms[j].covered {
+                    all_arms_covered = false
+                    break
+                }
+            }
+            if !arms.is_empty() && !all_arms_covered {
+                css_class = "partial"
+            }
+        }
+        views.insert(line, HtmlLineView {
+            number: line,
+            source: "",
+            css_class: css_class,
+            hits: final_hits,
+            excluded: is_excluded,
+            annotation: if is_excluded { annotation_text.clone() } else { "" },
+            branches: arms
+        })
+    }
+    let excl_lines: Vec<u64> = []
+    let ekeys = excluded.items_view()
+    for i in 0..ekeys.len() {
+        excl_lines.push(ekeys[i])
+    }
+    excl_lines.sort()
+    for i in 0..excl_lines.len() {
+        let line = excl_lines[i]
+        if !views.contains(line) {
+            views.insert(line, HtmlLineView {
+                number: line,
+                source: "",
+                css_class: "excluded",
+                hits: Option.None,
+                excluded: true,
+                annotation: annotation_text.clone(),
+                branches: []
+            })
+        }
+    }
+    if !source_lines.is_empty() {
+        let vkeys = views.keys_view()
+        let view_lines: Vec<u64> = []
+        for i in 0..vkeys.len() {
+            view_lines.push(vkeys[i])
+        }
+        for i in 0..view_lines.len() {
+            let line = view_lines[i]
+            if line >= 1 && line <= source_lines.len() {
+                let view = match views.lookup(line) {
+                    .Some(v) => v,
+                    .None => continue
+                }
+                view.source = source_lines[line - 1].clone()
+                views.insert(line, view)
+            }
+        }
+        for number in 1..=source_lines.len() {
+            if !views.contains(number) {
+                views.insert(number, HtmlLineView {
+                    number: number,
+                    source: source_lines[number - 1].clone(),
+                    css_class: "context",
+                    hits: Option.None,
+                    excluded: false,
+                    annotation: "",
+                    branches: []
+                })
+            }
+        }
+    }
+    let result: Vec<HtmlLineView> = []
+    let rkeys = views.keys_view()
+    for i in 0..rkeys.len() {
+        let view = match views.lookup(rkeys[i]) {
+            .Some(v) => v,
+            .None => continue
+        }
+        result.push(view)
+    }
+    result.sort_by(|a: HtmlLineView, b: HtmlLineView| -> std.Ordering {
+        if a.number < b.number { return std.Ordering.Less }
+        if a.number > b.number { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    result
+}
+
+priv fn html_index_report(plan: CoveragePlan, data: CoverageData, summary: CoverageSummary, file_summaries: Vec<FileSummary>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Coverage Report</title>\n  <style>\n    body { font-family: sans-serif; margin: 2em; color: #333; }\n    h1 { margin-bottom: 0.5em; }\n    .summary-bar {\n      display: flex; gap: 2em; margin-bottom: 2em;\n      padding: 1em; background: #f5f5f5; border-radius: 4px;\n    }\n    .summary-item { text-align: center; }\n    .summary-item .value { font-size: 1.8em; font-weight: bold; }\n    .summary-item .label { font-size: 0.9em; color: #666; }\n    .rate-good { color: #2e7d32; }\n    .rate-medium { color: #f57f17; }\n    .rate-low { color: #c62828; }\n    .filter-row { margin-bottom: 1em; }\n    .filter-row input {\n      font-size: 1em; padding: 0.4em 0.8em; width: 20em;\n      border: 1px solid #ccc; border-radius: 4px;\n    }\n    table { border-collapse: collapse; width: 100%; }\n    th, td { border: 1px solid #ddd; padding: 0.5em 1em; text-align: left; }\n    th { background: #f0f0f0; cursor: pointer; user-select: none; }\n    th:hover { background: #e0e0e0; }\n    th.sorted-asc::after { content: \" \\25B2\"; }\n    th.sorted-desc::after { content: \" \\25BC\"; }\n    tr:nth-child(even) { background: #f9f9f9; }\n    td.rate { font-family: monospace; }\n    td.missed { font-family: monospace; }\n    td.missed.missed-any { color: #c62828; font-weight: bold; }\n    .no-branch-note { color: #90a4ae; font-size: 0.85em; font-style: italic; }\n    .omitted-section { margin-top: 2em; }\n    .omitted-section table { width: auto; min-width: 50%; }\n    a { color: #1565c0; text-decoration: none; }\n    a:hover { text-decoration: underline; }\n  </style>\n</head>\n<body>\n  <h1>Coverage Report</h1>\n  <div class=\"summary-bar\">\n    <div class=\"summary-item\">\n")
+    out.push_str("      <div class=\"value rate-${cov_rate_class(summary.line_rate)}\">${cov_percent_text(summary.line_rate)}</div>\n")
+    out.push_str("      <div class=\"label\">Line Coverage (${cov_u64_str(summary.covered_lines)}/${cov_u64_str(summary.total_lines)})</div>\n")
+    out.push_str("    </div>\n    <div class=\"summary-item\">\n")
+    out.push_str("      <div class=\"value rate-${cov_rate_class(summary.branch_rate)}\">${cov_percent_text(summary.branch_rate)}</div>\n")
+    out.push_str("      <div class=\"label\">Branch Coverage (${cov_u64_str(summary.covered_branches)}/${cov_u64_str(summary.total_branches)})</div>\n")
+    out.push_str("    </div>\n  </div>\n  <div class=\"filter-row\">\n    <input id=\"filter-input\" type=\"text\" placeholder=\"Filter files...\" oninput=\"filterTable()\" autocomplete=\"off\">\n  </div>\n  <table id=\"file-table\">\n    <thead>\n      <tr>\n        <th data-sort=\"file\" onclick=\"sortTable(0)\">File</th>\n        <th data-sort=\"lines\" onclick=\"sortTable(1)\">Lines (found/hit)</th>\n        <th data-sort=\"missed-lines\" onclick=\"sortTable(2)\">Missed Lines</th>\n        <th data-sort=\"line-pct\" onclick=\"sortTable(3)\">Line %</th>\n        <th data-sort=\"branches\" onclick=\"sortTable(4)\">Branches (found/hit)</th>\n        <th data-sort=\"missed-branches\" onclick=\"sortTable(5)\">Missed Branches</th>\n        <th data-sort=\"branch-pct\" onclick=\"sortTable(6)\">Branch %</th>\n      </tr>\n    </thead>\n    <tbody>\n")
+    out.push_str("      \n")
+    for i in 0..file_summaries.len() {
+        let fs = file_summaries[i]
+        let esc_path = cov_html_escape(fs.path.clone())
+        let has_branch = html_file_has_branch(plan, fs.file_id)
+        out.push_str("      <tr data-path=\"${esc_path}\">\n")
+        out.push_str("        <td><a href=\"file_${cov_u64_str(fs.file_id)}.html\">${esc_path}</a></td>\n")
+        out.push_str("        <td>${cov_u64_str(fs.total_lines)}/${cov_u64_str(fs.covered_lines)}</td>\n")
+        let missed_lines = fs.total_lines - fs.covered_lines
+        let line_missed_class = if missed_lines > 0 { "missed-any" } else { "" }
+        out.push_str("        <td class=\"missed ${line_missed_class}\">${cov_u64_str(missed_lines)}</td>\n")
+        out.push_str("        <td class=\"rate\">${cov_percent_text(fs.line_rate)}</td>\n")
+        out.push_str("        \n")
+        if has_branch {
+            out.push_str("        <td>${cov_u64_str(fs.total_branches)}/${cov_u64_str(fs.covered_branches)}</td>\n")
+            let missed_branches = fs.total_branches - fs.covered_branches
+            let branch_missed_class = if missed_branches > 0 { "missed-any" } else { "" }
+            out.push_str("        <td class=\"missed ${branch_missed_class}\">${cov_u64_str(missed_branches)}</td>\n")
+            out.push_str("        <td class=\"rate\">${cov_percent_text(fs.branch_rate)}</td>\n")
+        } else {
+            out.push_str("        <td>&ndash;</td>\n        <td>&ndash;</td>\n        <td class=\"rate\"><span class=\"no-branch-note\">no branch points</span></td>\n")
+        }
+        out.push_str("        \n      </tr>\n")
+        out.push_str("      \n")
+    }
+    out.push_str("    </tbody>\n  </table>\n")
+    out.push_str("  \n")
+    if data.omitted.len() > 0 {
+        out.push_str("  <div class=\"omitted-section\">\n    <h2>Excluded from analysis</h2>\n    <p>The following targets could not be instrumented or measured:</p>\n    <table>\n      <thead>\n        <tr><th>File</th><th>Reason</th><th>Fix</th></tr>\n      </thead>\n      <tbody>\n")
+        out.push_str("        \n")
+        for j in 0..data.omitted.len() {
+            let target = data.omitted[j]
+            out.push_str("        <tr>\n")
+            out.push_str("          <td>${cov_html_escape(target.path.clone())}</td>\n")
+            out.push_str("          <td>${cov_html_escape(target.reason.clone())}</td>\n")
+            out.push_str("          <td>${cov_html_escape(target.fix.clone())}</td>\n")
+            out.push_str("        </tr>\n")
+            out.push_str("        \n")
+        }
+        out.push_str("      </tbody>\n    </table>\n  </div>\n")
+        out.push_str("  \n")
+    }
+    out.push_str("  <script>\n    function sortTable(colIndex) {\n      var table = document.getElementById(\"file-table\");\n      var tbody = table.querySelector(\"tbody\");\n      var rows = Array.from(tbody.querySelectorAll(\"tr\"));\n      var ths = table.querySelectorAll(\"th\");\n      var th = ths[colIndex];\n      var ascending = !th.classList.contains(\"sorted-asc\");\n      ths.forEach(function(t) { t.classList.remove(\"sorted-asc\", \"sorted-desc\"); });\n      th.classList.add(ascending ? \"sorted-asc\" : \"sorted-desc\");\n      rows.sort(function(a, b) {\n        var av = a.cells[colIndex].textContent.trim();\n        var bv = b.cells[colIndex].textContent.trim();\n        var an = parseFloat(av);\n        var bn = parseFloat(bv);\n        if (!isNaN(an) && !isNaN(bn)) {\n          return ascending ? an - bn : bn - an;\n        }\n        return ascending ? av.localeCompare(bv) : bv.localeCompare(av);\n      });\n      rows.forEach(function(r) { tbody.appendChild(r); });\n    }\n    function filterTable() {\n      var query = document.getElementById(\"filter-input\").value.toLowerCase();\n      var tbody = document.querySelector(\"#file-table tbody\");\n      var rows = Array.from(tbody.querySelectorAll(\"tr\"));\n      rows.forEach(function(r) {\n        var path = (r.getAttribute(\"data-path\") || \"\").toLowerCase();\n        r.style.display = path.indexOf(query) !== -1 ? \"\" : \"none\";\n      });\n    }\n  </script>\n</body>\n</html>")
+    out.finish()
+}
+
+priv fn html_file_report(fs: FileSummary, lines: Vec<HtmlLineView>, uncovered_line_ranges: str, uncovered_branches: Vec<UncoveredBranch>) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n")
+    out.push_str("  <title>${cov_html_escape(fs.path.clone())} - Coverage</title>\n")
+    out.push_str("  <style>\n    body { font-family: sans-serif; margin: 2em; color: #333; }\n    h1 { margin-bottom: 0.5em; }\n    h2 { margin-top: 1.5em; }\n    .file-info { margin-bottom: 1em; color: #666; }\n    .summary-bar {\n      display: flex; gap: 2em; margin-bottom: 2em;\n      padding: 1em; background: #f5f5f5; border-radius: 4px;\n    }\n    .summary-item { text-align: center; }\n    .summary-item .value { font-size: 1.5em; font-weight: bold; }\n    .summary-item .label { font-size: 0.9em; color: #666; }\n    .rate-good { color: #2e7d32; }\n    .rate-medium { color: #f57f17; }\n    .rate-low { color: #c62828; }\n    .uncovered-panel {\n      border: 1px solid #ffcdd2; background: #fff5f5;\n      border-radius: 4px; padding: 1em 1.5em; margin-bottom: 2em;\n    }\n    .uncovered-panel ul { margin: 0.5em 0 0 0; padding-left: 1.5em; }\n    .uncovered-panel li { margin: 0.2em 0; font-family: monospace; }\n    .source-listing {\n      font-family: monospace; font-size: 0.9em;\n      border: 1px solid #ddd; border-radius: 4px; overflow: hidden;\n    }\n    .source-line {\n      display: flex; padding: 0.2em 0;\n      border-bottom: 1px solid #eee;\n      scroll-margin-top: 2em;\n    }\n    .source-line:last-child { border-bottom: none; }\n    .line-number {\n      min-width: 3em; text-align: right;\n      padding: 0 1em; color: #999; user-select: none;\n      border-right: 1px solid #ddd;\n    }\n    .line-content { padding: 0 1em; flex-grow: 1; white-space: pre-wrap; }\n    .line-hits {\n      min-width: 5em; text-align: right;\n      padding: 0 1em; color: #666; font-size: 0.85em;\n    }\n    .covered { background-color: #c8e6c9; }\n    .uncovered { background-color: #ffcdd2; }\n    .partial { background-color: #fff9c4; }\n    .context { background-color: #ffffff; color: #333; }\n    .view-controls { margin-bottom: 1em; }\n    .view-controls button {\n      font-size: 0.9em; padding: 0.4em 0.8em; margin-right: 0.5em;\n      border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5;\n      cursor: pointer;\n    }\n    .view-controls button.active { background: #1565c0; color: #fff; border-color: #1565c0; }\n    .line-number a { color: inherit; text-decoration: none; }\n    .line-number a:hover { text-decoration: underline; }\n    .excluded {\n      background-color: #eceff1; color: #90a4ae;\n      text-decoration: line-through;\n    }\n    .not-tracked { color: #ccc; }\n    .branch-badge {\n      display: inline-block; margin-left: 0.5em; padding: 0 0.5em;\n      border-radius: 3px; font-size: 0.8em; font-weight: bold;\n      vertical-align: middle;\n    }\n    .badge-covered { background: #2e7d32; color: #fff; }\n    .badge-uncovered { background: #c62828; color: #fff; }\n    .exclusion-chip {\n      display: inline-block; margin-left: 0.5em; padding: 0 0.5em;\n      border-radius: 3px; font-size: 0.75em;\n      background: #eceff1; color: #90a4ae; border: 1px solid #cfd8dc;\n      text-decoration: none; vertical-align: middle; cursor: help;\n    }\n    a { color: #1565c0; text-decoration: none; }\n    a:hover { text-decoration: underline; }\n  </style>\n</head>\n<body>\n  <p><a href=\"index.html\">&larr; Back to summary</a></p>\n")
+    out.push_str("  <h1>${cov_html_escape(fs.path.clone())}</h1>\n")
+    out.push_str("  <div class=\"file-info\">File ID: ${cov_u64_str(fs.file_id)}</div>\n")
+    out.push_str("  <div class=\"summary-bar\">\n    <div class=\"summary-item\">\n")
+    out.push_str("      <div class=\"value rate-${cov_rate_class(fs.line_rate)}\">${cov_percent_text(fs.line_rate)}</div>\n")
+    out.push_str("      <div class=\"label\">Line Coverage (${cov_u64_str(fs.covered_lines)}/${cov_u64_str(fs.total_lines)})</div>\n")
+    out.push_str("    </div>\n    <div class=\"summary-item\">\n")
+    out.push_str("      <div class=\"value rate-${cov_rate_class(fs.branch_rate)}\">${cov_percent_text(fs.branch_rate)}</div>\n")
+    out.push_str("      <div class=\"label\">Branch Coverage (${cov_u64_str(fs.covered_branches)}/${cov_u64_str(fs.total_branches)})</div>\n")
+    out.push_str("    </div>\n  </div>\n")
+    out.push_str("  \n")
+    if uncovered_line_ranges != "" || !uncovered_branches.is_empty() {
+        out.push_str("  <div class=\"uncovered-panel\">\n    <h2>Uncovered in this file</h2>\n")
+        out.push_str("    \n")
+        if uncovered_line_ranges != "" {
+            out.push_str("    <p>Uncovered lines: ${uncovered_line_ranges}")
+            for j in 0..fs.uncovered_lines.len() {
+                let n = fs.uncovered_lines[j]
+                out.push_str(" <a href=\"#line-${cov_u64_str(n)}\">#L${cov_u64_str(n)}</a>")
+            }
+            out.push_str("</p>\n")
+            out.push_str("    \n")
+        }
+        out.push_str("    \n")
+        if !uncovered_branches.is_empty() {
+            out.push_str("    <p>Uncovered branches:</p>\n    <ul>\n")
+            out.push_str("      \n")
+            for j in 0..uncovered_branches.len() {
+                let arm = uncovered_branches[j]
+                out.push_str("      <li><a href=\"#line-${cov_u64_str(arm.line)}\">${cov_u64_str(arm.line)}</a> (${cov_html_escape(branch_arm_label(arm.r#type.clone()))})</li>\n")
+                out.push_str("      \n")
+            }
+            out.push_str("    </ul>\n")
+            out.push_str("    \n")
+        }
+        out.push_str("  </div>\n")
+        out.push_str("  \n")
+    }
+    out.push_str("  <div class=\"view-controls\" role=\"group\" aria-label=\"Coverage view\">\n    <button type=\"button\" class=\"view-btn active\" data-view=\"full\">Full source</button>\n    <button type=\"button\" class=\"view-btn\" data-view=\"tracked\">Tracked only</button>\n    <button type=\"button\" class=\"view-btn\" data-view=\"uncovered\">Uncovered / partial</button>\n  </div>\n  <div class=\"source-listing\" id=\"source-listing\">\n")
+    out.push_str("    \n")
+    for j in 0..lines.len() {
+        let line = lines[j]
+        out.push_str("    <div class=\"source-line ${line.css_class}\" id=\"line-${cov_u64_str(line.number)}\">\n")
+        let num = cov_u64_str(line.number)
+        out.push_str("      <span class=\"line-number\"><a id=\"L${num}\" href=\"#L${num}\">${num}</a></span>\n")
+        out.push_str("      <span class=\"line-content\">${cov_html_escape(line.source.clone())}")
+        for k in 0..line.branches.len() {
+            let arm = line.branches[k]
+            let badge_class = if arm.covered { "covered" } else { "uncovered" }
+            let title = "${cov_html_escape(arm.label.clone())} (${cov_i64_str(arm.hits)} hits)"
+            out.push_str("<span class=\"branch-badge badge-${badge_class}\" title=\"${title}\">${cov_html_escape(arm.label.clone())}</span>")
+        }
+        if line.excluded {
+            out.push_str("<span class=\"exclusion-chip\" title=\"${cov_html_escape(line.annotation.clone())}\">no cover</span>")
+        }
+        out.push_str("</span>\n")
+        match line.hits {
+            .Some(h) => out.push_str("      <span class=\"line-hits\">${cov_i64_str(h)}x</span>\n"),
+            .None => out.push_str("      <span class=\"line-hits\">&ndash;</span>\n")
+        }
+        out.push_str("    </div>\n")
+        out.push_str("    \n")
+    }
+    out.push_str("  </div>\n  <script>\n    (function () {\n      var buttons = document.querySelectorAll(\".view-btn\");\n      function setView(view) {\n        buttons.forEach(function (btn) {\n          btn.classList.toggle(\"active\", btn.getAttribute(\"data-view\") === view);\n        });\n        document.querySelectorAll(\".source-line\").forEach(function (row) {\n          var show = true;\n          if (view === \"tracked\" && row.classList.contains(\"context\")) {\n            show = false;\n          }\n          if (view === \"uncovered\" && !(row.classList.contains(\"uncovered\") || row.classList.contains(\"partial\"))) {\n            show = false;\n          }\n          row.style.display = show ? \"\" : \"none\";\n        });\n      }\n      buttons.forEach(function (btn) {\n        btn.addEventListener(\"click\", function () {\n          setView(btn.getAttribute(\"data-view\"));\n        });\n      });\n    })();\n  </script>\n</body>\n</html>")
+    out.finish()
+}
+
+/// Render the HTML report bundle into `output_dir`, returning `index.html`.
+priv fn generate_html_report(plan: CoveragePlan, data: CoverageData, output_dir: str, file_summaries: Vec<FileSummary>, summary: CoverageSummary, source_root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(output_dir.clone())?
+    let by_id = std.Map.new<u64, FileCoverage>()
+    for i in 0..data.files.len() {
+        let fc = data.files[i]
+        by_id.insert(fc.file_id, fc.clone())
+    }
+    let index_html = html_index_report(plan.clone(), data.clone(), summary, file_summaries.clone())
+    std.sys.Fs.write_atomic(std.path.join(output_dir.clone(), "index.html"), std.bytes.of_str(index_html))?
+    for i in 0..file_summaries.len() {
+        let fs = file_summaries[i]
+        let fc = match by_id.lookup(fs.file_id) {
+            .Some(f) => f,
+            .None => FileCoverage { file_id: fs.file_id, hits: std.Map.new<str, i64>() }
+        }
+        let fp = plan.files[i]
+        let source_lines = read_html_source_lines(fp, source_root)?
+        let lines = build_html_line_views(fp, fc, source_lines)
+        let uncovered_ranges = format_line_ranges(fs.uncovered_lines.clone())
+        let uncovered_summary = build_uncovered_summary(fs.clone())
+        let page = html_file_report(fs, lines, uncovered_ranges, uncovered_summary.uncovered_branches)
+        let filename = "file_${cov_u64_str(fs.file_id)}.html"
+        std.sys.Fs.write_atomic(std.path.join(output_dir, filename), std.bytes.of_str(page))?
+    }
+    std.path.join(output_dir, "index.html")
+}
+
+// --- Report dispatch and threshold gating (FR-5, AC-5) ---
+
+/// Generate one report for `format`, writing files before checking thresholds.
+priv fn generate_report(plan: CoveragePlan, data: CoverageData, output_dir: str, format: str, min_threshold: Option<f64>, min_branch_threshold: Option<f64>, annotate_min_percent: Option<i64>, gate_failed: bool) -> ReportResult needs { std.sys.Fs } fails { CoveragePlanError, CoverageThresholdError, std.sys.IoError } {
+    let allowed: Vec<str> = ["cobertura", "github-actions", "html", "json", "lcov", "text"]
+    if !allowed.contains(format.clone()) {
+        let message = "[Error] Unsupported report format: '${format}'\n  Cause: The format '${format}' is not supported.\n  Fix: Use one of: ${std.text.join(allowed, ", ")}"
+        fail CoveragePlanError.Message(message)
+    }
+    let file_summaries = compute_file_summaries(plan.clone(), data.clone())
+    let summary = compute_summary(plan.clone(), data.clone(), [], Option.Some(file_summaries.clone()))
+    let threshold_met = true
+    match min_threshold {
+        .Some(t) => threshold_met = summary.line_rate >= t,
+        .None => {}
+    }
+    match min_branch_threshold {
+        .Some(t) => {
+            if summary.total_branches > 0 {
+                threshold_met = threshold_met && summary.branch_rate >= t
+            }
+        },
+        .None => {}
+    }
+    std.sys.Fs.make_dir_all(output_dir.clone())?
+    let output_path = if format == "text" {
+        let path = std.path.join(output_dir.clone(), "coverage_report.txt")
+        let body = generate_text_report(plan.clone(), data.clone(), file_summaries.clone(), summary)
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(body))?
+        path
+    } else if format == "lcov" {
+        let path = std.path.join(output_dir.clone(), "coverage.info")
+        let body = generate_lcov_report(plan.clone(), data.clone())
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(body))?
+        path
+    } else if format == "cobertura" {
+        let path = std.path.join(output_dir.clone(), "cobertura.xml")
+        let body = generate_cobertura_report(plan.clone(), data.clone(), file_summaries.clone(), summary)
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(body))?
+        path
+    } else if format == "json" {
+        let path = std.path.join(output_dir.clone(), "coverage_report.json")
+        let body = generate_json_report(summary, file_summaries.clone())
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(body))?
+        path
+    } else if format == "github-actions" {
+        let path = std.path.join(output_dir.clone(), "coverage.github-actions.txt")
+        let annotate_min: Option<i64> = match annotate_min_percent {
+            .Some(v) => Option.Some(v),
+            .None => match min_threshold {
+                .Some(t) => Option.Some(std.f64.round(t * 100.0).to_i64()),
+                .None => Option.None
+            }
+        }
+        let body = match annotate_min {
+            .Some(pct) => render_github_actions_annotations(summary, file_summaries.clone(), Option.Some(pct), gate_failed || !threshold_met),
+            .None => ""
+        }
+        std.sys.Fs.write_atomic(path.clone(), std.bytes.of_str(body))?
+        path
+    } else {
+        generate_html_report(plan, data, output_dir, file_summaries.clone(), summary, "")?
+    }
+    let result = ReportResult {
+        output_path: output_path,
+        format: format.clone(),
+        summary: summary,
+        file_summaries: file_summaries,
+        threshold_met: threshold_met
+    }
+    if !threshold_met {
+        let cause = ""
+        match min_threshold {
+            .Some(t) => {
+                if summary.line_rate < t {
+                    let line_pct = std.text.fmt_f64_fixed(summary.line_rate * 100.0, 2)
+                    let min_pct = std.text.fmt_f64_fixed(t * 100.0, 2)
+                    cause = "Line coverage ${line_pct}% is below minimum ${min_pct}%."
+                }
+            },
+            .None => {}
+        }
+        if cause.is_empty() {
+            match min_branch_threshold {
+                .Some(t) => {
+                    let branch_pct = std.text.fmt_f64_fixed(summary.branch_rate * 100.0, 2)
+                    let min_pct = std.text.fmt_f64_fixed(t * 100.0, 2)
+                    cause = "Branch coverage ${branch_pct}% is below minimum ${min_pct}%."
+                },
+                .None => {}
+            }
+        }
+        let message = "[Error] Coverage threshold not met\n  Cause: ${cause}\n  Fix: Increase test coverage or lower the minimum threshold."
+        fail CoverageThresholdError.Message(message)
+    }
+    result
+}
+
+/// Render the threshold footer printed by `coverage run` (upstream
+/// `output.print_summary` emits plain counts with status-based color).
+priv fn print_threshold_footer(summary: CoverageSummary, min_percent: Option<i64>, min_branch_percent: Option<i64>) -> str {
+    let line_pct = std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)
+    let out = std.text.Builder.new()
+    match min_percent {
+        .Some(min_val) => out.push_str("${line_pct}% line coverage (threshold: ${cov_i64_str(min_val)}%)\n"),
+        .None => out.push_str("${line_pct}% line coverage\n")
+    }
+    match min_branch_percent {
+        .Some(_) => {
+            if summary.total_branches == 0 {
+                out.push_str("Branch coverage: no branch points; --min-branch gate not applied.\n")
+            } else {
+                let branch_pct = std.text.fmt_f64_fixed(summary.branch_rate * 100.0, 1)
+                match min_branch_percent {
+                    .Some(min_val) => out.push_str("${branch_pct}% branch coverage (threshold: ${cov_i64_str(min_val)}%)\n"),
+                    .None => {}
+                }
+            }
+        },
+        .None => {}
+    }
+    out.finish()
+}
+
+/// Render upstream `show_coverage_summary`'s typed threshold failure.
+priv fn show_threshold_error(summary: CoverageSummary, min_percent: Option<i64>, min_branch_percent: Option<i64>) -> Option<str> {
+    match min_percent {
+        .Some(min_val) => {
+            if summary.line_rate * 100.0 < min_val.to_f64() {
+                let pct = std.text.fmt_f64_fixed(summary.line_rate * 100.0, 1)
+                let message = "[Error] Line coverage ${pct}% is below minimum threshold ${cov_i64_str(min_val)}%\n  Cause: Only ${cov_u64_str(summary.covered_lines)} of ${cov_u64_str(summary.total_lines)} lines were executed.\n  Fix: Add tests to cover uncovered lines or lower the --min threshold."
+                return Option.Some(message)
+            }
+        },
+        .None => {}
+    }
+    match min_branch_percent {
+        .Some(min_val) => {
+            if summary.total_branches > 0 && summary.branch_rate * 100.0 < min_val.to_f64() {
+                let pct = std.text.fmt_f64_fixed(summary.branch_rate * 100.0, 1)
+                let message = "[Error] Branch coverage ${pct}% is below minimum threshold ${cov_i64_str(min_val)}%\n  Cause: Only ${cov_u64_str(summary.covered_branches)} of ${cov_u64_str(summary.total_branches)} branches were executed.\n  Fix: Add tests to cover uncovered branches or lower the --min-branch threshold."
+                return Option.Some(message)
+            }
+        },
+        .None => {}
+    }
+    return Option.None
+}
+
+/// Render the compact uncovered summary printed by `coverage show` in
+/// compact mode, appending the typed threshold error when the gate fails.
+priv fn show_coverage_summary(plan: CoveragePlan, data: CoverageData, min_percent: Option<i64>, min_branch_percent: Option<i64>) -> str {
+    let file_summaries = compute_file_summaries(plan.clone(), data)
+    let summary = compute_summary(plan, data.clone(), [], Option.Some(file_summaries.clone()))
+    let out = std.text.Builder.new()
+    out.push_str("Coverage: ${cov_percent_text(summary.line_rate)} lines, ${cov_percent_text(summary.branch_rate)} branches\n")
+    let uncovered = build_uncovered_summaries(file_summaries)
+    for i in 0..uncovered.len() {
+        out.push_str("${uncovered[i].summary}\n")
+    }
+    match show_threshold_error(summary, min_percent, min_branch_percent) {
+        .Some(msg) => out.push_str("${msg}\n"),
+        .None => {}
+    }
+    out.finish()
+}
