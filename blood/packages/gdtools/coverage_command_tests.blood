@@ -37,9 +37,11 @@ test "coverage help texts list every subcommand and option" {
     assert std.text.contains(group, "  diff           Compare current coverage against a baseline.")
     assert std.text.contains(group, "  merge          Merge multiple coverage files.")
     assert std.text.contains(group, "  report         Generate a coverage report.")
+    assert std.text.contains(group, "  run            Collect coverage during a manual playtest session.")
     assert std.text.contains(group, "  save-baseline  Save the latest coverage run as the diff baseline.")
     assert std.text.contains(group, "  show           Show coverage summary.")
-    assert !std.text.contains(group, "  run")
+    assert std.text.contains(cov_help_text("run"), "--scene TEXT")
+    assert std.text.contains(cov_help_text("run"), "--timeout INTEGER")
 
     assert std.text.contains(cov_help_text("report"), "--report-format TEXT")
     assert std.text.contains(cov_help_text("merge"), "[OPTIONS] [FILES]...")
