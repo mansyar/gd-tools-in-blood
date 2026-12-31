@@ -1,0 +1,28 @@
+{
+  "capture": {
+    "classify": {
+      "global_config": [],
+      "ignored": [],
+      "runtime": []
+    },
+    "map_files": {},
+    "select_suites": {
+      "selected": [],
+      "unmapped": []
+    },
+    "selection": {
+      "global_change": false,
+      "ignored": [],
+      "run_all": false,
+      "selected": [],
+      "should_run": false,
+      "unmapped": []
+    }
+  },
+  "description": "Empty change batch selects nothing and should not run",
+  "group": "selection",
+  "mode": "mapping",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "mapping_empty"
+}

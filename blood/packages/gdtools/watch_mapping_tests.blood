@@ -1,0 +1,150 @@
+namespace gdtools;
+
+priv fn assert_wm_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_eq_str("watch mapping string", got.clone(), want.clone())
+}
+
+priv fn assert_wm_eq<T: std.Eq>(got: T, want: T) needs { std.test.Asserts } {
+    std.test.assert_eq("watch mapping value", got, want)
+}
+
+priv fn assert_wm_vec(got: Vec<str>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("watch mapping count", got.len(), want.len())
+    let i: u64 = 0
+    while i < want.len() {
+        std.test.assert_eq("watch mapping entry", got[i].clone(), want[i].clone())
+        i += 1
+    }
+}
+
+priv fn wm_write(root: str, rel: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let full = std.path.join(root, rel)
+    let parent = std.path.parent(full.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(full, text)?
+}
+
+priv fn wm_suite(path: str) -> DiscoveredSuite {
+    DiscoveredSuite {
+        name: path.clone(),
+        path: path.clone(),
+        runtime: "gut",
+        isolated: false,
+        integration_declared: false,
+        integration: Option.None,
+        tags: [],
+        tests: []
+    }
+}
+
+priv fn wm_suite_paths(suites: Vec<DiscoveredSuite>) -> Vec<str> {
+    let result: Vec<str> = []
+    for i in 0..suites.len() {
+        result.push(suites[i].path.clone())
+    }
+    result
+}
+
+test "classify_changed_paths partitions normalized runtime, config, and ignored paths" {
+    let input: Vec<str> = [
+        "docs/readme.md",
+        "res://scripts/game.gd",
+        "project.godot",
+        "./scenes\\Main.tscn",
+        "/data/settings.tres",
+        "nested/project.godot",
+        "gd-tools.toml"
+    ]
+    let (runtime, global_config, ignored) = classify_changed_paths(input)
+    assert_wm_vec(runtime, [
+        "scenes/Main.tscn",
+        "data/settings.tres",
+        "scripts/game.gd"
+    ])
+    assert_wm_vec(global_config, ["gd-tools.toml", "project.godot"])
+    assert_wm_vec(ignored, ["docs/readme.md", "nested/project.godot"])
+}
+
+test "map_changed_file picks exact suite then sibling prefix then stem in discovery order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_map_file")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _a = wm_write(root.clone(), "project.godot", "")?
+        let _b = wm_write(root.clone(), "tests/test_player.gd", "")?
+        let _c = wm_write(root.clone(), "tests/player_test.gd", "")?
+        let _d = wm_write(root.clone(), "scripts/player.gd", "")?
+        let _e = wm_write(root.clone(), "tests/test_level.gd", "")?
+        let _f = wm_write(root.clone(), "src/level.gd", "")?
+        let suites: Vec<DiscoveredSuite> = [
+            wm_suite("res://tests/player_test.gd"),
+            wm_suite("res://tests/test_player.gd"),
+            wm_suite("res://tests/test_level.gd")
+        ]
+        match map_changed_file(std.path.join(root.clone(), "tests/test_player.gd"), root.clone(), suites) {
+            .Some(path) => assert_wm_str(path, "res://tests/test_player.gd"),
+            .None => assert_wm_str("no exact match", "exact suite")
+        }
+        match map_changed_file(std.path.join(root.clone(), "scripts/player.gd"), root.clone(), suites) {
+            .Some(path) => assert_wm_str(path, "res://tests/test_player.gd"),
+            .None => assert_wm_str("no sibling match", "test_ prefix wins")
+        }
+        match map_changed_file(std.path.join(root.clone(), "src/level.gd"), root.clone(), suites) {
+            .Some(path) => assert_wm_str(path, "res://tests/test_level.gd"),
+            .None => assert_wm_str("no stem match", "stem fallback")
+        }
+        match map_changed_file(std.path.join(root.clone(), "scripts/orphan.gd"), root, suites) {
+            .Some(path) => assert_wm_str(path, "unexpected match"),
+            .None => assert_wm_eq(true, true)
+        }
+    }
+}
+
+test "select_for_changes short-circuits on global config and preserves discovery order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_map_global")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _p = wm_write(root.clone(), "project.godot", "")?
+        let suites: Vec<DiscoveredSuite> = [
+            wm_suite("res://tests/test_b.gd"),
+            wm_suite("res://tests/test_a.gd")
+        ]
+        let selection = select_for_changes(["docs/readme.md", "project.godot"], root, suites, Option.None)
+        assert_wm_eq(selection.global_change, true)
+        assert_wm_eq(change_selection_run_all(selection), true)
+        assert_wm_eq(change_selection_should_run(selection), true)
+        assert_wm_vec(wm_suite_paths(selection.selected), ["res://tests/test_b.gd", "res://tests/test_a.gd"])
+        assert_wm_vec(selection.unmapped, [])
+        assert_wm_vec(selection.ignored, ["docs/readme.md"])
+        assert_wm_str(global_config_notice(), "Global config changed; running full suite.\n")
+    }
+}
+
+test "select_for_changes selects transitive suites and falls back on unmapped runtime code" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_map_transitive")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _p = wm_write(root.clone(), "project.godot", "")?
+        let _a = wm_write(root.clone(), "src/base.gd", "extends Node\n")?
+        let _b = wm_write(root.clone(), "src/mid.gd", "const A = preload(\"res://src/base.gd\")\n")?
+        let _c = wm_write(root.clone(), "tests/test_b.gd", "const M = preload(\"res://src/mid.gd\")\n")?
+        let _d = wm_write(root.clone(), "tests/test_a.gd", "extends Node\n")?
+        let suites: Vec<DiscoveredSuite> = [
+            wm_suite("res://tests/test_a.gd"),
+            wm_suite("res://tests/test_b.gd")
+        ]
+        let mapped = select_for_changes(["res://src/base.gd"], root.clone(), suites, Option.None)
+        assert_wm_eq(mapped.global_change, false)
+        assert_wm_eq(change_selection_run_all(mapped), false)
+        assert_wm_vec(wm_suite_paths(mapped.selected), ["res://tests/test_b.gd"])
+        assert_wm_vec(mapped.unmapped, [])
+
+        let unmapped = select_for_changes(["res://src/orphan.gd"], root, suites, Option.None)
+        assert_wm_eq(change_selection_run_all(unmapped), true)
+        assert_wm_vec(unmapped.unmapped, ["src/orphan.gd"])
+        assert_wm_str(unmapped_suite_notice("res://src/orphan.gd"), "No suite mapped for 'res://src/orphan.gd'; running full suite.\n")
+        assert_wm_str(ignored_change_notice("README.md"), "Ignoring non-runtime change 'README.md'.\n")
+    }
+}

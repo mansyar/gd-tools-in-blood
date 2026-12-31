@@ -1,0 +1,41 @@
+{
+  "capture": {
+    "classify": {
+      "global_config": [
+        "gd-tools.toml",
+        "project.godot"
+      ],
+      "ignored": [
+        "docs/readme.md"
+      ],
+      "runtime": []
+    },
+    "map_files": {},
+    "select_suites": {
+      "selected": [
+        "res://tests/test_b.gd",
+        "res://tests/test_a.gd"
+      ],
+      "unmapped": []
+    },
+    "selection": {
+      "global_change": true,
+      "ignored": [
+        "docs/readme.md"
+      ],
+      "run_all": true,
+      "selected": [
+        "res://tests/test_b.gd",
+        "res://tests/test_a.gd"
+      ],
+      "should_run": true,
+      "unmapped": []
+    }
+  },
+  "description": "Global config edit short-circuits to all suites in discovery order",
+  "group": "config",
+  "mode": "mapping",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "mapping_global_config"
+}

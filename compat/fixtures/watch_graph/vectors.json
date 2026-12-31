@@ -1,0 +1,522 @@
+{
+  "schema_version": 1,
+  "phase": "2",
+  "fixture_root": "compat/fixtures/watch_graph/project",
+  "goldens_root": "compat/fixtures/watch_graph/goldens",
+  "native_binary": "blood/.blood/bin/gdtools",
+  "capability_probes": {
+    "watch_graph_cli": null
+  },
+  "vectors": [
+    {
+      "id": "scope_watched_paths",
+      "phase": "2",
+      "group": "scope",
+      "mode": "scope",
+      "description": "Watched suffixes, root config, case-insensitivity, and watch excludes",
+      "paths": [
+        "scripts/game.gd",
+        "scenes/Level.TSCN",
+        "data/settings.Tres",
+        "project.godot",
+        "PROJECT.GODOT",
+        "docs/project.godot",
+        "README.md",
+        "scripts/shader.gdshader",
+        ".godot/cache.gd",
+        ".gd-tools/artifacts/index.gd",
+        ".git/ignored_vcs.gd",
+        "addons/gd-tools-test/runner.gd",
+        "addons/gd-tools-coverage/cov.gd",
+        "addons/custom/plugin.gd",
+        "src\\nested\\ok.gd",
+        "src\\.godot\\skip.gd"
+      ],
+      "events": [],
+      "expect": {
+        "watched_paths": {
+          ".gd-tools/artifacts/index.gd": false,
+          ".git/ignored_vcs.gd": false,
+          ".godot/cache.gd": false,
+          "PROJECT.GODOT": true,
+          "README.md": false,
+          "addons/custom/plugin.gd": true,
+          "addons/gd-tools-coverage/cov.gd": false,
+          "addons/gd-tools-test/runner.gd": false,
+          "data/settings.Tres": true,
+          "docs/project.godot": false,
+          "project.godot": true,
+          "scenes/Level.TSCN": true,
+          "scripts/game.gd": true,
+          "scripts/shader.gdshader": false,
+          "src\\.godot\\skip.gd": false,
+          "src\\nested\\ok.gd": true
+        }
+      }
+    },
+    {
+      "id": "scope_resolved_files",
+      "phase": "2",
+      "group": "scope",
+      "mode": "scope",
+      "description": "Deterministic sorted watch snapshot over the physical fixture tree",
+      "paths": [],
+      "events": [],
+      "expect": {
+        "files": [
+          "addons/custom/plugin.gd",
+          "data/settings.tres",
+          "project.godot",
+          "scenes/level.tscn",
+          "scripts/comment_only.gd",
+          "scripts/game.gd",
+          "scripts/helper.gd",
+          "src/a.gd",
+          "src/b.gd",
+          "systems/base.gd",
+          "systems/config.gd",
+          "systems/music.gd",
+          "tests/test_a.gd",
+          "tests/test_b.gd"
+        ]
+      }
+    },
+    {
+      "id": "scope_events",
+      "phase": "2",
+      "group": "events",
+      "mode": "scope",
+      "description": "Only modified, created, and moved events trigger watch runs",
+      "paths": [],
+      "events": [
+        "modified",
+        "created",
+        "moved",
+        "deleted",
+        "renamed",
+        ""
+      ],
+      "expect": {
+        "events": {
+          "": "IGNORE",
+          "created": "RUN",
+          "deleted": "IGNORE",
+          "modified": "RUN",
+          "moved": "RUN",
+          "renamed": "IGNORE"
+        }
+      }
+    },
+    {
+      "id": "scope_excluded_vcs",
+      "phase": "2",
+      "group": "scope",
+      "mode": "scope",
+      "description": "Nested VCS and tool-state exclusions plus root-only config",
+      "paths": [
+        ".git/ignored_vcs.gd",
+        "nested/.git/hooks.gd",
+        "nested/project.godot",
+        "addons/gd-tools-test/../gd-tools-test/runner.gd"
+      ],
+      "events": [],
+      "expect": {}
+    },
+    {
+      "id": "graph_class_names_autoloads",
+      "phase": "2",
+      "group": "parsing",
+      "mode": "graph",
+      "description": "class_name and project.godot autoload declarations",
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "nodes": [
+        "res://systems/music.gd"
+      ],
+      "expect": {}
+    },
+    {
+      "id": "graph_direct_and_transitive",
+      "phase": "2",
+      "group": "transitive",
+      "mode": "graph",
+      "description": "preload, load, extends, ext_resource, class_name, and autoload resolution",
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "nodes": [
+        "res://scripts/game.gd",
+        "res://scripts/comment_only.gd"
+      ],
+      "expect": {
+        "class_names": {
+          "BaseSystem": "res://systems/base.gd",
+          "ConfigStore": "res://systems/config.gd",
+          "MusicSystem": "res://systems/music.gd"
+        },
+        "autoloads": {
+          "Config": "res://systems/config.gd",
+          "Music": "res://systems/music.gd"
+        },
+        "forward": {
+          "res://scripts/comment_only.gd": [
+            "res://systems/music.gd"
+          ],
+          "res://scripts/game.gd": [
+            "res://art/icon.png",
+            "res://scenes/level.tscn",
+            "res://scripts/helper.gd",
+            "res://systems/base.gd",
+            "res://systems/config.gd",
+            "res://systems/music.gd"
+          ]
+        }
+      }
+    },
+    {
+      "id": "graph_reverse_and_impacted",
+      "phase": "2",
+      "group": "transitive",
+      "mode": "graph",
+      "description": "Reverse dependents and impacted nodes from base script edits",
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "nodes": [
+        "res://systems/base.gd",
+        "res://scripts/helper.gd"
+      ],
+      "expect": {
+        "affected": {
+          "res://scripts/helper.gd": [
+            "res://tests/test_b.gd"
+          ],
+          "res://systems/base.gd": [
+            "res://tests/test_b.gd"
+          ]
+        },
+        "impacted": {
+          "res://scripts/helper.gd": [
+            "res://data/settings.tres",
+            "res://scenes/level.tscn",
+            "res://scripts/game.gd",
+            "res://scripts/helper.gd",
+            "res://tests/test_b.gd"
+          ],
+          "res://systems/base.gd": [
+            "res://data/settings.tres",
+            "res://scenes/level.tscn",
+            "res://scripts/game.gd",
+            "res://scripts/helper.gd",
+            "res://systems/base.gd",
+            "res://tests/test_b.gd"
+          ]
+        }
+      }
+    },
+    {
+      "id": "graph_cycle_and_affected",
+      "phase": "2",
+      "group": "transitive",
+      "mode": "graph",
+      "description": "Cycle-safe traversal and discovery-order affected suites",
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "nodes": [
+        "res://src/a.gd",
+        "res://src/b.gd"
+      ],
+      "expect": {
+        "affected": {
+          "res://src/a.gd": [
+            "res://tests/test_a.gd"
+          ],
+          "res://src/b.gd": [
+            "res://tests/test_a.gd"
+          ]
+        },
+        "forward": {
+          "res://src/a.gd": [
+            "res://src/b.gd"
+          ],
+          "res://src/b.gd": [
+            "res://src/a.gd"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mapping_classify",
+      "phase": "2",
+      "group": "selection",
+      "mode": "mapping",
+      "description": "Normalized runtime, global-config, and ignored path partition",
+      "changed_paths": [
+        "docs/readme.md",
+        "res://scripts/game.gd",
+        "project.godot",
+        "./scenes\\Main.tscn",
+        "/data/settings.tres",
+        "nested/project.godot",
+        "gd-tools.toml"
+      ],
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "map_files": [],
+      "expect": {
+        "classify": {
+          "global_config": [
+            "gd-tools.toml",
+            "project.godot"
+          ],
+          "ignored": [
+            "docs/readme.md",
+            "nested/project.godot"
+          ],
+          "runtime": [
+            "scenes/Main.tscn",
+            "data/settings.tres",
+            "scripts/game.gd"
+          ]
+        },
+        "selection": {
+          "global_change": true,
+          "ignored": [
+            "docs/readme.md",
+            "nested/project.godot"
+          ],
+          "run_all": true,
+          "selected": [
+            "res://tests/test_b.gd",
+            "res://tests/test_a.gd"
+          ],
+          "should_run": true,
+          "unmapped": []
+        }
+      }
+    },
+    {
+      "id": "mapping_sibling_and_stem",
+      "phase": "2",
+      "group": "selection",
+      "mode": "mapping",
+      "description": "Exact suite, sibling test_/ _test prefixes, and stem fallback",
+      "changed_paths": [
+        "scripts/helper.gd"
+      ],
+      "suites": [
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        },
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/helper_test.gd",
+          "path": "res://tests/helper_test.gd"
+        }
+      ],
+      "map_files": [
+        "tests/test_a.gd",
+        "scripts/helper.gd",
+        "scripts/game.gd",
+        "src/orphan.gd"
+      ],
+      "expect": {
+        "map_files": {
+          "scripts/game.gd": null,
+          "scripts/helper.gd": "res://tests/helper_test.gd",
+          "src/orphan.gd": null,
+          "tests/test_a.gd": "res://tests/test_a.gd"
+        },
+        "selection": {
+          "global_change": false,
+          "ignored": [],
+          "run_all": false,
+          "selected": [
+            "res://tests/test_b.gd",
+            "res://tests/helper_test.gd"
+          ],
+          "should_run": true,
+          "unmapped": []
+        }
+      }
+    },
+    {
+      "id": "mapping_global_config",
+      "phase": "2",
+      "group": "config",
+      "mode": "mapping",
+      "description": "Global config edit short-circuits to all suites in discovery order",
+      "changed_paths": [
+        "docs/readme.md",
+        "project.godot",
+        "gd-tools.toml"
+      ],
+      "suites": [
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        },
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        }
+      ],
+      "map_files": [],
+      "expect": {
+        "selection": {
+          "global_change": true,
+          "ignored": [
+            "docs/readme.md"
+          ],
+          "run_all": true,
+          "selected": [
+            "res://tests/test_b.gd",
+            "res://tests/test_a.gd"
+          ],
+          "should_run": true,
+          "unmapped": []
+        }
+      }
+    },
+    {
+      "id": "mapping_transitive",
+      "phase": "2",
+      "group": "selection",
+      "mode": "mapping",
+      "description": "Transitive dependency selection in discovery order",
+      "changed_paths": [
+        "res://systems/base.gd"
+      ],
+      "suites": [
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        },
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        }
+      ],
+      "map_files": [],
+      "expect": {
+        "selection": {
+          "global_change": false,
+          "ignored": [],
+          "run_all": false,
+          "selected": [
+            "res://tests/test_b.gd"
+          ],
+          "should_run": true,
+          "unmapped": []
+        }
+      }
+    },
+    {
+      "id": "mapping_unmapped",
+      "phase": "2",
+      "group": "selection",
+      "mode": "mapping",
+      "description": "Unmapped runtime path forces full suite with relative unmapped string",
+      "changed_paths": [
+        "res://scripts/orphan.gd",
+        "docs/readme.md"
+      ],
+      "suites": [
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        },
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        }
+      ],
+      "map_files": [],
+      "expect": {
+        "selection": {
+          "global_change": false,
+          "ignored": [
+            "docs/readme.md"
+          ],
+          "run_all": true,
+          "selected": [],
+          "should_run": true,
+          "unmapped": [
+            "scripts/orphan.gd"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mapping_empty",
+      "phase": "2",
+      "group": "selection",
+      "mode": "mapping",
+      "description": "Empty change batch selects nothing and should not run",
+      "changed_paths": [],
+      "suites": [
+        {
+          "name": "res://tests/test_a.gd",
+          "path": "res://tests/test_a.gd"
+        },
+        {
+          "name": "res://tests/test_b.gd",
+          "path": "res://tests/test_b.gd"
+        }
+      ],
+      "map_files": [],
+      "expect": {
+        "selection": {
+          "global_change": false,
+          "ignored": [],
+          "run_all": false,
+          "selected": [],
+          "should_run": false,
+          "unmapped": []
+        }
+      }
+    }
+  ]
+}

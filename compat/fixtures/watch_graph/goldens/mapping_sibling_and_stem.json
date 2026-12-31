@@ -1,0 +1,41 @@
+{
+  "capture": {
+    "classify": {
+      "global_config": [],
+      "ignored": [],
+      "runtime": [
+        "scripts/helper.gd"
+      ]
+    },
+    "map_files": {
+      "scripts/game.gd": null,
+      "scripts/helper.gd": "res://tests/helper_test.gd",
+      "src/orphan.gd": null,
+      "tests/test_a.gd": "res://tests/test_a.gd"
+    },
+    "select_suites": {
+      "selected": [
+        "res://tests/test_b.gd",
+        "res://tests/helper_test.gd"
+      ],
+      "unmapped": []
+    },
+    "selection": {
+      "global_change": false,
+      "ignored": [],
+      "run_all": false,
+      "selected": [
+        "res://tests/test_b.gd",
+        "res://tests/helper_test.gd"
+      ],
+      "should_run": true,
+      "unmapped": []
+    }
+  },
+  "description": "Exact suite, sibling test_/ _test prefixes, and stem fallback",
+  "group": "selection",
+  "mode": "mapping",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "mapping_sibling_and_stem"
+}

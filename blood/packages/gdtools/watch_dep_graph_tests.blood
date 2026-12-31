@@ -1,0 +1,138 @@
+namespace gdtools;
+
+priv fn assert_dg_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_eq_str("dep graph string", got.clone(), want.clone())
+}
+
+priv fn assert_dg_eq<T: std.Eq>(got: T, want: T) needs { std.test.Asserts } {
+    std.test.assert_eq("dep graph value", got, want)
+}
+
+priv fn assert_dg_vec(got: Vec<str>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("dep graph count", got.len(), want.len())
+    let i: u64 = 0
+    while i < want.len() {
+        std.r#test.assert_eq_str("dep graph entry", got[i].clone(), want[i].clone())
+        i += 1
+    }
+}
+
+priv fn dg_write(root: str, rel: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let full = std.path.join(root, rel)
+    let parent = std.path.parent(full.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(full, text)?
+}
+
+priv fn dg_suite(path: str) -> DiscoveredSuite {
+    DiscoveredSuite {
+        name: path.clone(),
+        path: path.clone(),
+        runtime: "gut",
+        isolated: false,
+        integration_declared: false,
+        integration: Option.None,
+        tags: [],
+        tests: []
+    }
+}
+
+priv fn dg_suite_paths(suites: Vec<DiscoveredSuite>) -> Vec<str> {
+    let result: Vec<str> = []
+    for i in 0..suites.len() {
+        result.push(suites[i].path.clone())
+    }
+    result
+}
+
+test "normalize_res_path canonicalizes res ids, relative paths, and absolute roots" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_dep_norm")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _w = dg_write(root.clone(), "scripts/a.gd", "extends Node\n")?
+        assert_dg_str(normalize_res_path("res://scripts/./a.gd", .None), "res://scripts/a.gd")
+        assert_dg_str(normalize_res_path("scripts\\nested\\..\\a.gd", .None), "res://scripts/a.gd")
+        assert_dg_str(normalize_res_path("./project.godot", .None), "res://project.godot")
+        let full = std.path.join(root.clone(), "scripts/a.gd")
+        assert_dg_str(normalize_res_path(full, .Some(root)), "res://scripts/a.gd")
+    }
+}
+
+test "dependency graph resolves preload, load, extends, class_name, autoloads, and ext_resource" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_dep_graph")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _p = dg_write(root.clone(), "project.godot", "[autoload]\n\nMusic=\"* res://systems/music.gd\"\n")?
+        let _a = dg_write(root.clone(), "systems/music.gd", "extends Node\nclass_name MusicSystem\n")?
+        let _b = dg_write(root.clone(), "systems/base.gd", "extends Node\nclass_name BaseSystem\n")?
+        let _c = dg_write(root.clone(), "scripts/helper.gd", "extends \"res://systems/base.gd\"\n")?
+        let _d = dg_write(root.clone(), "scripts/game.gd", "extends Node\nconst H = preload(\"res://scripts/helper.gd\")\nvar x = load('res://scenes/level.tscn')\nvar y = MusicSystem\nvar z = Music\n")?
+        let _e = dg_write(root.clone(), "scenes/level.tscn", "[ext_resource type=\"Script\" path=\"res://scripts/helper.gd\" id=\"1\"]\n[ext_resource type=\"Texture2D\" path=\"res://art/icon.png\" id=\"2\"]\n")?
+        let _f = dg_write(root.clone(), "scripts/comment.gd", "# preload(\"res://systems/base.gd\")\nvar s = \"load('res://systems/music.gd')\"\n")?
+        let graph = build_dependency_graph(root)
+
+        assert_dg_vec(forward_dependencies(graph, "res://scripts/game.gd"), [
+            "res://art/icon.png",
+            "res://scenes/level.tscn",
+            "res://scripts/helper.gd",
+            "res://systems/base.gd",
+            "res://systems/music.gd"
+        ])
+        assert_dg_vec(forward_dependencies(graph, "res://systems/music.gd"), [])
+        assert_dg_vec(forward_dependencies(graph, "res://scripts/comment.gd"), [
+            "res://systems/music.gd"
+        ])
+        assert_dg_vec(reverse_dependents(graph, "res://systems/base.gd"), [
+            "res://scenes/level.tscn",
+            "res://scripts/game.gd",
+            "res://scripts/helper.gd"
+        ])
+        assert_dg_vec(reverse_dependents(graph, "res://scripts/helper.gd"), [
+            "res://scenes/level.tscn",
+            "res://scripts/game.gd"
+        ])
+        assert_dg_vec(impacted_nodes(graph, ["res://systems/base.gd"]), [
+            "res://scenes/level.tscn",
+            "res://scripts/game.gd",
+            "res://scripts/helper.gd",
+            "res://systems/base.gd"
+        ])
+    }
+}
+
+test "impacted_nodes and affected_suites are cycle-safe and keep discovery order" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_dep_cycle")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _a = dg_write(root.clone(), "src/a.gd", "const B = preload(\"res://src/b.gd\")\n")?
+        let _b = dg_write(root.clone(), "src/b.gd", "const A = preload(\"res://src/a.gd\")\n")?
+        let _ta = dg_write(root.clone(), "tests/test_a.gd", "const A = preload(\"res://src/a.gd\")\n")?
+        let _tb = dg_write(root.clone(), "tests/test_b.gd", "const B = preload(\"res://src/b.gd\")\n")?
+        let graph = build_dependency_graph(root)
+        let suites: Vec<DiscoveredSuite> = [dg_suite("res://tests/test_b.gd"), dg_suite("res://tests/test_a.gd")]
+        let selected = affected_suites(graph, ["res://src/a.gd"], suites)
+        assert_dg_vec(dg_suite_paths(selected), ["res://tests/test_b.gd", "res://tests/test_a.gd"])
+        assert_dg_eq(impacted_nodes(graph, ["res://src/a.gd"]).contains("res://src/a.gd"), true)
+    }
+}
+
+test "refresh re-parses edited files and updates reverse edges" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_dep_refresh")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _a = dg_write(root.clone(), "src/a.gd", "extends Node\n")?
+        let _b = dg_write(root.clone(), "src/b.gd", "extends Node\n")?
+        let graph = build_dependency_graph(root.clone())
+        assert_dg_eq(reverse_dependents(graph, "res://src/a.gd").len(), 0)
+        let _edit = dg_write(root.clone(), "src/b.gd", "const A = preload(\"res://src/a.gd\")\n")?
+        let updated = refresh(graph, ["res://src/a.gd", "res://src/b.gd"])
+        assert_dg_vec(reverse_dependents(updated, "res://src/a.gd"), ["res://src/b.gd"])
+        let _gone = dg_write(root.clone(), "src/b.gd", "extends Node\n")?
+        let cleared = refresh(updated, ["res://src/b.gd"])
+        assert_dg_eq(reverse_dependents(cleared, "res://src/a.gd").len(), 0)
+    }
+}

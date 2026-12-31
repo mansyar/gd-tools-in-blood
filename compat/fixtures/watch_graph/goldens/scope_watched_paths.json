@@ -1,0 +1,45 @@
+{
+  "capture": {
+    "events": {},
+    "files": [
+      "addons/custom/plugin.gd",
+      "data/settings.tres",
+      "project.godot",
+      "scenes/level.tscn",
+      "scripts/comment_only.gd",
+      "scripts/game.gd",
+      "scripts/helper.gd",
+      "src/a.gd",
+      "src/b.gd",
+      "systems/base.gd",
+      "systems/config.gd",
+      "systems/music.gd",
+      "tests/test_a.gd",
+      "tests/test_b.gd"
+    ],
+    "watched_paths": {
+      ".gd-tools/artifacts/index.gd": false,
+      ".git/ignored_vcs.gd": false,
+      ".godot/cache.gd": false,
+      "PROJECT.GODOT": true,
+      "README.md": false,
+      "addons/custom/plugin.gd": true,
+      "addons/gd-tools-coverage/cov.gd": false,
+      "addons/gd-tools-test/runner.gd": false,
+      "data/settings.Tres": true,
+      "docs/project.godot": false,
+      "project.godot": true,
+      "scenes/Level.TSCN": true,
+      "scripts/game.gd": true,
+      "scripts/shader.gdshader": false,
+      "src\\.godot\\skip.gd": false,
+      "src\\nested\\ok.gd": true
+    }
+  },
+  "description": "Watched suffixes, root config, case-insensitivity, and watch excludes",
+  "group": "scope",
+  "mode": "scope",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "scope_watched_paths"
+}

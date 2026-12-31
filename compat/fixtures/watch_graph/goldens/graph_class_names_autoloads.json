@@ -1,0 +1,40 @@
+{
+  "capture": {
+    "affected": {
+      "res://systems/music.gd": []
+    },
+    "autoloads": {
+      "Config": "res://systems/config.gd",
+      "Music": "res://systems/music.gd"
+    },
+    "class_names": {
+      "BaseSystem": "res://systems/base.gd",
+      "ConfigStore": "res://systems/config.gd",
+      "MusicSystem": "res://systems/music.gd"
+    },
+    "forward": {
+      "res://systems/music.gd": []
+    },
+    "impacted": {
+      "res://systems/music.gd": [
+        "res://data/settings.tres",
+        "res://scripts/comment_only.gd",
+        "res://scripts/game.gd",
+        "res://systems/music.gd"
+      ]
+    },
+    "reverse": {
+      "res://systems/music.gd": [
+        "res://data/settings.tres",
+        "res://scripts/comment_only.gd",
+        "res://scripts/game.gd"
+      ]
+    }
+  },
+  "description": "class_name and project.godot autoload declarations",
+  "group": "parsing",
+  "mode": "graph",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "graph_class_names_autoloads"
+}

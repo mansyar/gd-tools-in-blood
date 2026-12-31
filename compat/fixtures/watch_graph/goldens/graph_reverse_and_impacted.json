@@ -1,0 +1,65 @@
+{
+  "capture": {
+    "affected": {
+      "res://scripts/helper.gd": [
+        "res://tests/test_b.gd"
+      ],
+      "res://systems/base.gd": [
+        "res://tests/test_b.gd"
+      ]
+    },
+    "autoloads": {
+      "Config": "res://systems/config.gd",
+      "Music": "res://systems/music.gd"
+    },
+    "class_names": {
+      "BaseSystem": "res://systems/base.gd",
+      "ConfigStore": "res://systems/config.gd",
+      "MusicSystem": "res://systems/music.gd"
+    },
+    "forward": {
+      "res://scripts/helper.gd": [
+        "res://systems/base.gd"
+      ],
+      "res://systems/base.gd": []
+    },
+    "impacted": {
+      "res://scripts/helper.gd": [
+        "res://data/settings.tres",
+        "res://scenes/level.tscn",
+        "res://scripts/game.gd",
+        "res://scripts/helper.gd",
+        "res://tests/test_b.gd"
+      ],
+      "res://systems/base.gd": [
+        "res://data/settings.tres",
+        "res://scenes/level.tscn",
+        "res://scripts/game.gd",
+        "res://scripts/helper.gd",
+        "res://systems/base.gd",
+        "res://tests/test_b.gd"
+      ]
+    },
+    "reverse": {
+      "res://scripts/helper.gd": [
+        "res://data/settings.tres",
+        "res://scenes/level.tscn",
+        "res://scripts/game.gd",
+        "res://tests/test_b.gd"
+      ],
+      "res://systems/base.gd": [
+        "res://data/settings.tres",
+        "res://scenes/level.tscn",
+        "res://scripts/game.gd",
+        "res://scripts/helper.gd",
+        "res://tests/test_b.gd"
+      ]
+    }
+  },
+  "description": "Reverse dependents and impacted nodes from base script edits",
+  "group": "transitive",
+  "mode": "graph",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "graph_reverse_and_impacted"
+}

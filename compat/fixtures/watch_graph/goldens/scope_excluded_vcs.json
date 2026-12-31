@@ -1,0 +1,33 @@
+{
+  "capture": {
+    "events": {},
+    "files": [
+      "addons/custom/plugin.gd",
+      "data/settings.tres",
+      "project.godot",
+      "scenes/level.tscn",
+      "scripts/comment_only.gd",
+      "scripts/game.gd",
+      "scripts/helper.gd",
+      "src/a.gd",
+      "src/b.gd",
+      "systems/base.gd",
+      "systems/config.gd",
+      "systems/music.gd",
+      "tests/test_a.gd",
+      "tests/test_b.gd"
+    ],
+    "watched_paths": {
+      ".git/ignored_vcs.gd": false,
+      "addons/gd-tools-test/../gd-tools-test/runner.gd": false,
+      "nested/.git/hooks.gd": false,
+      "nested/project.godot": false
+    }
+  },
+  "description": "Nested VCS and tool-state exclusions plus root-only config",
+  "group": "scope",
+  "mode": "scope",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "scope_excluded_vcs"
+}
