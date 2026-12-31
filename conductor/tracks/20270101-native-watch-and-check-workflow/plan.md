@@ -66,20 +66,23 @@
 - **Covers:** FR-7, FR-8, FR-9, AC-6, AC-7, NFR-1, NFR-2
 - **Touches:** `blood/packages/gdtools/watch_events.blood`, `blood/packages/gdtools/watch_coalescer.blood`, `blood/packages/gdtools/watch_loop.blood`, `blood/packages/gdtools/watch_keys.blood`, `blood/packages/gdtools/watch_loop_tests.blood`, `compat/tests/test_watch_loop_additive.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 6634787
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-3.md
 
-- [ ] **P3.T1: Implement Blood-native in-scope event source** — covers: FR-7, AC-6, NFR-2
-  - [ ] **P3.T1.1: Poll with 0.1s ticks, filter suffixes/excludes, and emit modified/created/moved/deleted events**
-  - [ ] **P3.T1.2: Use atomic-save move destination paths and never raise from event callbacks**
-- [ ] **P3.T2: Port `RunCoalescer` debounce state machine** — covers: FR-8, AC-6, NFR-1
-  - [ ] **P3.T2.1: Implement 0.5s debounce, pending/running/dirty-during-run/due-immediately transitions**
-  - [ ] **P3.T2.2: Add injectable-clock tests for bursts and mid-run changes**
-- [ ] **P3.T3: Port watch loop and key dispatch** — covers: FR-8, FR-9, AC-7, NFR-1, NFR-2
-  - [ ] **P3.T3.1: Implement injectable event/clock/sleep/output loop and failure-tolerant rerun reporting**
-  - [ ] **P3.T3.2: Implement `a`/`f`/`r`/Enter/`q` dispatch, TTY-only activation, `CI=true` bypass, and safe cbreak restore**
-- [ ] **P3.T4: Add loop and key-dispatch additive vectors** — covers: FR-8, FR-9, AC-6, AC-7
-  - [ ] **P3.T4.1: Drive hotkeys and coalescer with deterministic injected clocks and key sources**
-  - [ ] **P3.T4.2: Verify banner, keys hint, and clean Ctrl+C/q exit 0**
+- [x] **P3.T1: Implement Blood-native in-scope event source** — covers: FR-7, AC-6, NFR-2
+  - [x] **P3.T1.1: Poll with 0.1s ticks, filter suffixes/excludes, and emit modified/created/moved/deleted events**
+  - [x] **P3.T1.2: Use atomic-save move destination paths and never raise from event callbacks**
+- [x] **P3.T2: Port `RunCoalescer` debounce state machine** — covers: FR-8, AC-6, NFR-1
+  - [x] **P3.T2.1: Implement 0.5s debounce, pending/running/dirty-during-run/due-immediately transitions**
+  - [x] **P3.T2.2: Add injectable-clock tests for bursts and mid-run changes**
+- [x] **P3.T3: Port watch loop and key dispatch** — covers: FR-8, FR-9, AC-7, NFR-1, NFR-2
+  - [x] **P3.T3.1: Implement injectable event/clock/sleep/output loop and failure-tolerant rerun reporting**
+  - [x] **P3.T3.2: Implement `a`/`f`/`r`/Enter/`q` dispatch, TTY-only activation, `CI=true` bypass, and safe cbreak restore**
+- [x] **P3.T4: Add loop and key-dispatch additive vectors** — covers: FR-8, FR-9, AC-6, AC-7
+  - [x] **P3.T4.1: Drive hotkeys and coalescer with deterministic injected clocks and key sources**
+  - [x] **P3.T4.2: Verify banner, keys hint, and clean Ctrl+C/q exit 0**
 
 ## Phase 4: Watch session and test-runner integration
 

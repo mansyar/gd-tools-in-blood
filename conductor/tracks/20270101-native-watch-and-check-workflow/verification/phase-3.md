@@ -56,4 +56,4 @@
 
 Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m unittest discover -s compat/tests`
 Exit code: 0
-Result: `blood check` ok; `blood lint` advice-only (no errors); `blood test` `ok listed=0 picked=488 executed=223 passed=488 failed=0 skipped=0 refused=0 cached=265`; `blood build` ok; compat unittest `Ran 268 tests ... OK (skipped=21)`. Task commits: `bc96740` (P3.T1), `32c8ff0` (P3.T2), `ced7c27` (P3.T3), `4492ef5` (P3.T4).
+Result: `blood check` ok; `blood lint` advice-only (no errors); `blood test` `ok listed=0 picked=488 executed=223 passed=488 failed=0 skipped=0 refused=0 cached=265`; `blood build` ok; compat unittest `Ran 268 tests ... OK (skipped=21)`. Task commits: `bc96740` (P3.T1), `32c8ff0` (P3.T2), `ced7c27` (P3.T3), `4492ef5` (P3.T4). Squashed checkpoint: `6634787`.
