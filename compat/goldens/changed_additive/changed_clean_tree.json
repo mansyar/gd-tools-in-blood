@@ -1,0 +1,21 @@
+{
+  "base": null,
+  "capture": {
+    "diff_name_only": null,
+    "error": null,
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": "--changed: no changes detected (working tree vs HEAD); nothing to run.\n",
+    "paths": [],
+    "porcelain": ""
+  },
+  "description": "Clean working tree with no changes emits the working-tree notice.",
+  "env": {},
+  "group": "working_tree",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_clean_tree"
+}

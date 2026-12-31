@@ -1,0 +1,20 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --snapshot-check and --snapshot-update cannot be combined.\n",
+    "warnings": []
+  },
+  "description": "--snapshot-check with --snapshot-update is a PRE_CONFIG error.",
+  "env": {},
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "pre_config",
+  "state": {
+    "snapshot_check": true,
+    "snapshot_update": true
+  },
+  "vector_id": "validation_snapshot_check_update_exclusive"
+}

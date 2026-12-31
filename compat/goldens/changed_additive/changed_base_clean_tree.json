@@ -1,0 +1,21 @@
+{
+  "base": "master",
+  "capture": {
+    "diff_name_only": "",
+    "error": null,
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": "--changed: no changes detected (base 'master'); nothing to run.\n",
+    "paths": [],
+    "porcelain": ""
+  },
+  "description": "Base ref with no commits since merge-base emits the base notice.",
+  "env": {},
+  "group": "base_ref",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_base_clean_tree"
+}

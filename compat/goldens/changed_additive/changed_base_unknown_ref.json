@@ -1,0 +1,21 @@
+{
+  "base": "no-such-ref",
+  "capture": {
+    "diff_name_only": null,
+    "error": "GitChangeError: Unknown base ref 'no-such-ref': --base must name an existing git ref (branch, tag, or commit).",
+    "git_error": "fatal: Not a valid object name no-such-ref",
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": null,
+    "paths": [],
+    "porcelain": ""
+  },
+  "description": "An unknown base ref produces the exact upstream GitChangeError message.",
+  "env": {},
+  "group": "errors",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_base_unknown_ref"
+}

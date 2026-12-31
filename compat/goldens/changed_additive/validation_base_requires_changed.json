@@ -1,0 +1,19 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --base requires --changed.\n",
+    "warnings": []
+  },
+  "description": "--base without --changed is a PRE_CONFIG error.",
+  "env": {},
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "pre_config",
+  "state": {
+    "base": "main"
+  },
+  "vector_id": "validation_base_requires_changed"
+}

@@ -1,0 +1,21 @@
+{
+  "base": null,
+  "capture": {
+    "diff_name_only": null,
+    "error": "GitChangeError: Not a git repository: --changed requires the project to be tracked by git.",
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": null,
+    "paths": [],
+    "porcelain": null
+  },
+  "description": "A directory outside any git repository produces the exact upstream GitChangeError message.",
+  "env": {},
+  "group": "errors",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_not_a_git_repository"
+}

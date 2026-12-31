@@ -1,0 +1,21 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "warnings": [
+      "Warning: --show-uncovered is only valid with --coverage; ignoring."
+    ]
+  },
+  "description": "--show-uncovered without --coverage is a POST_CONFIG warning and does not fail.",
+  "env": {},
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "post_config",
+  "state": {
+    "show_uncovered": true
+  },
+  "vector_id": "validation_show_uncovered_without_coverage_warning"
+}

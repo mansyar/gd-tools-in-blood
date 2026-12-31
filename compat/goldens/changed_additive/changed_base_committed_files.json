@@ -1,0 +1,24 @@
+{
+  "base": "master",
+  "capture": {
+    "diff_name_only": "scenes/feature.tscn\nscripts/feature.gd\n",
+    "error": null,
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": null,
+    "paths": [
+      "scenes/feature.tscn",
+      "scripts/feature.gd"
+    ],
+    "porcelain": ""
+  },
+  "description": "Committed changes since merge-base(ref, HEAD) use git diff --name-only order.",
+  "env": {},
+  "group": "base_ref",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_base_committed_files"
+}

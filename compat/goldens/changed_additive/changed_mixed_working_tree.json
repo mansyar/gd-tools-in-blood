@@ -1,0 +1,27 @@
+{
+  "base": null,
+  "capture": {
+    "diff_name_only": null,
+    "error": null,
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": null,
+    "paths": [
+      "project.godot",
+      "scripts/main.gd",
+      "scripts/moved.gd",
+      "scripts/staged.gd",
+      "scenes"
+    ],
+    "porcelain": "D  project.godot\n M scripts/main.gd\nR  scripts/other.gd -> scripts/moved.gd\nA  scripts/staged.gd\n?? scenes/\n"
+  },
+  "description": "Staged, unstaged, untracked, deleted, and renamed entries preserve exact git porcelain order.",
+  "env": {},
+  "group": "working_tree",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_mixed_working_tree"
+}
