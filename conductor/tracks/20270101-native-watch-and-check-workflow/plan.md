@@ -41,20 +41,23 @@
 - **Covers:** FR-6, FR-7, AC-5, NFR-1
 - **Touches:** `blood/packages/gdtools/watch_scope.blood`, `blood/packages/gdtools/watch_dep_graph.blood`, `blood/packages/gdtools/watch_mapping.blood`, `blood/packages/gdtools/watch_scope_tests.blood`, `blood/packages/gdtools/watch_dep_graph_tests.blood`, `blood/packages/gdtools/watch_mapping_tests.blood`, `compat/fixtures/watch_graph/`, `compat/tests/test_watch_graph_additive.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 306f69f
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-2.md
 
-- [ ] **P2.T1: Port watch scope filtering and sorted watched-file snapshot** — covers: FR-7, AC-6
-  - [ ] **P2.T1.1: Implement suffix/config rules and `WATCH_EXCLUDES` prefix/bare matching**
-  - [ ] **P2.T1.2: Implement `is_watched_path`, `resolve_watched_files`, and `classify_event`**
-- [ ] **P2.T2: Port the static GDScript/scene/resource dependency graph** — covers: FR-6, AC-5
-  - [ ] **P2.T2.1: Parse `preload`/`load`/`extends`/`class_name`, `[ext_resource]`, and `project.godot` autoloads**
-  - [ ] **P2.T2.2: Resolve `res://`, relative, and absolute paths and build transitive dependency closure**
-- [ ] **P2.T3: Port change classification and suite selection** — covers: FR-6, AC-5
-  - [ ] **P2.T3.1: Classify runtime, global-config, and ignored paths**
-  - [ ] **P2.T3.2: Select transitive suites in discovery order with unmapped fallback and upstream notices**
-- [ ] **P2.T4: Add deterministic graph/mapping/scope unit and additive vector coverage** — covers: FR-6, FR-7, AC-5, NFR-1
-  - [ ] **P2.T4.1: Unit-test transitive helpers, scenes, resources, autoloads, excludes, and global config**
-  - [ ] **P2.T4.2: Compare additive fixture selection against pinned Python oracle**
+- [x] **P2.T1: Port watch scope filtering and sorted watched-file snapshot** — covers: FR-7, AC-6
+  - [x] **P2.T1.1: Implement suffix/config rules and `WATCH_EXCLUDES` prefix/bare matching**
+  - [x] **P2.T1.2: Implement `is_watched_path`, `resolve_watched_files`, and `classify_event`**
+- [x] **P2.T2: Port the static GDScript/scene/resource dependency graph** — covers: FR-6, AC-5
+  - [x] **P2.T2.1: Parse `preload`/`load`/`extends`/`class_name`, `[ext_resource]`, and `project.godot` autoloads**
+  - [x] **P2.T2.2: Resolve `res://`, relative, and absolute paths and build transitive dependency closure**
+- [x] **P2.T3: Port change classification and suite selection** — covers: FR-6, AC-5
+  - [x] **P2.T3.1: Classify runtime, global-config, and ignored paths**
+  - [x] **P2.T3.2: Select transitive suites in discovery order with unmapped fallback and upstream notices**
+- [x] **P2.T4: Add deterministic graph/mapping/scope unit and additive vector coverage** — covers: FR-6, FR-7, AC-5, NFR-1
+  - [x] **P2.T4.1: Unit-test transitive helpers, scenes, resources, autoloads, excludes, and global config**
+  - [x] **P2.T4.2: Compare additive fixture selection against pinned Python oracle**
 
 ## Phase 3: Watch event source, coalescer, loop, and TTY hotkeys
 
