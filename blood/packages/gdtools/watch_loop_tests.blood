@@ -1,0 +1,243 @@
+namespace gdtools;
+
+// Deterministic unit tests for the watch event source, coalescer, key dispatch,
+// and watch loop state machine (FR-7, FR-8, FR-9, NFR-1, NFR-2).
+
+priv fn assert_wl_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_eq_str("watch loop string", got, want)
+}
+
+priv fn assert_wl_eq<T: std.Eq>(got: T, want: T) needs { std.test.Asserts } {
+    std.test.assert_eq("watch loop value", got, want)
+}
+
+priv fn assert_wl_vec(got: Vec<str>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("watch loop count", got.len(), want.len())
+    let i: u64 = 0
+    while i < want.len() {
+        std.test.assert_eq("watch loop entry", got[i].clone(), want[i].clone())
+        i += 1
+    }
+}
+
+priv fn wl_result(status: str, tests: Vec<WatchTestResult>) -> WatchRunResult {
+    WatchRunResult { status: status.clone(), tests: tests.clone() }
+}
+
+priv fn wl_test(suite: str, status: str) -> WatchTestResult {
+    WatchTestResult { suite: suite.clone(), status: status.clone() }
+}
+
+priv fn wl_selection(
+    selected: Vec<str>,
+    unmapped: Vec<str>,
+    ignored: Vec<str>,
+    global_change: bool
+) -> ChangeSelection {
+    let suites: Vec<DiscoveredSuite> = []
+    for p in selected {
+        suites.push(wm_suite(p))
+    }
+    ChangeSelection {
+        selected: suites,
+        unmapped: unmapped.clone(),
+        ignored: ignored.clone(),
+        global_change: global_change
+    }
+}
+
+priv fn wl_event(path: str, event_type: str) -> FileEvent {
+    FileEvent { path: path.clone(), event_type: event_type.clone() }
+}
+
+test "watch event source normalizes paths and filters suffixes and excludes" {
+    assert_wl_eq(
+        watch_relative_posix("/proj", "/proj/scripts/player.gd"),
+        Option.Some("scripts/player.gd")
+    )
+    assert_wl_eq(
+        watch_relative_posix("/proj", "/proj\\scenes\\Main.tscn"),
+        Option.Some("scenes/Main.tscn")
+    )
+    assert_wl_eq(watch_relative_posix("/proj", "/other/player.gd"), Option.None)
+    let events: Vec<FileEvent> = []
+    watch_enqueue(mut events, "/proj", "/proj/scripts/player.gd", "modified")
+    watch_enqueue(mut events, "/proj", "/proj/scenes/Main.tscn", "created")
+    watch_enqueue(mut events, "/proj", "/proj/data/config.tres", "created")
+    watch_enqueue(mut events, "/proj", "/proj/project.godot", "modified")
+    watch_enqueue(mut events, "/proj", "/proj/docs/readme.md", "modified")
+    watch_enqueue(mut events, "/proj", "/proj/.godot/editor.log", "modified")
+    watch_enqueue(mut events, "/proj", "/proj/.git/HEAD", "modified")
+    watch_enqueue(mut events, "/proj", "/proj/addons/gd-tools-test/test.gd", "modified")
+    watch_enqueue(mut events, "/other/player.gd", "/other/player.gd", "modified")
+    let got: Vec<str> = []
+    for e in events {
+        got.push("${e.path}:${e.event_type}")
+    }
+    assert_wl_vec(got, [
+        "scripts/player.gd:modified",
+        "scenes/Main.tscn:created",
+        "data/config.tres:created",
+        "project.godot:modified"
+    ])
+}
+
+test "watch event source infers atomic-save moves at destination and keeps deletes ignored" {
+    let events: Vec<FileEvent> = [
+        wl_event("scripts/player.gd", "deleted"),
+        wl_event("scripts/player.gd", "created"),
+        wl_event("scripts/old.gd", "deleted")
+    ]
+    let inferred = watch_infer_moves(events)
+    let got: Vec<str> = []
+    for e in inferred {
+        got.push("${e.path}:${e.event_type}")
+    }
+    assert_wl_vec(got, ["scripts/player.gd:moved", "scripts/old.gd:deleted"])
+    assert_wl_eq(classify_event("moved"), WatchAction.Run)
+    assert_wl_eq(classify_event("deleted"), WatchAction.Ignore)
+}
+
+test "run coalescer honors 0.5s debounce and immediate follow-up after mid-run burst" {
+    let c = run_coalescer_new(DEFAULT_DEBOUNCE_SECONDS)
+    assert_wl_eq(run_coalescer_should_run(c, 10.0), false)
+    run_coalescer_notify_change(mut c, 10.0)
+    assert_wl_eq(run_coalescer_should_run(c, 10.49), false)
+    assert_wl_eq(run_coalescer_should_run(c, 10.5), true)
+    run_coalescer_start_run(mut c)
+    assert_wl_eq(run_coalescer_should_run(c, 11.0), false)
+    run_coalescer_notify_change(mut c, 10.6)
+    assert_wl_eq(run_coalescer_should_run(c, 10.6), false)
+    run_coalescer_finish_run(mut c)
+    assert_wl_eq(run_coalescer_should_run(c, 10.6), true)
+    run_coalescer_start_run(mut c)
+    run_coalescer_finish_run(mut c)
+    assert_wl_eq(run_coalescer_should_run(c, 20.0), false)
+}
+
+test "dispatch_watch_key maps deterministic hotkeys and ignores unknown keys" {
+    assert_wl_eq(dispatch_watch_key(Option.None), WatchCommand.NoCommand)
+    assert_wl_eq(dispatch_watch_key(Option.Some("a")), WatchCommand.RunAll)
+    assert_wl_eq(dispatch_watch_key(Option.Some(" A ")), WatchCommand.RunAll)
+    assert_wl_eq(dispatch_watch_key(Option.Some("f")), WatchCommand.RerunFailed)
+    assert_wl_eq(dispatch_watch_key(Option.Some("R")), WatchCommand.Rerun)
+    assert_wl_eq(dispatch_watch_key(Option.Some("\r")), WatchCommand.Rerun)
+    assert_wl_eq(dispatch_watch_key(Option.Some("\n")), WatchCommand.Rerun)
+    assert_wl_eq(dispatch_watch_key(Option.Some("")), WatchCommand.Rerun)
+    assert_wl_eq(dispatch_watch_key(Option.Some("q")), WatchCommand.Quit)
+    assert_wl_eq(dispatch_watch_key(Option.Some("x")), WatchCommand.NoCommand)
+}
+
+test "watch_failed_suites prefers failing suites and falls back on overall failure" {
+    let suites: Vec<str> = ["tests/a.gd", "tests/b.gd"]
+    let partial = wl_result("failed", [
+        wl_test("tests/b.gd", "timeout"),
+        wl_test("tests/a.gd", "passed")
+    ])
+    assert_wl_vec(watch_failed_suites(suites, partial), ["tests/b.gd"])
+    let overall = wl_result("error", [wl_test("tests/a.gd", "passed")])
+    assert_wl_vec(watch_failed_suites(suites, overall), ["tests/a.gd", "tests/b.gd"])
+    let clean = wl_result("passed", [wl_test("tests/a.gd", "passed")])
+    assert_wl_vec(watch_failed_suites(suites, clean), [])
+}
+
+test "watch loop emits keys hint and initial run only in interactive mode" {
+    let s = watch_loop_new(true)
+    let started = watch_loop_begin(
+        move s,
+        ["tests/a.gd"],
+        wl_result("passed", [wl_test("tests/a.gd", "passed")])
+    )
+    assert_wl_eq(started.terminal_setup_calls, 1u64)
+    assert_wl_vec(started.output, ["${WATCH_KEYS_HINT}\n", "Run 1: passed (1 tests)\n"])
+    assert_wl_eq(watch_loop_end(mut started), 0u64)
+
+    let quiet = watch_loop_new(false)
+    let quiet_started = watch_loop_begin(
+        move quiet,
+        ["tests/a.gd"],
+        wl_result("passed", [wl_test("tests/a.gd", "passed")])
+    )
+    assert_wl_eq(quiet_started.terminal_setup_calls, 0u64)
+    assert_wl_vec(quiet_started.output, ["Run 1: passed (1 tests)\n"])
+}
+
+test "watch loop coalesces in-scope events and debounces until 0.5s" {
+    let s = watch_loop_new(false)
+    let s = watch_loop_begin(move s, [], wl_result("passed", []))
+    let (s, action) = watch_loop_step(move s, 1.0, Option.None, Option.Some(wl_event("scripts/a.gd", "modified")))
+    assert_wl_eq(action, WatchLoopAction.Step)
+    let (s, action) = watch_loop_step(move s, 1.1, Option.None, Option.Some(wl_event("scripts/a.gd", "deleted")))
+    assert_wl_eq(action, WatchLoopAction.Step)
+    assert_wl_vec(s.changed, ["scripts/a.gd"])
+    let (s, action) = watch_loop_step(move s, 1.4, Option.None, Option.None)
+    assert_wl_eq(action, WatchLoopAction.Step)
+    assert_wl_eq(s.sleep_ticks.len(), 1u64)
+    assert_wl_eq(s.sleep_ticks[0], WATCH_TICK_SLEEP_MS)
+    let (s, action) = watch_loop_step(move s, 1.5, Option.None, Option.None)
+    assert_wl_eq(action, WatchLoopAction.DiscoverChange)
+    let (s, action) = watch_loop_finish_change(
+        move s,
+        wl_selection(["tests/a.gd"], [], [], false)
+    )
+    assert_wl_eq(action, WatchLoopAction.RunSelection)
+    assert_wl_vec(s.changed, [])
+    assert_wl_vec(s.last_selection, ["tests/a.gd"])
+}
+
+test "watch loop emits upstream notices for global config, unmapped, and ignored changes" {
+    let s = watch_loop_new(false)
+    let (s, action) = watch_loop_finish_change(
+        move s,
+        wl_selection([], ["project.godot"], [], true)
+    )
+    assert_wl_eq(action, WatchLoopAction.RunAll)
+    assert_wl_vec(s.output, [global_config_notice(), unmapped_suite_notice("project.godot")])
+    let s2 = watch_loop_new(false)
+    let (s2, action) = watch_loop_finish_change(
+        move s2,
+        wl_selection([], [], ["docs/readme.md"], false)
+    )
+    assert_wl_eq(action, WatchLoopAction.Step)
+    assert_wl_vec(s2.output, [ignored_change_notice("docs/readme.md")])
+}
+
+test "watch loop hotkeys dispatch run all, failed, rerun, and clean quit" {
+    let s = watch_loop_new(true)
+    let s = watch_loop_begin(
+        move s,
+        ["tests/a.gd", "tests/b.gd"],
+        wl_result("failed", [wl_test("tests/b.gd", "crashed")])
+    )
+    let (s, action) = watch_loop_step(move s, 2.0, Option.Some("f"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.RunSelection)
+    assert_wl_vec(s.failed_suites, ["tests/b.gd"])
+    let s = watch_loop_record_run(
+        move s,
+        ["tests/b.gd"],
+        wl_result("passed", [wl_test("tests/b.gd", "passed")])
+    )
+    let (s, action) = watch_loop_step(move s, 2.1, Option.Some("a"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.RunAll)
+    let (s, action) = watch_loop_step(move s, 2.2, Option.Some("\r"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.RunSelection)
+    let (s, action) = watch_loop_step(move s, 2.3, Option.Some("f"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.Step)
+    assert_wl_vec(s.output, [
+        "${WATCH_KEYS_HINT}\n",
+        "Run 1: failed (1 tests)\n",
+        "Run 2: passed (1 tests)\n",
+        WATCH_NO_FAILED_MESSAGE
+    ])
+    let (s, action) = watch_loop_step(move s, 2.4, Option.Some("q"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.Quit)
+    assert_wl_eq(s.quit, true)
+    assert_wl_vec(s.output, [
+        "${WATCH_KEYS_HINT}\n",
+        "Run 1: failed (1 tests)\n",
+        "Run 2: passed (1 tests)\n",
+        WATCH_NO_FAILED_MESSAGE,
+        WATCH_QUIT_MESSAGE
+    ])
+    assert_wl_eq(watch_loop_end(mut s), 0u64)
+}

@@ -1,0 +1,76 @@
+namespace gdtools;
+
+// Debouncing state machine for watch-triggered runs (FR-8, NFR-1).
+// Pure and deterministic: callers supply the clock value in seconds.
+
+/// Default debounce window, matching upstream `DEFAULT_DEBOUNCE_SECONDS`.
+pub const DEFAULT_DEBOUNCE_SECONDS: f64 = 0.5
+
+pub struct RunCoalescer {
+    priv debounce_seconds: f64,
+    priv pending: bool,
+    priv running: bool,
+    priv dirty_during_run: bool,
+    priv due_immediately: bool,
+    priv last_change: Option<f64>
+}
+
+priv fn run_coalescer_new(debounce_seconds: f64) -> RunCoalescer {
+    RunCoalescer {
+        debounce_seconds: debounce_seconds,
+        pending: false,
+        running: false,
+        dirty_during_run: false,
+        due_immediately: false,
+        last_change: Option.None
+    }
+}
+
+/// Record a change at clock value `now` (seconds).
+/// Changes during a run set `dirty_during_run`; otherwise they arm `pending`.
+priv fn run_coalescer_notify_change(mut c: RunCoalescer, now: f64) {
+    c.last_change = Option.Some(now)
+    if c.running {
+        c.dirty_during_run = true
+    } else {
+        c.pending = true
+    }
+}
+
+/// True when a run should start at clock value `now`.
+priv fn run_coalescer_should_run(c: RunCoalescer, now: f64) -> bool {
+    if c.running {
+        return false
+    }
+    if !c.pending {
+        return false
+    }
+    match c.last_change {
+        .None => false,
+        .Some(last) => {
+            if c.due_immediately {
+                return true
+            }
+            now - last >= c.debounce_seconds
+        }
+    }
+}
+
+/// Mark a run as started, clearing accumulated change flags.
+priv fn run_coalescer_start_run(mut c: RunCoalescer) {
+    c.pending = false
+    c.dirty_during_run = false
+    c.due_immediately = false
+    c.running = true
+}
+
+/// Mark a run as finished. A mid-run burst triggers an immediate rerun
+/// without another debounce window (upstream `finish_run`).
+priv fn run_coalescer_finish_run(mut c: RunCoalescer) {
+    c.running = false
+    if c.dirty_during_run {
+        c.dirty_during_run = false
+        c.pending = true
+        c.due_immediately = true
+    }
+}
