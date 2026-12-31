@@ -63,3 +63,10 @@ None. All changes are inside the brief's `Touches` paths.
 - `blood/packages/gdtools/test_command.blood` retains its deferred `NoSuchOption` rejection for `--watch` and `--base` so the protected pinned test-runner baseline vectors stay byte-stable. Full CLI acceptance and wiring of `--watch`, `--changed`, `--base`, and no-change notices is deferred to later phases.
 - `compat/.venv` was bootstrapped with `bash compat/bootstrap.sh` from cached wheels (pinned Python 3.11.18 / gdtoolkit 4.8.0); the script's file mode is 0644, so it was invoked via `bash` rather than directly.
 - `GDTOOLS_NATIVE_COMPARE=1` additive comparison is gated on the `changed_cli` capability probe; it becomes active once later phases wire the native CLI.
+
+## Primary verification
+
+- Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
+- Exit code: `0`
+- Result: pass — `blood check` ok; `blood lint` advice-only; `blood test` `passed=466 failed=0`; `blood build gdtools.main` ok; `compare-native-test-runner` `checked=19, mismatches=[]`; `unittest discover -s compat/tests` `Ran 241 tests ... OK (skipped=21)`.
+- Checkpoint: `5d33aaf`

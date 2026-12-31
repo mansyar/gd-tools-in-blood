@@ -14,22 +14,25 @@
 - **Covers:** FR-4, FR-5, AC-3, AC-4, NFR-5
 - **Touches:** `blood/packages/gdtools/test_options.blood`, `blood/packages/gdtools/test_options_tests.blood`, `blood/packages/gdtools/test_validation.blood`, `blood/packages/gdtools/test_validation_tests.blood`, `blood/packages/gdtools/changes.blood`, `blood/packages/gdtools/changes_tests.blood`, `compat/fixtures/changed/`, `compat/goldens/changed_additive/`, `compat/tests/test_changed_additive.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 5d33aaf
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-1.md
 
-- [ ] **P1.T1: Add watch/change CLI options and upstream help** — covers: FR-4, AC-3
-  - [ ] **P1.T1.1: Declare `--watch`, `--changed`, `--base` in test options and help text**
-  - [ ] **P1.T1.2: Add option parsing tests for flag forms and `--base` value**
-- [ ] **P1.T2: Enforce upstream staged flag validation rules** — covers: FR-4, AC-3
-  - [ ] **P1.T2.1: Add `--base requires --changed.`, `--changed and --watch`, and `--shard and --watch` PRE_CONFIG rules**
-  - [ ] **P1.T2.2: Add `--watch` CI=true and forbidden path arguments PRE_DISPATCH rules**
-  - [ ] **P1.T2.3: Verify first-violation-wins `Error: ` prefix and exit 2**
-- [ ] **P1.T3: Implement git working-tree and base-ref change collection** — covers: FR-5, AC-4
-  - [ ] **P1.T3.1: Parse `git status --porcelain` (staged, unstaged, untracked, deleted, renamed)**
-  - [ ] **P1.T3.2: Resolve `git merge-base <ref> HEAD` and `git diff --name-only`**
-  - [ ] **P1.T3.3: Emit exit-2 `GitChangeError` outside git or on unknown ref, plus no-change notices**
-- [ ] **P1.T4: Add additive change-collection vectors** — covers: FR-5, AC-4, NFR-5
-  - [ ] **P1.T4.1: Build deterministic fixture git repos and expected path sets**
-  - [ ] **P1.T4.2: Run pinned baseline and additive vector parity**
+- [x] **P1.T1: Add watch/change CLI options and upstream help** — covers: FR-4, AC-3
+  - [x] **P1.T1.1: Declare `--watch`, `--changed`, `--base` in test options and help text**
+  - [x] **P1.T1.2: Add option parsing tests for flag forms and `--base` value**
+- [x] **P1.T2: Enforce upstream staged flag validation rules** — covers: FR-4, AC-3
+  - [x] **P1.T2.1: Add `--base requires --changed.`, `--changed and --watch`, and `--shard and --watch` PRE_CONFIG rules**
+  - [x] **P1.T2.2: Add `--watch` CI=true and forbidden path arguments PRE_DISPATCH rules**
+  - [x] **P1.T2.3: Verify first-violation-wins `Error: ` prefix and exit 2**
+- [x] **P1.T3: Implement git working-tree and base-ref change collection** — covers: FR-5, AC-4
+  - [x] **P1.T3.1: Parse `git status --porcelain` (staged, unstaged, untracked, deleted, renamed)**
+  - [x] **P1.T3.2: Resolve `git merge-base <ref> HEAD` and `git diff --name-only`**
+  - [x] **P1.T3.3: Emit exit-2 `GitChangeError` outside git or on unknown ref, plus no-change notices**
+- [x] **P1.T4: Add additive change-collection vectors** — covers: FR-5, AC-4, NFR-5
+  - [x] **P1.T4.1: Build deterministic fixture git repos and expected path sets**
+  - [x] **P1.T4.2: Run pinned baseline and additive vector parity**
 
 ## Phase 2: Dependency graph, change mapping, and watch scope
 
