@@ -2,7 +2,7 @@
   "id": "20270101-native-watch-and-check-workflow",
   "title": "Implement native watch mode and combined check workflow (RM-11)",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261223-shared-cli-contract",
