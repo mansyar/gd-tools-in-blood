@@ -17,3 +17,4 @@
 - [x] **Track: Complete native test-runner selection, ordering, snapshot, and artifact parity (RM-9b)** — [20261228-test-runner-selection-ordering-artifacts](./archive/20261228-test-runner-selection-ordering-artifacts/index.md) — feature — high
 - [x] **Track: Implement native coverage planner, runtime collection, reporters, and CLI (RM-10)** — [20261229-native-coverage-planner-and-reporters](./archive/20261229-native-coverage-planner-and-reporters/index.md) — feature — high
 - [x] **Track: Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)** — [20261229-shared-cli-repr-and-discovery-parity](./archive/20261229-shared-cli-repr-and-discovery-parity/index.md) — bug — medium
+- [ ] **Track: Implement native watch mode and combined check workflow (RM-11)** — [20270101-native-watch-and-check-workflow](./tracks/20270101-native-watch-and-check-workflow/index.md) — feature — high
