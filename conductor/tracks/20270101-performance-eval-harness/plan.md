@@ -14,21 +14,24 @@
 - **Covers:** FR-1, FR-7, FR-8, FR-10, NFR-3, NFR-5, NFR-6, AC-1, AC-5, AC-7, AC-11
 - **Touches:** `compat/src/gdtools_oracle/perf_eval.py`, `compat/tests/test_perf_eval.py`, `benchmarks/corpora/`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --help && compat/.venv/bin/python -m unittest compat/tests/test_perf_eval.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** acba6a9
+- **Evidence:** conductor/tracks/20270101-performance-eval-harness/verification/phase-1.md
 
-- [ ] **P1.T1: Implement CLI scaffolding and flag validation** — covers: FR-1, AC-1, NFR-6
-  - [ ] **P1.T1.1: Define argparse options and defaults** (`--binary`, `--build-release`, `--compare-dev`, `--dev-binary`, `--python`, `--oracle-src`, `--samples`, `--warmup`, `--workloads`, `--modes`, `--json`, `--markdown`, `--quiet`)
-  - [ ] **P1.T1.2: Validate mutually exclusive options and error exit code 2**
-- [ ] **P1.T2: Implement portable timing and peak-RSS sampling** — covers: FR-7, FR-8, AC-7, AC-11
-  - [ ] **P1.T2.1: Monotonic wall-clock measurement via `time.perf_counter_ns`**
-  - [ ] **P1.T2.2: Linux `/usr/bin/time` or `resource.getrusage` peak RSS; Windows `ctypes` `GetProcessTimes`/process memory fallback with explicit `measurement` caveat and `null` RSS**
-- [ ] **P1.T3: Implement aggregation and ratio statistics** — covers: FR-7, AC-7
-  - [ ] **P1.T3.1: Median, p95, min, max, peak-RSS median/max, files/second throughput, Blood/Python ratio**
-  - [ ] **P1.T3.2: Sample-level exit-code mismatch detection**
-- [ ] **P1.T4: Implement deterministic scale corpus generator** — covers: FR-5, AC-5, NFR-5
-  - [ ] **P1.T4.1: Seeded generator for 200-file and 1000-file valid `.gd` project corpora with manifest digest**
-  - [ ] **P1.T4.2: Commit corpus manifest and seed metadata under `benchmarks/corpora/`**
-- [ ] **P1.T5: Add unit tests with mocked invocations** — covers: FR-1, FR-7, FR-8, NFR-4, AC-1, AC-5, AC-7, AC-11
+- [x] **P1.T1: Implement CLI scaffolding and flag validation** — covers: FR-1, AC-1, NFR-6
+  - [x] **P1.T1.1: Define argparse options and defaults** (`--binary`, `--build-release`, `--compare-dev`, `--dev-binary`, `--python`, `--oracle-src`, `--samples`, `--warmup`, `--workloads`, `--modes`, `--json`, `--markdown`, `--quiet`)
+  - [x] **P1.T1.2: Validate mutually exclusive options and error exit code 2**
+- [x] **P1.T2: Implement portable timing and peak-RSS sampling** — covers: FR-7, FR-8, AC-7, AC-11
+  - [x] **P1.T2.1: Monotonic wall-clock measurement via `time.perf_counter_ns`**
+  - [x] **P1.T2.2: Linux `/usr/bin/time` or `resource.getrusage` peak RSS; Windows `ctypes` `GetProcessTimes`/process memory fallback with explicit `measurement` caveat and `null` RSS**
+- [x] **P1.T3: Implement aggregation and ratio statistics** — covers: FR-7, AC-7
+  - [x] **P1.T3.1: Median, p95, min, max, peak-RSS median/max, files/second throughput, Blood/Python ratio**
+  - [x] **P1.T3.2: Sample-level exit-code mismatch detection**
+- [x] **P1.T4: Implement deterministic scale corpus generator** — covers: FR-5, AC-5, NFR-5
+  - [x] **P1.T4.1: Seeded generator for 200-file and 1000-file valid `.gd` project corpora with manifest digest**
+  - [x] **P1.T4.2: Commit corpus manifest and seed metadata under `benchmarks/corpora/`**
+- [x] **P1.T5: Add unit tests with mocked invocations** — covers: FR-1, FR-7, FR-8, NFR-4, AC-1, AC-5, AC-7, AC-11
 
 ## Phase 2: Binary provisioning, workloads, and cold/warm execution
 
