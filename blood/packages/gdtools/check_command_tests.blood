@@ -192,3 +192,13 @@ test "check compact failure locations keep res prefix and reverse line column" {
     check_test_assert_eq(only_line, 42i64)
     check_test_assert_eq(only_col, -1i64)
 }
+
+test "check max stage code keeps monotone maximum of stage exit codes" {
+    // A later failed (1) must never downgrade an earlier error (2).
+    check_test_assert_eq(check_max_stage_code(2u8, "failed"), 2u8)
+    check_test_assert_eq(check_max_stage_code(1u8, "error"), 2u8)
+    check_test_assert_eq(check_max_stage_code(0u8, "failed"), 1u8)
+    check_test_assert_eq(check_max_stage_code(2u8, "error"), 2u8)
+    check_test_assert_eq(check_max_stage_code(0u8, "passed"), 0u8)
+    check_test_assert_eq(check_max_stage_code(2u8, "passed"), 2u8)
+}
