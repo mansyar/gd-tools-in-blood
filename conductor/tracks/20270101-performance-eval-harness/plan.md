@@ -40,23 +40,26 @@
 - **Covers:** FR-2, FR-3, FR-4, FR-6, NFR-2, NFR-3, NFR-6, AC-2, AC-3, AC-4, AC-6, AC-10
 - **Touches:** `compat/src/gdtools_oracle/perf_workloads.py`, `compat/tests/test_perf_workloads.py`, `benchmarks/workloads.json`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --workloads parse,lint --samples 2 --warmup 0 --modes cold --json /tmp/opencode/perf-smoke.json && compat/.venv/bin/python -m unittest compat/tests/test_perf_workloads.py && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 265b81e
+- **Evidence:** conductor/tracks/20270101-performance-eval-harness/verification/phase-2.md
 
-- [ ] **P2.T1: Implement Blood binary provisioning** — covers: FR-2, AC-2, NFR-6
-  - [ ] **P2.T1.1: Build `blood build gdtools.main --release -o <tmp>/gdtools-release` when `--binary` absent**
-  - [ ] **P2.T1.2: Support `--binary` and `--compare-dev`/`--dev-binary`, record SHA-256, build mode, and `blood --version`**
-- [ ] **P2.T2: Implement pinned Python oracle invocation** — covers: FR-3, NFR-2, AC-3, AC-10
-  - [ ] **P2.T2.1: `compat/.venv/bin/python` with `PYTHONPATH=gd-tools/src` running `gd_tools.cli:cli`**
-  - [ ] **P2.T2.2: Parse-workload driver for `gdscriptprobe` vs pinned Python `gdtoolkit` parser**
-  - [ ] **P2.T2.3: Exit-code agreement check and bootstrap hint on missing venv/src**
-- [ ] **P2.T3: Define six pinned workload cases** — covers: FR-4, FR-10, AC-4
-  - [ ] **P2.T3.1: `parse`, `lint`, `format --check`, `test`, `coverage` planner, `check` argv + fixture/corpus bindings in `benchmarks/workloads.json`**
-  - [ ] **P2.T3.2: Identical per-case input copy for Blood and Python**
-- [ ] **P2.T4: Implement cold and warm execution modes** — covers: FR-6, AC-6
-  - [ ] **P2.T4.1: Cold mode fresh temp copy per sample with `--no-cache` where supported**
-  - [ ] **P2.T4.2: Warm mode single working dir reused across warmup and samples with caches enabled**
-  - [ ] **P2.T4.3: Warmup before measured samples; temp dir cleanup on all paths**
-- [ ] **P2.T5: Add unit tests for provisioning, argv parity, and mode behavior** — covers: FR-2, FR-3, FR-4, FR-6, NFR-4, AC-2, AC-3, AC-4, AC-6
+- [x] **P2.T1: Implement Blood binary provisioning** — covers: FR-2, AC-2, NFR-6
+  - [x] **P2.T1.1: Build `blood build gdtools.main --release -o <tmp>/gdtools-release` when `--binary` absent**
+  - [x] **P2.T1.2: Support `--binary` and `--compare-dev`/`--dev-binary`, record SHA-256, build mode, and `blood --version`**
+- [x] **P2.T2: Implement pinned Python oracle invocation** — covers: FR-3, NFR-2, AC-3, AC-10
+  - [x] **P2.T2.1: `compat/.venv/bin/python` with `PYTHONPATH=gd-tools/src` running `gd_tools.cli:cli`**
+  - [x] **P2.T2.2: Parse-workload driver for `gdscriptprobe` vs pinned Python `gdtoolkit` parser**
+  - [x] **P2.T2.3: Exit-code agreement check and bootstrap hint on missing venv/src**
+- [x] **P2.T3: Define six pinned workload cases** — covers: FR-4, FR-10, AC-4
+  - [x] **P2.T3.1: `parse`, `lint`, `format --check`, `test`, `coverage` planner, `check` argv + fixture/corpus bindings in `benchmarks/workloads.json`**
+  - [x] **P2.T3.2: Identical per-case input copy for Blood and Python**
+- [x] **P2.T4: Implement cold and warm execution modes** — covers: FR-6, AC-6
+  - [x] **P2.T4.1: Cold mode fresh temp copy per sample with `--no-cache` where supported**
+  - [x] **P2.T4.2: Warm mode single working dir reused across warmup and samples with caches enabled**
+  - [x] **P2.T4.3: Warmup before measured samples; temp dir cleanup on all paths**
+- [x] **P2.T5: Add unit tests for provisioning, argv parity, and mode behavior** — covers: FR-2, FR-3, FR-4, FR-6, NFR-4, AC-2, AC-3, AC-4, AC-6
 
 ## Phase 3: Reporters and committed baseline snapshot
 
