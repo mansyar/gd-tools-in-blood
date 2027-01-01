@@ -53,3 +53,11 @@ None for Phase 4.
 3. **Phase 1–3 toolchain provenance:** Phase 1–3 evidence was gathered under Blood `0.0.19` before the user-directed upgrade to `0.0.23` (`c93afa6`, `4da661e`). `blood/package.lock` was not modified by Phase 4.
 4. **Artifact names for Phase 5 (final HEAD `8b2029a`):** `.release/windows/gdtools-0.1.0-windows-x86_64.zip` (2,396,712 bytes, SHA256 `9e72a95982251e49e8161263d3e35d64b71cbdb463100b5de72cabdfd049d5fc`), `.release/windows/SHA256SUMS`, and dist directory `.release/windows/gdtools-0.1.0-windows-x86_64/`. Binary SHA256: `72928e72985a2ba54392e3c79c49d89652834ae835c3bcf41c99f1148a3a4572`.
 5. The ZIP uses explicit forward-slash entry names rooted at `gdtools-0.1.0-windows-x86_64/` for cross-platform `unzip` compatibility.
+
+## Primary verification
+
+- Command (orchestrator, Linux primary check on final HEAD `a4cebe8`): `(cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools) && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
+- Exit code: `0`
+- Output: `/tmp/opencode/p4-verify.out` (and initial foreground run `/root/.local/share/opencode/shell/9b853aa228cbfbdea70f1af4eeb8cfd8101aaf9e/sh_2d33a0223001OQVnFaEy5hx6nw.out`)
+- Summary: `ok: check`; `blood lint` 4158 advice-only lines, 0 warnings, exit 0; `ok listed=0 picked=502 executed=228 passed=502 failed=0 skipped=0 refused=0 cached=274`; `ok: built gdtools.main -> .blood/bin/gdtools`; baseline diff clean.
+- Native Windows primary verification: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows` on linked `MSI` at final code HEAD `8b2029a` (evidence commit `a4cebe8`), exit `0`, `doctor` `8/8 checks passed`; full native output and checksums recorded above and in `verification/windows.md`.

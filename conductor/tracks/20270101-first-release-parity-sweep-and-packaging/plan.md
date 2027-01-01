@@ -87,18 +87,21 @@
 - **Covers:** FR-6, NFR-4, NFR-6, AC-6
 - **Touches:** `scripts/release.ps1`, `verification/windows.md`, `blood/packages/gdtools/godot.blood`, `blood/packages/gdtools/godot_tests.blood`
 - **Verification:** `t3_environment_links` confirms `MSI` reachable/full-access; on that environment run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows` and commit its output plus checksums in `verification/windows.md`; on Linux run `(cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools) && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** in_progress
-- **Retry:** Per user direction, the pinned Blood toolchain was upgraded from `0.0.19` to `0.0.23` (commit `c93afa6`) to obtain the first official Windows x86_64 release archive; Phase 4 now validates natively on `MSI` with pinned Blood `0.0.23` without modifying `blood/package.lock`.
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 1ce0870
+- **Evidence:** conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-4.md
+- **Retry:** Per user direction, the pinned Blood toolchain was upgraded from `0.0.19` to `0.0.23` (commit `c93afa6`) to obtain the first official Windows x86_64 release archive; Phase 4 validated natively on `MSI` with pinned Blood `0.0.23` without modifying `blood/package.lock`.
 - **NFR-3 exception:** Windows `doctor` AC-6 requires our native Godot executable detection (`blood/packages/gdtools/godot.blood`) to recognize Windows `.exe`/`.cmd`/`.bat` and `;`-delimited `PATH` instead of POSIX execute bits, matching Python `shutil.which` parity; the two `blood/packages/gdtools/godot*.blood` files are the sole product-source touch added for this fix.
 
-- [ ] **P4.T1: Implement Windows release and verification script** — covers: FR-6, NFR-4, NFR-6
-  - [ ] **P4.T1.1: Verify `blood --version`, fetch packages, and build `blood build gdtools.main --release` natively on Windows**
-  - [ ] **P4.T1.2: Verify `--smoke` equals `gdtools-dev-smoke-ok` and `--help`/`version`/`doctor` succeed**
-  - [ ] **P4.T1.3: Assemble Windows distribution directory with binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, archive, and `SHA256SUMS`; verify checksums**
-- [ ] **P4.T2: Run native validation on linked `MSI` environment** — covers: FR-6, AC-6, NFR-6
-  - [ ] **P4.T2.1: Launch a T3 thread with the `MSI` environmentId on the track branch and execute `scripts/release.ps1 -Platform windows`**
-  - [ ] **P4.T2.2: Commit exact commands, Blood version, `--smoke` output, artifact name, and SHA256 in `verification/windows.md`**
-  - [ ] **P4.T2.3: Stop with a blocked phase if the `MSI` link is unreachable; do not claim unverified Windows parity**
+- [x] **P4.T1: Implement Windows release and verification script** — covers: FR-6, NFR-4, NFR-6
+  - [x] **P4.T1.1: Verify `blood --version`, fetch packages, and build `blood build gdtools.main --release` natively on Windows**
+  - [x] **P4.T1.2: Verify `--smoke` equals `gdtools-dev-smoke-ok` and `--help`/`version`/`doctor` succeed**
+  - [x] **P4.T1.3: Assemble Windows distribution directory with binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, archive, and `SHA256SUMS`; verify checksums**
+- [x] **P4.T2: Run native validation on linked `MSI` environment** — covers: FR-6, AC-6, NFR-6
+  - [x] **P4.T2.1: Launch a T3 thread with the `MSI` environmentId on the track branch and execute `scripts/release.ps1 -Platform windows`**
+  - [x] **P4.T2.2: Commit exact commands, Blood version, `--smoke` output, artifact name, and SHA256 in `verification/windows.md`**
+  - [x] **P4.T2.3: Stop with a blocked phase if the `MSI` link is unreachable; do not claim unverified Windows parity**
 
 ## Phase 5: Release Workflow, Docs/Roadmap Sync, and Integrated Verification
 
@@ -106,7 +109,7 @@
 - **Depends on:** Phase 4
 - **Covers:** FR-7, FR-8, FR-9, FR-10, NFR-1, NFR-2, NFR-3, NFR-5, AC-7, AC-8, AC-9, AC-10, AC-12
 - **Touches:** `.github/workflows/release.yml`, `README.md`, `conductor/roadmap.md`, `verification/integrated.md`
-- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -c "import yaml; d=yaml.safe_load(open('.github/workflows/release.yml')); assert 'v*' in d[True]['push']['tags']; assert d['env']['BLOOD_VERSION']=='0.0.23'" && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
+- **Verification:** `(cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools && BLOOD_TOOLCHAIN=0.0.23 blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && BLOOD_TOOLCHAIN=0.0.23 blood build lintprobe.main -o .blood/bin/lintprobe && BLOOD_TOOLCHAIN=0.0.23 blood build formatprobe.main -o .blood/bin/formatprobe) && compat/.venv/bin/python -c "import yaml; d=yaml.safe_load(open('.github/workflows/release.yml')); assert 'v*' in d[True]['push']['tags']; assert d['env']['BLOOD_VERSION']=='0.0.23'" && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
 - **Status:** pending
 
 - [ ] **P5.T1: Add `.github/workflows/release.yml`** — covers: FR-7, NFR-1, AC-7
