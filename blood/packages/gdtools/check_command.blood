@@ -107,6 +107,13 @@ pub fn parse_check_leaf_args(
         }
         let (name, explicit): (str, Option<str>) = if after_separator { (arg.clone(), Option.None) } else { split_long_option(arg.clone()) }
         if !after_separator {
+            // Click's short-option parser treats the `=` as part of the value
+            // for `-j=...`, so reject it before `split_long_option` strips `=`.
+            if arg.starts_with("-j=") {
+                let raw: str = arg[2..arg.len()].clone()
+                let message = "Invalid value for '--jobs' / '-j': '${raw}' is not a valid integer range."
+                return CheckParseOutcome.Failure { failure: bad_parameter_entry(message) }
+            }
             if name == "--help" {
                 return CheckParseOutcome.Help
             }
@@ -154,16 +161,7 @@ pub fn parse_check_leaf_args(
                 i = i + 1
                 continue
             }
-            if name == "-j" && explicit is .Some(_) {
-                let parsed = check_parse_jobs(explicit.clone().unwrap_or(""))
-                if parsed.1 is .Some(err) {
-                    return CheckParseOutcome.Failure { failure: err.clone() }
-                }
-                jobs = parsed.0
-                i = i + 1
-                continue
-            }
-            if arg.starts_with("-j") && arg.len() > 2u64 && !arg.starts_with("-j=") {
+            if arg.starts_with("-j") && arg.len() > 2u64 {
                 let parsed = check_parse_jobs(arg[2..arg.len()])
                 if parsed.1 is .Some(err) {
                     return CheckParseOutcome.Failure { failure: err.clone() }
@@ -525,6 +523,22 @@ priv fn check_mark_fail_fast(move stages: Vec<CheckStage>, index: u64) -> Vec<Ch
     stages
 }
 
+/// Upstream `apply_outcome`: `exit_code = max(exit_code, outcome.code)` so a
+/// later failure (1) never masks an earlier error (2).
+priv fn check_max_stage_code(code: u8, status: str) -> u8 {
+    let stage_code: u8 = if status == "error" {
+        2u8
+    } else if status == "failed" {
+        1u8
+    } else {
+        0u8
+    }
+    if stage_code > code {
+        return stage_code
+    }
+    code
+}
+
 /// The combined `check` command: format → lint → test with aggregate reporting.
 pub fn run_check_command(
     root_json: bool,
@@ -587,7 +601,8 @@ pub fn run_check_command(
     let search_paths = check_search_paths(options.clone())
     let shared_excludes = gd_config.clone().format.exclude == gd_config.clone().lint.exclude
     let shared_files: Option<Vec<str>> = .None
-    let discovery_error: Option<str> = .None
+    // Blood's shared `discover_gd_files_many` is infallible (unlike upstream's
+    // `discover_files`), so no discovery-error stage branch is needed here.
     if !options.skip_format && !options.skip_lint && shared_excludes {
         let found = discover_gd_files_many(search_paths.clone(), .Some(gd_config.clone().format.exclude))
         shared_files = .Some(found)
@@ -598,17 +613,10 @@ pub fn run_check_command(
     // Stage 1: format.
     if options.skip_format {
         stages.push(check_skipped_stage("format", "--skip-format"))
-    } else if discovery_error is .Some(message) {
-        let stage = check_error_stage("format", message.clone(), 2)
-        findings.stage_errors.push(message.clone())
-        stages.push(stage)
-        code = 2
     } else {
         let paths = if shared_files is .Some(files) { files.clone() } else { search_paths.clone() }
         let stage = check_run_format_stage(options.clone(), gd_config.clone(), paths, options.report_format.clone(), route_stderr)
-        if stage.status == "failed" {
-            code = 1
-        }
+        code = check_max_stage_code(code, stage.status.clone())
         findings.format_paths = extract_format_paths(stage.clone().json)
         findings.files_skipped = extract_files_skipped(stage.clone().json)
         stages.push(stage)
@@ -621,19 +629,12 @@ pub fn run_check_command(
     // Stage 2: lint.
     if options.skip_lint {
         stages.push(check_skipped_stage("lint", "--skip-lint"))
-    } else if discovery_error is .Some(message) {
-        let stage = check_error_stage("lint", message.clone(), 2)
-        findings.stage_errors.push(message.clone())
-        stages.push(stage)
-        code = 2
     } else {
         let paths = if shared_files is .Some(files) { files.clone() } else { search_paths.clone() }
         let (stage, lint_result) = check_run_lint_stage(options.clone(), gd_config.clone(), paths, options.report_format.clone(), route_stderr)
-        if stage.status == "failed" {
-            code = 1
-        } else if stage.status == "error" {
+        code = check_max_stage_code(code, stage.status.clone())
+        if stage.status == "error" {
             findings.stage_errors.push(stage.clone().detail.clone())
-            code = 2
         }
         findings.lint = .Some(lint_result)
         stages.push(stage)
@@ -650,11 +651,9 @@ pub fn run_check_command(
         let (stage, failures, test_error, failed_without_failures) = provide { std.tasks.Tasks.Deterministic } {
             check_run_test_stage(options.clone(), gd_config.clone(), options.report_format.clone())
         }
-        if stage.status == "failed" {
-            code = 1
-        } else if stage.status == "error" {
+        code = check_max_stage_code(code, stage.status.clone())
+        if stage.status == "error" {
             findings.stage_errors.push(test_error.clone())
-            code = 2
         }
         findings.failures = failures
         findings.test_status = stage.status.clone()

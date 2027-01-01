@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "-j=2"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli check [OPTIONS] [PATHS]...\nTry 'cli check --help' for help.\n\nError: Invalid value for '--jobs' / '-j': '=2' is not a valid integer range.\n",
+    "stdout": ""
+  },
+  "description": "-j=2 is rejected by Click as a malformed short option value",
+  "fixture": "clean",
+  "group": "check_validation",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_jobs_attached_equals"
+}

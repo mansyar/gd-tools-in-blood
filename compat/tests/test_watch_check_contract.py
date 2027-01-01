@@ -23,8 +23,10 @@ import os
 import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from gdtools_oracle import paths
 from gdtools_oracle.contract_baselines import (
@@ -33,6 +35,7 @@ from gdtools_oracle.contract_baselines import (
     materialize_fixture,
     normalize_output,
 )
+from gd_tools.test_results import TestDetail, TestResult
 
 UPDATE_ENV = "GDTOOLS_UPDATE_WATCH_CHECK_GOLDENS"
 NATIVE_COMPARE_ENV = "GDTOOLS_NATIVE_COMPARE"
@@ -87,6 +90,47 @@ def native_environment(root: Path, work: Path) -> dict[str, str]:
     return env
 
 
+@contextmanager
+def deterministic_failing_test_stage():
+    """Replace the Godot test stage with a deterministic failing pinned result.
+
+    A live failing Godot run stamps a timestamp-derived artifact directory into
+    the report, so pinning its exact bytes as a golden is impossible. The
+    lint-error-then-test-failure exit-code contract is captured from the real
+    pinned `check` CLI with only the test runner mocked.
+    """
+
+    def fake_run_native_test_command(_config, **_kwargs):
+        return TestResult(
+            total=1,
+            passed=0,
+            failed=1,
+            skipped=0,
+            duration=0.0,
+            junit_xml_path=None,
+            coverage_data_path=None,
+            stdout="",
+            stderr="",
+            artifact_index_path=None,
+            test_details=[
+                TestDetail(
+                    suite="test_fail",
+                    name="test_deliberate_failure",
+                    status="fail",
+                    duration=0.0,
+                    message="assert_true",
+                    diagnostics={},
+                )
+            ],
+        )
+
+    with mock.patch(
+        "gd_tools.commands.check.run_native_test_command",
+        side_effect=fake_run_native_test_command,
+    ):
+        yield
+
+
 def capture_cli_vector(
     root: Path, catalog: dict[str, Any], vector: dict[str, Any], temp_base: Path
 ) -> dict[str, Any]:
@@ -94,6 +138,9 @@ def capture_cli_vector(
     work = temp_base / "work"
     work.mkdir(parents=True, exist_ok=True)
     materialize_fixture(work, catalog["fixtures"][vector["fixture"]])
+    if vector.get("oracle_mock_test"):
+        with deterministic_failing_test_stage():
+            return _invoke_snapshot_cli(vector["argv"], work, temp_base)
     return _invoke_snapshot_cli(vector["argv"], work, temp_base)
 
 
@@ -233,6 +280,15 @@ def make_vector_test(vector: dict[str, Any]):
             self.skipTest(f"native binary not built: {binary}")
         with tempfile.TemporaryDirectory(prefix="gdtools-watch-check-native-") as tmp:
             native_capture = capture_native_vector(ROOT, CATALOG, vector, Path(tmp))
+        if vector.get("oracle_mock_test"):
+            # The live Godot test stage emits a timestamp-derived artifact hash
+            # and a distinct pre-existing stage-status representation, so assert
+            # the exit-code contract rather than byte-for-byte parity.
+            self.assertEqual(native_capture["exit_code"], 2, native_capture)
+            report = json.loads(native_capture["stdout"])
+            self.assertEqual(report["exit_code"], 2, report)
+            self.assertIn("lint", report["error_stages"], report)
+            return
         self.assertEqual(native_capture, golden["capture"])
 
     test_vector.__name__ = f"test_vector_{vector['id']}"

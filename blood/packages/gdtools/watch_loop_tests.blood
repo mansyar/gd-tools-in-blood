@@ -28,6 +28,21 @@ priv fn wl_test(suite: str, status: str) -> WatchTestResult {
     WatchTestResult { suite: suite.clone(), status: status.clone() }
 }
 
+priv fn wl_suite(name: str, path: str) -> WatchSuite {
+    WatchSuite { name: name.clone(), path: path.clone() }
+}
+
+priv fn assert_wl_entries(got: Vec<WatchSuite>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("watch suite count", got.len(), want.len())
+    let i: u64 = 0
+    while i < want.len() {
+        let parts = std.text.split(want[i].clone(), "|")
+        std.test.assert_eq("watch suite name", got[i].name.clone(), parts[0].clone())
+        std.test.assert_eq("watch suite path", got[i].path.clone(), parts[1].clone())
+        i += 1
+    }
+}
+
 priv fn wl_selection(
     selected: Vec<str>,
     unmapped: Vec<str>,
@@ -129,23 +144,48 @@ test "dispatch_watch_key maps deterministic hotkeys and ignores unknown keys" {
 }
 
 test "watch_failed_suites prefers failing suites and falls back on overall failure" {
-    let suites: Vec<str> = ["tests/a.gd", "tests/b.gd"]
+    let suites: Vec<WatchSuite> = [
+        wl_suite("tests/a.gd", "tests/a.gd"),
+        wl_suite("tests/b.gd", "tests/b.gd")
+    ]
     let partial = wl_result("failed", [
         wl_test("tests/b.gd", "timeout"),
         wl_test("tests/a.gd", "passed")
     ])
-    assert_wl_vec(watch_failed_suites(suites, partial), ["tests/b.gd"])
+    assert_wl_entries(watch_failed_suites(suites.clone(), partial), ["tests/b.gd|tests/b.gd"])
     let overall = wl_result("error", [wl_test("tests/a.gd", "passed")])
-    assert_wl_vec(watch_failed_suites(suites, overall), ["tests/a.gd", "tests/b.gd"])
+    assert_wl_entries(watch_failed_suites(suites.clone(), overall), ["tests/a.gd|tests/a.gd", "tests/b.gd|tests/b.gd"])
     let clean = wl_result("passed", [wl_test("tests/a.gd", "passed")])
-    assert_wl_vec(watch_failed_suites(suites, clean), [])
+    assert_wl_entries(watch_failed_suites(suites, clean), [])
+}
+
+test "watch_failed_suites matches native class names against res:// suite selections" {
+    let suites: Vec<WatchSuite> = [
+        wl_suite("WatchSessionAlphaTest", "res://test/test_alpha.gd"),
+        wl_suite("WatchSessionBetaTest", "res://test/test_beta.gd")
+    ]
+    let partial = wl_result("failed", [
+        wl_test("WatchSessionAlphaTest", "passed"),
+        wl_test("WatchSessionBetaTest", "failed")
+    ])
+    assert_wl_entries(watch_failed_suites(suites.clone(), partial), ["WatchSessionBetaTest|res://test/test_beta.gd"])
+    let by_path = wl_result("failed", [wl_test("res://test/test_alpha.gd", "crashed")])
+    assert_wl_entries(watch_failed_suites(suites.clone(), by_path), ["WatchSessionAlphaTest|res://test/test_alpha.gd"])
+    let s = watch_loop_new(true)
+    let s = watch_loop_begin(move s, suites, wl_result("failed", [
+        wl_test("WatchSessionAlphaTest", "passed"),
+        wl_test("WatchSessionBetaTest", "failed")
+    ]))
+    let (s, action) = watch_loop_step(move s, 1.0, Option.Some("f"), Option.None)
+    assert_wl_eq(action, WatchLoopAction.RunFailed)
+    assert_wl_entries(s.failed_suites, ["WatchSessionBetaTest|res://test/test_beta.gd"])
 }
 
 test "watch loop emits keys hint and initial run only in interactive mode" {
     let s = watch_loop_new(true)
     let started = watch_loop_begin(
         move s,
-        ["tests/a.gd"],
+        [wl_suite("tests/a.gd", "tests/a.gd")],
         wl_result("passed", [wl_test("tests/a.gd", "passed")])
     )
     assert_wl_eq(started.terminal_setup_calls, 1u64)
@@ -155,7 +195,7 @@ test "watch loop emits keys hint and initial run only in interactive mode" {
     let quiet = watch_loop_new(false)
     let quiet_started = watch_loop_begin(
         move quiet,
-        ["tests/a.gd"],
+        [wl_suite("tests/a.gd", "tests/a.gd")],
         wl_result("passed", [wl_test("tests/a.gd", "passed")])
     )
     assert_wl_eq(quiet_started.terminal_setup_calls, 0u64)
@@ -182,7 +222,7 @@ test "watch loop coalesces in-scope events and debounces until 0.5s" {
     )
     assert_wl_eq(action, WatchLoopAction.RunSelection)
     assert_wl_vec(s.changed, [])
-    assert_wl_vec(s.last_selection, ["tests/a.gd"])
+    assert_wl_entries(s.last_selection, ["tests/a.gd|tests/a.gd"])
 }
 
 test "watch loop emits upstream notices for global config, unmapped, and ignored changes" {
@@ -206,15 +246,15 @@ test "watch loop hotkeys dispatch run all, failed, rerun, and clean quit" {
     let s = watch_loop_new(true)
     let s = watch_loop_begin(
         move s,
-        ["tests/a.gd", "tests/b.gd"],
+        [wl_suite("tests/a.gd", "tests/a.gd"), wl_suite("tests/b.gd", "tests/b.gd")],
         wl_result("failed", [wl_test("tests/b.gd", "crashed")])
     )
     let (s, action) = watch_loop_step(move s, 2.0, Option.Some("f"), Option.None)
-    assert_wl_eq(action, WatchLoopAction.RunSelection)
-    assert_wl_vec(s.failed_suites, ["tests/b.gd"])
+    assert_wl_eq(action, WatchLoopAction.RunFailed)
+    assert_wl_entries(s.failed_suites, ["tests/b.gd|tests/b.gd"])
     let s = watch_loop_record_run(
         move s,
-        ["tests/b.gd"],
+        [wl_suite("tests/b.gd", "tests/b.gd")],
         wl_result("passed", [wl_test("tests/b.gd", "passed")])
     )
     let (s, action) = watch_loop_step(move s, 2.1, Option.Some("a"), Option.None)

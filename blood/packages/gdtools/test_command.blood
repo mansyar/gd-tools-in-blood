@@ -68,15 +68,25 @@ priv fn test_junit_path(requested: Option<str>, project_root: str) -> str needs 
 // Failure reporting
 // ---------------------------------------------------------------------------
 
-/// Emit `Error: <message>` on stderr; every failure path prints this line.
+/// Emit `Error: <message>` on stderr; every one-shot failure path prints this line.
 priv fn test_error_line(message: str) needs { std.sys.Stdio } {
     let _ = write_stderr("Error: $message\n")
 }
 
+/// Watch sessions catch infrastructure errors and emit `Error: <message>` on
+/// stdout (upstream `session.runner`), while one-shot `test` keeps stderr.
+priv fn test_error_line_to(message: str, error_to_stdout: bool) needs { std.sys.Stdio } {
+    if error_to_stdout {
+        let _ = write_stdout("Error: $message\n")
+    } else {
+        test_error_line(message.clone())
+    }
+}
+
 /// Failure before a run result exists: root discovery, config loading,
 /// discovery, Godot resolution, import and preflight.
-priv fn test_infrastructure_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
-    test_error_line(message.clone())
+priv fn test_infrastructure_failure(root_json: bool, code: str, message: str, exit_code: u8, error_to_stdout: bool) -> u8 needs { std.sys.Stdio } {
+    test_error_line_to(message.clone(), error_to_stdout)
     if root_json {
         let entry = envelope_error(code.clone(), message.clone(), Option.None)
         write_stdout(single_failure_envelope("test", exit_code, native_error_payload_json("error"), entry))
@@ -111,7 +121,7 @@ priv fn test_validation_failure(root_json: bool, code: str, message: str, exit_c
         return test_usage_failure(root_json, command_error_entry("test", 2), 2, message.clone())
     }
     if code == "ConfigError" {
-        return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code)
+        return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code, false)
     }
     let failure = envelope_error(code.clone(), message.clone(), Option.None)
     return test_usage_failure(root_json, failure, exit_code, message.clone())
@@ -699,7 +709,7 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
     let root = match resolve_root(options.clone().project, Option.Some(current_directory())) {
         RootOutcome.Found(found) => found,
         RootOutcome.Failed(message) => {
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2), message: message.clone() }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2, false), message: message.clone() }
         }
     }
     let config = match load_config(root.clone()) {
@@ -707,12 +717,12 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
         ConfigLoadResult.Loaded { config_file: _, config: loaded } => loaded,
         ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
             let detail = "Invalid TOML in ${file.clone()}: ${message.clone()}"
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2), message: detail }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2, false), message: detail }
         }
         ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
             let issues_text = format_pydantic_issues(list)
             let detail = "Invalid configuration in ${file.clone()}: ${issues_text.clone()}"
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2), message: detail }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2, false), message: detail }
         }
     }
     let config_failure = test_config_runtime_failure(root_json, config.clone())
@@ -735,12 +745,12 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
         find_godot(config.clone().godot)?
     } catch {
         GodotError.Message(message) => {
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()), message: message.clone() }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code(), false), message: message.clone() }
         }
     }
     if !godot.clone().is_valid {
         let message = unsupported_godot_message(godot.clone().version)
-        return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()), message: message.clone() }
+        return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code(), false), message: message.clone() }
     }
     let pre_dispatch = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PreDispatch)
     if pre_dispatch is .Some(code) {
@@ -774,7 +784,8 @@ priv fn test_execute_core(
     options: TestCommandOptions,
     suite_paths: Option<Vec<str>>,
     mut capture: TestRunCapture,
-    to_stderr: bool
+    to_stderr: bool,
+    error_to_stdout: bool
 ) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     // `--changed` narrowing (FR-5, FR-6): collect git changes before addon
     // sync; an empty change set stops before the project is touched.
@@ -784,7 +795,7 @@ priv fn test_execute_core(
             collect_changed_files(root.clone(), options.clone().base)?
         } catch {
             GitChangeError { message, exit_code } => {
-                return test_infrastructure_failure(root_json, "GitChangeError", message.clone(), exit_code)
+                return test_infrastructure_failure(root_json, "GitChangeError", message.clone(), exit_code, error_to_stdout)
             }
         }
         if changed_files.len() == 0u64 {
@@ -799,14 +810,14 @@ priv fn test_execute_core(
         install_native_test_addon(root.clone())?
     } catch {
         AddonError.Message(message) => {
-            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code(), error_to_stdout)
         }
     }
     let coverage_sync = try {
         install_coverage_addon(root.clone())?
     } catch {
         AddonError.Message(message) => {
-            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code(), error_to_stdout)
         }
     }
     let sync_warnings: Vec<str> = []
@@ -831,10 +842,10 @@ priv fn test_execute_core(
             test_prepare_coverage(root.clone(), coverage_settings.clone(), godot.clone().version)?
         } catch {
             CoveragePlanError.Message(message) => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             },
             std.sys.IoError { kind, path } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), "${path.clone()}: ${std.sys.IoKind.message(kind)}", 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), "${path.clone()}: ${std.sys.IoKind.message(kind)}", 2, error_to_stdout)
             }
         }
         coverage_manifest = prepared.0
@@ -848,11 +859,11 @@ priv fn test_execute_core(
         discover_native_suites(root.clone(), inputs.clone(), discovery.clone())?
     } catch {
         ConfigError.Message(message) => {
-            return test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2)
+            return test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2, error_to_stdout)
         }
     }
     if discovered.len() == 0 {
-        return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
+        return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2, error_to_stdout)
     }
     if options.clone().changed {
         discovered = test_narrow_changed_suites(root.clone(), discovered.clone(), changed_files.clone(), options.clone().base, options.clone().verbose, root_json)
@@ -907,7 +918,7 @@ priv fn test_execute_core(
         native_ensure_project_imported(root.clone(), godot.clone().path, godot.clone().version, settings.clone().process_timeout_seconds, options.clone().no_cache)?
     } catch {
         PreflightError { message, .. } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
         }
         NativeInterruptError { message } => {
             return test_interrupt_failure(root_json, message.clone())
@@ -920,14 +931,14 @@ priv fn test_execute_core(
         native_artifact_layout_create(root.clone(), run_id.clone())?
     } catch {
         ArtifactPublishError { message } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
         }
     }
     let _marker = try {
         native_mark_run_started(layout.clone())?
     } catch {
         ArtifactPublishError { .. } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not create the native run directory at ${layout.run_dir.clone()}", 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not create the native run directory at ${layout.run_dir.clone()}", 2, error_to_stdout)
         }
     }
     // Protocol v4 preflight (FR-8).
@@ -950,7 +961,7 @@ priv fn test_execute_core(
             if published is .None {
                 write_stderr("Could not publish the native artifact index after preflight failure\n")
             }
-            return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
+            return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code(), error_to_stdout)
         },
         NativeInterruptError { message } => {
             return test_report_interrupted_run(layout.clone(), .None, root_json, message.clone())
@@ -958,7 +969,7 @@ priv fn test_execute_core(
     }
     if native_preflight_status_text(preflight.clone().result.status) != "ok" {
         let detail = preflight.clone().result.error.unwrap_or("Godot integration preflight failed")
-        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
+        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code(), error_to_stdout)
     }
     // Random ordering (FR-5, NFR-1, AC-5): one `random.Random(seed)` stream over
     // the preflight-resolved suites, then over each suite's methods, so a
@@ -1005,7 +1016,7 @@ priv fn test_execute_core(
         std.sys.IoError { kind, path } => .Some("${path.clone()}: ${std.sys.IoKind.message(kind)}")
     }
     if junit_failure is .Some(detail) {
-        return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not write the JUnit report: ${detail.clone()}", 2)
+        return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not write the JUnit report: ${detail.clone()}", 2, error_to_stdout)
     }
     // Coverage report and threshold gate (FR-3, AC-3, AC-4). Precedence is
     // infrastructure error > test failure > coverage threshold error, and the
@@ -1019,13 +1030,13 @@ priv fn test_execute_core(
                 read_plan_json(std.path.join(coverage_output_dir.clone().unwrap_or(""), "plan.json"))?
             } catch {
                 CoveragePlanError.Message(message) => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
                 },
                 std.sys.IoError { .. } => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the coverage plan", 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the coverage plan", 2, error_to_stdout)
                 },
                 std.json.Bad { .. } => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Invalid coverage plan", 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Invalid coverage plan", 2, error_to_stdout)
                 }
             }
         }
@@ -1033,10 +1044,10 @@ priv fn test_execute_core(
             read_coverage_json(data_path.clone())?
         } catch {
             CoveragePlanError.Message(message) => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             },
             std.sys.IoError { .. } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the merged coverage data", 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the merged coverage data", 2, error_to_stdout)
             }
         }
         match test_coverage_report(plan, data, coverage_output_dir.clone().unwrap_or(""), coverage_settings.clone()) {
@@ -1046,7 +1057,7 @@ priv fn test_execute_core(
                 coverage_threshold_error = Option.Some(message)
             },
             TestCoverageReportOutcome.Failed { message } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             }
         }
     }
@@ -1073,7 +1084,7 @@ priv fn test_execute_core(
         capture.details = details.clone()
         test_write_lines(report_lines.clone(), root_json, to_stderr)
         let detail = test_infrastructure_detail(details.clone())
-        test_error_line(detail.clone())
+        test_error_line_to(detail.clone(), error_to_stdout)
         if root_json {
             let entry = envelope_error(test_infrastructure_code(), detail.clone(), Option.None)
             write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), entry))
@@ -1113,16 +1124,17 @@ priv fn test_execute_core(
     return exit_code
 }
 
-/// Execute one test run with optional exact suite-path narrowing (watch mode).
-priv fn test_execute_with_paths(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions, suite_paths: Option<Vec<str>>) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+/// Execute one test run with optional exact suite-path narrowing and stdout
+/// infrastructure errors (watch mode).
+priv fn test_execute_with_paths(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions, suite_paths: Option<Vec<str>>, error_to_stdout: bool) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let capture = test_run_capture_new()
-    let code = test_execute_core(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), suite_paths, mut capture, false)
+    let code = test_execute_core(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), suite_paths, mut capture, false, error_to_stdout)
     TestRunOutcome { code: code, status: capture.status, details: capture.details }
 }
 
 /// Execute one standard (non-watch) test run.
 priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
-    test_execute_with_paths(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), Option.None)
+    test_execute_with_paths(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), Option.None, false)
 }
 
 /// Options are parsed: resolve the project, then dispatch watch or one-shot.
@@ -1217,7 +1229,7 @@ priv fn check_test_stage_run(options: TestCommandOptions, to_stderr: bool) -> Ch
         },
         TestSetupOutcome.Ready { root, config, settings, godot } => {
             let capture = test_run_capture_new()
-            let code = test_execute_core(false, root, config, settings, godot, options, Option.None, mut capture, to_stderr)
+            let code = test_execute_core(false, root, config, settings, godot, options, Option.None, mut capture, to_stderr, false)
             CheckTestStageOutcome {
                 code: code,
                 status: capture.status,

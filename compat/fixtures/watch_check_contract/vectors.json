@@ -38,6 +38,13 @@
         "gd-tools.toml": "[lint]\nbogus = true\n",
         "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
       }
+    },
+    "lint_config_failing_test": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gdlintrc": "[invalid\n",
+        "test/test_fail.gd": "extends GdToolsTest\n\n\nfunc test_deliberate_failure() -> void:\n\tassert_true(false)\n"
+      }
     }
   },
   "vectors": [
@@ -119,6 +126,13 @@
       "argv": ["check", "-j", "0"]
     },
     {
+      "id": "check_jobs_attached_equals",
+      "group": "check_validation",
+      "description": "-j=2 is rejected by Click as a malformed short option value",
+      "fixture": "clean",
+      "argv": ["check", "-j=2"]
+    },
+    {
       "id": "check_missing_path",
       "group": "check_validation",
       "description": "Nonexistent positional path is rejected by Click exists=True",
@@ -187,6 +201,14 @@
       "description": "--fail-fast aggregate JSON report marks lint and test skipped",
       "fixture": "bad_fmt",
       "argv": ["check", "--fail-fast", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "check_lint_config_error_then_test_failed",
+      "group": "check_pipeline",
+      "description": "Invalid gdlint config error (2) followed by a failing test (1) keeps exit_code 2 without --fail-fast",
+      "fixture": "lint_config_failing_test",
+      "argv": ["check", "--report-format", "json"],
+      "oracle_mock_test": true
     },
     {
       "id": "check_all_skipped_gh",

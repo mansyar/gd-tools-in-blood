@@ -16,6 +16,15 @@ pub struct WatchTestResult {
     pub status: str
 }
 
+/// A discovered suite carries both its native name (class name or file stem,
+/// used by `NativeResultDetail.suite`) and its project path (used by watch
+/// selection). Upstream `_failed_suites` matches a failing test against either.
+@derive(Eq)
+pub struct WatchSuite {
+    pub name: str,
+    pub path: str
+}
+
 /// Minimal run result shape required by the watch loop.
 @derive(Eq)
 pub struct WatchRunResult {
@@ -30,6 +39,7 @@ pub enum WatchLoopAction {
     Quit,
     RunAll,
     RunSelection,
+    RunFailed,
     DiscoverChange
 }
 
@@ -40,8 +50,8 @@ pub struct WatchLoopState {
     pub coalescer: RunCoalescer,
     pub run_number: u64,
     pub changed: Vec<str>,
-    pub last_selection: Vec<str>,
-    pub failed_suites: Vec<str>,
+    pub last_selection: Vec<WatchSuite>,
+    pub failed_suites: Vec<WatchSuite>,
     pub quit: bool,
     pub terminal_setup_calls: u64,
     pub terminal_restore_calls: u64
@@ -73,27 +83,26 @@ priv fn watch_is_failed_status(status: str) -> bool {
 }
 
 /// Upstream `_failed_suites`: failing test suites, or all suites when the run
-/// itself failed/errored with no per-test failures.
-priv fn watch_failed_suites(suites: Vec<str>, result: WatchRunResult) -> Vec<str> {
-    let failed: Vec<str> = []
-    let s: u64 = 0
-    while s < suites.len() {
-        let t: u64 = 0
-        let matched = false
-        while t < result.tests.len() {
-            if result.tests[t].suite == suites[s] && watch_is_failed_status(result.tests[t].status) {
-                matched = true
-                break
-            }
-            t += 1
+/// itself failed/errored with no per-test failures. `WatchTestResult.suite` is
+/// `NativeResultDetail.suite` (a native suite name), so match it against either
+/// the discovered suite's name or its path.
+priv fn watch_failed_suites(suites: Vec<WatchSuite>, result: WatchRunResult) -> Vec<WatchSuite> {
+    let failed_names: Vec<str> = []
+    for case in result.tests {
+        if watch_is_failed_status(case.status) && !failed_names.contains(case.suite) {
+            failed_names.push(case.suite.clone())
         }
-        if matched {
-            failed.push(suites[s].clone())
-        }
-        s += 1
     }
-    if failed.len() > 0u64 {
-        return failed
+    if failed_names.len() > 0u64 {
+        let failed: Vec<WatchSuite> = []
+        for suite in suites.clone() {
+            if failed_names.contains(suite.name.clone()) || failed_names.contains(suite.path.clone()) {
+                failed.push(suite.clone())
+            }
+        }
+        if failed.len() > 0u64 {
+            return failed
+        }
     }
     if result.status == "failed" || result.status == "error" {
         return suites.clone()
@@ -104,7 +113,7 @@ priv fn watch_failed_suites(suites: Vec<str>, result: WatchRunResult) -> Vec<str
 /// Record a completed run: increment run number, remember selection and failures.
 priv fn watch_loop_record_run(
     move s: WatchLoopState,
-    selection: Vec<str>,
+    selection: Vec<WatchSuite>,
     result: WatchRunResult
 ) -> WatchLoopState {
     s.run_number += 1u64
@@ -117,7 +126,7 @@ priv fn watch_loop_record_run(
 /// Start a session: emit the keys hint when interactive, then run initial discovery.
 priv fn watch_loop_begin(
     move s: WatchLoopState,
-    suites: Vec<str>,
+    suites: Vec<WatchSuite>,
     result: WatchRunResult
 ) -> WatchLoopState {
     if s.interactive {
@@ -161,7 +170,7 @@ priv fn watch_loop_step(
                     .RunAll => return (s, WatchLoopAction.RunAll),
                     .RerunFailed => {
                         if s.failed_suites.len() > 0u64 {
-                            return (s, WatchLoopAction.RunSelection)
+                            return (s, WatchLoopAction.RunFailed)
                         }
                         s.output.push(WATCH_NO_FAILED_MESSAGE.clone())
                         return (s, WatchLoopAction.Step)
@@ -204,10 +213,13 @@ priv fn watch_loop_finish_change(
         return (s, WatchLoopAction.RunAll)
     }
     if change_selection_should_run(selection) {
-        let chosen: Vec<str> = []
+        let chosen: Vec<WatchSuite> = []
         let k: u64 = 0
         while k < selection.selected.len() {
-            chosen.push(selection.selected[k].path.clone())
+            chosen.push(WatchSuite {
+                name: selection.selected[k].name.clone(),
+                path: selection.selected[k].path.clone()
+            })
             k += 1
         }
         s.last_selection = chosen

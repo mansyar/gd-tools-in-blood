@@ -173,11 +173,30 @@ priv fn watch_discover_suites(
     }
 }
 
-/// Suite paths for the deterministic watch loop's `last_selection` / `failed_suites`.
+/// Suite names and paths for the deterministic watch loop's `last_selection`
+/// and `failed_suites` (upstream `_failed_suites` matches either).
+priv fn watch_suite_entries(suites: Vec<DiscoveredSuite>) -> Vec<WatchSuite> {
+    let entries: Vec<WatchSuite> = []
+    for suite in suites.clone() {
+        entries.push(WatchSuite { name: suite.name.clone(), path: suite.path.clone() })
+    }
+    entries
+}
+
+/// Suite paths for `watch_run_selection` and resolution back to discovered suites.
 priv fn watch_suite_paths(suites: Vec<DiscoveredSuite>) -> Vec<str> {
     let paths: Vec<str> = []
     for suite in suites.clone() {
         paths.push(suite.path.clone())
+    }
+    paths
+}
+
+/// Extract the paths from watch-loop suite entries.
+priv fn watch_entry_paths(entries: Vec<WatchSuite>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for entry in entries.clone() {
+        paths.push(entry.path.clone())
     }
     paths
 }
@@ -211,7 +230,7 @@ priv fn watch_execute_run(
     let _ = write_stdout("${WATCH_CLEAR_SEQUENCE}${watch_banner(watched.len())}\n")
     let run_settings = settings_with_seed(settings, session_seed)
     let run_options = watch_options_for_run(options, suite_filter, session_seed, settings.random_order)
-    let outcome = test_execute_with_paths(false, root, config, run_settings, godot, run_options, suite_paths)
+    let outcome = test_execute_with_paths(false, root, config, run_settings, godot, run_options, suite_paths, true)
     watch_run_result_from_outcome(outcome)
 }
 
@@ -241,8 +260,9 @@ priv fn watch_run_all(
 ) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let discovered = watch_discover_suites(root, config, settings, options)
     let all_paths = watch_suite_paths(discovered.clone())
+    let selection = watch_suite_entries(discovered.clone())
     let result = watch_execute_run(root, config, settings, godot, options, session_seed, discovered, all_paths.clone())
-    let next = watch_loop_record_run(move state, all_paths, result)
+    let next = watch_loop_record_run(move state, selection, result)
     watch_loop_flush_output(move next)
 }
 
@@ -258,14 +278,39 @@ priv fn watch_run_selection_step(
 ) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let all = watch_discover_suites(root, config, settings, options)
     let all_paths = watch_suite_paths(all.clone())
-    let selected = watch_suites_for_paths(root, config, settings, options, state.last_selection)
+    let selected = watch_suites_for_paths(root, config, settings, options, watch_entry_paths(state.last_selection))
     let chosen = if selected.len() > 0u64 {
         selected
     } else {
         all.clone()
     }
     let result = watch_execute_run(root, config, settings, godot, options, session_seed, chosen.clone(), all_paths.clone())
-    let next = watch_loop_record_run(move state, watch_suite_paths(chosen), result)
+    let next = watch_loop_record_run(move state, watch_suite_entries(chosen), result)
+    watch_loop_flush_output(move next)
+}
+
+/// Run the failed-suite selection requested by the `f` hotkey. Upstream
+/// `dispatch_watch_key` calls `run(failed_suites)`, so the failed suites become
+/// `last_selection` for a subsequent `r`/Enter rerun.
+priv fn watch_run_failed(
+    move state: WatchLoopState,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    session_seed: Option<i64>
+) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let all = watch_discover_suites(root, config, settings, options)
+    let all_paths = watch_suite_paths(all.clone())
+    let selected = watch_suites_for_paths(root, config, settings, options, watch_entry_paths(state.failed_suites))
+    let chosen = if selected.len() > 0u64 {
+        selected
+    } else {
+        all.clone()
+    }
+    let result = watch_execute_run(root, config, settings, godot, options, session_seed, chosen.clone(), all_paths.clone())
+    let next = watch_loop_record_run(move state, watch_suite_entries(chosen), result)
     watch_loop_flush_output(move next)
 }
 
@@ -309,8 +354,9 @@ priv fn run_watch_mode(
     let snapshot = watch_session_snapshot(root)
     let initial = watch_discover_suites(root, config, settings, options)
     let initial_paths = watch_suite_paths(initial.clone())
+    let initial_entries = watch_suite_entries(initial.clone())
     let initial_result = watch_execute_run(root, config, settings, godot, options, session_seed, initial, initial_paths.clone())
-    let state = watch_loop_flush_output(move watch_loop_begin(move state, initial_paths, initial_result))
+    let state = watch_loop_flush_output(move watch_loop_begin(move state, initial_entries, initial_result))
     state = state
     let quit = false
     while !quit {
@@ -329,13 +375,14 @@ priv fn run_watch_mode(
         let next_snapshot = watch_session_snapshot(root)
         let events = watch_snapshot_events(root, snapshot, next_snapshot.clone())
         snapshot = next_snapshot
-        let event: Option<FileEvent> = if events.len() > 0u64 {
-            Option.Some(events[0].clone())
-        } else {
-            Option.None
-        }
         let now = std.sys.Clock.now().to_f64() / 1000000000.0
-        let (next_state, action) = watch_loop_step(move state, now, key, event)
+        // Feed every event in the batch before the tick that evaluates the
+        // debounce window so multi-file edits select all dependent suites.
+        for event in events {
+            let (next_state, _) = watch_loop_step(move state, now, Option.None, Option.Some(event.clone()))
+            state = next_state
+        }
+        let (next_state, action) = watch_loop_step(move state, now, key, Option.None)
         state = next_state
         match action {
             .Quit => quit = true,
@@ -344,6 +391,9 @@ priv fn run_watch_mode(
             },
             .RunSelection => {
                 state = watch_run_selection_step(move state, root, config, settings, godot, options, session_seed)
+            },
+            .RunFailed => {
+                state = watch_run_failed(move state, root, config, settings, godot, options, session_seed)
             },
             .DiscoverChange => {
                 let discovered = watch_discover_suites(root, config, settings, options)

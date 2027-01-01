@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import pty
+import select
 import shutil
 import signal
 import subprocess
@@ -247,9 +249,87 @@ def init_git_repo(project: Path) -> None:
     subprocess.run([*git, "commit", "-qm", "fixture"], cwd=project, check=True)
 
 
-def run_native_watch(binary: Path, project: Path, extra_args: list[str], timeout: float = 90.0):
+def godot_binary() -> str | None:
+    """Resolve the Godot binary used for live native watch regressions."""
+    candidate = os.environ.get("GODOT_BIN")
+    if candidate and Path(candidate).is_file():
+        return candidate
+    default = "/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64"
+    return default if Path(default).is_file() else None
+
+
+def run_native_watch_interactive(
+    binary: Path,
+    project: Path,
+    extra_args: list[str],
+    keys: bytes,
+    wait_for: bytes,
+    *,
+    on_ready=None,
+    timeout: float = 90.0,
+    env: dict[str, str] | None = None,
+):
+    """Drive a native `--watch` session on a PTY so `f`/`r`/`q` hotkeys work."""
+    env = native_env() if env is None else env.copy()
+    env.pop("CI", None)
+    master, slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            [str(binary), "test", "--watch", *extra_args],
+            cwd=project,
+            env=env,
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        os.close(slave)
+        slave = -1
+        stdout_bytes = b""
+        sent = False
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and proc.poll() is None:
+            ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+            if not ready:
+                continue
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            stdout_bytes += chunk
+            if not sent and wait_for in stdout_bytes:
+                sent = True
+                if on_ready is not None:
+                    on_ready()
+                time.sleep(0.2)
+                os.write(master, keys)
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+        try:
+            rest_out, stderr_bytes = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            rest_out, stderr_bytes = proc.communicate()
+        return (
+            proc.returncode,
+            (stdout_bytes + rest_out).decode("utf-8", "replace"),
+            stderr_bytes.decode("utf-8", "replace"),
+        )
+    finally:
+        if slave != -1:
+            os.close(slave)
+        os.close(master)
+
+
+def run_native_watch(
+    binary: Path,
+    project: Path,
+    extra_args: list[str],
+    *,
+    on_ready=None,
+    timeout: float = 90.0,
+    env: dict[str, str] | None = None,
+):
     """Launch a native --watch process, wait for its first run, then stop it."""
-    env = native_env()
+    env = native_env() if env is None else env.copy()
     env.pop("CI", None)
     proc = subprocess.Popen(
         [str(binary), "test", "--watch", *extra_args],
@@ -261,6 +341,7 @@ def run_native_watch(binary: Path, project: Path, extra_args: list[str], timeout
     try:
         deadline = time.monotonic() + timeout
         stdout_bytes = b""
+        ready_called = [False]
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 rest_out, stderr_bytes = proc.communicate()
@@ -273,7 +354,13 @@ def run_native_watch(binary: Path, project: Path, extra_args: list[str], timeout
                 if not chunk:
                     break
                 stdout_bytes += chunk
-                if b"Run 1: " in stdout_bytes:
+                if on_ready is not None:
+                    if b"Run 2: " in stdout_bytes:
+                        break
+                    if b"Run 1: " in stdout_bytes and not ready_called[0]:
+                        ready_called[0] = True
+                        on_ready()
+                elif b"Run 1: " in stdout_bytes:
                     break
         if proc.poll() is None:
             proc.send_signal(signal.SIGINT)
@@ -361,6 +448,131 @@ class WatchSessionAdditiveTests(unittest.TestCase):
             )
             self.assertEqual(no_change.returncode, 0, no_change.stderr)
             self.assertIn("--changed: no changes detected (working tree vs HEAD); nothing to run.", no_change.stdout)
+
+    @unittest.skipUnless(native_compare_enabled(), "set GDTOOLS_NATIVE_COMPARE=1 with a built binary")
+    @unittest.skipUnless(godot_binary(), "Godot binary required for live watch regressions")
+    def test_native_watch_f_hotkey_reruns_only_failing_suite(self) -> None:
+        """F1: native class-name details must resolve `f` to the failing `res://` suite."""
+        binary = native_binary()
+        assert binary is not None
+        env = native_env()
+        env["GODOT_BIN"] = godot_binary()
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+            project = copy_fixture(Path(temp))
+            beta = project / "test/test_beta.gd"
+            beta.write_text(
+                'extends GdToolsTest\n\nclass_name WatchSessionBetaTest\n\n\n'
+                'func test_beta_passes() -> void:\n\tassert_true(false)\n',
+                encoding="utf-8",
+            )
+            code, stdout, stderr = run_native_watch_interactive(
+                binary, project, [], b"fq", b"Run 1: ", env=env
+            )
+        self.assertEqual(code, 0, f"stdout={stdout!r} stderr={stderr!r}")
+        run_lines = [line for line in stdout.splitlines() if line.startswith("Run ")]
+        self.assertIn("Run 1: failed (2 tests)", run_lines, stdout)
+        # Upstream `dispatch_watch_key` reruns `failed_suites`, i.e. beta only.
+        self.assertIn("Run 2: failed (1 tests)", run_lines, stdout)
+        self.assertNotIn("Run 2: failed (2 tests)", run_lines, stdout)
+        self.assertEqual(stdout.count("WatchSessionBetaTest.test_beta_passes"), 2, stdout)
+
+    @unittest.skipUnless(native_compare_enabled(), "set GDTOOLS_NATIVE_COMPARE=1 with a built binary")
+    @unittest.skipUnless(godot_binary(), "Godot binary required for live watch regressions")
+    def test_native_watch_multi_file_change_in_one_tick_reruns_both_suites(self) -> None:
+        """F3: every event in a single snapshot batch feeds the watch loop."""
+        binary = native_binary()
+        assert binary is not None
+        env = native_env()
+        env["GODOT_BIN"] = godot_binary()
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+            project = copy_fixture(Path(temp))
+            alpha_helper = project / "src/alpha_helper.gd"
+            beta_helper = project / "src/beta_helper.gd"
+            alpha_helper.write_text("extends Node\n\nconst VALUE = 1\n", encoding="utf-8")
+            beta_helper.write_text("extends Node\n\nconst VALUE = 1\n", encoding="utf-8")
+            (project / "test/test_alpha.gd").write_text(
+                'extends GdToolsTest\n\nclass_name WatchSessionAlphaTest\n\n'
+                'const Helper = preload("res://src/alpha_helper.gd")\n\n\n'
+                "func test_alpha_passes() -> void:\n\tassert_true(true)\n",
+                encoding="utf-8",
+            )
+            (project / "test/test_beta.gd").write_text(
+                'extends GdToolsTest\n\nclass_name WatchSessionBetaTest\n\n'
+                'const Helper = preload("res://src/beta_helper.gd")\n\n\n'
+                "func test_beta_passes() -> void:\n\tassert_true(true)\n",
+                encoding="utf-8",
+            )
+
+            def edit_both_helpers() -> None:
+                alpha_helper.write_text("extends Node\n\nconst VALUE = 2\n", encoding="utf-8")
+                beta_helper.write_text("extends Node\n\nconst VALUE = 2\n", encoding="utf-8")
+
+            code, stdout, stderr = run_native_watch(
+                binary, project, [], on_ready=edit_both_helpers, env=env
+            )
+        self.assertEqual(code, 0, f"stdout={stdout!r} stderr={stderr!r}")
+        run_lines = [line for line in stdout.splitlines() if line.startswith("Run ")]
+        self.assertIn("Run 1: passed (2 tests)", run_lines, stdout)
+        # With both helpers changed in the same 0.1s tick, both dependent suites
+        # must be selected; consuming only events[0] would rerun just one suite.
+        self.assertIn("Run 2: passed (2 tests)", run_lines, stdout)
+        self.assertNotIn("Run 3: passed (2 tests)", run_lines, stdout)
+        self.assertNotIn("No suite mapped", stdout)
+        self.assertNotIn("Ignoring non-runtime change", stdout)
+
+    @unittest.skipUnless(native_compare_enabled(), "set GDTOOLS_NATIVE_COMPARE=1 with a built binary")
+    @unittest.skipUnless(godot_binary(), "Godot binary required for live watch regressions")
+    def test_native_watch_infrastructure_error_goes_to_stdout(self) -> None:
+        """F4: watch-session infrastructure errors print to stdout like upstream."""
+        binary = native_binary()
+        assert binary is not None
+        godot = godot_binary()
+        assert godot is not None
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+            base = Path(temp)
+            project = copy_fixture(base)
+            disable = base / "disable_godot"
+            wrapper = base / "fake_godot.sh"
+            wrapper.write_text(
+                "#!/bin/sh\n"
+                f'if [ -f "{disable}" ]; then\n'
+                '  echo "simulated Godot launch failure" >&2\n'
+                "  exit 1\n"
+                "fi\n"
+                f'exec "{godot}" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            config = project / "gd-tools.toml"
+            config.write_text(
+                config.read_text(encoding="utf-8")
+                + f'\n[godot]\nbinary = "{wrapper}"\n',
+                encoding="utf-8",
+            )
+
+            def disable_godot() -> None:
+                disable.write_text("1", encoding="utf-8")
+
+            code, stdout, stderr = run_native_watch_interactive(
+                binary,
+                project,
+                [],
+                b"rq",
+                b"Run 1: ",
+                on_ready=disable_godot,
+            )
+        self.assertEqual(code, 0, f"stdout={stdout!r} stderr={stderr!r}")
+        run_lines = [line for line in stdout.splitlines() if line.startswith("Run ")]
+        error_lines = [line for line in stdout.splitlines() if line.startswith("Error:")]
+        self.assertIn("Run 1: passed (2 tests)", run_lines, stdout)
+        self.assertTrue(
+            any(line.startswith("Run 2: error ") for line in run_lines), stdout
+        )
+        self.assertTrue(
+            any("simulated Godot launch failure" in line for line in error_lines),
+            stdout,
+        )
+        self.assertEqual(stderr, "", stderr)
 
 
 if __name__ == "__main__":
