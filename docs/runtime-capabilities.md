@@ -45,9 +45,9 @@ Meaning for downstream tracks:
 - **RM-6 (lossless GDScript parser):** proceed. Pure-Blood data, filesystem,
   path, CLI, and diagnostic primitives are sufficient for the parser slice; no
   watch, YAML, or asset dependency is required.
-- **Watch (future RM-11):** proceed with `pkg/watch` (pinned in
-  `blood/package.lock`) after adding the workspace grant and `ffi: Ffi {}`
-  manifest declaration. Bounded Linux probes passed for recursive
+- **Watch (RM-11, delivered):** `pkg/watch` (pinned in `blood/package.lock`)
+  was granted with `ffi: Ffi {}` in `blood/packages/gdtools/package.blood`.
+  Bounded Linux probes passed for recursive
   create/modify/delete/rename events, coalescing/debounce, ignored paths, and
   clean shutdown with verified TempDir cleanup. Revalidate on Windows in RM-18;
   Linux evidence does not imply Windows behavior.

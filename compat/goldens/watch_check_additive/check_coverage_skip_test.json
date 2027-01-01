@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "check",
+    "--coverage",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "<TEMP_DIR>/work/a.gd:5:6: unused-variable: unused variable 'x'  [ERROR]\n\n1 errors, 0 warnings, 2 files checked\n[OK] format: passed\n[FAIL] lint: failed\ntest: skipped (--skip-test)\n[FAIL] Check failed: lint.\n"
+  },
+  "description": "--coverage forwarded with test skipped leaves all ran stages intact",
+  "fixture": "clean",
+  "group": "check_pipeline",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_coverage_skip_test"
+}

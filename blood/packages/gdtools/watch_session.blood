@@ -1,0 +1,433 @@
+namespace gdtools;
+
+// Live `gdtools test --watch` session (FR-10, AC-8, NFR-5).
+//
+// The pure helpers here are unit-tested in `test_command_tests.blood`; the live
+// loop reuses the deterministic `watch_loop` state machine and the native
+// `test_execute_core` pipeline so forwarded execution flags and report output
+// are identical to a one-shot `gdtools test` run.
+
+/// Upstream `WATCH_BANNER` text.
+pub const WATCH_BANNER: str = "Watching {count} files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun."
+
+/// ANSI clear sequence used by upstream `click.clear()` before each run.
+pub const WATCH_CLEAR_SEQUENCE: str = "\x1b[2J\x1b[H"
+
+/// Format the upstream watch banner with the current watched-file count.
+priv fn watch_banner(count: u64) -> str {
+    std.text.replace(WATCH_BANNER, "{count}", "${count}")
+}
+
+/// Map an upstream native detail status onto `_STATUS_MAP`.
+priv fn watch_status_from_detail(status: str) -> str {
+    if status == "pass" {
+        return "passed"
+    }
+    if status == "fail" {
+        return "failed"
+    }
+    if status == "skip" {
+        return "skipped"
+    }
+    status.clone()
+}
+
+/// Build the `WatchRunResult` consumed by the watch loop from a native run.
+priv fn watch_run_result_from_outcome(outcome: TestRunOutcome) -> WatchRunResult {
+    let tests: Vec<WatchTestResult> = []
+    for detail in outcome.details {
+        tests.push(WatchTestResult {
+            suite: detail.suite.clone(),
+            status: watch_status_from_detail(detail.status)
+        })
+    }
+    WatchRunResult { status: outcome.status.clone(), tests: tests }
+}
+
+/// Upstream `set_data_payload({**_error_payload("watch"), "watch": True})`.
+priv fn watch_json_payload() -> str {
+    let data = "{\"status\": \"watch\", \"total\": 0, \"passed\": 0, \"failed\": 0, \"skipped\": 0, \"duration\": 0.0, \"failures\": [], \"watch\": true}"
+    "${serialize_envelope(build_envelope("test", 0, data, [], []))}\n"
+}
+
+/// Compute `suite_filter` and `suite_paths` exactly as upstream `runner(suites)`:
+/// a single selected suite uses its name, multiple suites use exact paths, a
+/// full run leaves both unset (aside from the original `--suite` filter).
+priv fn watch_run_selection(
+    selection: Vec<DiscoveredSuite>,
+    all_paths: Vec<str>,
+    base_suite: Option<str>
+) -> (Option<str>, Option<Vec<str>>) {
+    let chosen: Vec<str> = []
+    for suite in selection.clone() {
+        chosen.push(suite.path.clone())
+    }
+    let is_full = chosen.len() > 0u64 && chosen.len() == all_paths.len()
+    if is_full {
+        return (base_suite.clone(), Option.None)
+    }
+    if selection.len() == 1u64 {
+        return (Option.Some(selection[0].name.clone()), Option.None)
+    }
+    (Option.None, Option.Some(chosen))
+}
+
+/// Derive per-run options from the session options, pinning the session seed
+/// and forwarding every execution flag into `test_execute_core`.
+priv fn watch_options_for_run(
+    options: TestCommandOptions,
+    suite: Option<str>,
+    seed: Option<i64>,
+    random_order: bool
+) -> TestCommandOptions {
+    TestCommandOptions {
+        paths: [],
+        runtime: options.clone().runtime,
+        suite: suite.clone(),
+        tests: options.clone().tests,
+        tags: options.clone().tags,
+        test_timeout: options.clone().test_timeout,
+        timeout: options.clone().timeout,
+        junit_xml: options.clone().junit_xml,
+        no_exit_code: options.clone().no_exit_code,
+        parallel: options.clone().parallel,
+        durations: options.clone().durations,
+        no_cache: options.clone().no_cache,
+        exitfirst: options.clone().exitfirst,
+        strict_orphans: options.clone().strict_orphans,
+        isolate: options.clone().isolate,
+        compact: options.clone().compact,
+        shard: Option.None,
+        watch: false,
+        random_order: Option.Some(random_order),
+        seed: seed,
+        snapshot_check: options.clone().snapshot_check,
+        snapshot_update: options.clone().snapshot_update,
+        coverage: options.clone().coverage,
+        min_coverage: options.clone().min_coverage,
+        min_branch: options.clone().min_branch,
+        show_uncovered: options.clone().show_uncovered,
+        no_coverage_cache: options.clone().no_coverage_cache,
+        changed: false,
+        base: Option.None,
+        project: options.clone().project,
+        verbose: options.clone().verbose,
+        quiet: options.clone().quiet,
+        root_json: false
+    }
+}
+
+/// Collect `(path|mtime_ns|len)` signatures for watched files so polling
+/// can detect atomic-save moves and re-resolve watched files each snapshot.
+priv fn watch_session_snapshot(root: str) -> Vec<str>
+    needs { std.sys.Fs }
+{
+    let files = resolve_watched_files(root)
+    let entries: Vec<str> = []
+    for path in files {
+        let stat = try {
+            std.sys.Fs.lstat(path)?
+        } catch {
+            std.sys.IoError { .. } => continue
+        }
+        entries.push("${path}|${stat.modified.ns}|${stat.len}")
+    }
+    entries
+}
+
+/// Derive synthetic file events from consecutive watched-file snapshots.
+priv fn watch_snapshot_events(root: str, previous: Vec<str>, current: Vec<str>) -> Vec<FileEvent> {
+    let events: Vec<FileEvent> = []
+    for entry in current {
+        if !previous.contains(entry) {
+            let parts = std.text.split(entry, "|")
+            if parts.len() > 0u64 {
+                let relative = watch_relative_posix(root, parts[0]) ?? parts[0].clone()
+                events.push(file_event(relative, "modified"))
+            }
+        }
+    }
+    events
+}
+
+/// Discover suites for a watch snapshot, degrading discovery failures to an
+/// empty list so a transient parse error never terminates the session.
+priv fn watch_discover_suites(
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    options: TestCommandOptions
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs } {
+    let inputs = effective_test_inputs(options.paths, config.r#test.test_dirs)
+    let discovery = discovery_options(
+        options.suite,
+        test_test_selector(options),
+        settings.tags,
+        settings.test_timeout_seconds,
+        settings.retries
+    )
+    try {
+        discover_native_suites(root, inputs, discovery)?
+    } catch {
+        ConfigError.Message(message) => []
+    }
+}
+
+/// Suite names and paths for the deterministic watch loop's `last_selection`
+/// and `failed_suites` (upstream `_failed_suites` matches either).
+priv fn watch_suite_entries(suites: Vec<DiscoveredSuite>) -> Vec<WatchSuite> {
+    let entries: Vec<WatchSuite> = []
+    for suite in suites.clone() {
+        entries.push(WatchSuite { name: suite.name.clone(), path: suite.path.clone() })
+    }
+    entries
+}
+
+/// Suite paths for `watch_run_selection` and resolution back to discovered suites.
+priv fn watch_suite_paths(suites: Vec<DiscoveredSuite>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for suite in suites.clone() {
+        paths.push(suite.path.clone())
+    }
+    paths
+}
+
+/// Extract the paths from watch-loop suite entries.
+priv fn watch_entry_paths(entries: Vec<WatchSuite>) -> Vec<str> {
+    let paths: Vec<str> = []
+    for entry in entries.clone() {
+        paths.push(entry.path.clone())
+    }
+    paths
+}
+
+/// Resolve `last_selection` suite paths back into discovered suites.
+priv fn watch_suites_for_paths(root: str, config: GdToolsConfig, settings: EffectiveTestSettings, options: TestCommandOptions, paths: Vec<str>) -> Vec<DiscoveredSuite> needs { std.sys.Fs } {
+    let discovered = watch_discover_suites(root, config, settings, options)
+    let chosen: Vec<DiscoveredSuite> = []
+    for suite in discovered {
+        if paths.contains(suite.path) {
+            chosen.push(suite.clone())
+        }
+    }
+    chosen
+}
+
+/// Execute one watch run through the native pipeline, forwarding all session
+/// flags and preserving the session seed for random order (AC-8).
+priv fn watch_execute_run(
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    session_seed: Option<i64>,
+    selection: Vec<DiscoveredSuite>,
+    all_paths: Vec<str>
+) -> WatchRunResult needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let (suite_filter, suite_paths) = watch_run_selection(selection, all_paths, options.suite)
+    let watched = resolve_watched_files(root)
+    let _ = write_stdout("${WATCH_CLEAR_SEQUENCE}${watch_banner(watched.len())}\n")
+    let run_settings = settings_with_seed(settings, session_seed)
+    let run_options = watch_options_for_run(options, suite_filter, session_seed, settings.random_order)
+    let outcome = test_execute_with_paths(false, root, config, run_settings, godot, run_options, suite_paths, true)
+    watch_run_result_from_outcome(outcome)
+}
+
+/// True when a Ctrl+C / SIGTERM arrived on the session's signal watcher;
+/// never raises on signal errors (NFR-2).
+priv fn watch_signal_quit(watcher: std.sys.SignalWatcher) -> bool needs { std.sys.Signals } {
+    let seen = try {
+        match std.sys.Signals.try_recv(watcher)? {
+            .Some(_) => true,
+            .None => false
+        }
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    seen
+}
+
+/// Run a full-suite watch iteration and record its result.
+priv fn watch_run_all(
+    move state: WatchLoopState,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    session_seed: Option<i64>
+) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let discovered = watch_discover_suites(root, config, settings, options)
+    let all_paths = watch_suite_paths(discovered.clone())
+    let selection = watch_suite_entries(discovered.clone())
+    let result = watch_execute_run(root, config, settings, godot, options, session_seed, discovered, all_paths.clone())
+    let next = watch_loop_record_run(move state, selection, result)
+    watch_loop_flush_output(move next)
+}
+
+/// Run the current watch selection and record its result.
+priv fn watch_run_selection_step(
+    move state: WatchLoopState,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    session_seed: Option<i64>
+) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let all = watch_discover_suites(root, config, settings, options)
+    let all_paths = watch_suite_paths(all.clone())
+    let selected = watch_suites_for_paths(root, config, settings, options, watch_entry_paths(state.last_selection))
+    let chosen = if selected.len() > 0u64 {
+        selected
+    } else {
+        all.clone()
+    }
+    let result = watch_execute_run(root, config, settings, godot, options, session_seed, chosen.clone(), all_paths.clone())
+    let next = watch_loop_record_run(move state, watch_suite_entries(chosen), result)
+    watch_loop_flush_output(move next)
+}
+
+/// Run the failed-suite selection requested by the `f` hotkey. Upstream
+/// `dispatch_watch_key` calls `run(failed_suites)`, so the failed suites become
+/// `last_selection` for a subsequent `r`/Enter rerun.
+priv fn watch_run_failed(
+    move state: WatchLoopState,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    session_seed: Option<i64>
+) -> WatchLoopState needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let all = watch_discover_suites(root, config, settings, options)
+    let all_paths = watch_suite_paths(all.clone())
+    let selected = watch_suites_for_paths(root, config, settings, options, watch_entry_paths(state.failed_suites))
+    let chosen = if selected.len() > 0u64 {
+        selected
+    } else {
+        all.clone()
+    }
+    let result = watch_execute_run(root, config, settings, godot, options, session_seed, chosen.clone(), all_paths.clone())
+    let next = watch_loop_record_run(move state, watch_suite_entries(chosen), result)
+    watch_loop_flush_output(move next)
+}
+
+/// Start `gdtools test --watch` after `test_setup` has validated config, flags,
+/// Godot support and the coverage addon gate (FR-10, AC-8).
+priv fn run_watch_mode(
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    root_json: bool
+) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    if !godot.is_valid {
+        let message = unsupported_godot_message(godot.version)
+        test_error_line(message)
+        if root_json {
+            let entry = envelope_error(godot_error_code(), message, Option.None)
+            write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), entry))
+        }
+        return 2
+    }
+    if root_json {
+        let _ = write_stdout(watch_json_payload())
+    }
+    let watched = resolve_watched_files(root)
+    let _ = write_stdout("${watch_banner(watched.len())}\n")
+    let interactive = watch_is_interactive()
+    let restore: Option<std.sys.TtyMode> = if interactive { watch_terminal_setup() } else { Option.None }
+    let session_seed: Option<i64> = if settings.random_order {
+        Option.Some(native_resolve_seed(settings.seed))
+    } else {
+        Option.None
+    }
+    let signals: Option<std.sys.SignalWatcher> = try {
+        Option.Some(std.sys.Signals.open(process_interrupt_signals())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None
+    }
+    let state = watch_loop_new(interactive)
+    let snapshot = watch_session_snapshot(root)
+    let initial = watch_discover_suites(root, config, settings, options)
+    let initial_paths = watch_suite_paths(initial.clone())
+    let initial_entries = watch_suite_entries(initial.clone())
+    let initial_result = watch_execute_run(root, config, settings, godot, options, session_seed, initial, initial_paths.clone())
+    let state = watch_loop_flush_output(move watch_loop_begin(move state, initial_entries, initial_result))
+    state = state
+    let quit = false
+    while !quit {
+        let signal_quit = if signals is .Some(watcher) {
+            watch_signal_quit(watcher)
+        } else {
+            false
+        }
+        if signal_quit {
+            quit = true
+            break
+        }
+        let key: Option<str> = if state.interactive { watch_read_key() } else { Option.None }
+        // Re-resolve watched files on every snapshot (AC-8).
+        process_sleep_ms(WATCH_POLL_TICK_MS)
+        let next_snapshot = watch_session_snapshot(root)
+        let events = watch_snapshot_events(root, snapshot, next_snapshot.clone())
+        snapshot = next_snapshot
+        let now = std.sys.Clock.now().to_f64() / 1000000000.0
+        // Feed every event in the batch before the tick that evaluates the
+        // debounce window so multi-file edits select all dependent suites.
+        for event in events {
+            let (next_state, _) = watch_loop_step(move state, now, Option.None, Option.Some(event.clone()))
+            state = next_state
+        }
+        let (next_state, action) = watch_loop_step(move state, now, key, Option.None)
+        state = next_state
+        match action {
+            .Quit => quit = true,
+            .RunAll => {
+                state = watch_run_all(move state, root, config, settings, godot, options, session_seed)
+            },
+            .RunSelection => {
+                state = watch_run_selection_step(move state, root, config, settings, godot, options, session_seed)
+            },
+            .RunFailed => {
+                state = watch_run_failed(move state, root, config, settings, godot, options, session_seed)
+            },
+            .DiscoverChange => {
+                let discovered = watch_discover_suites(root, config, settings, options)
+                let selection = select_for_changes(state.changed, root, discovered.clone(), Option.Some(build_dependency_graph(root)))
+                let (after_change, follow) = watch_loop_finish_change(move state, selection)
+                state = watch_loop_flush_output(move after_change)
+                match follow {
+                    .RunAll => {
+                        state = watch_run_all(move state, root, config, settings, godot, options, session_seed)
+                    },
+                    .RunSelection => {
+                        state = watch_run_selection_step(move state, root, config, settings, godot, options, session_seed)
+                    },
+                    _ => ()
+                }
+            },
+            .Step => {
+                state = watch_loop_flush_output(move state)
+            }
+        }
+    }
+    if restore is .Some(mode) {
+        watch_terminal_restore(mode)
+    }
+    match move signals {
+        .Some(watcher) => {
+            let _ = try {
+                std.sys.SignalWatcher.close(move watcher)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+        },
+        .None => ()
+    }
+    watch_loop_end(mut state).to_u8()
+}

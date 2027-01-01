@@ -19,11 +19,14 @@ caches, fail-fast, durations, compact output, and strict-orphan controls) and
 RM-9b selection, ordering, snapshot, and artifact parity (`--shard`,
 `--random-order`/`--no-random-order`, `--seed`, `--snapshot-check`,
 `--snapshot-update`, `[test]` config fallback, seeded replay, and
-`artifacts.json` publication) and RM-10 coverage planning, runtime collection,
+`artifacts.json` publication), RM-10 coverage planning, runtime collection,
 and reporting (`--coverage`, `--min`, `--min-branch`, `--show-uncovered`,
 `[coverage]` config, and the `coverage` command group; see
-[`native-coverage.md`](native-coverage.md)). The broader deferred surface is
-listed under [Deferred surface](#deferred-surface).
+[`native-coverage.md`](native-coverage.md)), and the RM-11 `--watch`,
+`--changed`, and `--base` selection modes and the combined `check` command
+(documented in [`native-watch-and-check.md`](native-watch-and-check.md)).
+The broader deferred surface is listed under
+[Deferred surface](#deferred-surface).
 
 ## Synopsis
 
@@ -85,6 +88,25 @@ Options:
                                   implies the flag. Omit to generate a fresh
                                   seed per run. Replay a reported seed to
                                   reproduce its order.  [x>=0]
+  --watch                         Watch .gd, .tscn, .tres and project.godot
+                                  files (including atomic-save moves) and
+                                  re-run the dependency-graph selected
+                                  affected suites on change; interactive TTY
+                                  keys: a=run all, f=failed, r/Enter=rerun
+                                  last, q=quit (native runtime only).
+  --changed                       Run only suites selected from git-changed
+                                  files (uncommitted vs HEAD) through the
+                                  static GDScript/scene/resource dependency
+                                  graph: editing a helper, scene, or .tres
+                                  resource runs every transitively dependent
+                                  suite. Root global config (project.godot,
+                                  gd-tools.toml) runs all suites; non-runtime
+                                  changes are ignored, and a genuinely
+                                  unmapped runtime file falls back to the full
+                                  suite.
+  --base TEXT                     With --changed: diff from merge-base of this
+                                  ref and HEAD instead of the working tree
+                                  (for CI on pull requests).
   --help                          Show this message and exit.
 ```
 
@@ -127,6 +149,9 @@ the configured `test.test_dirs` (default `["test", "tests"]`). A single
 | `--shard K/N` | Run only shard K of N suites. | Plan-order suite `i` maps to shard `(i % N) + 1`, selected before random ordering and batching. Exact `_validate_shard` errors; mutually exclusive with `--watch`. |
 | `--random-order` / `--no-random-order` | Shuffle suites and each suite's test methods. | Enabled by flag, `test.random_order`, or an effective seed; explicit `--no-random-order` overrides a configured/explicit seed. Prints `Random order: seed <seed> (replay with --seed <seed>)` (stderr under root `--json`). |
 | `--seed INTEGER RANGE` | Shuffle seed (`[x>=0]`); passing it implies `--random-order`. | CLI else `test.seed` (`is not None`, so `0` is legal); a random 31-bit seed is generated when unset. Effective seed is recorded in `artifacts.json`. |
+| `--watch` | Watch `.gd`, `.tscn`, `.tres`, and root `project.godot` for changes and re-run affected suites. | Interactive dev loop; rejected with `CI=true` or path arguments. Re-runs are coalesced with a 0.5 s debounce and dependency-graph selection; TTY keys `a`, `f`, `r`/Enter, `q` work on a real interactive TTY. See [`native-watch-and-check.md`](native-watch-and-check.md). |
+| `--changed` | Run only suites transitively affected by git-changed files. | Uncommitted changes vs `HEAD` by default, or `--base <ref>` for a merge-base diff; global config changes or unmapped runtime files fall back to all suites. Propagated by `check --changed`. |
+| `--base TEXT` | Name a git ref whose merge-base with `HEAD` is the diff source. | Requires `--changed`; rejects unknown refs with `Unknown base ref '<ref>': --base must name an existing git ref (branch, tag, or commit).`. |
 | `--help` | Print the `test` help and exit 0. | `-h` is not accepted (unknown option, exit 2). |
 
 Long options accept `=` (`--suite=MySuite`, `--parallel=8`,
@@ -136,25 +161,36 @@ Long options accept `=` (`--suite=MySuite`, `--parallel=8`,
 
 ### Usage and config errors (exit 2)
 
-- Unknown options — including every deferred RM-11 flag (see
-  [Deferred surface](#deferred-surface)) — are rejected as unknown options with
-  exact Click wording:
-  `Error: No such option '--base'.` for deferred long forms and
-  `Error: No such option '-z'.` for unknown short forms. Deferred flags are
-  never silently accepted.
-- RM-9b value and mutual-exclusion validation (exit 2, `Error: ` prefix, first
-  violation wins):
+- Unknown options are rejected as unknown options with exact Click wording:
+  `Error: No such option '--base'.` for long forms and
+  `Error: No such option '-z'.` for unknown short forms. Two RM-11 flag
+  combinations (`test --base` without `--changed`, and `test --watch --changed`)
+  deliberately preserve the frozen pre-RM-11 `NoSuchOption` wording in the
+  pinned test-runner baseline; see
+  [Divergence 8](#divergences-from-the-pinned-oracle) and
+  [`native-watch-and-check.md`](native-watch-and-check.md).
+- Value and mutual-exclusion validation (exit 2, `Error: ` prefix, first
+  violation wins, in order):
   - `--seed` requires a non-negative integer; `--seed -1` exits 2 with
     `-1 is not in the range x>=0.`.
   - `--shard` rejects malformed values with exactly
     `must be of the form K/N (e.g. --shard 2/4).`,
     `must be of the form K/N with integer parts (e.g. --shard 2/4).`, or
     `requires 1 <= K <= N (e.g. --shard 2/4).`.
-  - `--shard` with `--watch` fails with
-    `--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.`
-    (when `--watch` is implemented in a later track).
-  - `--snapshot-check` with `--snapshot-update` fails with
+  - `--base` without `--changed` fails with `--base requires --changed.`.
+  - `--changed` and `--watch` cannot be combined:
+    `--changed and --watch cannot be combined; --watch already selects suites per change.`.
+  - `--shard` and `--watch` cannot be combined:
+    `--shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.`.
+  - `--snapshot-check` and `--snapshot-update` cannot be combined:
     `--snapshot-check and --snapshot-update cannot be combined.`
+  - `--min` or `--show-uncovered` without `--coverage` emits a warning and is
+    ignored (`--min is only valid with --coverage; ignoring.` /
+    `--show-uncovered is only valid with --coverage; ignoring.`).
+  - `--watch` with `CI=true` fails with
+    `--watch is interactive and cannot run with CI=true.`, and `--watch` with
+    path arguments fails with
+    `--watch does not accept path arguments; it watches the whole project scope.`.
 - Non-numeric numeric options fail their value parse:
   `Error: Invalid value for '--timeout': 'abc' is not a valid integer.` and
   `Error: Invalid value for '--test-timeout': 'abc' is not a valid float.`
@@ -207,8 +243,8 @@ Infrastructure failures surface envelope code `GdToolsError` by default and
 | --- | --- |
 | `0` | Run completed with no failing tests (including a run where every test was skipped, and warnings-only outcomes). |
 | `1` | One or more tests failed. Suppressed to 0 by `--no-exit-code`. |
-| `2` | Usage/config/root errors, and infrastructure failures (Godot resolution, version gate, addon deployment, import, preflight, JUnit write, suite infrastructure error, no suites found, `test.runtime`/`--runtime` validation). A suite whose individual run reports an infrastructure status also makes the whole run exit 2, even with `--no-exit-code`. |
-| `130` | The run was interrupted (SIGINT/SIGTERM). |
+| `2` | Usage/config/root errors, and infrastructure failures (Godot resolution, version gate, addon deployment, import, preflight, JUnit write, suite infrastructure error, no suites found, `test.runtime`/`--runtime` validation, `--changed` git errors, `--watch` pre-dispatch conflicts). A suite whose individual run reports an infrastructure status also makes the whole run exit 2, even with `--no-exit-code`. |
+| `130` | The run was interrupted (SIGINT/SIGTERM). In `--watch` mode, SIGINT/SIGTERM and the `q` key end the watch session cleanly with exit 0 (`Quitting watch session.`). |
 
 `--no-exit-code` maps only exit 1 to 0; it never masks an infrastructure
 failure (exit 2) or an interrupt (exit 130).
@@ -235,11 +271,15 @@ failure (exit 2) or an interrupt (exit 130).
 4. **Addon auto-sync.** Deploy both managed addons (the native test addon
    and the coverage addon it preloads; see below).
 5. **Discovery, sharding, and filtering.** Find suites under the inputs, apply
-   the suite/test/tag filters (see below), then select the requested `--shard
-   K/N` in discovery/plan order (`suite i` → shard `(i % N) + 1`) before random
-   ordering and worker batching. An empty shard prints `--shard K/N: no suites
-   assigned to this shard; nothing to run.` and returns a zeroed passed result
-   without failing.
+   the suite/test/tag filters (see below), narrow suites with `--changed`
+   (or with the dependency-graph selection computed for a `--watch` re-run),
+   then select the requested `--shard K/N` in discovery/plan order (`suite i` →
+   shard `(i % N) + 1`) before random ordering and worker batching. An empty
+   shard prints `--shard K/N: no suites assigned to this shard; nothing to
+   run.` and returns a zeroed passed result without failing. `--changed` with no
+   affected suites prints `--changed: no changes detected (working tree vs
+   HEAD); nothing to run.` or `--changed: no affected suites; nothing to run.`
+   and returns a zeroed passed result.
 6. **Project import.** Run Godot `--headless --path <root> --import`. A
    completed nonzero exit is *not* fatal on its own; a spawn failure or a
    timeout is fatal. With caching enabled, a content-keyed import check may
@@ -553,16 +593,20 @@ These are intentional, accepted divergences from the read-only Python
    bounded ~200 ms drain read before the process group is SIGKILLed. Captured
    engine output is best-effort; the guarantee is no surviving process and no
    hang.
-8. **Deferred flags rejected (RM-11).** The RM-9a execution/output flags
-   (`--parallel`, `--durations`, `--no-cache`, `--exitfirst`/`-x`,
+8. **Frozen pre-RM-11 `NoSuchOption` wording.** The RM-9a execution/output
+   flags (`--parallel`, `--durations`, `--no-cache`, `--exitfirst`/`-x`,
    `--strict-orphans`/`--no-strict-orphans`, `--isolate=suite`, `--compact`),
    the RM-9b selection/ordering/snapshot flags (`--shard`, `--random-order`/
-   `--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update`), and
-   the RM-10 coverage flags (`--coverage`, `--min`, `--min-branch`,
-   `--show-uncovered`, `--no-coverage-cache`) are implemented and no longer
-   divergences. The remaining deferred flags — `--watch`, `--changed`, `--base`
-   (RM-11) — are still rejected as unknown options with exit 2 and exact Click
-   wording (`Error: No such option '<flag>'.`), never silently accepted.
+   `--no-random-order`, `--seed`, `--snapshot-check`, `--snapshot-update`), the
+   RM-10 coverage flags (`--coverage`, `--min`, `--min-branch`,
+   `--show-uncovered`, `--no-coverage-cache`), and the RM-11 watch/changed flags
+   (`--watch`, `--changed`, `--base`) are all implemented. Two RM-11 flag
+   combinations — `test --base` without `--changed`, and `test --watch
+   --changed` — intentionally preserve the frozen pre-RM-11 `NoSuchOption`
+   wording (`Error: No such option '<flag>'.`, exit 2) pinned in
+   `compat/goldens/test_runner/baseline.json`, so those vectors remain
+   byte-compatible and are excluded from the additive `watch_check_contract`
+   catalog. See [`native-watch-and-check.md`](native-watch-and-check.md).
 10. **Coverage addon shipped and exercised.** `gdtools test` deploys the pinned
     coverage addon (`coverage.gd`, `coverage_core.gd`) because the engine addon
     `preload`s `res://addons/gd-tools-coverage/coverage_core.gd` and references
@@ -584,8 +628,6 @@ These are intentional, accepted divergences from the read-only Python
 
 Not implemented by this vertical slice (the flags are rejected, not accepted):
 
-- Watch/changed modes: `--watch`, `--changed`, and `--base` (RM-11).
-  All listed flags exit 2 as unknown options with exact Click wording.
 - Stale `REMOVED_COVERAGE_FILES` cleanup beyond `clean --coverage` (RM-12).
   Deploying the coverage addon files and backing up/removing legacy
   `pre_run_hook.gd`/`post_run_hook.gd` is part of `gdtools test` and
@@ -615,6 +657,13 @@ per-suite data merge into `coverage.json`, `coverage_data_path` on the JSON
 envelope, six report formats, threshold gating, and the full
 `gdtools coverage` command group. See [`native-coverage.md`](native-coverage.md).
 
+Implemented in RM-11 (no longer deferred): `--watch`, `--changed`, `--base`,
+dependency-graph suite selection across `.gd`/`.tscn`/`.tres` and root config,
+watch event coalescing and interactive TTY hotkeys (`a`, `f`, `r`/Enter, `q`),
+and the combined `check` command (`--skip-format`, `--skip-lint`, `--skip-test`,
+`--coverage`, `--changed`, `--fail-fast`, `--no-cache`, `-j/--jobs`,
+`--report-format`). See [`native-watch-and-check.md`](native-watch-and-check.md).
+
 ## Verification
 
 From `blood/`:
@@ -643,6 +692,8 @@ GDTOOLS_NATIVE_COMPARE=1 \
   compat/.venv/bin/python -m unittest discover -s compat/tests \
   -p 'test_test_runner_additive_vectors.py' \
   -k test_compare_native_runner_all_vectors
+GDTOOLS_NATIVE_COMPARE=1 \
+  compat/.venv/bin/python -m unittest compat.tests.test_watch_check_contract
 compat/.venv/bin/python -m gdtools_oracle addon-assets --check
 ```
 
@@ -653,7 +704,9 @@ pinned baseline test-runner vectors (CLI/JSON/JUnit/addon hashes) against the
 supplied binary. The 72 additive vectors (38 RM-9a + 38 RM-9b) under
 `compat/fixtures/test_runner/` are opt-in and run by the
 `GDTOOLS_NATIVE_COMPARE=1` unittest command above, which checks the 19 pinned
-baselines and all 72 additive vectors. The
+baselines and all 72 additive vectors. The RM-11 `test_watch_check_contract`
+suite runs the 27 consolidated additive `check`/`--watch`/`--changed` vectors
+plus SHA-256 digest checks of all seven pinned baselines. The
 `compare-native-linter` and `compare-native-formatter` comparators additionally
 require `--probe blood/.blood/bin/lintprobe` and
 `--probe blood/.blood/bin/formatprobe`, respectively. See

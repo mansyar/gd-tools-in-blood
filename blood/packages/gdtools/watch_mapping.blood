@@ -1,0 +1,276 @@
+namespace gdtools;
+
+/// Outcome of applying the change-selection policy to a batch of paths.
+pub struct ChangeSelection {
+    pub selected: Vec<DiscoveredSuite>,
+    pub unmapped: Vec<str>,
+    pub ignored: Vec<str>,
+    pub global_change: bool
+}
+
+/// True when the full suite list must run because of config or unmapped code.
+priv fn change_selection_run_all(selection: view ChangeSelection) -> bool {
+    selection.global_change || !selection.unmapped.is_empty()
+}
+
+/// True when anything at all should run for this batch.
+priv fn change_selection_should_run(selection: view ChangeSelection) -> bool {
+    change_selection_run_all(selection) || !selection.selected.is_empty()
+}
+
+/// Notice printed when a global-config edit forces all suites to run.
+priv fn global_config_notice() -> str {
+    "Global config changed; running full suite.\n"
+}
+
+/// Notice printed for a runtime path with no selectable suite.
+priv fn unmapped_suite_notice(path: str) -> str {
+    "No suite mapped for '${path}'; running full suite.\n"
+}
+
+/// Notice printed when a watch event concerns a non-runtime file.
+priv fn ignored_change_notice(path: str) -> str {
+    "Ignoring non-runtime change '${path}'.\n"
+}
+
+/// Final path component without its last extension, as in `Path.stem`.
+priv fn map_stem(filename: str) -> str {
+    let dot = map_last_dot(filename.clone())
+    if dot == 0 {
+        filename
+    } else {
+        filename[0..dot].clone()
+    }
+}
+
+/// Byte index of the last `.` after the final `/`, or 0 when absent.
+priv fn map_last_dot(path: str) -> u64 {
+    let raw = std.bytes.of_str(path.clone())
+    let slash = 0
+    let dot = 0
+    let i = 0
+    while i < raw.len() {
+        if raw[i] == '/' {
+            slash = i + 1
+        } else if raw[i] == '.' {
+            dot = i
+        }
+        i += 1
+    }
+    if dot >= slash {
+        dot
+    } else {
+        0
+    }
+}
+
+/// True when a runtime suffix matches the selected suite naming convention.
+priv fn map_is_runtime_name(name: str) -> bool {
+    std.text.lower(name.clone()).ends_with(".gd")
+        || std.text.lower(name).ends_with(".tscn")
+        || std.text.lower(name.clone()).ends_with(".tres")
+}
+
+/// Canonical suite path for a changed file, restricted to `suites`.
+///
+/// Exact suite paths win, then sibling `test_<stem>.gd` / `<stem>_test.gd`
+/// suites (prefix takes precedence), then any selected suite whose stem
+/// matches either candidate (supporting `src/` -> `tests/` layouts).
+priv fn map_changed_file(
+    changed: str,
+    project_root: str,
+    suites: Vec<DiscoveredSuite>
+) -> Option<str> needs { std.sys.Fs } {
+    let root_normalized = std.path.normalize(project_root.clone())
+    let root = map_trim_slashes(root_normalized)
+    let changed_posix = std.text.replace(changed, "\\", "/")
+    let changed_full = if dep_is_absolute(changed_posix.clone()) {
+        std.path.normalize(changed_posix)
+    } else {
+        std.path.normalize(std.path.join(root.clone(), changed_posix))
+    }
+    let relative = match dep_relative_to(changed_full, root.clone()) {
+        .Some(value) => dep_clean(value),
+        .None => return .None
+    }
+    let changed_res = "res://${relative}"
+    let suite_paths: Vec<str> = []
+    for i in 0..suites.len() {
+        suite_paths.push(suites[i].path.clone())
+    }
+    if suite_paths.contains(changed_res.clone()) {
+        return .Some(changed_res)
+    }
+
+    let stem = map_stem(dep_last_segment(relative.clone()))
+    let candidates: Vec<str> = ["test_${stem}", "${stem}_test"]
+    let dir = dep_node_dir(changed_res.clone())
+    for i in 0..candidates.len() {
+        let candidate = "res://${dep_posix_join(dir, "${candidates[i]}.gd")}"
+        if suite_paths.contains(candidate.clone()) {
+            return .Some(candidate)
+        }
+    }
+    for i in 0..candidates.len() {
+        for j in 0..suites.len() {
+            let suite = suites[j].clone()
+            let suite_stem = map_stem(dep_last_segment(suite.path.clone()))
+            if suite_stem == candidates[i] {
+                return .Some(suite.path)
+            }
+        }
+    }
+    .None
+}
+
+/// Strip leading `/` characters from a POSIX path.
+priv fn map_lstrip_slashes(path: str) -> str {
+    let i = 0
+    while i < path.len() && path.byte(i) == '/' {
+        i += 1
+    }
+    path[i..].clone()
+}
+
+/// Strip trailing `/` characters from a POSIX path.
+priv fn map_trim_slashes(path: str) -> str {
+    let i = path.len()
+    while i > 1 && path.byte(i - 1) == '/' {
+        i -= 1
+    }
+    path[0..i].clone()
+}
+
+/// Normalize a changed path to a project-relative POSIX string.
+priv fn map_normalize_relative(path: str) -> str {
+    let normalized = std.text.replace(path, "\\", "/")
+    let body = if normalized.starts_with("res://") {
+        normalized[6..].clone()
+    } else {
+        normalized
+    }
+    let result = body
+    while result.starts_with("./") {
+        result = result[2..].clone()
+    }
+    map_lstrip_slashes(result)
+}
+
+/// Partition changed paths into sorted runtime, global-config, and ignored.
+///
+/// Only root `project.godot` and `gd-tools.toml` are global config; nested
+/// copies are ignored. Non-runtime paths never trigger a test run.
+priv fn classify_changed_paths(
+    changed: Vec<str>
+) -> (Vec<str>, Vec<str>, Vec<str>) {
+    let sorted = changed.clone()
+    sorted.sort()
+    let runtime: Vec<str> = []
+    let global_config: Vec<str> = []
+    let ignored: Vec<str> = []
+    for i in 0..sorted.len() {
+        let relative = map_normalize_relative(sorted[i].clone())
+        let name = std.text.lower(dep_last_segment(relative.clone()))
+        let is_global = (name == "project.godot" || name == "gd-tools.toml")
+            && !relative.contains("/")
+        if is_global {
+            global_config.push(relative)
+        } else if map_is_runtime_name(name) {
+            runtime.push(relative)
+        } else {
+            ignored.push(relative)
+        }
+    }
+    (runtime, global_config, ignored)
+}
+
+/// Suite paths impacted by one runtime change (graph closure plus stem rule).
+priv fn map_suite_paths_for_change(
+    graph: view DependencyGraph,
+    relative: str,
+    project_root: str,
+    suites: Vec<DiscoveredSuite>
+) -> Vec<str> needs { std.sys.Fs } {
+    let node = normalize_res_path(relative.clone(), .Some(project_root.clone()))
+    let impacted = impacted_nodes(graph, [node])
+    let matches: Vec<str> = []
+    for i in 0..suites.len() {
+        let suite_path = suites[i].path.clone()
+        if impacted.contains(suite_path.clone()) {
+            matches = dep_add_unique(matches, suite_path)
+        }
+    }
+    let changed_full = "${map_trim_slashes(project_root)}/${relative}"
+    match map_changed_file(changed_full, project_root, suites) {
+        .Some(stem) => dep_add_unique(matches, stem),
+        .None => matches
+    }
+}
+
+/// Resolve the full change-selection policy for a batch of changed paths.
+///
+/// Global config selects all suites immediately; otherwise a dependency graph
+/// (provided or built once) supplies transitive impacts, stem conventions add
+/// fallback suites, and runtime files with no match are reported as unmapped
+/// so callers can fall back to the full suite list.
+priv fn select_for_changes(
+    changed: Vec<str>,
+    project_root: str,
+    suites: Vec<DiscoveredSuite>,
+    graph: Option<DependencyGraph>
+) -> ChangeSelection needs { std.sys.Fs } {
+    let (runtime, global_config, ignored) = classify_changed_paths(changed)
+    if !global_config.is_empty() {
+        return ChangeSelection {
+            selected: suites.clone(),
+            unmapped: [],
+            ignored: ignored,
+            global_change: true
+        }
+    }
+    let active = match graph {
+        .Some(provided) => provided,
+        .None => build_dependency_graph(project_root.clone())
+    }
+    let matched_paths: Vec<str> = []
+    let unmapped: Vec<str> = []
+    for i in 0..runtime.len() {
+        let relative = runtime[i].clone()
+        let matches = map_suite_paths_for_change(
+            active,
+            relative,
+            project_root,
+            suites
+        )
+        if matches.is_empty() {
+            unmapped.push(relative)
+        } else {
+            for j in 0..matches.len() {
+                matched_paths = dep_add_unique(matched_paths, matches[j].clone())
+            }
+        }
+    }
+    let selected: Vec<DiscoveredSuite> = []
+    for i in 0..suites.len() {
+        let suite = suites[i].clone()
+        if matched_paths.contains(suite.path.clone()) {
+            selected.push(suite)
+        }
+    }
+    ChangeSelection {
+        selected: selected,
+        unmapped: unmapped,
+        ignored: ignored,
+        global_change: false
+    }
+}
+
+/// Backward-compatible `(selected, unmapped)` view of `select_for_changes`.
+priv fn select_suites_for_changes(
+    changed: Vec<str>,
+    project_root: str,
+    suites: Vec<DiscoveredSuite>
+) -> (Vec<DiscoveredSuite>, Vec<str>) needs { std.sys.Fs } {
+    let selection = select_for_changes(changed, project_root, suites, .None)
+    (selection.selected, selection.unmapped)
+}

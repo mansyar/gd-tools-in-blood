@@ -1,0 +1,170 @@
+namespace gdtools;
+
+// Watch key dispatch and safe terminal handling (FR-9, NFR-2).
+//
+// Key dispatch is a pure function; terminal setup, polling and restore degrade
+// safely to `None` on any failure so watch mode never crashes on non-TTY input.
+
+pub const WATCH_KEYS_HINT: str = "Keys: [a] run all  [f] rerun failed  [r/Enter] rerun  [q] quit"
+pub const WATCH_QUIT_MESSAGE: str = "Quitting watch session.\n"
+pub const WATCH_NO_FAILED_MESSAGE: str = "No failed suites to re-run.\n"
+
+@derive(Copy, Eq)
+pub enum WatchCommand {
+    RunAll,
+    RerunFailed,
+    Rerun,
+    Quit,
+    NoCommand
+}
+
+/// Upstream `dispatch_watch_key`: `a`, `f`, `r`, Enter/`\r`/`\n`/`""`, `q`.
+priv fn dispatch_watch_key(key: Option<str>) -> WatchCommand {
+    match key {
+        .None => WatchCommand.NoCommand,
+        .Some(raw) => {
+            if raw == "\r" || raw == "\n" || raw == "" {
+                return WatchCommand.Rerun
+            }
+            let norm = std.text.lower(std.text.trim(raw.clone()))
+            if norm == "a" {
+                return WatchCommand.RunAll
+            }
+            if norm == "f" {
+                return WatchCommand.RerunFailed
+            }
+            if norm == "r" {
+                return WatchCommand.Rerun
+            }
+            if norm == "q" {
+                return WatchCommand.Quit
+            }
+            WatchCommand.NoCommand
+        }
+    }
+}
+
+/// Upstream `is_interactive` CI bypass: `CI=true` (case-insensitive, trimmed).
+priv fn watch_ci_bypass() -> bool needs { std.sys.Env } {
+    match std.sys.Env.var("CI") {
+        .Some(ci) => std.text.lower(std.text.trim(ci.clone())) == "true",
+        .None => false
+    }
+}
+
+/// Probe stdin for a terminal by attempting raw mode and restoring it at once.
+priv fn watch_stdin_is_tty() -> bool needs { std.os.Libc, std.sys.Tty } {
+    let fd = std.os.from_raw(0)
+    let probed = try {
+        let mode = std.sys.Tty.raw_mode(fd)?
+        std.sys.Tty.restore(fd, mode)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = std.os.into_raw(move fd)
+    probed
+}
+
+/// True when watch should activate TTY hotkeys (not CI, stdin is a TTY).
+priv fn watch_is_interactive() -> bool needs { std.os.Libc, std.sys.Env, std.sys.Tty } {
+    if watch_ci_bypass() {
+        return false
+    }
+    watch_stdin_is_tty()
+}
+
+/// Put stdin into raw/cbreak mode, returning the saved mode for `watch_terminal_restore`.
+/// Returns None on CI or any terminal failure.
+priv fn watch_terminal_setup() -> Option<std.sys.TtyMode> needs { std.os.Libc, std.sys.Env, std.sys.Tty } {
+    if watch_ci_bypass() {
+        return Option.None
+    }
+    let fd = std.os.from_raw(0)
+    let mode = try {
+        std.sys.Tty.raw_mode(fd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = std.os.into_raw(move fd)
+            return Option.None
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    Option.Some(mode)
+}
+
+/// Restore the terminal mode saved by `watch_terminal_setup`. Never raises.
+priv fn watch_terminal_restore(mode: std.sys.TtyMode) needs { std.os.Libc, std.sys.Tty } {
+    let fd = std.os.from_raw(0)
+    let restored = try {
+        std.sys.Tty.restore(fd, mode)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    let _ = restored
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Non-blocking single-key read. None when no key is pending or on any failure.
+/// Ctrl+C (0x03) maps to `q` because raw mode disables ISIG.
+priv fn watch_read_key_from_fd(fd: std.os.BorrowedFd) -> Option<str>
+    needs { std.os.Libc, std.sys.Poll }
+{
+    let poller = try {
+        std.sys.Poll.open()?
+    } catch {
+        std.sys.IoError { .. } => return Option.None
+    }
+    let registered = try {
+        std.sys.Poll.register_fd(
+            mut poller,
+            fd,
+            std.sys.WAKE_TOKEN,
+            std.sys.Interest.of(.Readable)
+        )?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !registered {
+        return Option.None
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let count = try {
+        std.sys.Poll.wait(mut poller, mut ready, .Some(0u64))?
+    } catch {
+        std.sys.IoError { .. } => return Option.None
+    }
+    if count == 0u64 {
+        return Option.None
+    }
+    let buf = std.bytes.Bytes.with_capacity(8u64)
+    let read = try {
+        buf.read_from_borrowed_fd_upto(fd, 1u64)?
+    } catch {
+        std.os.Errno { .. } => 0u64
+    }
+    if read == 0u64 {
+        return Option.None
+    }
+    if buf.byte(0) == 3u8 {
+        return Option.Some("q")
+    }
+    if buf.byte(0) == 13u8 || buf.byte(0) == 10u8 {
+        return Option.Some("\r")
+    }
+    let key = try {
+        buf.to_str_ascii()?
+    } catch {
+        std.Malformed { .. } => return Option.None
+    }
+    Option.Some(key)
+}
+
+priv fn watch_read_key() -> Option<str> needs { std.os.Libc, std.sys.Poll } {
+    let owned = std.os.from_raw(0)
+    let key = watch_read_key_from_fd(owned.borrow())
+    let _ = std.os.into_raw(move owned)
+    key
+}

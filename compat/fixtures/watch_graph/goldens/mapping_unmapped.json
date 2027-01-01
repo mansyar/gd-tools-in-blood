@@ -1,0 +1,38 @@
+{
+  "capture": {
+    "classify": {
+      "global_config": [],
+      "ignored": [
+        "docs/readme.md"
+      ],
+      "runtime": [
+        "scripts/orphan.gd"
+      ]
+    },
+    "map_files": {},
+    "select_suites": {
+      "selected": [],
+      "unmapped": [
+        "scripts/orphan.gd"
+      ]
+    },
+    "selection": {
+      "global_change": false,
+      "ignored": [
+        "docs/readme.md"
+      ],
+      "run_all": true,
+      "selected": [],
+      "should_run": true,
+      "unmapped": [
+        "scripts/orphan.gd"
+      ]
+    }
+  },
+  "description": "Unmapped runtime path forces full suite with relative unmapped string",
+  "group": "selection",
+  "mode": "mapping",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "mapping_unmapped"
+}

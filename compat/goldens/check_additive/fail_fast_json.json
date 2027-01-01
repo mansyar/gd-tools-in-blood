@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "check",
+    "--fail-fast",
+    "--skip-test",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 1, \"failed_stages\": [\"format\"], \"error_stages\": [], \"skipped_stages\": [\"lint\", \"test\"], \"stages\": {\"format\": {\"status\": \"failed\", \"files_checked\": 1, \"files_formatted\": 0, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"<TEMP_DIR>/work/a.gd\"], \"files_skipped\": 0, \"diffs\": [], \"check\": true, \"diff\": false}, \"lint\": {\"status\": \"skipped\", \"reason\": \"fail-fast\"}, \"test\": {\"status\": \"skipped\", \"reason\": \"fail-fast\"}}}\n"
+  },
+  "description": "Fail fast aggregate JSON envelope",
+  "fixture": "bad_fmt",
+  "group": "fail_fast",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "fail_fast_json"
+}

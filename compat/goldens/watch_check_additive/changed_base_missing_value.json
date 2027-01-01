@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "test",
+    "--changed",
+    "--base"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Option '--base' requires an argument.\n",
+    "stdout": ""
+  },
+  "description": "--changed --base without a ref reports the missing option argument",
+  "fixture": "clean",
+  "group": "changed_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "changed_base_missing_value"
+}

@@ -1,0 +1,57 @@
+{
+  "capture": {
+    "affected": {
+      "res://src/a.gd": [
+        "res://tests/test_a.gd"
+      ],
+      "res://src/b.gd": [
+        "res://tests/test_a.gd"
+      ]
+    },
+    "autoloads": {
+      "Config": "res://systems/config.gd",
+      "Music": "res://systems/music.gd"
+    },
+    "class_names": {
+      "BaseSystem": "res://systems/base.gd",
+      "ConfigStore": "res://systems/config.gd",
+      "MusicSystem": "res://systems/music.gd"
+    },
+    "forward": {
+      "res://src/a.gd": [
+        "res://src/b.gd"
+      ],
+      "res://src/b.gd": [
+        "res://src/a.gd"
+      ]
+    },
+    "impacted": {
+      "res://src/a.gd": [
+        "res://src/a.gd",
+        "res://src/b.gd",
+        "res://tests/test_a.gd"
+      ],
+      "res://src/b.gd": [
+        "res://src/a.gd",
+        "res://src/b.gd",
+        "res://tests/test_a.gd"
+      ]
+    },
+    "reverse": {
+      "res://src/a.gd": [
+        "res://src/b.gd",
+        "res://tests/test_a.gd"
+      ],
+      "res://src/b.gd": [
+        "res://src/a.gd",
+        "res://tests/test_a.gd"
+      ]
+    }
+  },
+  "description": "Cycle-safe traversal and discovery-order affected suites",
+  "group": "transitive",
+  "mode": "graph",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "graph_cycle_and_affected"
+}

@@ -1,0 +1,1024 @@
+namespace gdtools;
+
+/// Cached static facts about one scanned project file.
+priv struct DepParsedFile {
+    priv node: str,
+    priv kind: str,
+    priv res_deps: Vec<str>,
+    priv defined_class: Option<str>,
+    priv identifiers: std.Set<str>,
+    priv autoloads: Vec<(str, str)>
+}
+
+/// Directed graph of static dependencies between project files.
+///
+/// Forward edges point from a file to the files it depends on; reverse edges
+/// are maintained for transitive impact queries. Both traversals track seen
+/// nodes so cycles terminate cleanly. Every node is a canonical `res://` id.
+pub struct DependencyGraph {
+    pub project_root: str,
+    priv parsed: Vec<DepParsedFile>,
+    priv class_names: Vec<(str, str)>,
+    priv autoloads: Vec<(str, str)>,
+    priv edges: Vec<(str, Vec<str>)>,
+    priv reverse: Vec<(str, Vec<str>)>
+}
+
+/// Build an empty graph rooted at `project_root`.
+priv fn empty_dependency_graph(move project_root: str) -> DependencyGraph {
+    DependencyGraph {
+        project_root: project_root,
+        parsed: [],
+        class_names: [],
+        autoloads: [],
+        edges: [],
+        reverse: []
+    }
+}
+
+/// Return a copy of `vec` without its final element.
+priv fn dep_pop_last(vec: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    let i = 0
+    while i < vec.len() && i + 1 < vec.len() {
+        result.push(vec[i].clone())
+        i += 1
+    }
+    result
+}
+
+/// Collapse `.`/`..` and separators into a canonical relative path.
+priv fn dep_clean(tail: str) -> str {
+    let parts: Vec<str> = []
+    for part in std.text.replace(tail, "\\", "/").split("/") {
+        if part.is_empty() || part == "." {
+            continue
+        }
+        if part == ".." {
+            if !parts.is_empty() {
+                parts = dep_pop_last(parts)
+            }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    std.text.join(parts, "/")
+}
+
+/// True for POSIX or Windows-drive absolute paths in text form.
+priv fn dep_is_absolute(posix_path: str) -> bool {
+    if posix_path.starts_with("/") {
+        return true
+    }
+    posix_path.len() >= 3
+        && std.text.is_ascii_alpha(posix_path.byte(0))
+        && posix_path.byte(1) == ':'
+        && posix_path.byte(2) == '/'
+}
+
+/// Return `path` relative to `root`, or `.None` when outside `root`.
+priv fn dep_relative_to(path: str, root: str) -> Option<str> {
+    let trimmed = root.len()
+    while trimmed > 1 && root.byte(trimmed - 1) == '/' {
+        trimmed -= 1
+    }
+    let base = root[0..trimmed].clone()
+    if path == base {
+        return .Some("")
+    }
+    let prefix = "${base}/"
+    if path.starts_with(prefix) {
+        return .Some(path[prefix.len()..].clone())
+    }
+    .None
+}
+
+/// Remove a leading Windows drive letter or POSIX root separator.
+priv fn dep_strip_drive(posix_path: str) -> str {
+    let tail = if posix_path.len() >= 2 && posix_path.byte(1) == ':' {
+        posix_path[2..].clone()
+    } else {
+        posix_path.clone()
+    }
+    let start: u64 = 0
+    while start < tail.len() && tail.byte(start) == '/' {
+        start += 1
+    }
+    tail[start..].clone()
+}
+
+/// Normalize a path into a canonical `res://` node id.
+///
+/// Accepts `res://` ids, project-relative paths (POSIX or Windows
+/// separators), and absolute paths. Absolute paths are mapped relative to
+/// `project_root` when supplied; missing files still normalize from text.
+priv fn normalize_res_path(path: str, project_root: Option<str>) -> str needs { std.sys.Fs } {
+    let raw = std.text.replace(path, "\\", "/")
+    if raw.starts_with("res://") {
+        return "res://${dep_clean(raw[6..].clone())}"
+    }
+    if !dep_is_absolute(raw.clone()) {
+        return "res://${dep_clean(raw)}"
+    }
+
+    let candidates: Vec<str> = [raw.clone()]
+    let file_exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if file_exists {
+        candidates = [std.path.normalize(raw.clone())]
+    }
+    match project_root {
+        .Some(root) => {
+            let roots: Vec<str> = []
+            let root_raw = std.text.replace(root.clone(), "\\", "/")
+            let trimmed = root_raw.len()
+            while trimmed > 1 && root_raw.byte(trimmed - 1) == '/' {
+                trimmed -= 1
+            }
+            roots.push(root_raw[0..trimmed].clone())
+            let root_exists = try {
+                std.sys.Fs.exists(root.clone())?
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if root_exists {
+                let normalized = std.path.normalize(root_raw)
+                let n = normalized.len()
+                while n > 1 && normalized.byte(n - 1) == '/' {
+                    n -= 1
+                }
+                roots = [normalized[0..n].clone()]
+            }
+            for ci in 0..candidates.len() {
+                for ri in 0..roots.len() {
+                    match dep_relative_to(candidates[ci].clone(), roots[ri].clone()) {
+                        .Some(relative) => return "res://${dep_clean(relative)}",
+                        .None => {}
+                    }
+                }
+            }
+        },
+        .None => {}
+    }
+    "res://${dep_clean(dep_strip_drive(candidates[0].clone()))}"
+}
+
+/// Decode the small escape set Godot uses inside quoted paths.
+priv fn dep_unescape(value: str) -> str {
+    let raw = std.bytes.of_str(value)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '\\' && i + 1 < raw.len() {
+            out.push_byte(raw[i + 1])
+            i += 2
+        } else {
+            out.push_byte(raw[i])
+            i += 1
+        }
+    }
+    let decoded = try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => value
+    }
+    decoded
+}
+
+/// True for ASCII/Godot-word identifier bytes; non-ASCII UTF-8 bytes are
+/// treated as word bytes to approximate Python's Unicode `\w`.
+priv fn dep_is_word_byte(value: u8) -> bool {
+    std.text.is_ascii_alpha(value)
+        || std.text.is_ascii_digit(value)
+        || value == '_'
+        || value >= 128
+}
+
+priv fn dep_is_ident_start_byte(value: u8) -> bool {
+    std.text.is_ascii_alpha(value) || value == '_' || value >= 128
+}
+
+/// Skip ASCII whitespace, including newlines, from `start`.
+priv fn dep_skip_ws(text: str, start: u64) -> u64 {
+    let i = start
+    while i < text.len() {
+        let byte = text.byte(i)
+        if byte == ' ' || byte == '\t' || byte == '\r' || byte == 10 || byte == 11 || byte == 12 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+priv fn dep_skip_bytes_ws(raw: Vec<u8>, start: u64) -> u64 {
+    let i = start
+    while i < raw.len() {
+        let byte = raw[i]
+        if byte == ' ' || byte == '\t' || byte == '\r' || byte == 10 || byte == 11 || byte == 12 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Decode a UTF-8 byte range into `str`, falling back to `value` on malformed input.
+priv fn dep_slice_str(value: str, start: u64, end: u64) -> str {
+    let raw = std.bytes.of_str(value.clone())
+    let out = try {
+        std.text.from_utf8_slice(raw.view_of()[start..end])?
+    } catch {
+        std.Malformed { .. } => value
+    }
+    out
+}
+
+/// Remove `#` comments while respecting quoted strings (ASCII-safe scan;
+/// UTF-8 continuation bytes never collide with ASCII delimiters).
+priv fn dep_strip_comments(text: str) -> str {
+    let kept_lines: Vec<str> = []
+    for line in text.lines() {
+        let raw = std.bytes.of_str(line.clone())
+        let out = std.bytes.Bytes.new()
+        let quote: u8 = 0
+        let i: u64 = 0
+        let stop = false
+        while i < raw.len() && !stop {
+            let byte = raw[i]
+            if quote != 0 {
+                out.push_byte(byte)
+                if byte == '\\' && i + 1 < raw.len() {
+                    out.push_byte(raw[i + 1])
+                    i += 2
+                    continue
+                }
+                if byte == quote {
+                    quote = 0
+                }
+            } else if byte == '"' || byte == '\'' {
+                quote = byte
+                out.push_byte(byte)
+            } else if byte == '#' {
+                stop = true
+            } else {
+                out.push_byte(byte)
+            }
+            i += 1
+        }
+        let piece = try {
+            out.to_str()?
+        } catch {
+            std.Malformed { .. } => line.clone()
+        }
+        kept_lines.push(piece)
+    }
+    std.text.join(kept_lines, "\n")
+}
+
+/// Blank quoted string contents so only real identifiers remain.
+priv fn dep_blank_strings(text: str) -> str {
+    let raw = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let escaped = false
+    let i: u64 = 0
+    while i < raw.len() {
+        let byte = raw[i]
+        if escaped {
+            out.push_byte(' ')
+            escaped = false
+        } else if quote != 0 {
+            if byte == '\\' {
+                out.push_byte(' ')
+                escaped = true
+            } else if byte == quote {
+                out.push_byte(byte)
+                quote = 0
+            } else {
+                out.push_byte(' ')
+            }
+        } else if byte == '"' || byte == '\'' {
+            quote = byte
+            out.push_byte(byte)
+        } else {
+            out.push_byte(byte)
+        }
+        i += 1
+    }
+    let blanked = try {
+        out.to_str()?
+    } catch {
+        std.Malformed { .. } => text
+    }
+    blanked
+}
+
+/// Canonical `res://` id for a captured path value.
+priv fn dep_res_id(value: str) -> str needs { std.sys.Fs } {
+    if value.starts_with("res://") {
+        return "res://${dep_clean(value[6..].clone())}"
+    }
+    let normalized = std.text.replace(value, "\\", "/")
+    if dep_is_absolute(normalized.clone()) {
+        return normalize_res_path(value, .None)
+    }
+    "res://${dep_clean(normalized)}"
+}
+
+/// Final path segment of a POSIX path.
+priv fn dep_last_segment(path: str) -> str {
+    let raw = std.bytes.of_str(path.clone())
+    let i = raw.len()
+    while i > 0 && raw[i - 1] != '/' {
+        i -= 1
+    }
+    path[i..].clone()
+}
+
+/// Directory portion of a canonical `res://` node, as a relative POSIX path.
+priv fn dep_node_dir(node: str) -> str {
+    let tail = node[6..].clone()
+    let raw = std.bytes.of_str(tail.clone())
+    let i = raw.len()
+    while i > 0 && raw[i - 1] != '/' {
+        i -= 1
+    }
+    if i == 0 {
+        ""
+    } else {
+        tail[0..(i - 1)].clone()
+    }
+}
+
+/// Join a base directory and a relative POSIX fragment canonically.
+priv fn dep_posix_join(base: str, fragment: str) -> str {
+    if base.is_empty() {
+        return dep_clean(fragment)
+    }
+    dep_clean("${base}/${fragment}")
+}
+
+/// Add `value` to `vec` only when absent.
+priv fn dep_add_unique(vec: Vec<str>, value: str) -> Vec<str> {
+    let result: Vec<str> = []
+    let found = false
+    for i in 0..vec.len() {
+        let item = vec[i].clone()
+        if item == value {
+            found = true
+        }
+        result.push(item)
+    }
+    if !found {
+        result.push(value.clone())
+    }
+    result
+}
+
+/// Insert or overwrite `key -> value` in an ordered string-pair list.
+priv fn dep_pair_upsert(
+    entries: Vec<(str, str)>,
+    key: str,
+    value: str
+) -> Vec<(str, str)> {
+    let result: Vec<(str, str)> = []
+    let found = false
+    for i in 0..entries.len() {
+        if entries[i].0 == key {
+            result.push((key.clone(), value.clone()))
+            found = true
+        } else {
+            result.push((entries[i].0.clone(), entries[i].1.clone()))
+        }
+    }
+    if !found {
+        result.push((key.clone(), value.clone()))
+    }
+    result
+}
+
+/// Replace the bucket for `key`, or append it.
+priv fn dep_pair_set(
+    entries: Vec<(str, Vec<str>)>,
+    key: str,
+    value: Vec<str>
+) -> Vec<(str, Vec<str>)> {
+    let result: Vec<(str, Vec<str>)> = []
+    let found = false
+    for i in 0..entries.len() {
+        if entries[i].0 == key {
+            result.push((key.clone(), value.clone()))
+            found = true
+        } else {
+            result.push((entries[i].0.clone(), entries[i].1.clone()))
+        }
+    }
+    if !found {
+        result.push((key.clone(), value.clone()))
+    }
+    result
+}
+
+/// Add `value` to the bucket for `key`, creating the bucket when needed.
+priv fn dep_pair_add(
+    entries: Vec<(str, Vec<str>)>,
+    key: str,
+    value: str
+) -> Vec<(str, Vec<str>)> {
+    let result: Vec<(str, Vec<str>)> = []
+    let found = false
+    for i in 0..entries.len() {
+        if entries[i].0 == key {
+            let bucket = dep_add_unique(entries[i].1.clone(), value)
+            result.push((entries[i].0.clone(), bucket))
+            found = true
+        } else {
+            result.push((entries[i].0.clone(), entries[i].1.clone()))
+        }
+    }
+    if !found {
+        result.push((key.clone(), [value.clone()]))
+    }
+    result
+}
+
+/// Return a copy of the adjacency bucket for `key`, or an empty vector.
+priv fn dep_pair_get(entries: Vec<(str, Vec<str>)>, key: str) -> Vec<str> {
+    for i in 0..entries.len() {
+        if entries[i].0 == key {
+            return entries[i].1.clone()
+        }
+    }
+    let empty: Vec<str> = []
+    empty
+}
+
+/// Extract the unescaped single-quoted or double-quoted arguments of
+/// `preload(...)`, `load(...)`, or `extends "..."` from comment-free code.
+priv fn dep_find_string_refs(
+    code: str,
+    keyword: str,
+    call_parens: bool,
+    require_ws: bool
+) -> Vec<str> {
+    let values: Vec<str> = []
+    let pos: u64 = 0
+    loop {
+        let found = try {
+            std.text.find_from(code, keyword, pos)?
+        } catch {
+            std.NotFound { .. } => break
+        }
+        let resume = found + keyword.len()
+        if found > 0 && dep_is_word_byte(code.byte(found - 1)) {
+            pos = resume
+            continue
+        }
+        let i = resume
+        if call_parens {
+            i = dep_skip_ws(code, i)
+            if i >= code.len() || code.byte(i) != '(' {
+                pos = resume
+                continue
+            }
+            i += 1
+        }
+        let ws_start = i
+        i = dep_skip_ws(code, i)
+        if require_ws && i == ws_start {
+            pos = resume
+            continue
+        }
+        if i >= code.len() || (code.byte(i) != '"' && code.byte(i) != '\'') {
+            pos = resume
+            continue
+        }
+        let quote = code.byte(i)
+        let content_start = i + 1
+        let j = content_start
+        let closed = false
+        while j < code.len() && code.byte(j) != 10 {
+            if code.byte(j) == quote {
+                closed = true
+                break
+            }
+            j += 1
+        }
+        if !closed {
+            pos = resume
+            continue
+        }
+        if call_parens {
+            let after = dep_skip_ws(code, j + 1)
+            if after >= code.len() || code.byte(after) != ')' {
+                pos = resume
+                continue
+            }
+        }
+        values.push(dep_unescape(code[content_start..j].clone()))
+        pos = j + 1
+    }
+    values
+}
+
+/// Extract the first `path = "res://..."` value from one `[ext_resource]` body.
+priv fn dep_find_ext_path(block: str) -> Option<str> {
+    let pos: u64 = 0
+    loop {
+        let found = try {
+            std.text.find_from(block, "path", pos)?
+        } catch {
+            std.NotFound { .. } => return .None
+        }
+        let resume = found + 4
+        if found > 0 && dep_is_word_byte(block.byte(found - 1)) {
+            pos = resume
+            continue
+        }
+        if resume < block.len() && dep_is_word_byte(block.byte(resume)) {
+            pos = resume
+            continue
+        }
+        let i = dep_skip_ws(block, resume)
+        if i >= block.len() || block.byte(i) != '=' {
+            pos = resume
+            continue
+        }
+        i += 1
+        i = dep_skip_ws(block, i)
+        if i >= block.len() || (block.byte(i) != '"' && block.byte(i) != '\'') {
+            pos = resume
+            continue
+        }
+        let quote = block.byte(i)
+        i += 1
+        let start = i
+        let closed = false
+        while i < block.len() {
+            if block.byte(i) == '\\' {
+                i += 2
+                continue
+            }
+            if block.byte(i) == quote {
+                closed = true
+                break
+            }
+            i += 1
+        }
+        if !closed {
+            pos = resume
+            continue
+        }
+        return .Some(dep_unescape(block[start..i].clone()))
+    }
+}
+
+/// Extract external resource paths from `.tscn`/`.tres` contents.
+priv fn dep_parse_ext_resources(text: str) -> Vec<str> needs { std.sys.Fs } {
+    let deps: Vec<str> = []
+    let pos: u64 = 0
+    loop {
+        let found = try {
+            std.text.find_from(text, "[ext_resource", pos)?
+        } catch {
+            std.NotFound { .. } => break
+        }
+        let after = found + 13
+        if after < text.len() && dep_is_word_byte(text.byte(after)) {
+            pos = after
+            continue
+        }
+        let close = try {
+            std.text.find_from(text, "]", after)?
+        } catch {
+            std.NotFound { .. } => break
+        }
+        match dep_find_ext_path(text[after..close].clone()) {
+            .Some(value) => {
+                if value.starts_with("res://") {
+                    deps = dep_add_unique(deps, dep_res_id(value))
+                }
+            },
+            .None => {}
+        }
+        pos = close + 1
+    }
+    deps
+}
+
+/// Extract all word identifiers from comment-free, string-blanked code.
+priv fn dep_extract_identifiers(code: str) -> std.Set<str> {
+    let raw = std.bytes.of_str(code)
+    let result = std.Set.new<str>()
+    let i: u64 = 0
+    while i < raw.len() {
+        if dep_is_ident_start_byte(raw[i]) {
+            let start = i
+            i += 1
+            while i < raw.len() && dep_is_word_byte(raw[i]) {
+                i += 1
+            }
+            let ident = dep_slice_str(code, start, i)
+            if !ident.is_empty() {
+                result.insert(ident)
+            }
+        } else {
+            i += 1
+        }
+    }
+    result
+}
+
+/// Extract the first `class_name <Identifier>` declaration.
+priv fn dep_find_class_name(code: str) -> Option<str> {
+    let pos: u64 = 0
+    loop {
+        let found = try {
+            std.text.find_from(code, "class_name", pos)?
+        } catch {
+            std.NotFound { .. } => return .None
+        }
+        let after = found + 10
+        if found > 0 && dep_is_word_byte(code.byte(found - 1)) {
+            pos = after
+            continue
+        }
+        let start = dep_skip_ws(code, after)
+        if start == after || start >= code.len() || !dep_is_ident_start_byte(code.byte(start)) {
+            pos = after
+            continue
+        }
+        let end = start + 1
+        while end < code.len() && dep_is_word_byte(code.byte(end)) {
+            end += 1
+        }
+        return .Some(code[start..end].clone())
+    }
+}
+
+/// Parse one `[autoload]` entry line into `name -> res://` target.
+priv fn dep_parse_autoload_line(line: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let raw = std.bytes.of_str(line)
+    let first = dep_skip_bytes_ws(raw.clone(), 0)
+    if first >= raw.len() || !dep_is_ident_start_byte(raw[first]) {
+        return .None
+    }
+    let i = first + 1
+    while i < raw.len() && dep_is_word_byte(raw[i]) {
+        i += 1
+    }
+    let name = dep_slice_str(line, first, i)
+    i = dep_skip_bytes_ws(raw.clone(), i)
+    if i >= raw.len() || raw[i] != '=' {
+        return .None
+    }
+    i += 1
+    i = dep_skip_bytes_ws(raw.clone(), i)
+    if i >= raw.len() || raw[i] != '"' {
+        return .None
+    }
+    i += 1
+    if i < raw.len() && raw[i] == '*' {
+        i += 1
+    }
+    i = dep_skip_bytes_ws(raw.clone(), i)
+    if i + 6 > raw.len() {
+        return .None
+    }
+    if dep_slice_str(line, i, i + 6) != "res://" {
+        return .None
+    }
+    let start = i
+    while i < raw.len() && raw[i] != '"' {
+        i += 1
+    }
+    if i >= raw.len() {
+        return .None
+    }
+    let value = std.text.trim(dep_slice_str(line, start, i)).clone()
+    .Some((name, dep_res_id(value)))
+}
+
+/// Map autoload singleton names to their target scripts in `project.godot`.
+priv fn dep_parse_autoloads(text: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let result: Vec<(str, str)> = []
+    let in_autoload = false
+    for line in text.lines() {
+        let stripped = std.text.trim(line.clone()).clone()
+        if stripped.starts_with("[") {
+            in_autoload = std.text.lower(stripped).starts_with("[autoload]")
+            continue
+        }
+        if !in_autoload {
+            continue
+        }
+        match dep_parse_autoload_line(line.clone()) {
+            .Some(pair) => {
+                result = dep_pair_upsert(result, pair.0, pair.1)
+            },
+            .None => {}
+        }
+    }
+    result
+}
+
+/// Extract static dependencies from one GDScript file.
+priv fn dep_parse_gd(node: str, text: str) -> DepParsedFile needs { std.sys.Fs } {
+    let code = dep_strip_comments(text)
+    let base = dep_node_dir(node.clone())
+    let deps: Vec<str> = []
+    let keywords: Vec<str> = ["preload", "load", "extends"]
+    let ki: u64 = 0
+    while ki < keywords.len() {
+        let keyword = keywords[ki].clone()
+        let is_extends = keyword == "extends"
+        let values = dep_find_string_refs(code, keyword, !is_extends, is_extends)
+        for vi in 0..values.len() {
+            let value = values[vi].clone()
+            if value.is_empty() {
+                continue
+            }
+            if value.starts_with("res://") {
+                deps = dep_add_unique(deps, dep_res_id(value))
+            } else if !dep_is_absolute(std.text.replace(value, "\\", "/")) {
+                let joined = dep_posix_join(base, value)
+                deps = dep_add_unique(deps, dep_res_id(joined))
+            }
+        }
+        ki += 1
+    }
+    let identifiers_code = dep_blank_strings(code)
+    let defined = dep_find_class_name(identifiers_code)
+    DepParsedFile {
+        node: node.clone(),
+        kind: "gd",
+        res_deps: deps,
+        defined_class: defined,
+        identifiers: dep_extract_identifiers(identifiers_code),
+        autoloads: []
+    }
+}
+
+/// Parse one scanned file into cached static facts, skipping unreadable files.
+priv fn dep_parse_file(path: str, node: str) -> Option<DepParsedFile> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None
+    }
+    let name = std.text.lower(dep_last_segment(node))
+    if name == "project.godot" {
+        return .Some(DepParsedFile {
+            node: node.clone(),
+            kind: "project",
+            res_deps: [],
+            defined_class: .None,
+            identifiers: std.Set.new<str>(),
+            autoloads: dep_parse_autoloads(text)
+        })
+    }
+    if name.ends_with(".gd") {
+        return .Some(dep_parse_gd(node, text))
+    }
+    if name.ends_with(".tscn") || name.ends_with(".tres") {
+        return .Some(DepParsedFile {
+            node: node.clone(),
+            kind: "scene",
+            res_deps: dep_parse_ext_resources(text),
+            defined_class: .None,
+            identifiers: std.Set.new<str>(),
+            autoloads: []
+        })
+    }
+    .None
+}
+
+/// Rebuild class/autoload maps, forward edges, and the reverse index.
+priv fn dep_graph_recompute(graph: view DependencyGraph) -> DependencyGraph {
+    let ordered: Vec<DepParsedFile> = []
+    for i in 0..graph.parsed.len() {
+        ordered.push(graph.parsed[i].clone())
+    }
+    ordered.sort_by(|a: DepParsedFile, b: DepParsedFile| -> std.Ordering {
+        a.node.cmp(b.node)
+    })
+    let class_names: Vec<(str, str)> = []
+    let autoload_defs: Vec<(str, str)> = []
+    for i in 0..ordered.len() {
+        let parsed = ordered[i].clone()
+        match parsed.defined_class {
+            .Some(name) => {
+                class_names = dep_pair_upsert(class_names, name, parsed.node.clone())
+            },
+            .None => {}
+        }
+        if parsed.kind == "project" {
+            for j in 0..parsed.autoloads.len() {
+                let pair = parsed.autoloads[j].clone()
+                autoload_defs = dep_pair_upsert(autoload_defs, pair.0, pair.1)
+            }
+        }
+    }
+    let autoloads = autoload_defs.clone()
+
+    let edges: Vec<(str, Vec<str>)> = []
+    for i in 0..ordered.len() {
+        edges.push((ordered[i].node.clone(), []))
+    }
+    for i in 0..ordered.len() {
+        let parsed = ordered[i].clone()
+        let deps = parsed.res_deps.clone()
+        if parsed.kind == "gd" {
+            for j in 0..class_names.len() {
+                let name = class_names[j].0.clone()
+                let target = class_names[j].1.clone()
+                if parsed.identifiers.contains(name) && target != parsed.node {
+                    deps = dep_add_unique(deps, target)
+                }
+            }
+            for j in 0..autoloads.len() {
+                let name = autoloads[j].0.clone()
+                let target = autoloads[j].1.clone()
+                if parsed.identifiers.contains(name) && target != parsed.node {
+                    deps = dep_add_unique(deps, target)
+                }
+            }
+        }
+        edges = dep_pair_set(edges, parsed.node.clone(), deps)
+    }
+
+    let reverse: Vec<(str, Vec<str>)> = []
+    for i in 0..edges.len() {
+        let source = edges[i].0.clone()
+        let targets = edges[i].1.clone()
+        for j in 0..targets.len() {
+            reverse = dep_pair_add(reverse, targets[j].clone(), source)
+        }
+    }
+
+    DependencyGraph {
+        project_root: graph.project_root.clone(),
+        parsed: graph.parsed.clone(),
+        class_names: class_names,
+        autoloads: autoloads,
+        edges: edges,
+        reverse: reverse
+    }
+}
+
+/// Walk an adjacency map from `node` without revisiting nodes.
+priv fn dep_traverse(node: str, adjacency: Vec<(str, Vec<str>)>) -> Vec<str> {
+    let seen: Vec<str> = []
+    let stack = dep_pair_get(adjacency, node.clone())
+    let i: u64 = 0
+    while i < stack.len() {
+        let current = stack[i].clone()
+        i += 1
+        if current == node || seen.contains(current.clone()) {
+            continue
+        }
+        seen.push(current.clone())
+        let next = dep_pair_get(adjacency, current)
+        for j in 0..next.len() {
+            stack.push(next[j].clone())
+        }
+    }
+    seen.sort()
+    seen
+}
+
+/// All transitive dependencies of `node`, excluding `node` itself.
+priv fn forward_dependencies(graph: view DependencyGraph, node: str) -> Vec<str> {
+    dep_traverse(node, graph.edges.clone())
+}
+
+/// All transitive dependents of `node`, excluding `node` itself.
+priv fn reverse_dependents(graph: view DependencyGraph, node: str) -> Vec<str> {
+    dep_traverse(node, graph.reverse.clone())
+}
+
+/// Nodes affected by a batch of changed paths, including the normalized ids
+/// themselves so deleted files and naming-stem fallbacks stay usable.
+priv fn impacted_nodes(graph: view DependencyGraph, changed_paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let impacted: Vec<str> = []
+    for i in 0..changed_paths.len() {
+        let node = normalize_res_path(changed_paths[i], .Some(graph.project_root.clone()))
+        impacted = dep_add_unique(impacted, node.clone())
+        let dependents = reverse_dependents(graph, node)
+        for j in 0..dependents.len() {
+            impacted = dep_add_unique(impacted, dependents[j].clone())
+        }
+    }
+    impacted.sort()
+    impacted
+}
+
+/// Impacted suites in discovery order.
+priv fn affected_suites(
+    graph: view DependencyGraph,
+    changed_paths: Vec<str>,
+    suites: Vec<DiscoveredSuite>
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs } {
+    let impacted = impacted_nodes(graph, changed_paths)
+    let selected: Vec<DiscoveredSuite> = []
+    for i in 0..suites.len() {
+        if impacted.contains(suites[i].path.clone()) {
+            selected.push(suites[i].clone())
+        }
+    }
+    selected
+}
+
+/// Map a canonical `res://` node back to a filesystem path.
+priv fn dep_node_to_path(project_root: str, node: str) -> Option<str> {
+    if !node.starts_with("res://") {
+        return .None
+    }
+    .Some(std.path.join(project_root, node[6..].clone()))
+}
+
+/// Re-parse changed files and rebuild indexes in place.
+priv fn refresh(
+    graph: DependencyGraph,
+    changed_paths: Vec<str>
+) -> DependencyGraph needs { std.sys.Fs } {
+    let parsed = graph.parsed.clone()
+    for i in 0..changed_paths.len() {
+        let node = normalize_res_path(changed_paths[i], .Some(graph.project_root.clone()))
+        let path = dep_node_to_path(graph.project_root, node.clone())
+        let removed = false
+        match path {
+            .Some(file_path) => {
+                let present = try {
+                    std.sys.Fs.exists(file_path.clone())?
+                } catch {
+                    std.sys.IoError { .. } => false
+                }
+                if present {
+                    match dep_parse_file(file_path, node.clone()) {
+                        .Some(facts) => {
+                            let found = false
+                            for pi in 0..parsed.len() {
+                                if parsed[pi].node == node {
+                                    parsed[pi] = facts.clone()
+                                    found = true
+                                    break
+                                }
+                            }
+                            if !found {
+                                parsed.push(facts)
+                            }
+                        },
+                        .None => {
+                            removed = true
+                        }
+                    }
+                } else {
+                    removed = true
+                }
+            },
+            .None => {
+                removed = true
+            }
+        }
+        if removed {
+            let next: Vec<DepParsedFile> = []
+            for pi in 0..parsed.len() {
+                if parsed[pi].node != node {
+                    next.push(parsed[pi].clone())
+                }
+            }
+            parsed = next
+        }
+    }
+    let updated = graph
+    updated.parsed = parsed
+    dep_graph_recompute(updated)
+}
+
+/// Build a dependency graph by statically scanning `project_root`.
+///
+/// Enumeration reuses `resolve_watched_files` so the graph and watch mode
+/// share one scan policy. Godot is never launched.
+priv fn build_dependency_graph(project_root: str) -> DependencyGraph needs { std.sys.Fs } {
+    let graph = empty_dependency_graph(project_root.clone())
+    if !watch_is_dir(project_root.clone()) {
+        return graph
+    }
+    for relative in resolve_watched_files(project_root.clone()) {
+        let node = "res://${dep_clean(relative)}"
+        let path = std.path.join(project_root, relative)
+        match dep_parse_file(path, node.clone()) {
+            .Some(facts) => graph.parsed.push(facts),
+            .None => {}
+        }
+    }
+    dep_graph_recompute(graph)
+}

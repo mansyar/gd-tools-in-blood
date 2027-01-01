@@ -330,3 +330,79 @@ test "coverage threshold footer, uncovered panels and gate failure" {
         }
     }
 }
+
+/// A discovered suite with an explicit name and path for watch-selection tests.
+priv fn cmd_suite_at(name: str, path: str) -> DiscoveredSuite {
+    DiscoveredSuite {
+        name: name.clone(),
+        path: path.clone(),
+        runtime: "native",
+        isolated: false,
+        integration_declared: false,
+        integration: Option.None,
+        tags: [],
+        tests: []
+    }
+}
+
+// FR-5 / FR-10: exact upstream change notices for `--changed`.
+test "changed notices and verbose details match upstream wording" {
+    cmd_check_str(changed_source_label(Option.None), "working tree vs HEAD")
+    cmd_check_str(changed_source_label(Option.Some("main")), "base 'main'")
+    cmd_check_str(changed_no_changes_notice(Option.None), "--changed: no changes detected (working tree vs HEAD); nothing to run.\n")
+    cmd_check_str(changed_no_changes_notice(Option.Some("main")), "--changed: no changes detected (base 'main'); nothing to run.\n")
+    cmd_check_str(changed_no_affected_suites_notice(), "--changed: no affected suites; nothing to run.\n")
+    cmd_check_str(test_changed_verbose_detail("project.godot", ["project.godot"], [], []), "global config (all suites)")
+    cmd_check_str(test_changed_verbose_detail("README.md", [], ["README.md"], []), "ignored (non-runtime)")
+    cmd_check_str(test_changed_verbose_detail("src/a.gd", [], [], ["res://test/a.gd", "res://test/b.gd"]), "transitive dependency (2 suites): res://test/a.gd, res://test/b.gd")
+    cmd_check_str(test_changed_verbose_detail("src/lone.gd", [], [], ["res://test/lone.gd"]), "res://test/lone.gd")
+    cmd_check_str(test_changed_verbose_detail("src/orphan.gd", [], [], []), "no mapping")
+}
+
+// FR-10 / AC-8: watch banner, JSON payload, status map and suite-path narrowing.
+test "watch session selection and notices follow the upstream contract" {
+    cmd_check_str(watch_banner(4), "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.")
+    cmd_check_str(watch_status_from_detail("pass"), "passed")
+    cmd_check_str(watch_status_from_detail("fail"), "failed")
+    cmd_check_str(watch_status_from_detail("skip"), "skipped")
+    cmd_check_str(watch_status_from_detail("error"), "error")
+    assert watch_json_payload().contains("\"status\": \"watch\"")
+    assert watch_json_payload().contains("\"watch\": true")
+
+    let a: DiscoveredSuite = cmd_suite_at("Alpha", "res://test/test_alpha.gd")
+    let b: DiscoveredSuite = cmd_suite_at("Beta", "res://test/test_beta.gd")
+    let all_paths: Vec<str> = ["res://test/test_alpha.gd", "res://test/test_beta.gd"]
+    let no_base: Option<str> = Option.None
+    match watch_run_selection([a.clone(), b.clone()], all_paths.clone(), no_base.clone()) {
+        (suite, paths) => {
+            assert suite is .None
+            assert paths is .None
+        }
+    }
+    match watch_run_selection([a.clone()], all_paths.clone(), no_base.clone()) {
+        (suite, paths) => {
+            assert suite is .Some("Alpha")
+            assert paths is .None
+        }
+    }
+    match watch_run_selection([a.clone(), b.clone()], ["res://test/test_alpha.gd"], Option.Some("Configured")) {
+        (suite, paths) => {
+            assert suite is .None
+            match paths {
+                .Some(chosen) => cmd_check_eq(chosen, ["res://test/test_alpha.gd", "res://test/test_beta.gd"]),
+                .None => assert false
+            }
+        }
+    }
+
+    let outcome = TestRunOutcome {
+        code: 1,
+        status: "failed",
+        details: [cmd_failed_detail("test_one"), cmd_passed_detail("test_two")]
+    }
+    let watch_result = watch_run_result_from_outcome(outcome)
+    cmd_check_str(watch_result.status, "failed")
+    cmd_check_eq(watch_result.tests.len(), 2u64)
+    cmd_check_str(watch_result.tests[0].status, "failed")
+    cmd_check_str(watch_result.tests[1].status, "passed")
+}

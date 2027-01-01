@@ -1,0 +1,34 @@
+{
+  "capture": {
+    "classify": {
+      "global_config": [],
+      "ignored": [],
+      "runtime": [
+        "systems/base.gd"
+      ]
+    },
+    "map_files": {},
+    "select_suites": {
+      "selected": [
+        "res://tests/test_b.gd"
+      ],
+      "unmapped": []
+    },
+    "selection": {
+      "global_change": false,
+      "ignored": [],
+      "run_all": false,
+      "selected": [
+        "res://tests/test_b.gd"
+      ],
+      "should_run": true,
+      "unmapped": []
+    }
+  },
+  "description": "Transitive dependency selection in discovery order",
+  "group": "selection",
+  "mode": "mapping",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "mapping_transitive"
+}

@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "phase": 6,
+  "description": "Consolidated additive CLI vectors for the native watch/change validation and combined check staged-report contract, captured from the pinned Python oracle.",
+  "native_binary": "blood/.blood/bin/gdtools",
+  "goldens_root": "compat/goldens/watch_check_additive",
+  "pinned_baselines": {
+    "compat/goldens/contract/baseline.json": "8da733b5d9b9c4482e593367931acd571631dbece3955ab53b71b56f0c25097d",
+    "compat/goldens/coverage/baseline.json": "66863e0988c041fd7cfb51864755053f2abdd42f66545f5194255fe785a2714c",
+    "compat/goldens/formatter/baseline.json": "a3dbd84b5c01f40c229be07d0cdad3453e1eb4120ec2dbe7420541fd8dfeaac1",
+    "compat/goldens/lifecycle/baseline.json": "d7d23e2975d3763bb282d9496dbdad7f49c3f6047a5111437a5ecaef9df47e45",
+    "compat/goldens/linter/baseline.json": "7aabf3057b09ac327477d0f43f3de1881c18e6e08d943085a2716c10521b2dab",
+    "compat/goldens/parser/baseline.json": "fe979170f4f332a7b8a2afcb9b94fdecbb9e54818d4dff335c9ec5e4138b3815",
+    "compat/goldens/test_runner/baseline.json": "37a718a7c2ba5b7309c8400540a7102dcaa4d2e3536e857d194975ae6fe86ce1"
+  },
+  "fixtures": {
+    "clean": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n",
+        "tests/test_a.gd": "extends Node\n\n\nfunc test_a():\n\tassert(true)\n"
+      }
+    },
+    "bad_fmt": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\nfunc f():\n\tvar x=1\n"
+      }
+    },
+    "no_project": {
+      "files": {
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
+      }
+    },
+    "bad_toml": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "gd-tools.toml": "[lint]\nbogus = true\n",
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
+      }
+    },
+    "lint_config_failing_test": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gdlintrc": "[invalid\n",
+        "test/test_fail.gd": "extends GdToolsTest\n\n\nfunc test_deliberate_failure() -> void:\n\tassert_true(false)\n"
+      }
+    }
+  },
+  "vectors": [
+    {
+      "id": "check_help",
+      "group": "help",
+      "description": "Exact check --help text including --changed and staged report options",
+      "fixture": "clean",
+      "argv": ["check", "--help"]
+    },
+    {
+      "id": "watch_attached_value",
+      "group": "watch_options",
+      "description": "--watch is a flag and rejects an attached value",
+      "fixture": "clean",
+      "argv": ["test", "--watch=yes"]
+    },
+    {
+      "id": "watch_shard_conflict",
+      "group": "watch_options",
+      "description": "--watch and --shard conflict via staged validation",
+      "fixture": "clean",
+      "argv": ["test", "--watch", "--shard", "1/2"]
+    },
+    {
+      "id": "watch_shard_reverse",
+      "group": "watch_options",
+      "description": "--shard before --watch still triggers staged validation",
+      "fixture": "clean",
+      "argv": ["test", "--shard", "1/2", "--watch"]
+    },
+    {
+      "id": "watch_shard_coverage",
+      "group": "watch_options",
+      "description": "--watch --shard --coverage reports the shard/watch conflict first",
+      "fixture": "clean",
+      "argv": ["test", "--watch", "--shard", "2/4", "--coverage"]
+    },
+    {
+      "id": "watch_shard_root_json",
+      "group": "watch_options",
+      "description": "Root --json envelope wraps the --watch --shard validation failure",
+      "fixture": "clean",
+      "argv": ["--json", "test", "--watch", "--shard", "1/2"]
+    },
+    {
+      "id": "watch_runtime_gut",
+      "group": "watch_options",
+      "description": "--watch with the removed GUT runtime emits the migration error",
+      "fixture": "clean",
+      "argv": ["test", "--watch", "--runtime", "gut"]
+    },
+    {
+      "id": "changed_base_missing_value",
+      "group": "changed_options",
+      "description": "--changed --base without a ref reports the missing option argument",
+      "fixture": "clean",
+      "argv": ["test", "--changed", "--base"]
+    },
+    {
+      "id": "check_unknown_report",
+      "group": "check_validation",
+      "description": "Unknown --report-format is rejected by Click Choice",
+      "fixture": "clean",
+      "argv": ["check", "--report-format", "xml"]
+    },
+    {
+      "id": "check_leaf_json",
+      "group": "check_validation",
+      "description": "Root --json after check is a leaf NoSuchOption error with suggestion",
+      "fixture": "clean",
+      "argv": ["check", "--json"]
+    },
+    {
+      "id": "check_jobs_zero",
+      "group": "check_validation",
+      "description": "-j 0 is rejected by IntRange(min=1)",
+      "fixture": "clean",
+      "argv": ["check", "-j", "0"]
+    },
+    {
+      "id": "check_jobs_attached_equals",
+      "group": "check_validation",
+      "description": "-j=2 is rejected by Click as a malformed short option value",
+      "fixture": "clean",
+      "argv": ["check", "-j=2"]
+    },
+    {
+      "id": "check_missing_path",
+      "group": "check_validation",
+      "description": "Nonexistent positional path is rejected by Click exists=True",
+      "fixture": "clean",
+      "argv": ["check", "missing.gd"]
+    },
+    {
+      "id": "check_no_project",
+      "group": "check_config_errors",
+      "description": "Missing project.godot errors all three check stages",
+      "fixture": "no_project",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "check_no_project_root_json",
+      "group": "check_config_errors",
+      "description": "Missing project.godot under root --json emits envelope plus stage errors",
+      "fixture": "no_project",
+      "argv": ["--json", "check", "--skip-test"]
+    },
+    {
+      "id": "check_bad_toml_text",
+      "group": "check_config_errors",
+      "description": "Invalid gd-tools.toml errors all stages in text format",
+      "fixture": "bad_toml",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "check_bad_toml_json",
+      "group": "check_config_errors",
+      "description": "Invalid gd-tools.toml under root --json and aggregate JSON",
+      "fixture": "bad_toml",
+      "argv": ["--json", "check", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "check_changed_skip_test",
+      "group": "check_pipeline",
+      "description": "check --changed with test skipped runs format and lint stages",
+      "fixture": "clean",
+      "argv": ["check", "--changed", "--skip-test"]
+    },
+    {
+      "id": "check_changed_skip_test_json",
+      "group": "check_pipeline",
+      "description": "check --changed aggregate JSON report with test skipped",
+      "fixture": "clean",
+      "argv": ["check", "--changed", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "check_coverage_skip_test",
+      "group": "check_pipeline",
+      "description": "--coverage forwarded with test skipped leaves all ran stages intact",
+      "fixture": "clean",
+      "argv": ["check", "--coverage", "--skip-test"]
+    },
+    {
+      "id": "check_fail_fast_bad_fmt",
+      "group": "check_pipeline",
+      "description": "--fail-fast stops after format failure and reports skipped reasons",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--fail-fast", "--skip-test"]
+    },
+    {
+      "id": "check_fail_fast_json",
+      "group": "check_pipeline",
+      "description": "--fail-fast aggregate JSON report marks lint and test skipped",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--fail-fast", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "check_lint_config_error_then_test_failed",
+      "group": "check_pipeline",
+      "description": "Invalid gdlint config error (2) followed by a failing test (1) keeps exit_code 2 without --fail-fast",
+      "fixture": "lint_config_failing_test",
+      "argv": ["check", "--report-format", "json"],
+      "oracle_mock_test": true
+    },
+    {
+      "id": "check_all_skipped_gh",
+      "group": "check_pipeline",
+      "description": "All stages skipped with github-actions report format",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test", "--report-format", "github-actions"]
+    },
+    {
+      "id": "check_all_skipped_sarif",
+      "group": "check_pipeline",
+      "description": "All stages skipped with SARIF report format",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test", "--report-format", "sarif"]
+    },
+    {
+      "id": "check_root_json_all_skipped",
+      "group": "check_pipeline",
+      "description": "All stages skipped under root --json records UsageError hint and warnings",
+      "fixture": "clean",
+      "argv": ["--json", "check", "--skip-format", "--skip-lint", "--skip-test"]
+    },
+    {
+      "id": "check_format_failure_sarif",
+      "group": "check_reports",
+      "description": "Aggregate SARIF report for format and lint diagnostics",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test", "--report-format", "sarif"]
+    },
+    {
+      "id": "check_format_failure_gh",
+      "group": "check_reports",
+      "description": "Aggregate GitHub Actions annotations and stage summary",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test", "--report-format", "github-actions"]
+    },
+    {
+      "id": "check_root_json_changed",
+      "group": "check_reports",
+      "description": "Root --json with --changed and aggregate JSON emits both envelopes",
+      "fixture": "clean",
+      "argv": ["--json", "check", "--changed", "--skip-test", "--report-format", "json"]
+    }
+  ]
+}

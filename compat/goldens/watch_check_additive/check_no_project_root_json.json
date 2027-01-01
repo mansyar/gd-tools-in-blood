@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "check",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: project.godot not found in any parent directory starting from <TEMP_DIR>/work\n[FAIL] format: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] lint: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] test: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] Check could not complete (see errors above).\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"check\", \"ok\": false, \"exit_code\": 2, \"data\": {\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [], \"error_stages\": [\"format\", \"lint\", \"test\"], \"skipped_stages\": [], \"stages\": {\"format\": {\"status\": \"error\", \"error\": \"project.godot not found in any parent directory starting from <TEMP_DIR>/work\", \"exit_code\": 2}, \"lint\": {\"status\": \"error\", \"error\": \"project.godot not found in any parent directory starting from <TEMP_DIR>/work\", \"exit_code\": 2}, \"test\": {\"status\": \"error\", \"error\": \"project.godot not found in any parent directory starting from <TEMP_DIR>/work\", \"exit_code\": 2}}}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"project.godot not found in any parent directory starting from <TEMP_DIR>/work\", \"hint\": null}]}\n"
+  },
+  "description": "Missing project.godot under root --json emits envelope plus stage errors",
+  "fixture": "no_project",
+  "group": "check_config_errors",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_no_project_root_json"
+}

@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "check",
+    "--skip-test",
+    "--report-format",
+    "github-actions"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "check: format: failed, lint: failed, test: skipped (--skip-test)\n",
+    "stdout": "::error file=<TEMP_DIR>/work/a.gd,title=format-check::File needs formatting\n::error file=<TEMP_DIR>/work/a.gd,line=4,col=6,title=unused-variable::unused variable 'x'\n"
+  },
+  "description": "Aggregate GitHub Actions annotations and stage summary",
+  "fixture": "bad_fmt",
+  "group": "check_reports",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_format_failure_gh"
+}

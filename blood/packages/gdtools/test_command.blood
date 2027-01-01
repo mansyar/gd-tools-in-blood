@@ -68,15 +68,25 @@ priv fn test_junit_path(requested: Option<str>, project_root: str) -> str needs 
 // Failure reporting
 // ---------------------------------------------------------------------------
 
-/// Emit `Error: <message>` on stderr; every failure path prints this line.
+/// Emit `Error: <message>` on stderr; every one-shot failure path prints this line.
 priv fn test_error_line(message: str) needs { std.sys.Stdio } {
     let _ = write_stderr("Error: $message\n")
 }
 
+/// Watch sessions catch infrastructure errors and emit `Error: <message>` on
+/// stdout (upstream `session.runner`), while one-shot `test` keeps stderr.
+priv fn test_error_line_to(message: str, error_to_stdout: bool) needs { std.sys.Stdio } {
+    if error_to_stdout {
+        let _ = write_stdout("Error: $message\n")
+    } else {
+        test_error_line(message.clone())
+    }
+}
+
 /// Failure before a run result exists: root discovery, config loading,
 /// discovery, Godot resolution, import and preflight.
-priv fn test_infrastructure_failure(root_json: bool, code: str, message: str, exit_code: u8) -> u8 needs { std.sys.Stdio } {
-    test_error_line(message.clone())
+priv fn test_infrastructure_failure(root_json: bool, code: str, message: str, exit_code: u8, error_to_stdout: bool) -> u8 needs { std.sys.Stdio } {
+    test_error_line_to(message.clone(), error_to_stdout)
     if root_json {
         let entry = envelope_error(code.clone(), message.clone(), Option.None)
         write_stdout(single_failure_envelope("test", exit_code, native_error_payload_json("error"), entry))
@@ -111,7 +121,7 @@ priv fn test_validation_failure(root_json: bool, code: str, message: str, exit_c
         return test_usage_failure(root_json, command_error_entry("test", 2), 2, message.clone())
     }
     if code == "ConfigError" {
-        return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code)
+        return test_infrastructure_failure(root_json, code.clone(), message.clone(), exit_code, false)
     }
     let failure = envelope_error(code.clone(), message.clone(), Option.None)
     return test_usage_failure(root_json, failure, exit_code, message.clone())
@@ -267,8 +277,8 @@ priv fn test_suite_manifest(discovered: Vec<DiscoveredSuite>) -> Vec<NativeSuite
 // Reporting
 // ---------------------------------------------------------------------------
 
-/// Write report lines to stdout (human) or stderr (JSON mode).
-priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio } {
+/// Write report lines to stdout (human) or stderr (JSON/check stage mode).
+priv fn test_write_lines(lines: Vec<str>, json_mode: bool, to_stderr: bool) needs { std.sys.Stdio } {
     let out = std.text.Builder.new()
     for line in lines.clone() {
         out.push_str(line.clone())
@@ -278,7 +288,7 @@ priv fn test_write_lines(lines: Vec<str>, json_mode: bool) needs { std.sys.Stdio
     if rendered.len() == 0 {
         return
     }
-    if json_mode {
+    if json_mode || to_stderr {
         let _ = write_stderr(rendered)
     } else {
         let _ = write_stdout(rendered)
@@ -513,6 +523,165 @@ priv fn test_coverage_report(
 // Setup and pipeline
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// `--changed` narrowing and watch-run capture (FR-5, FR-6, FR-10, FR-18)
+// ---------------------------------------------------------------------------
+
+/// Result of one test execution, including the per-test breakdown needed by
+/// the watch loop for its `Run N: status (X tests)` line and `f` hotkey.
+priv struct TestRunOutcome {
+    priv code: u8,
+    priv status: str,
+    priv details: Vec<NativeResultDetail>
+}
+
+/// Mutable sink filled in by `test_execute_core` at the end of a run.
+pub struct TestRunCapture {
+    pub status: str,
+    pub details: Vec<NativeResultDetail>
+}
+
+priv fn test_run_capture_new() -> TestRunCapture {
+    TestRunCapture { status: "error", details: [] }
+}
+
+/// Write an upstream info/verbose notice to stdout, or to stderr in JSON mode.
+priv fn test_write_notice(text: str, root_json: bool) needs { std.sys.Stdio } {
+    if root_json {
+        let _ = write_stderr(text.clone())
+    } else {
+        let _ = write_stdout(text.clone())
+    }
+}
+
+/// Emit the empty result (notice on info stream, JSON envelope in JSON mode).
+priv fn test_empty_changed_notice(root_json: bool, root: str, options: TestCommandOptions, notice: str) needs { std.sys.Fs, std.sys.Stdio } {
+    test_write_notice(notice.clone(), root_json)
+    if root_json {
+        let empty_details: Vec<NativeResultDetail> = []
+        let empty_summary = native_result_summary(empty_details.clone())
+        let data = native_result_payload_json(empty_summary, Option.Some(test_junit_path(options.clone().junit_xml, root.clone())), Option.None, Option.None, empty_details)
+        let _ = write_stdout(serialize_envelope(build_envelope("test", 0, data, [], [])))
+    }
+}
+
+/// Build the `--verbose` detail for one changed path, mirroring upstream
+/// `_narrow_changed_suites` (`global config`, `ignored`, `transitive
+/// dependency`, single suite path, or `no mapping`).
+priv fn test_changed_verbose_detail(
+    normalized: str,
+    global_paths: Vec<str>,
+    ignored_paths: Vec<str>,
+    impacted: Vec<str>
+) -> str {
+    if global_paths.contains(normalized.clone()) {
+        return "global config (all suites)"
+    }
+    if ignored_paths.contains(normalized.clone()) {
+        return "ignored (non-runtime)"
+    }
+    if impacted.len() > 1u64 {
+        let joined = std.text.join(impacted.clone(), ", ")
+        return "transitive dependency (${impacted.len()} suites): ${joined}"
+    }
+    if impacted.len() == 1u64 {
+        return impacted[0].clone()
+    }
+    "no mapping"
+}
+
+/// Narrow discovered suites for `--changed` using the shared dependency graph
+/// and stem mapping, emitting the exact upstream info and verbose notices.
+priv fn test_narrow_changed_suites(
+    root: str,
+    suites: Vec<DiscoveredSuite>,
+    changed_files: Vec<str>,
+    base: Option<str>,
+    verbose: bool,
+    root_json: bool
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs, std.sys.Stdio } {
+    let source = changed_source_label(base.clone())
+    let changed: Vec<str> = changed_files.clone()
+    let (runtime, global_config, ignored) = classify_changed_paths(changed.clone())
+    let graph = build_dependency_graph(root.clone())
+    let selection = select_for_changes(changed.clone(), root.clone(), suites.clone(), Option.Some(graph.clone()))
+    if selection.global_change {
+        test_write_notice("--changed: all ${suites.len()} suites selected (global config change)\n", root_json)
+    } else {
+        test_write_notice("--changed: ${selection.selected.len()} of ${suites.len()} suites selected (${source})\n", root_json)
+    }
+    if ignored.len() > 0u64 && (runtime.len() > 0u64 || global_config.len() > 0u64) {
+        test_write_notice("--changed: ignoring ${ignored.len()} non-runtime change(s).\n", root_json)
+    }
+    if verbose {
+        let per_file: Vec<(str, Vec<str>)> = []
+        for relative in runtime.clone() {
+            let impacted = affected_suites(graph, [relative.clone()], suites)
+            let paths: Vec<str> = []
+            for suite in impacted {
+                paths = dep_add_unique(paths, suite.path.clone())
+            }
+            let changed_full = "${root}/${relative}"
+            match map_changed_file(changed_full, root, suites) {
+                .Some(stem) => paths = dep_add_unique(paths, stem.clone()),
+                .None => ()
+            }
+            paths.sort()
+            per_file.push((relative.clone(), paths.clone()))
+        }
+        let sorted_changed = changed.clone()
+        sorted_changed.sort()
+        for path in sorted_changed {
+            let normalized = std.text.replace(path.clone(), "\\", "/")
+            while normalized.starts_with("./") {
+                normalized = normalized[2..].clone()
+            }
+            let impacted: Vec<str> = []
+            // `per_file` is keyed by the normalized runtime relative path.
+            let k: u64 = 0
+            while k < per_file.len() {
+                if per_file[k].0 == normalized {
+                    impacted = per_file[k].1.clone()
+                    break
+                }
+                k += 1
+            }
+            let detail = test_changed_verbose_detail(normalized, global_config, ignored, impacted)
+            test_write_notice("  ${path} -> ${detail}\n", root_json)
+        }
+    }
+    if selection.global_change || selection.unmapped.len() > 0u64 {
+        for path in selection.unmapped.clone() {
+            test_write_notice("No suite mapped for '${path}'; running full suite.\n", root_json)
+        }
+        return suites.clone()
+    }
+    selection.selected
+}
+
+/// Copy effective settings with a session-pinned random seed for watch re-runs.
+priv fn settings_with_seed(settings: EffectiveTestSettings, seed: Option<i64>) -> EffectiveTestSettings {
+    EffectiveTestSettings {
+        runtime: settings.clone().runtime,
+        process_timeout_seconds: settings.clone().process_timeout_seconds,
+        test_timeout_seconds: settings.clone().test_timeout_seconds,
+        retries: settings.clone().retries,
+        tags: settings.clone().tags,
+        paths: settings.clone().paths,
+        suite: settings.clone().suite,
+        tests: settings.clone().tests,
+        junit_xml: settings.clone().junit_xml,
+        no_exit_code: settings.clone().no_exit_code,
+        parallel: settings.clone().parallel,
+        durations: settings.clone().durations,
+        strict_orphans: settings.clone().strict_orphans,
+        random_order: settings.clone().random_order,
+        seed: seed,
+        snapshot_check: settings.clone().snapshot_check,
+        snapshot_update: settings.clone().snapshot_update
+    }
+}
+
 /// What setup resolved, or the exit code of the failure it reported.
 priv enum TestSetupOutcome {
     Ready {
@@ -522,7 +691,8 @@ priv enum TestSetupOutcome {
         godot: GodotInfo
     },
     Failed {
-        code: u8
+        code: u8,
+        message: str
     }
 }
 
@@ -530,59 +700,61 @@ priv enum TestSetupOutcome {
 priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOutcome needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let runtime_failure = test_cli_runtime_failure(root_json, options.clone())
     if runtime_failure is .Some(code) {
-        return TestSetupOutcome.Failed { code: code }
+        return TestSetupOutcome.Failed { code: code, message: "Test runtime option error" }
     }
     let pre_config = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PreConfig)
     if pre_config is .Some(code) {
-        return TestSetupOutcome.Failed { code: code }
+        return TestSetupOutcome.Failed { code: code, message: "Invalid test option combination" }
     }
     let root = match resolve_root(options.clone().project, Option.Some(current_directory())) {
         RootOutcome.Found(found) => found,
         RootOutcome.Failed(message) => {
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2) }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2, false), message: message.clone() }
         }
     }
     let config = match load_config(root.clone()) {
         ConfigLoadResult.Missing { config_file: _, config: loaded } => loaded,
         ConfigLoadResult.Loaded { config_file: _, config: loaded } => loaded,
         ConfigLoadResult.InvalidToml { config_file: file, detail: message } => {
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", "Invalid TOML in ${file.clone()}: ${message.clone()}", 2) }
+            let detail = "Invalid TOML in ${file.clone()}: ${message.clone()}"
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2, false), message: detail }
         }
         ConfigLoadResult.InvalidConfig { config_file: file, issues: list } => {
-            let detail = format_pydantic_issues(list)
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", "Invalid configuration in ${file.clone()}: ${detail.clone()}", 2) }
+            let issues_text = format_pydantic_issues(list)
+            let detail = "Invalid configuration in ${file.clone()}: ${issues_text.clone()}"
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, "ConfigError", detail.clone(), 2, false), message: detail }
         }
     }
     let config_failure = test_config_runtime_failure(root_json, config.clone())
     if config_failure is .Some(code) {
-        return TestSetupOutcome.Failed { code: code }
+        return TestSetupOutcome.Failed { code: code, message: "Invalid test configuration" }
     }
     let post_config = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PostConfig)
     if post_config is .Some(code) {
-        return TestSetupOutcome.Failed { code: code }
+        return TestSetupOutcome.Failed { code: code, message: "Invalid test option combination" }
     }
     let ci_value = std.sys.Env.var("CI") ?? ""
     let settings = try {
         resolve_effective_settings(config.clone(), options.clone(), ci_value.clone())?
     } catch {
         TestValidationError { code, message, exit_code } => {
-            return TestSetupOutcome.Failed { code: test_validation_failure(root_json, code.clone(), message.clone(), exit_code) }
+            return TestSetupOutcome.Failed { code: test_validation_failure(root_json, code.clone(), message.clone(), exit_code), message: message.clone() }
         }
     }
     let godot = try {
         find_godot(config.clone().godot)?
     } catch {
         GodotError.Message(message) => {
-            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()) }
+            return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code(), false), message: message.clone() }
         }
     }
     if !godot.clone().is_valid {
         let message = unsupported_godot_message(godot.clone().version)
-        return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code()) }
+        return TestSetupOutcome.Failed { code: test_infrastructure_failure(root_json, godot_error_code(), message.clone(), godot_error_exit_code(), false), message: message.clone() }
     }
     let pre_dispatch = test_flag_stage_failure(root_json, options.clone(), TestRuleStage.PreDispatch)
     if pre_dispatch is .Some(code) {
-        return TestSetupOutcome.Failed { code: code }
+        return TestSetupOutcome.Failed { code: code, message: "Invalid test option combination" }
     }
     let coverage_settings = resolve_effective_coverage(config.clone(), options.clone())
     if coverage_settings.enabled {
@@ -593,15 +765,44 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
             if root_json {
                 write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), command_error_entry("test", 2)))
             }
-            return TestSetupOutcome.Failed { code: 2 }
+            return TestSetupOutcome.Failed { code: 2, message: message.clone() }
         }
     }
     return TestSetupOutcome.Ready { root: root.clone(), config: config.clone(), settings: settings.clone(), godot: godot.clone() }
 }
 
 /// Execute the pipeline: addon sync, discovery, import, preflight, suites,
-/// aggregation, the JUnit report and the result report.
-priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+/// aggregation, the JUnit report and the result report. `suite_paths` narrows
+/// execution to exact discovered suite paths (used by watch multi-suite runs),
+/// and `capture` carries the per-test breakdown back to the watch loop.
+priv fn test_execute_core(
+    root_json: bool,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    suite_paths: Option<Vec<str>>,
+    mut capture: TestRunCapture,
+    to_stderr: bool,
+    error_to_stdout: bool
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    // `--changed` narrowing (FR-5, FR-6): collect git changes before addon
+    // sync; an empty change set stops before the project is touched.
+    let changed_files: Vec<str> = []
+    if options.clone().changed {
+        changed_files = try {
+            collect_changed_files(root.clone(), options.clone().base)?
+        } catch {
+            GitChangeError { message, exit_code } => {
+                return test_infrastructure_failure(root_json, "GitChangeError", message.clone(), exit_code, error_to_stdout)
+            }
+        }
+        if changed_files.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), changed_no_changes_notice(options.clone().base))
+            return 0
+        }
+    }
     // Addon auto-sync (FR-13): a documented divergence from upstream `test`.
     // The runner's coverage collector preloads the coverage addon, so both
     // managed addons are synced before the Godot import step.
@@ -609,14 +810,14 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         install_native_test_addon(root.clone())?
     } catch {
         AddonError.Message(message) => {
-            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code(), error_to_stdout)
         }
     }
     let coverage_sync = try {
         install_coverage_addon(root.clone())?
     } catch {
         AddonError.Message(message) => {
-            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code())
+            return test_infrastructure_failure(root_json, addon_error_code(), message.clone(), addon_error_exit_code(), error_to_stdout)
         }
     }
     let sync_warnings: Vec<str> = []
@@ -641,10 +842,10 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             test_prepare_coverage(root.clone(), coverage_settings.clone(), godot.clone().version)?
         } catch {
             CoveragePlanError.Message(message) => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             },
             std.sys.IoError { kind, path } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), "${path.clone()}: ${std.sys.IoKind.message(kind)}", 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), "${path.clone()}: ${std.sys.IoKind.message(kind)}", 2, error_to_stdout)
             }
         }
         coverage_manifest = prepared.0
@@ -658,11 +859,31 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         discover_native_suites(root.clone(), inputs.clone(), discovery.clone())?
     } catch {
         ConfigError.Message(message) => {
-            return test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2)
+            return test_infrastructure_failure(root_json, "ConfigError", message.clone(), 2, error_to_stdout)
         }
     }
     if discovered.len() == 0 {
-        return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
+        return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2, error_to_stdout)
+    }
+    if options.clone().changed {
+        discovered = test_narrow_changed_suites(root.clone(), discovered.clone(), changed_files.clone(), options.clone().base, options.clone().verbose, root_json)
+        if discovered.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), changed_no_affected_suites_notice())
+            return 0
+        }
+    }
+    if suite_paths is .Some(allowed) {
+        let narrowed: Vec<DiscoveredSuite> = []
+        for suite in discovered.clone() {
+            if allowed.contains(suite.path.clone()) {
+                narrowed.push(suite.clone())
+            }
+        }
+        discovered = narrowed
+        if discovered.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), "Suite selection matched no suites; nothing to run.\n")
+            return 0
+        }
     }
     // Shard selection (FR-4, AC-4): select from the discovery plan order before
     // import, preflight, random ordering, and worker batching.
@@ -678,11 +899,11 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         }
     }
     if shard_info is .Some(info) {
-        test_write_lines([info.clone()], root_json)
+        test_write_lines([info.clone()], root_json, to_stderr)
         sync_warnings.push(info.clone())
     }
     if shard_empty is .Some(empty) {
-        test_write_lines([empty.clone()], root_json)
+        test_write_lines([empty.clone()], root_json, to_stderr)
         sync_warnings.push(empty.clone())
         let empty_details: Vec<NativeResultDetail> = []
         let empty_summary = native_result_summary(empty_details.clone())
@@ -697,7 +918,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         native_ensure_project_imported(root.clone(), godot.clone().path, godot.clone().version, settings.clone().process_timeout_seconds, options.clone().no_cache)?
     } catch {
         PreflightError { message, .. } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
         }
         NativeInterruptError { message } => {
             return test_interrupt_failure(root_json, message.clone())
@@ -710,14 +931,14 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         native_artifact_layout_create(root.clone(), run_id.clone())?
     } catch {
         ArtifactPublishError { message } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
         }
     }
     let _marker = try {
         native_mark_run_started(layout.clone())?
     } catch {
         ArtifactPublishError { .. } => {
-            return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not create the native run directory at ${layout.run_dir.clone()}", 2)
+            return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not create the native run directory at ${layout.run_dir.clone()}", 2, error_to_stdout)
         }
     }
     // Protocol v4 preflight (FR-8).
@@ -740,7 +961,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             if published is .None {
                 write_stderr("Could not publish the native artifact index after preflight failure\n")
             }
-            return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code())
+            return test_infrastructure_failure(root_json, native_preflight_error_code(), message.clone(), native_preflight_error_exit_code(), error_to_stdout)
         },
         NativeInterruptError { message } => {
             return test_report_interrupted_run(layout.clone(), .None, root_json, message.clone())
@@ -748,7 +969,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     if native_preflight_status_text(preflight.clone().result.status) != "ok" {
         let detail = preflight.clone().result.error.unwrap_or("Godot integration preflight failed")
-        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code())
+        return test_infrastructure_failure(root_json, native_preflight_error_code(), detail.clone(), native_preflight_error_exit_code(), error_to_stdout)
     }
     // Random ordering (FR-5, NFR-1, AC-5): one `random.Random(seed)` stream over
     // the preflight-resolved suites, then over each suite's methods, so a
@@ -795,7 +1016,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         std.sys.IoError { kind, path } => .Some("${path.clone()}: ${std.sys.IoKind.message(kind)}")
     }
     if junit_failure is .Some(detail) {
-        return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not write the JUnit report: ${detail.clone()}", 2)
+        return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not write the JUnit report: ${detail.clone()}", 2, error_to_stdout)
     }
     // Coverage report and threshold gate (FR-3, AC-3, AC-4). Precedence is
     // infrastructure error > test failure > coverage threshold error, and the
@@ -809,13 +1030,13 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
                 read_plan_json(std.path.join(coverage_output_dir.clone().unwrap_or(""), "plan.json"))?
             } catch {
                 CoveragePlanError.Message(message) => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
                 },
                 std.sys.IoError { .. } => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the coverage plan", 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the coverage plan", 2, error_to_stdout)
                 },
                 std.json.Bad { .. } => {
-                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Invalid coverage plan", 2)
+                    return test_infrastructure_failure(root_json, test_infrastructure_code(), "Invalid coverage plan", 2, error_to_stdout)
                 }
             }
         }
@@ -823,10 +1044,10 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
             read_coverage_json(data_path.clone())?
         } catch {
             CoveragePlanError.Message(message) => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             },
             std.sys.IoError { .. } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the merged coverage data", 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), "Could not read the merged coverage data", 2, error_to_stdout)
             }
         }
         match test_coverage_report(plan, data, coverage_output_dir.clone().unwrap_or(""), coverage_settings.clone()) {
@@ -836,7 +1057,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
                 coverage_threshold_error = Option.Some(message)
             },
             TestCoverageReportOutcome.Failed { message } => {
-                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2)
+                return test_infrastructure_failure(root_json, test_infrastructure_code(), message.clone(), 2, error_to_stdout)
             }
         }
     }
@@ -859,9 +1080,11 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         report_lines.push(line.clone())
     }
     if native_run_status_text(executed.clone().status) == "error" {
-        test_write_lines(report_lines.clone(), root_json)
+        capture.status = "error"
+        capture.details = details.clone()
+        test_write_lines(report_lines.clone(), root_json, to_stderr)
         let detail = test_infrastructure_detail(details.clone())
-        test_error_line(detail.clone())
+        test_error_line_to(detail.clone(), error_to_stdout)
         if root_json {
             let entry = envelope_error(test_infrastructure_code(), detail.clone(), Option.None)
             write_stdout(single_failure_envelope("test", 2, native_error_payload_json("error"), entry))
@@ -876,7 +1099,7 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     } else {
         test_run_exit_code(executed.clone().status, settings.clone().no_exit_code)
     }
-    test_write_lines(report_lines.clone(), root_json)
+    test_write_lines(report_lines.clone(), root_json, to_stderr)
     if failure_raised {
         test_error_line(test_failure_message(summary.clone()))
     } else if coverage_threshold_error is .Some(message) {
@@ -892,52 +1115,80 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), executed.clone().coverage_data_path, Option.Some(index_path.clone()), details.clone())
         write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync_warnings.clone(), errors.clone())))
     }
+    capture.details = details.clone()
+    capture.status = if failure_raised || coverage_threshold_error is .Some(_) {
+        "failed"
+    } else {
+        "passed"
+    }
     return exit_code
 }
 
-/// Options are parsed: resolve the project and execute the pipeline.
-priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+/// Execute one test run with optional exact suite-path narrowing and stdout
+/// infrastructure errors (watch mode).
+priv fn test_execute_with_paths(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions, suite_paths: Option<Vec<str>>, error_to_stdout: bool) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let capture = test_run_capture_new()
+    let code = test_execute_core(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), suite_paths, mut capture, false, error_to_stdout)
+    TestRunOutcome { code: code, status: capture.status, details: capture.details }
+}
+
+/// Execute one standard (non-watch) test run.
+priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    test_execute_with_paths(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), Option.None, false)
+}
+
+/// Options are parsed: resolve the project, then dispatch watch or one-shot.
+priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let root_json = options.clone().root_json
     match test_setup(root_json, options.clone()) {
-        TestSetupOutcome.Failed { code } => code,
-        TestSetupOutcome.Ready { root, config, settings, godot } => test_execute(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone())
+        TestSetupOutcome.Failed { code, message: _ } => code,
+        TestSetupOutcome.Ready { root, config, settings, godot } => {
+            if options.clone().watch {
+                return run_watch_mode(root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), root_json)
+            }
+            test_execute(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone()).code
+        }
     }
 }
 
-/// Deferred CLI flags remain unknown to the pinned native CLI surface;
-/// `--watch` combined with `--shard` is routed to declarative validation.
+/// Preserve the frozen pre-RM-11 `NoSuchOption` text for the two invalid flag
+/// combinations pinned in `test_runner/baseline.json`, while allowing valid
+/// `--watch`, `--changed` and `--base` usage through to declarative validation.
+/// `--watch --shard` also stays routed to declarative validation.
 priv fn test_deferred_option_rejection(rest: Vec<str>) -> Option<str> {
-    let has_shard = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i].clone()
-        if arg == "--shard" || arg.starts_with("--shard=") {
-            has_shard = true
-        }
-        i = i + 1
-    }
     let i: u64 = 0
     let after_separator = false
+    let has_changed = false
+    let has_watch = false
+    let has_base = false
     while i < rest.len() {
         let arg = rest[i].clone()
         if !after_separator && arg == "--" {
             after_separator = true
-            i = i + 1
-            continue
-        }
-        if !after_separator && !has_shard && (arg == "--watch" || arg.starts_with("--watch=")) {
-            return .Some("No such option '--watch'.")
-        }
-        if !after_separator && (arg == "--base" || arg.starts_with("--base=")) {
-            return .Some("No such option '--base'.")
+        } else if !after_separator {
+            if arg == "--changed" || arg.starts_with("--changed=") {
+                has_changed = true
+            }
+            if arg == "--watch" || arg.starts_with("--watch=") {
+                has_watch = true
+            }
+            if arg == "--base" || arg.starts_with("--base=") {
+                has_base = true
+            }
         }
         i = i + 1
+    }
+    if has_base && !has_changed {
+        return .Some("No such option '--base'.")
+    }
+    if has_watch && has_changed {
+        return .Some("No such option '--watch'.")
     }
     .None
 }
 
 /// The `test` command: parse the leaf arguments, then run the pipeline.
-priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     match test_deferred_option_rejection(rest.clone()) {
         .Some(message) => {
             return test_usage_failure(root_json, envelope_error("NoSuchOption", message.clone(), .None), 2, message.clone())
@@ -956,92 +1207,35 @@ priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, q
     }
 }
 
-/// Help for the coverage reusing `check` command (FR-3, AC-4).
-priv fn check_help_text() -> str {
-    "Usage: gdtools check [OPTIONS]\n\n  Run format, lint and test checks with optional coverage.\n\nOptions:\n  --coverage              Generate coverage report.\n  --no-cache              Bypass caching.\n  --skip-test             Skip the test stage.\n  --help                  Show this message and exit.\n"
+/// Result of the test stage when driven by the combined `check` command.
+priv struct CheckTestStageOutcome {
+    code: u8,
+    status: str,
+    details: Vec<NativeResultDetail>,
+    error: str
 }
 
-/// Build the check-stage JSON envelope from the test-stage exit code.
-priv fn check_result_envelope(code: u8) -> str {
-    let all_passed = if code == 0 { "true" } else { "false" }
-    let status = if code == 0 { "passed" } else if code == 1 { "failed" } else { "error" }
-    let failed_stages = if code == 1 { "[\"test\"]" } else { "[]" }
-    let error_stages = if code == 2 { "[\"test\"]" } else { "[]" }
-    let data = "{\"all_passed\": ${all_passed}, \"status\": \"${status}\", \"exit_code\": ${code}, \"failed_stages\": ${failed_stages}, \"error_stages\": ${error_stages}, \"skipped_stages\": [\"format\", \"lint\"], \"stages\": {\"format\": {\"status\": \"skipped\", \"reason\": \"coverage-only check stage\"}, \"lint\": {\"status\": \"skipped\", \"reason\": \"coverage-only check stage\"}, \"test\": {\"status\": \"${status}\"}}}"
-    let errors: Vec<EnvelopeError> = []
-    if code != 0 {
-        errors.push(command_error_entry("check", code))
-    }
-    let warnings: Vec<str> = []
-    serialize_envelope(build_envelope("check", code, data, warnings, errors))
-}
-
-/// The `check` command: reuse the native test stage with `no_exit_code` and
-/// map its result onto upstream check-stage statuses and exit codes.
-priv fn run_check_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
-    let coverage = false
-    let no_cache = false
-    let skip_test = false
-    let help = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i].clone()
-        if arg == "--coverage" {
-            coverage = true
-        } else if arg == "--no-cache" {
-            no_cache = true
-        } else if arg == "--skip-test" {
-            skip_test = true
-        } else if arg == "--help" {
-            help = true
-        } else if arg == "--skip-format" || arg == "--skip-lint" || arg == "--fail-fast" || arg == "--changed" || arg == "--root-json" {
-            // Recognized by upstream `check`; not used by the coverage stage.
-        } else if arg == "--report-format" || arg == "--jobs" || arg == "--base" {
-            i = i + 1
-        } else if arg.starts_with("--") {
-            write_stderr("Error: No such option '${arg}'.\n")
-            if root_json {
-                let failure = command_error_entry("check", 2)
-                write_stdout(single_failure_envelope("check", 2, "{}", failure))
+/// Execute the native test stage with check-specific output routing: no nested
+/// `test` envelope and human lines sent to stderr in non-text report modes.
+priv fn check_test_stage_run(options: TestCommandOptions, to_stderr: bool) -> CheckTestStageOutcome needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    match test_setup(false, options.clone()) {
+        TestSetupOutcome.Failed { code, message } => {
+            CheckTestStageOutcome {
+                code: code,
+                status: if code == 0 { "passed" } else if code == 1 { "failed" } else { "error" },
+                details: [],
+                error: message
             }
-            return 2
-        }
-        i = i + 1
-    }
-    if help {
-        write_stdout(check_help_text())
-        return 0
-    }
-    let stage_args: Vec<str> = []
-    if coverage {
-        stage_args.push("--coverage")
-    }
-    if no_cache {
-        stage_args.push("--no-cache")
-    }
-    stage_args.push("--no-exit-code")
-    let code: u8 = if skip_test {
-        0
-    } else {
-        match parse_test_leaf_args(project.clone(), verbose, quiet, stage_args.clone(), false) {
-            TestParseOutcome.Help => 0,
-            TestParseOutcome.Failure { failure, root_json: failure_json } => test_parse_failure(failure_json, failure.clone()),
-            TestParseOutcome.Parsed { options } => provide { std.tasks.Tasks.Deterministic } {
-                run_test_pipeline(options.clone())
+        },
+        TestSetupOutcome.Ready { root, config, settings, godot } => {
+            let capture = test_run_capture_new()
+            let code = test_execute_core(false, root, config, settings, godot, options, Option.None, mut capture, to_stderr, false)
+            CheckTestStageOutcome {
+                code: code,
+                status: capture.status,
+                details: capture.details,
+                error: ""
             }
         }
     }
-    let status = if code == 0 { "passed" } else if code == 1 { "failed" } else { "error" }
-    write_stdout("format: skipped (coverage-only check stage)\nlint: skipped (coverage-only check stage)\ntest: ${status}\n")
-    if code == 0 {
-        write_stdout("All checks passed.\n")
-    } else if code == 2 {
-        write_stdout("Check could not complete (see errors above).\n")
-    } else {
-        write_stdout("Check failed: test.\n")
-    }
-    if root_json {
-        write_stdout(check_result_envelope(code))
-    }
-    code
 }

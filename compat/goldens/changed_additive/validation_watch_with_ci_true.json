@@ -1,0 +1,21 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --watch is interactive and cannot run with CI=true.\n",
+    "warnings": []
+  },
+  "description": "--watch with CI=true is a PRE_DISPATCH error.",
+  "env": {
+    "CI": "true"
+  },
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "pre_dispatch",
+  "state": {
+    "watch": true
+  },
+  "vector_id": "validation_watch_with_ci_true"
+}

@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "check",
+    "--skip-test",
+    "--report-format",
+    "sarif"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "{\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\", \"version\": \"2.1.0\", \"runs\": [{\"tool\": {\"driver\": {\"name\": \"gd-tools\", \"rules\": [{\"id\": \"format-check\", \"name\": \"format-check\", \"shortDescription\": {\"text\": \"format-check\"}, \"defaultConfiguration\": {\"level\": \"warning\"}}, {\"id\": \"unused-variable\", \"name\": \"unused-variable\", \"shortDescription\": {\"text\": \"unused-variable\"}, \"defaultConfiguration\": {\"level\": \"error\"}}], \"version\": \"1.0.0\", \"semanticVersion\": \"1.0.0\"}}, \"results\": [{\"level\": \"error\", \"message\": {\"text\": \"unused variable 'x'\"}, \"ruleId\": \"unused-variable\", \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": \"<TEMP_DIR>/work/a.gd\"}, \"region\": {\"startLine\": 4, \"startColumn\": 6}}}]}, {\"level\": \"warning\", \"message\": {\"text\": \"File needs formatting\"}, \"ruleId\": \"format-check\", \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": \"<TEMP_DIR>/work/a.gd\"}}}]}]}]}\n"
+  },
+  "description": "Aggregate SARIF report for format and lint diagnostics",
+  "fixture": "bad_fmt",
+  "group": "check_reports",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_format_failure_sarif"
+}

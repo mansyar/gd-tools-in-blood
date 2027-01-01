@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "--json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli check [OPTIONS] [PATHS]...\nTry 'cli check --help' for help.\n\nError: No such option '--json'. Did you mean '--jobs'?\n",
+    "stdout": ""
+  },
+  "description": "Root --json after check is a leaf NoSuchOption error with suggestion",
+  "fixture": "clean",
+  "group": "check_validation",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_leaf_json"
+}

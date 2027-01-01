@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "check",
+    "--skip-format",
+    "--skip-lint",
+    "--skip-test",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: All stages skipped: enable at least one of format, lint, test.\n",
+    "stdout": "{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [], \"error_stages\": [], \"skipped_stages\": [\"format\", \"lint\", \"test\"], \"stages\": {\"format\": {\"status\": \"skipped\", \"reason\": \"--skip-format\"}, \"lint\": {\"status\": \"skipped\", \"reason\": \"--skip-lint\"}, \"test\": {\"status\": \"skipped\", \"reason\": \"--skip-test\"}}}\n"
+  },
+  "description": "All skipped with --report-format json",
+  "fixture": "clean",
+  "group": "usage_errors",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "all_skipped_json"
+}

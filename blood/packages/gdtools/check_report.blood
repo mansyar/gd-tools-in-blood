@@ -1,0 +1,477 @@
+namespace gdtools;
+
+/// One stage entry in the aggregate check report. `json` is the complete
+/// serialized stage object (including its `"status"` key) in upstream key
+/// order, so the aggregate envelope preserves it verbatim.
+pub struct CheckStage {
+    pub name: str,
+    pub status: str,
+    pub detail: str,
+    pub json: str
+}
+
+/// Compact test failure used by both SARIF and GitHub Actions annotations.
+pub struct CheckFailure {
+    pub suite: str,
+    pub r#test: str,
+    pub message: str,
+    pub location: str
+}
+
+/// Inputs for SARIF/annotation generation that cannot be recovered from the
+/// serialized stage JSON without a JSON parser.
+pub struct CheckFindings {
+    pub lint: Option<LintRunResult>,
+    pub format_paths: Vec<str>,
+    pub files_skipped: u64,
+    pub failures: Vec<CheckFailure>,
+    pub stage_errors: Vec<str>,
+    pub test_status: str,
+    pub test_error: str,
+    pub test_failed_without_failures: bool
+}
+
+priv fn check_stage_names(stages: Vec<CheckStage>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..stages.len() {
+        names.push(stages[i].clone().name.clone())
+    }
+    names
+}
+
+priv fn check_stages_with_status(stages: Vec<CheckStage>, status: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..stages.len() {
+        if stages[i].clone().status == status {
+            names.push(stages[i].clone().name.clone())
+        }
+    }
+    names
+}
+
+/// Build the `data` payload of the check envelope, with keys in upstream order.
+pub fn check_data_json(stages: Vec<CheckStage>, code: u8) -> str {
+    let failed = check_stages_with_status(stages.clone(), "failed")
+    let errored = check_stages_with_status(stages.clone(), "error")
+    let skipped = check_stages_with_status(stages.clone(), "skipped")
+    let stage_object = std.text.Builder.new()
+    stage_object.push_str("{")
+    for i in 0..stages.len() {
+        if i > 0 {
+            stage_object.push_str(", ")
+        }
+        stage_object.push_str("\"")
+        stage_object.push_str(json_escape(stages[i].clone().name))
+        stage_object.push_str("\": ")
+        let body = stages[i].clone().json
+        if body.len() > 0 {
+            stage_object.push_str(body)
+        } else {
+            stage_object.push_str("{\"status\": \"")
+            stage_object.push_str(stages[i].clone().status)
+            stage_object.push_str("\"}")
+        }
+    }
+    stage_object.push_str("}")
+    let out = std.text.Builder.new()
+    out.push_str("{\"all_passed\": ")
+    if code == 0 {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+    out.push_str(", \"status\": ")
+    if code == 0 {
+        out.push_str("\"passed\"")
+    } else {
+        out.push_str("\"failed\"")
+    }
+    out.push_str(", \"exit_code\": ${code}, \"failed_stages\": ${json_string_array(failed.clone())}, \"error_stages\": ${json_string_array(errored.clone())}, \"skipped_stages\": ${json_string_array(skipped.clone())}, \"stages\": ${stage_object.finish()}}")
+    out.finish()
+}
+
+/// Upstream `summary_lines`: `"<stage>: <status>"` plus the skip reason or
+/// error detail in parentheses when present.
+pub fn check_summary_lines(stages: Vec<CheckStage>) -> Vec<str> {
+    let lines: Vec<str> = []
+    for i in 0..stages.len() {
+        let stage = stages[i].clone()
+        let line = if stage.detail.len() > 0 {
+            "${stage.name}: ${stage.status} (${stage.detail})"
+        } else {
+            "${stage.name}: ${stage.status}"
+        }
+        lines.push(line)
+    }
+    lines
+}
+
+/// Aggregate `"check: ..."` summary used by GitHub Actions stderr output.
+pub fn check_aggregate_summary(stages: Vec<CheckStage>) -> str {
+    let lines = check_summary_lines(stages)
+    "check: ${std.text.join(lines, ", ")}"
+}
+
+/// Text report lines, including the `[OK]`/`[FAIL]`/`[WARN]` prefixes and the
+/// final aggregate verdict line. Each returned line ends with a newline.
+pub fn check_text_lines(stages: Vec<CheckStage>, code: u8, quiet: bool) -> Vec<str> {
+    let lines = check_summary_lines(stages.clone())
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if std.text.ends_with(line.clone(), ": passed") {
+            out.push("[OK] ${line}\n")
+        } else if std.text.ends_with(line.clone(), ": failed") || std.text.ends_with(line.clone(), ": error") || line.contains(": error (") {
+            out.push("[FAIL] ${line}\n")
+        } else if !quiet {
+            out.push("${line}\n")
+        }
+    }
+    let failed = check_stages_with_status(stages.clone(), "failed")
+    let errored = check_stages_with_status(stages.clone(), "error")
+    if code == 0 {
+        out.push("[OK] All checks passed.\n")
+    } else if code == 2 {
+        out.push("[FAIL] Check could not complete (see errors above).\n")
+    } else {
+        let names = std.text.join(check_stage_names_from(failed.clone(), errored.clone()), ", ")
+        out.push("[FAIL] Check failed: ${names}.\n")
+    }
+    out
+}
+
+priv fn check_stage_names_from(failed: Vec<str>, errored: Vec<str>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..failed.len() {
+        names.push(failed[i].clone())
+    }
+    for i in 0..errored.len() {
+        names.push(errored[i].clone())
+    }
+    names
+}
+
+/// Warning lines captured by `output.print_warning` for the root `--json`
+/// envelope: skipped-stage summary lines.
+pub fn check_warning_lines(stages: Vec<CheckStage>) -> Vec<str> {
+    let lines = check_summary_lines(stages.clone())
+    let warnings: Vec<str> = []
+    for i in 0..lines.len() {
+        let stage = stages[i].clone()
+        if stage.status == "skipped" {
+            warnings.push(lines[i].clone())
+        }
+    }
+    warnings
+}
+
+// ---------------------------------------------------------------------------
+// SARIF 2.1.0 aggregate report
+// ---------------------------------------------------------------------------
+
+priv struct CheckSarifEntry {
+    priv rule_id: str,
+    priv message: str,
+    priv level: str,
+    priv uri: str,
+    priv line: i64,
+    priv column: i64
+}
+
+priv fn check_sarif_severity_rank(level: str) -> u64 {
+    if level == "error" {
+        return 3
+    }
+    if level == "warning" {
+        return 2
+    }
+    if level == "note" {
+        return 1
+    }
+    0
+}
+
+priv fn check_sarif_level(level: str) -> str {
+    let lowered = std.text.ascii_lower_str(std.text.trim(level))
+    if lowered == "error" {
+        return "error"
+    }
+    if lowered == "warning" || lowered == "warn" || lowered == "none" {
+        if lowered == "none" {
+            return "none"
+        }
+        return "warning"
+    }
+    if lowered == "note" || lowered == "info" || lowered == "informational" {
+        return "note"
+    }
+    "warning"
+}
+
+priv fn check_sarif_escape(value: str) -> str {
+    json_escape_ascii(value)
+}
+
+priv fn check_sarif_string(value: str) -> str {
+    "\"${check_sarif_escape(value)}\""
+}
+
+priv fn check_sarif_push_entry(mut out: std.text.Builder, entry: CheckSarifEntry, last: bool) {
+    out.push_str("{\"level\": ${check_sarif_string(entry.level.clone())}, \"message\": {\"text\": ${check_sarif_string(entry.message.clone())}}")
+    if entry.rule_id.len() > 0 {
+        out.push_str(", \"ruleId\": ${check_sarif_string(entry.rule_id.clone())}")
+    }
+    let uri = normalize_sarif_uri(entry.uri.clone())
+    if uri.len() > 0 {
+        out.push_str(", \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": ${check_sarif_string(uri)}}")
+        if entry.line >= 1 || entry.column >= 1 {
+            out.push_str(", \"region\": {")
+            let first = true
+            if entry.line >= 1 {
+                out.push_str("\"startLine\": ${entry.line}")
+                first = false
+            }
+            if entry.column >= 1 {
+                if !first {
+                    out.push_str(", ")
+                }
+                out.push_str("\"startColumn\": ${entry.column}")
+            }
+            out.push_str("}")
+        }
+        out.push_str("}}]")
+    }
+    out.push_str("}")
+    if !last {
+        out.push_str(", ")
+    }
+}
+
+/// Split a compact failure location into `(uri, line, column)` by consuming
+/// up to two trailing numeric `:line`/`:col` segments from the right, so
+/// `res://` prefixes and drive letters stay intact.
+pub fn check_parse_location(location: str) -> (str, i64, i64) {
+    let stripped = std.text.trim(location)
+    let lowered = std.text.ascii_lower_str(stripped.clone())
+    if lowered.starts_with("line ") {
+        let digits = std.text.ascii_lower_str(std.text.trim(stripped[5..stripped.len()]))
+        if check_is_digits(digits.clone()) {
+            return ("", check_parse_i64(digits), -1)
+        }
+    }
+    let path = stripped.clone()
+    let numbers: Vec<i64> = []
+    while numbers.len() < 2 {
+        let cut = check_rpartition_colon(path.clone())
+        if cut.0.len() == 0 || cut.0.len() == 1 || !check_is_digits(cut.2.clone()) {
+            break
+        }
+        numbers.push(check_parse_i64(cut.2))
+        path = cut.0
+    }
+    let line = if numbers.len() > 0 { numbers[numbers.len() - 1] } else { -1 }
+    let column = if numbers.len() > 1 { numbers[numbers.len() - 2] } else { -1 }
+    (path, line, column)
+}
+
+priv fn check_is_digits(value: str) -> bool {
+    if value.len() == 0 {
+        return false
+    }
+    let i: u64 = 0
+    while i < value.len() {
+        let b = std.text.byte(value, i)
+        if b < 48 || b > 57 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn check_parse_i64(value: str) -> i64 {
+    let result: i64 = 0
+    let i: u64 = 0
+    while i < value.len() {
+        result = result * 10 + (std.text.byte(value, i) - 48).to_i64()
+        i += 1
+    }
+    result
+}
+
+/// Split `path` on the last `:` into `(head, sep, tail)`.
+priv fn check_rpartition_colon(path: str) -> (str, str, str) {
+    let i: u64 = path.len()
+    while i > 0 {
+        let at = i - 1
+        if std.text.byte(path, at) == 58 {
+            return (path[0..at].clone(), ":", path[at + 1..path.len()].clone())
+        }
+        i = at
+    }
+    ("", "", path.clone())
+}
+
+pub fn check_failure_label(failure: CheckFailure) -> str {
+    let combined = "${failure.suite}.${failure.r#test}"
+    let start: u64 = 0
+    let end = combined.len()
+    while start < end && std.text.byte(combined, start) == 46 {
+        start += 1
+    }
+    while end > start && std.text.byte(combined, end - 1) == 46 {
+        end -= 1
+    }
+    combined[start..end].clone()
+}
+
+pub fn check_failure_message(failure: CheckFailure) -> str {
+    let label = check_failure_label(failure.clone())
+    let combined = "${label}: ${failure.message.clone()}"
+    let end = combined.len()
+    while end > 0 {
+        let b = std.text.byte(combined, end - 1)
+        if b == 32 || b == 58 {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    combined[0..end].clone()
+}
+
+priv fn check_sarif_entries(findings: CheckFindings) -> Vec<CheckSarifEntry> {
+    let entries: Vec<CheckSarifEntry> = []
+    if findings.lint is .Some(lint_result) {
+        for i in 0..lint_result.errors.len() {
+            let issue = lint_result.errors[i].clone()
+            entries.push(CheckSarifEntry { rule_id: issue.rule.clone(), message: issue.message.clone(), level: "error", uri: issue.file.clone(), line: issue.line.to_i64(), column: issue.column.to_i64() })
+        }
+        for i in 0..lint_result.warnings.len() {
+            let issue = lint_result.warnings[i].clone()
+            entries.push(CheckSarifEntry { rule_id: issue.rule.clone(), message: issue.message.clone(), level: "warning", uri: issue.file.clone(), line: issue.line.to_i64(), column: issue.column.to_i64() })
+        }
+    }
+    for i in 0..findings.format_paths.len() {
+        entries.push(CheckSarifEntry { rule_id: "format-check", message: "File needs formatting", level: "warning", uri: findings.format_paths[i].clone(), line: -1, column: -1 })
+    }
+    if findings.files_skipped > 0 {
+        entries.push(CheckSarifEntry { rule_id: "format-check", message: "${findings.files_skipped} file(s) skipped during format check", level: "warning", uri: "", line: -1, column: -1 })
+    }
+    for i in 0..findings.failures.len() {
+        let failure = findings.failures[i].clone()
+        let (uri, line, column) = check_parse_location(failure.location.clone())
+        entries.push(CheckSarifEntry { rule_id: "test-failure", message: check_failure_message(failure), level: "error", uri: uri, line: line, column: column })
+    }
+    for i in 0..findings.stage_errors.len() {
+        entries.push(CheckSarifEntry { rule_id: "check-error", message: findings.stage_errors[i].clone(), level: "error", uri: "", line: -1, column: -1 })
+    }
+    entries
+}
+
+/// Build the compact SARIF 2.1.0 document matching `format_sarif_report`
+/// called with results derived from all three stage payloads.
+pub fn check_sarif_report(findings: CheckFindings) -> str {
+    let entries = check_sarif_entries(findings)
+    let rule_ids: Vec<str> = []
+    let rule_levels: Vec<str> = []
+    for i in 0..entries.len() {
+        let rule = entries[i].clone().rule_id
+        if rule.len() == 0 {
+            continue
+        }
+        let level = check_sarif_level(entries[i].clone().level)
+        let found = false
+        let k: u64 = 0
+        while k < rule_ids.len() {
+            if rule_ids[k] == rule {
+                if check_sarif_severity_rank(level) > check_sarif_severity_rank(rule_levels[k]) {
+                    rule_levels[k] = level.clone()
+                }
+                found = true
+                break
+            }
+            k += 1
+        }
+        if !found {
+            rule_ids.push(rule.clone())
+            rule_levels.push(level.clone())
+        }
+    }
+    // Stable alphabetic order by ascending code-unit order.
+    let order: Vec<u64> = []
+    let k: u64 = 0
+    while k < rule_ids.len() {
+        order.push(k)
+        k += 1
+    }
+    for i in 1..order.len() {
+        let current = order[i]
+        let j = i
+        while j > 0 {
+            let previous = order[j - 1]
+            if std.text.cmp(rule_ids[previous], rule_ids[current]) != Ordering.Greater {
+                break
+            }
+            order[j] = previous
+            j = j - 1
+        }
+        order[j] = current
+    }
+    let out = std.text.Builder.new()
+    out.push_str("{\"$$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\", \"version\": \"2.1.0\", \"runs\": [{\"tool\": {\"driver\": {\"name\": \"gd-tools\", \"rules\": [")
+    for i in 0..order.len() {
+        let idx = order[i]
+        let rule = rule_ids[idx].clone()
+        let level = rule_levels[idx].clone()
+        out.push_str("{\"id\": ${check_sarif_string(rule.clone())}, \"name\": ${check_sarif_string(rule.clone())}, \"shortDescription\": {\"text\": ${check_sarif_string(rule.clone())}}, \"defaultConfiguration\": {\"level\": ${check_sarif_string(level)}}}")
+        if i + 1 < order.len() {
+            out.push_str(", ")
+        }
+    }
+    out.push_str("], \"version\": \"1.0.0\", \"semanticVersion\": \"1.0.0\"}}, \"results\": [")
+    for i in 0..entries.len() {
+        check_sarif_push_entry(mut out, entries[i].clone(), i + 1 == entries.len())
+    }
+    out.push_str("]}]}")
+    out.finish()
+}
+
+/// GitHub Actions annotations on stdout (one command per line, each ending
+/// with `\n`), matching `_stage_github_lines`.
+pub fn check_github_actions_lines(findings: CheckFindings) -> Vec<str> {
+    let lines: Vec<str> = []
+    for i in 0..findings.format_paths.len() {
+        let path = gh_escape_property(normalize_sarif_uri(findings.format_paths[i].clone()))
+        lines.push("::error file=${path},title=format-check::File needs formatting\n")
+    }
+    if findings.lint is .Some(lint_result) {
+        let annotations = format_lint_github_actions(lint_result.clone())
+        annotations = std.text.replace(annotations.clone(), "file=res%3A//", "file=")
+        annotations = std.text.replace(annotations, "file=res://", "file=")
+        if annotations.len() > 0 {
+            lines.push(annotations.clone())
+        }
+    }
+    for i in 0..findings.failures.len() {
+        let failure = findings.failures[i].clone()
+        let (uri, line, _column) = check_parse_location(failure.location.clone())
+        let props: Vec<str> = []
+        if uri.len() > 0 {
+            props.push("file=${gh_escape_property(normalize_sarif_uri(uri))}")
+        }
+        if line >= 1 {
+            props.push("line=${line}")
+        }
+        props.push("title=test-failure")
+        let message = gh_escape_message(check_failure_message(failure))
+        lines.push("::error ${std.text.join(props, ",")}::${message}\n")
+    }
+    if findings.test_status == "error" && findings.test_error.len() > 0 {
+        lines.push("::error title=test-error::${gh_escape_message(findings.test_error)}\n")
+    }
+    if findings.test_failed_without_failures {
+        lines.push("::error title=test-failure::test stage failed\n")
+    }
+    lines
+}

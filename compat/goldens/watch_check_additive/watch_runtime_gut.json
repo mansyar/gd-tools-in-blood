@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "test",
+    "--watch",
+    "--runtime",
+    "gut"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: GUT runtime support was removed in v0.6.0 (--runtime gut). The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md.\n",
+    "stdout": ""
+  },
+  "description": "--watch with the removed GUT runtime emits the migration error",
+  "fixture": "clean",
+  "group": "watch_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "watch_runtime_gut"
+}

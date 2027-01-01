@@ -1,0 +1,23 @@
+{
+  "base": null,
+  "capture": {
+    "diff_name_only": null,
+    "error": null,
+    "git_error": null,
+    "no_affected_suites_notice": "--changed: no affected suites; nothing to run.\n",
+    "notice": null,
+    "paths": [
+      "scripts/main.gd"
+    ],
+    "porcelain": "D  scripts/main.gd\n"
+  },
+  "description": "A staged deletion of a tracked file is reported.",
+  "env": {},
+  "group": "working_tree",
+  "mode": "changes",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": null,
+  "state": {},
+  "vector_id": "changed_deleted_tracked_file"
+}

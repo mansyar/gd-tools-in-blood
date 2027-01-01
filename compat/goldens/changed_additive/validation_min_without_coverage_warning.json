@@ -1,0 +1,21 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "warnings": [
+      "Warning: --min is only valid with --coverage; ignoring."
+    ]
+  },
+  "description": "--min without --coverage is a POST_CONFIG warning and does not fail.",
+  "env": {},
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "post_config",
+  "state": {
+    "min": 80
+  },
+  "vector_id": "validation_min_without_coverage_warning"
+}

@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "check",
+    "--changed",
+    "--skip-test",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 1, \"failed_stages\": [\"lint\"], \"error_stages\": [], \"skipped_stages\": [\"test\"], \"stages\": {\"format\": {\"status\": \"passed\", \"files_checked\": 2, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": true, \"diff\": false}, \"lint\": {\"status\": \"failed\", \"files_checked\": 2, \"error_count\": 1, \"warning_count\": 0, \"errors\": [{\"file\": \"<TEMP_DIR>/work/a.gd\", \"line\": 5, \"column\": 6, \"rule\": \"unused-variable\", \"message\": \"unused variable 'x'\", \"severity\": \"error\"}], \"warnings\": []}, \"test\": {\"status\": \"skipped\", \"reason\": \"--skip-test\"}}}\n"
+  },
+  "description": "check --changed aggregate JSON report with test skipped",
+  "fixture": "clean",
+  "group": "check_pipeline",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_changed_skip_test_json"
+}

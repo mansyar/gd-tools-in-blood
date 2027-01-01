@@ -1,0 +1,35 @@
+{
+  "capture": {
+    "events": {
+      "": "IGNORE",
+      "created": "RUN",
+      "deleted": "IGNORE",
+      "modified": "RUN",
+      "moved": "RUN",
+      "renamed": "IGNORE"
+    },
+    "files": [
+      "addons/custom/plugin.gd",
+      "data/settings.tres",
+      "project.godot",
+      "scenes/level.tscn",
+      "scripts/comment_only.gd",
+      "scripts/game.gd",
+      "scripts/helper.gd",
+      "src/a.gd",
+      "src/b.gd",
+      "systems/base.gd",
+      "systems/config.gd",
+      "systems/music.gd",
+      "tests/test_a.gd",
+      "tests/test_b.gd"
+    ],
+    "watched_paths": {}
+  },
+  "description": "Only modified, created, and moved events trigger watch runs",
+  "group": "events",
+  "mode": "scope",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "scope_events"
+}

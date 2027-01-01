@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "test",
+    "--watch",
+    "--shard",
+    "1/2"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"test\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'test' exited with status 2.\", \"hint\": null}]}\n"
+  },
+  "description": "Root --json envelope wraps the --watch --shard validation failure",
+  "fixture": "clean",
+  "group": "watch_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "watch_shard_root_json"
+}

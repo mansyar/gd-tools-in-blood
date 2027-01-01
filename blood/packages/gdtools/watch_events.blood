@@ -1,0 +1,241 @@
+namespace gdtools;
+
+// Blood-native in-scope file event source (FR-7, NFR-2).
+//
+// Wraps the `watch` capability with 0.1s poll ticks, project-relative POSIX
+// normalization, suffix/exclude filtering, and atomic-save move inference.
+// All callbacks and error paths degrade safely without raising.
+
+/// Poll window between event batches, in milliseconds.
+pub const WATCH_POLL_TICK_MS: u64 = 100u64
+
+/// One file change in project-relative POSIX form (upstream `FileEvent`).
+@derive(Eq)
+pub struct FileEvent {
+    pub path: str,
+    pub event_type: str
+}
+
+priv fn file_event(path: str, event_type: str) -> FileEvent {
+    FileEvent { path: path.clone(), event_type: event_type.clone() }
+}
+
+/// Convert a watched absolute path into a project-relative POSIX path.
+/// Returns None for paths outside `project_root` (upstream `_relative_posix`).
+priv fn watch_relative_posix(project_root: str, absolute_path: str) -> Option<str> {
+    let root = std.text.replace(std.path.normalize(project_root), "\\", "/")
+    let path = std.text.replace(std.path.normalize(absolute_path), "\\", "/")
+    let prefix = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    if path.starts_with(prefix.clone()) {
+        return Option.Some(path[prefix.len()..path.len()].clone())
+    }
+    if path == root {
+        return Option.Some("")
+    }
+    Option.None
+}
+
+/// Map a `watch.Kind` to the upstream event-type string.
+priv fn watch_kind_event_type(kind: watch.Kind) -> str {
+    match kind {
+        .Create => "created",
+        .Update => "modified",
+        .Delete => "deleted"
+    }
+}
+
+/// Enqueue one in-scope change. Never raises; out-of-scope paths are dropped.
+priv fn watch_enqueue(
+    mut out: Vec<FileEvent>,
+    project_root: str,
+    absolute_path: str,
+    event_type: str
+) {
+    match watch_relative_posix(project_root, absolute_path) {
+        .Some(relative) => {
+            if !is_watched_path(relative.clone()) {
+                return
+            }
+            out.push(FileEvent { path: relative, event_type: event_type.clone() })
+        },
+        .None => ()
+    }
+}
+
+/// Pair same-batch delete/create events into `moved` events at the destination,
+/// matching upstream watchdog `dest_path` handling for atomic saves.
+priv fn watch_infer_moves(events: Vec<FileEvent>) -> Vec<FileEvent> {
+    let result: Vec<FileEvent> = []
+    let consumed: Vec<bool> = []
+    let i: u64 = 0
+    while i < events.len() {
+        consumed.push(false)
+        i += 1
+    }
+    let d: u64 = 0
+    while d < events.len() {
+        if events[d].event_type == "deleted" {
+            let c: u64 = 0
+            while c < events.len() {
+                if !consumed[c] && events[c].event_type == "created" {
+                    consumed[d] = true
+                    consumed[c] = true
+                    result.push(FileEvent {
+                        path: events[c].path.clone(),
+                        event_type: "moved"
+                    })
+                    break
+                }
+                c += 1
+            }
+        }
+        d += 1
+    }
+    let k: u64 = 0
+    while k < events.len() {
+        if !consumed[k] {
+            result.push(events[k].clone())
+        }
+        k += 1
+    }
+    result
+}
+
+/// Native event source holding one recursive `watch.Watch` over the project.
+pub linear struct WatchEventSource {
+    priv root: str,
+    priv watcher: Option<watch.Watch>,
+    priv pending: Vec<FileEvent>,
+    priv cursor: u64,
+    priv stopped: bool
+}
+
+/// Open an event source for `project_root`; None on any setup failure.
+priv fn watch_event_source_open(project_root: str) -> Option<WatchEventSource>
+    needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs }
+{
+    let cfg = watch.Config.new()
+    cfg.coalesce_ms = WATCH_POLL_TICK_MS
+    cfg.gitignore = false
+    let excludes = watch_excludes()
+    let i: u64 = 0
+    while i < excludes.len() {
+        cfg.ignore.push(excludes[i].clone())
+        i += 1
+    }
+    let w = try {
+        watch.Watch.open(move cfg)?
+    } catch {
+        std.sys.IoError { .. } => return Option.None
+    }
+    match w.attach(project_root.clone()) {
+        .Some(_) => Option.Some(WatchEventSource {
+            root: project_root.clone(),
+            watcher: Option.Some(move w),
+            pending: [],
+            cursor: 0u64,
+            stopped: false
+        }),
+        .None => {
+            watch.Watch.close(move w)
+            Option.None
+        }
+    }
+}
+
+/// Return the next in-scope event, or None on a poll timeout/stop/failure.
+/// `None` ticks let the watch loop interleave key polling and debounce checks.
+priv fn watch_source_next(move src: WatchEventSource, wait_ms: u64) -> (WatchEventSource, Option<FileEvent>)
+    needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs }
+{
+    let WatchEventSource { root, watcher, pending, cursor, stopped } = move src
+    if stopped {
+        return (
+            WatchEventSource { root, watcher, pending, cursor, stopped: true },
+            Option.None
+        )
+    }
+    if cursor < pending.len() {
+        let event = pending[cursor].clone()
+        return (
+            WatchEventSource {
+                root,
+                watcher,
+                pending,
+                cursor: cursor + 1u64,
+                stopped: false
+            },
+            Option.Some(event)
+        )
+    }
+    let fresh: Vec<FileEvent> = []
+    match watcher {
+        .Some(w) => {
+            let batch: Vec<watch.Event> = []
+            let count = try {
+                w.next_batch(mut batch, wait_ms)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    watch.Watch.close(move w)
+                    return (
+                        WatchEventSource {
+                            root,
+                            watcher: Option.None,
+                            pending: fresh,
+                            cursor: 0u64,
+                            stopped: true
+                        },
+                        Option.None
+                    )
+                }
+            }
+            let raw: Vec<FileEvent> = []
+            let i: u64 = 0
+            while i < count {
+                let e = batch[i]
+                watch_enqueue(
+                    mut raw,
+                    root,
+                    e.path.clone(),
+                    watch_kind_event_type(e.kind)
+                )
+                i += 1
+            }
+            let queued = watch_infer_moves(raw)
+            let next: Option<FileEvent> = if queued.len() > 0u64 {
+                Option.Some(queued[0].clone())
+            } else {
+                Option.None
+            }
+            (
+                WatchEventSource {
+                    root,
+                    watcher: Option.Some(move w),
+                    pending: queued,
+                    cursor: if queued.len() > 0u64 { 1u64 } else { 0u64 },
+                    stopped: false
+                },
+                next
+            )
+        },
+        .None => (
+            WatchEventSource {
+                root,
+                watcher: Option.None,
+                pending: fresh,
+                cursor: 0u64,
+                stopped: true
+            },
+            Option.None
+        )
+    }
+}
+
+/// Stop the source and release kernel handles. Never raises.
+priv fn watch_source_stop(move src: WatchEventSource) needs { std.sys.Fs } {
+    let WatchEventSource { watcher, .. } = move src
+    match watcher {
+        .Some(w) => watch.Watch.close(move w),
+        .None => ()
+    }
+}

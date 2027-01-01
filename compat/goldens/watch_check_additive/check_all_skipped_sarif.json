@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "check",
+    "--skip-format",
+    "--skip-lint",
+    "--skip-test",
+    "--report-format",
+    "sarif"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: All stages skipped: enable at least one of format, lint, test.\n",
+    "stdout": "{\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\", \"version\": \"2.1.0\", \"runs\": [{\"tool\": {\"driver\": {\"name\": \"gd-tools\", \"rules\": [], \"version\": \"1.0.0\", \"semanticVersion\": \"1.0.0\"}}, \"results\": []}]}\n"
+  },
+  "description": "All stages skipped with SARIF report format",
+  "fixture": "clean",
+  "group": "check_pipeline",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_all_skipped_sarif"
+}

@@ -1,0 +1,4 @@
+[autoload]
+
+Music="* res://systems/music.gd"
+Config="res://systems/config.gd"

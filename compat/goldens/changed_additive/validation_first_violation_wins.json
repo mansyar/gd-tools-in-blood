@@ -1,0 +1,22 @@
+{
+  "base": null,
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --changed and --watch cannot be combined; --watch already selects suites per change.\n",
+    "warnings": []
+  },
+  "description": "The first violated PRE_CONFIG rule in table order wins.",
+  "env": {},
+  "group": "validation",
+  "mode": "validation",
+  "phase": 1,
+  "schema_version": 1,
+  "stage": "pre_config",
+  "state": {
+    "base": "main",
+    "changed": true,
+    "shard": "1/2",
+    "watch": true
+  },
+  "vector_id": "validation_first_violation_wins"
+}

@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: project.godot not found in any parent directory starting from <TEMP_DIR>/work\n",
+    "stdout": "[FAIL] format: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] lint: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] test: error (project.godot not found in any parent directory starting from <TEMP_DIR>/work)\n[FAIL] Check could not complete (see errors above).\n"
+  },
+  "description": "Missing project.godot errors all three check stages",
+  "fixture": "no_project",
+  "group": "check_config_errors",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_no_project"
+}

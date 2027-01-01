@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "missing.gd"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli check [OPTIONS] [PATHS]...\nTry 'cli check --help' for help.\n\nError: Invalid value for '[PATHS]...': Path 'missing.gd' does not exist.\n",
+    "stdout": ""
+  },
+  "description": "Nonexistent positional path is rejected by Click exists=True",
+  "fixture": "clean",
+  "group": "check_validation",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_missing_path"
+}

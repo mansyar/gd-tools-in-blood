@@ -1,0 +1,173 @@
+namespace gdtools;
+
+priv fn ch_check_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_eq_str("eq", got.clone(), want.clone())
+}
+
+priv fn ch_check_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    std.test.assert_eq("eq", got, want)
+}
+
+/// Run git in `cwd` and assert success, returning captured stdout.
+priv fn ch_git_ok(args: Vec<str>, cwd: str) -> str needs { std.sys.Process, std.r#test.Asserts } {
+    let no_output: Option<std.sys.Output> = Option.None
+    let outcome: Option<std.sys.Output> = try {
+        Option.Some(changes_git_checked(args.clone(), cwd.clone())?)
+    } catch {
+        GitChangeError { .. } => no_output
+    }
+    match outcome {
+        .Some(out) => out.stdout.clone(),
+        .None => {
+            std.r#test.assert_msg(false, "git setup command succeeded")
+            ""
+        }
+    }
+}
+
+priv fn ch_write(root: str, rel: str, text: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = std.path.join(root.clone(), rel.clone())
+    let empty: str = ""
+    let parent = try {
+        std.path.parent(full.clone())?
+    } catch {
+        std.NotFound { .. } => empty
+    }
+    if parent.len() > 0 && parent.clone() != root.clone() {
+        std.sys.Fs.make_dir_all(parent.clone())?
+    }
+    std.sys.write_text(full.clone(), text.clone())?
+}
+
+/// Create a fresh deterministic git repository inside a managed TempDir.
+priv fn ch_init_repo(root: str) -> () needs { std.sys.Process, std.r#test.Asserts } {
+    let _init = ch_git_ok(["init", "-q", "-b", "master"], root.clone())
+    let _cfg_user = ch_git_ok(["config", "user.name", "Test"], root.clone())
+    let _cfg_email = ch_git_ok(["config", "user.email", "test@example.invalid"], root.clone())
+}
+
+/// Capture a `GitChangeError` from `collect_changed_files`, if any.
+priv fn ch_error_message(root: str, base: Option<str>) -> Option<GitChangeError> needs { std.sys.Process } {
+    try {
+        let _paths = collect_changed_files(root.clone(), base)?
+        Option.None
+    } catch {
+        err => Option.Some(err)
+    }
+}
+
+test "porcelain output parses staged, unstaged, untracked, deleted and renamed entries" {
+    let sample = "M  scripts/helper.gd\n M scenes/main.tscn\n?? addons/new/plugin.gd\n D old.gd\nR  old/path.gd -> new/path.gd\nR  a -> b -> c\nXX\n\r\n"
+    let got = changes_parse_porcelain(sample)
+    ch_check_eq(got.len(), 6)
+    ch_check_str(got[0].clone(), "scripts/helper.gd")
+    ch_check_str(got[1].clone(), "scenes/main.tscn")
+    ch_check_str(got[2].clone(), "addons/new/plugin.gd")
+    ch_check_str(got[3].clone(), "old.gd")
+    ch_check_str(got[4].clone(), "new/path.gd")
+    ch_check_str(got[5].clone(), "b -> c")
+}
+
+test "name-only output parses nonempty lines in git order" {
+    let got = changes_parse_name_only("scripts/a.gd\n\nscenes/b.tscn\r\n")
+    ch_check_eq(got.len(), 2)
+    ch_check_str(got[0].clone(), "scripts/a.gd")
+    ch_check_str(got[1].clone(), "scenes/b.tscn")
+    ch_check_eq(changes_parse_name_only("").len(), 0)
+}
+
+test "no-change notices use exact upstream wording and source labels" {
+    ch_check_str(changed_source_label(.None), "working tree vs HEAD")
+    ch_check_str(changed_source_label(.Some("main")), "base 'main'")
+    ch_check_str(changed_no_changes_notice(.None), "--changed: no changes detected (working tree vs HEAD); nothing to run.\n")
+    ch_check_str(changed_no_changes_notice(.Some("release/1.0")), "--changed: no changes detected (base 'release/1.0'); nothing to run.\n")
+    ch_check_str(changed_no_affected_suites_notice(), "--changed: no affected suites; nothing to run.\n")
+}
+
+test "git change errors carry upstream messages and exit code 2" {
+    let err = git_change_error("Unknown base ref 'nope': --base must name an existing git ref (branch, tag, or commit).")
+    ch_check_str(err.message.clone(), "Unknown base ref 'nope': --base must name an existing git ref (branch, tag, or commit).")
+    ch_check_eq(err.exit_code, 2)
+}
+
+test "collect_changed_files reports exact working tree paths and empty clean tree" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_changes_worktree")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        ch_init_repo(root.clone())
+        let _base = ch_git_ok(["commit", "-q", "--allow-empty", "-m", "init"], root.clone())
+        let clean = collect_changed_files(root.clone(), .None)?
+        ch_check_eq(clean.len(), 0)
+
+        let _w = ch_write(root.clone(), "committed.gd", "extends Node\n")?
+        let _add = ch_git_ok(["add", "committed.gd"], root.clone())
+        let _commit = ch_git_ok(["commit", "-q", "-m", "add committed"], root.clone())
+        let _w = ch_write(root.clone(), "staged.gd", "extends Node\n")?
+        let _stage = ch_git_ok(["add", "staged.gd"], root.clone())
+        let _w = ch_write(root.clone(), "unstaged.gd", "extends Node\n")?
+        let _w = ch_write(root.clone(), "untracked.tscn", "[gd_scene]\n")?
+        let _del = ch_git_ok(["rm", "-q", "committed.gd"], root.clone())
+
+        let got = collect_changed_files(root.clone(), .None)?
+        let expected = changes_parse_porcelain(ch_git_ok(["status", "--porcelain"], root.clone()))
+        ch_check_eq(got.len(), expected.len())
+        let i: u64 = 0
+        while i < expected.len() {
+            ch_check_str(got[i].clone(), expected[i].clone())
+            i += 1
+        }
+    }
+}
+
+test "collect_changed_files reports exact base-ref diff paths and upstream errors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_changes_baseref")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        ch_init_repo(root.clone())
+        let _w = ch_write(root.clone(), "base.gd", "extends Node\n")?
+        let _add = ch_git_ok(["add", "base.gd"], root.clone())
+        let _commit = ch_git_ok(["commit", "-q", "-m", "base"], root.clone())
+        let _branch = ch_git_ok(["checkout", "-q", "-b", "topic"], root.clone())
+        let _w = ch_write(root.clone(), "feature.gd", "extends Node\n")?
+        let _w = ch_write(root.clone(), "scenes/feature.tscn", "[gd_scene]\n")?
+        let _add2 = ch_git_ok(["add", "feature.gd", "scenes/feature.tscn"], root.clone())
+        let _commit2 = ch_git_ok(["commit", "-q", "-m", "feature"], root.clone())
+
+        let got = collect_changed_files(root.clone(), .Some("master"))?
+        let expected = changes_parse_name_only(ch_git_ok(["diff", "--name-only", "master", "HEAD"], root.clone()))
+        ch_check_eq(got.len(), 2)
+        ch_check_eq(got.len(), expected.len())
+        let i: u64 = 0
+        while i < expected.len() {
+            ch_check_str(got[i].clone(), expected[i].clone())
+            i += 1
+        }
+
+        let unknown = ch_error_message(root.clone(), .Some("no-such-ref"))
+        match unknown {
+            .Some(err) => {
+                ch_check_str(err.message.clone(), "Unknown base ref 'no-such-ref': --base must name an existing git ref (branch, tag, or commit).")
+                ch_check_eq(err.exit_code, 2)
+            },
+            .None => ch_check_str("missing error", "Unknown base ref error")
+        }
+    }
+}
+
+test "collect_changed_files identifies non-git directories with upstream message" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_changes_nongit")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let err = ch_error_message(root.clone(), .None)
+        match err {
+            .Some(value) => {
+                ch_check_str(value.message.clone(), "Not a git repository: --changed requires the project to be tracked by git.")
+                ch_check_eq(value.exit_code, 2)
+            },
+            .None => ch_check_str("missing error", "Not a git repository error")
+        }
+    }
+}

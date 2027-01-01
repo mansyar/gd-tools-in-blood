@@ -1,0 +1,736 @@
+namespace gdtools;
+
+/// Help for the combined `check` command, matching the pinned Click help text.
+pub fn check_help_text() -> str {
+    r##"Usage: cli check [OPTIONS] [PATHS]...
+
+  Run format check, lint, and tests in sequence.
+
+  Exit 0 when every stage that ran passed, 1 when any stage failed, and 2 on
+  configuration/environment errors (including when every stage was skipped).
+
+Options:
+  --skip-format                   Skip the format check stage.
+  --skip-lint                     Skip the lint stage.
+  --skip-test                     Skip the test stage.
+  --coverage                      Collect coverage during the test stage
+                                  (requires the test addon).
+  --changed                       Only run tests affected by local changes (test
+                                  stage).
+  --fail-fast                     Stop after the first failing stage; later
+                                  stages are reported skipped.
+  --no-cache                      Disable result caching for the format and lint
+                                  stages.
+  -j, --jobs INTEGER RANGE        Parallel workers for the format and lint
+                                  stages.  [x>=1]
+  --report-format [text|json|sarif|github-actions]
+                                  Output format for the aggregate report.
+                                  [default: text]
+  --help                          Show this message and exit.
+"##
+}
+
+/// Parsed leaf options for `check`.
+pub struct CheckCommandOptions {
+    pub paths: Vec<str>,
+    pub skip_format: bool,
+    pub skip_lint: bool,
+    pub skip_test: bool,
+    pub coverage: bool,
+    pub changed: bool,
+    pub fail_fast: bool,
+    pub no_cache: bool,
+    pub jobs: Option<i64>,
+    pub report_format: str,
+    pub project: Option<str>,
+    pub verbose: bool,
+    pub quiet: bool,
+    pub root_json: bool
+}
+
+pub enum CheckParseOutcome {
+    Help,
+    Parsed { options: CheckCommandOptions },
+    Failure { failure: EnvelopeError }
+}
+
+/// Parse the `--jobs` / `-j` integer range with the pinned Click wording.
+priv fn check_parse_jobs(raw: str) -> (Option<i64>, Option<EnvelopeError>) {
+    let parsed: i64 = try {
+        std.num.parse_i64(raw)?
+    } catch {
+        std.Malformed { .. } => return (.None, .Some(bad_parameter_entry("Invalid value for '--jobs' / '-j': '${raw}' is not a valid integer range."))),
+        std.Overflow { .. } => return (.None, .Some(bad_parameter_entry("Invalid value for '--jobs' / '-j': '${raw}' is not a valid integer range.")))
+    }
+    if parsed < 1i64 {
+        (.None, .Some(bad_parameter_entry("Invalid value for '--jobs' / '-j': ${raw} is not in the range x>=1.")))
+    } else {
+        (.Some(parsed), .None)
+    }
+}
+
+/// Validate `--report-format` against the pinned Click choices.
+priv fn check_validate_report_format(value: str) -> Option<EnvelopeError> {
+    if value == "text" || value == "json" || value == "sarif" || value == "github-actions" {
+        return .None
+    }
+    let message = "Invalid value for '--report-format': '${value}' is not one of 'text', 'json', 'sarif', 'github-actions'."
+    .Some(bad_parameter_entry(message))
+}
+
+/// Parse `gdtools check` leaf arguments.
+pub fn parse_check_leaf_args(
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    rest: Vec<str>,
+    root_json: bool
+) -> CheckParseOutcome needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let skip_format = false
+    let skip_lint = false
+    let skip_test = false
+    let coverage = false
+    let changed = false
+    let fail_fast = false
+    let no_cache = false
+    let jobs: Option<i64> = .None
+    let report_format = "text"
+    let after_separator = false
+    let i: u64 = 0
+    while i < rest.len() {
+        let arg = rest[i].clone()
+        if !after_separator && arg == "--" {
+            after_separator = true
+            i = i + 1
+            continue
+        }
+        let (name, explicit): (str, Option<str>) = if after_separator { (arg.clone(), Option.None) } else { split_long_option(arg.clone()) }
+        if !after_separator {
+            // Click's short-option parser treats the `=` as part of the value
+            // for `-j=...`, so reject it before `split_long_option` strips `=`.
+            if arg.starts_with("-j=") {
+                let raw: str = arg[2..arg.len()].clone()
+                let message = "Invalid value for '--jobs' / '-j': '${raw}' is not a valid integer range."
+                return CheckParseOutcome.Failure { failure: bad_parameter_entry(message) }
+            }
+            if name == "--help" {
+                return CheckParseOutcome.Help
+            }
+            if name == "--skip-format" {
+                skip_format = true
+                i = i + 1
+                continue
+            }
+            if name == "--skip-lint" {
+                skip_lint = true
+                i = i + 1
+                continue
+            }
+            if name == "--skip-test" {
+                skip_test = true
+                i = i + 1
+                continue
+            }
+            if name == "--coverage" {
+                coverage = true
+                i = i + 1
+                continue
+            }
+            if name == "--changed" {
+                changed = true
+                i = i + 1
+                continue
+            }
+            if name == "--fail-fast" {
+                fail_fast = true
+                i = i + 1
+                continue
+            }
+            if name == "--no-cache" {
+                no_cache = true
+                i = i + 1
+                continue
+            }
+            if name == "--jobs" && explicit is .Some(_) {
+                let parsed = check_parse_jobs(explicit.clone().unwrap_or(""))
+                if parsed.1 is .Some(err) {
+                    return CheckParseOutcome.Failure { failure: err.clone() }
+                }
+                jobs = parsed.0
+                i = i + 1
+                continue
+            }
+            if arg.starts_with("-j") && arg.len() > 2u64 {
+                let parsed = check_parse_jobs(arg[2..arg.len()])
+                if parsed.1 is .Some(err) {
+                    return CheckParseOutcome.Failure { failure: err.clone() }
+                }
+                jobs = parsed.0
+                i = i + 1
+                continue
+            }
+            if name == "--report-format" || name == "--jobs" || name == "-j" {
+                let taken = take_option_value(rest, i, explicit, name.clone())
+                if taken.2 is .Some(err) {
+                    return CheckParseOutcome.Failure { failure: err.clone() }
+                }
+                let value = taken.1.clone().unwrap_or("")
+                if name == "--report-format" {
+                    let invalid = check_validate_report_format(value)
+                    if invalid is .Some(err) {
+                        return CheckParseOutcome.Failure { failure: err.clone() }
+                    }
+                    report_format = value
+                } else {
+                    let parsed = check_parse_jobs(value)
+                    if parsed.1 is .Some(err) {
+                        return CheckParseOutcome.Failure { failure: err.clone() }
+                    }
+                    jobs = parsed.0
+                }
+                i = if taken.0 { i + 2 } else { i + 1 }
+                continue
+            }
+            if arg.starts_with("-") && arg.len() > 1u64 {
+                if name == "--json" {
+                    return CheckParseOutcome.Failure { failure: envelope_error("NoSuchOption", "No such option '--json'. Did you mean '--jobs'?", .None) }
+                }
+                return CheckParseOutcome.Failure { failure: no_such_option_entry(name.clone()) }
+            }
+        }
+        let exists = std.sys.Fs.exists(arg.clone()) ?? false
+        if !exists {
+            return CheckParseOutcome.Failure { failure: bad_parameter_entry("Invalid value for '[PATHS]...': Path '${arg}' does not exist.") }
+        }
+        paths.push(arg)
+        i = i + 1
+    }
+    CheckParseOutcome.Parsed {
+        options: CheckCommandOptions {
+            paths: paths,
+            skip_format: skip_format,
+            skip_lint: skip_lint,
+            skip_test: skip_test,
+            coverage: coverage,
+            changed: changed,
+            fail_fast: fail_fast,
+            no_cache: no_cache,
+            jobs: jobs,
+            report_format: report_format,
+            project: project.clone(),
+            verbose: verbose,
+            quiet: quiet,
+            root_json: root_json
+        }
+    }
+}
+
+/// Emit a leaf option parse failure with the pinned Click wording.
+pub fn check_parse_failure(root_json: bool, failure: EnvelopeError) -> u8 needs { std.sys.Stdio } {
+    let code = source_exit_code(failure.code.clone())
+    let usage = if !root_json && (failure.code == "BadParameter" || failure.code == "NoSuchOption") {
+        "Usage: cli check [OPTIONS] [PATHS]...\nTry 'cli check --help' for help.\n\n"
+    } else {
+        ""
+    }
+    let message = if root_json && failure.code == "BadParameter" {
+        let m1 = std.text.replace(failure.message.clone(), "Invalid value for '--jobs' / '-j': ", "")
+        let m2 = std.text.replace(m1.clone(), "Invalid value for '--report-format': ", "")
+        std.text.replace(m2.clone(), "Invalid value for '[PATHS]...': ", "")
+    } else {
+        failure.message.clone()
+    }
+    write_stderr("${usage}Error: ${message}\n")
+    if root_json {
+        let entry = envelope_error(failure.code.clone(), message, failure.hint.clone())
+        write_stdout(single_failure_envelope("check", code, "{}", entry))
+    }
+    code
+}
+
+/// Inject `"status"` as the first key of a stage JSON object.
+priv fn check_stage_json(status: str, body: str) -> str {
+    if body.len() > 0 && body.starts_with("{") {
+        "{\"status\": \"${status}\", ${body[1..body.len()]}"
+    } else {
+        "{\"status\": \"${status}\"}"
+    }
+}
+
+/// Build a skipped stage and its JSON object.
+priv fn check_skipped_stage(name: str, reason: str) -> CheckStage {
+    CheckStage {
+        name: name.clone(),
+        status: "skipped",
+        detail: reason.clone(),
+        json: "{\"status\": \"skipped\", \"reason\": \"${json_escape(reason)}\"}"
+    }
+}
+
+/// Build an error stage and its JSON object.
+priv fn check_error_stage(name: str, message: str, code: u8) -> CheckStage {
+    CheckStage {
+        name: name.clone(),
+        status: "error",
+        detail: message.clone(),
+        json: "{\"status\": \"error\", \"error\": \"${json_escape(message)}\", \"exit_code\": ${code}}"
+    }
+}
+
+/// Build a passed/failed stage from its payload body.
+priv fn check_result_stage(name: str, status: str, body: str) -> CheckStage {
+    CheckStage {
+        name: name.clone(),
+        status: status.clone(),
+        detail: "",
+        json: check_stage_json(status, body)
+    }
+}
+
+/// Resolve the search paths passed to format and lint discovery.
+priv fn check_search_paths(options: CheckCommandOptions) -> Vec<str> needs { std.sys.Fs } {
+    if options.paths.len() > 0 {
+        return options.paths.clone()
+    }
+    let resolved = resolve_lint_project(options.project.clone())
+    if resolved.0 is .Some(root) {
+        return [root.clone()]
+    }
+    ["."]
+}
+
+/// Effective parallel worker count for a stage.
+priv fn check_effective_jobs(requested: Option<i64>, config_value: Option<i64>) -> u64 {
+    if requested is .Some(value) && value > 0i64 {
+        return value.to_u64()
+    }
+    if config_value is .Some(value) && value > 0i64 {
+        return value.to_u64()
+    }
+    8u64
+}
+
+/// Run the format check stage and return its aggregate stage entry.
+priv fn check_run_format_stage(
+    options: CheckCommandOptions,
+    gd_config: GdToolsConfig,
+    paths: Vec<str>,
+    report_format: str,
+    to_stderr: bool
+) -> CheckStage needs { std.sys.Fs, std.sys.Stdio } {
+    let run_options = FormatRunOptions {
+        jobs: check_effective_jobs(options.clone().jobs, gd_config.clone().format.jobs),
+        use_cache: !options.clone().no_cache && gd_config.clone().format.cache,
+        cache_root: ""
+    }
+    let outcome = run_format_files(
+        paths.clone(),
+        gd_config.clone().format.exclude,
+        gd_config.clone().format.max_line_length.to_u64(),
+        true,
+        false,
+        run_options
+    )
+    let result = outcome.result.clone()
+    let failed = result.files_needing_format > 0u64 || result.files_skipped > 0u64
+    let status = if failed { "failed" } else { "passed" }
+    let _ = to_stderr
+    let _ = report_format
+    for i in 0..outcome.warnings.len() {
+        write_stderr("Warning: ${outcome.warnings[i].clone()}\n")
+    }
+    check_result_stage("format", status, format_data_json(result, true, false))
+}
+
+/// Run the lint stage and return its aggregate stage entry and raw result.
+priv fn check_run_lint_stage(
+    options: CheckCommandOptions,
+    gd_config: GdToolsConfig,
+    paths: Vec<str>,
+    report_format: str,
+    to_stderr: bool
+) -> (CheckStage, LintRunResult) needs { std.sys.Fs, std.sys.Stdio } {
+    let cwd = current_directory()
+    let resolved = resolve_lint_project(options.clone().project)
+    let rc = resolve_lint_config(Option.None, resolved.0, cwd.clone())
+    let lint_config = match rc {
+        LintConfigOutcome.Ok { config: loaded } => loaded,
+        LintConfigOutcome.Error { message } => {
+            return (check_error_stage("lint", message.clone(), 2), LintRunResult { files_checked: 0u64, errors: [], warnings: [] })
+        }
+    }
+    let run_options = LintRunOptions {
+        jobs: check_effective_jobs(options.clone().jobs, gd_config.clone().lint.jobs),
+        use_cache: !options.clone().no_cache && gd_config.clone().lint.cache,
+        cache_root: ""
+    }
+    let outcome = run_lint_files(lint_config, paths.clone(), gd_config.clone().lint.exclude, cwd, run_options)
+    let result = outcome.result.clone()
+    let status = if result.errors.len() > 0u64 { "failed" } else { "passed" }
+    for i in 0..outcome.warnings.len() {
+        write_stderr("Warning: ${outcome.warnings[i].clone()}\n")
+    }
+    if report_format == "text" {
+        let text = format_lint_text(result.clone())
+        if to_stderr {
+            let _ = write_stderr(text)
+        } else {
+            let _ = write_stdout(text)
+        }
+    }
+    (check_result_stage("lint", status, lint_data_json(result.clone())), result)
+}
+
+/// Build a compact failure entry for SARIF / GitHub Actions annotations.
+priv fn check_compact_failure(detail: NativeCompactFailure) -> CheckFailure {
+    CheckFailure {
+        suite: detail.suite.clone(),
+        r#test: detail.r#test.clone(),
+        message: detail.message.clone(),
+        location: detail.location.clone().unwrap_or("")
+    }
+}
+
+/// Serialize the check-specific test stage payload in upstream key order.
+priv fn check_test_payload_json(
+    status: str,
+    summary: NativeResultSummary,
+    failures: Vec<NativeCompactFailure>
+) -> str {
+    let json_failures = native_compact_failures_json(failures.clone())
+    "{\"status\": ${json_escape(status)}, \"total\": ${summary.total}, \"passed\": ${summary.passed}, \"failed\": ${summary.failed}, \"skipped\": ${summary.skipped}, \"duration\": ${summary.duration}, \"junit_xml\": null, \"coverage_data\": null, \"artifact_index\": null, \"failures\": ${json_failures}}"
+}
+
+/// Run the native test stage for `check` with no nested envelope.
+priv fn check_run_test_stage(
+    options: CheckCommandOptions,
+    gd_config: GdToolsConfig,
+    report_format: str
+) -> (CheckStage, Vec<CheckFailure>, str, bool) needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let ci_value = (std.sys.Env.var("CI") ?? "").clone()
+    let effective_snapshot_check = gd_config.clone().test.snapshot_check || std.text.lower(std.text.trim(ci_value)) == "true"
+    let test_options = empty_test_options(options.clone().project, options.clone().verbose, options.clone().quiet, false)
+    test_options.no_exit_code = true
+    test_options.coverage = options.clone().coverage
+    test_options.no_cache = options.clone().no_cache
+    test_options.changed = options.clone().changed
+    test_options.snapshot_check = effective_snapshot_check
+    let outcome = check_test_stage_run(test_options, report_format != "text")
+    let status = outcome.status.clone()
+    let code = outcome.code
+    let stage = if code == 2u8 && outcome.error.len() > 0u64 {
+        check_error_stage("test", outcome.error.clone(), code)
+    } else if status == "failed" || status == "error" {
+        check_result_stage("test", status.clone(), check_test_payload_json(status.clone(), native_result_summary(outcome.details.clone()), native_compact_failures(outcome.details.clone())))
+    } else {
+        check_result_stage("test", "passed", check_test_payload_json("passed", native_result_summary(outcome.details.clone()), native_compact_failures(outcome.details.clone())))
+    }
+    let compact = native_compact_failures(outcome.details.clone())
+    let failures: Vec<CheckFailure> = []
+    for i in 0..compact.len() {
+        failures.push(check_compact_failure(compact[i].clone()))
+    }
+    let failed_without_failures = status == "failed" && summary_failed_count(outcome.details.clone()) == 0u64
+    (stage, failures, outcome.error.clone(), failed_without_failures)
+}
+
+priv fn summary_failed_count(details: Vec<NativeResultDetail>) -> u64 {
+    native_result_summary(details).failed
+}
+
+/// Emit one aggregate report chunk to stdout, or stderr under root `--json`.
+priv fn check_emit(text: str, root_json: bool) needs { std.sys.Stdio } {
+    if root_json {
+        let _ = write_stderr(text)
+    } else {
+        let _ = write_stdout(text)
+    }
+}
+
+/// Emit the aggregate report and the root JSON envelope when enabled.
+priv fn check_finish(
+    stages: Vec<CheckStage>,
+    code: u8,
+    findings: CheckFindings,
+    report_format: str,
+    root_json: bool,
+    quiet: bool,
+    errors: Vec<EnvelopeError>
+) needs { std.sys.Stdio } {
+    let data = check_data_json(stages.clone(), code)
+    if report_format == "text" {
+        let lines = check_text_lines(stages.clone(), code, quiet)
+        let out = std.text.Builder.new()
+        for i in 0..lines.len() {
+            out.push_str(lines[i].clone())
+        }
+        check_emit(out.finish(), root_json)
+    } else if report_format == "json" {
+        check_emit("${data}\n", root_json)
+    } else if report_format == "sarif" {
+        check_emit("${check_sarif_report(findings.clone())}\n", root_json)
+    } else if report_format == "github-actions" {
+        let lines = check_github_actions_lines(findings.clone())
+        let out = std.text.Builder.new()
+        for i in 0..lines.len() {
+            out.push_str(lines[i].clone())
+        }
+        check_emit(out.finish(), root_json)
+        let _ = write_stderr("${check_aggregate_summary(stages.clone())}\n")
+    }
+    if root_json {
+        let warnings: Vec<str> = []
+        if report_format == "text" {
+            warnings = check_warning_lines(stages.clone())
+        }
+        let envelope_errors: Vec<EnvelopeError> = []
+        if errors.len() > 0u64 {
+            envelope_errors = errors.clone()
+        } else if code != 0u8 {
+            envelope_errors.push(command_error_entry("check", code))
+        }
+        let _ = write_stdout(serialize_envelope(build_envelope("check", code, data, warnings, envelope_errors)))
+    }
+}
+
+/// Mark every stage from `index` onwards as skipped due to fail-fast.
+priv fn check_mark_fail_fast(move stages: Vec<CheckStage>, index: u64) -> Vec<CheckStage> {
+    if index <= 0u64 {
+        if stages.len() == 0u64 {
+            stages.push(check_skipped_stage("format", "fail-fast"))
+        }
+        if stages.len() == 1u64 {
+            stages.push(check_skipped_stage("lint", "fail-fast"))
+        }
+        if stages.len() == 2u64 {
+            stages.push(check_skipped_stage("test", "fail-fast"))
+        }
+        return stages
+    }
+    if index == 1u64 {
+        if stages.len() == 1u64 {
+            stages.push(check_skipped_stage("lint", "fail-fast"))
+        }
+        if stages.len() == 2u64 {
+            stages.push(check_skipped_stage("test", "fail-fast"))
+        }
+        return stages
+    }
+    if stages.len() == 2u64 {
+        stages.push(check_skipped_stage("test", "fail-fast"))
+    }
+    stages
+}
+
+/// Upstream `apply_outcome`: `exit_code = max(exit_code, outcome.code)` so a
+/// later failure (1) never masks an earlier error (2).
+priv fn check_max_stage_code(code: u8, status: str) -> u8 {
+    let stage_code: u8 = if status == "error" {
+        2u8
+    } else if status == "failed" {
+        1u8
+    } else {
+        0u8
+    }
+    if stage_code > code {
+        return stage_code
+    }
+    code
+}
+
+/// The combined `check` command: format → lint → test with aggregate reporting.
+pub fn run_check_command(
+    root_json: bool,
+    project: Option<str>,
+    verbose: bool,
+    quiet: bool,
+    rest: Vec<str>
+) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    let options = match parse_check_leaf_args(project.clone(), verbose, quiet, rest.clone(), root_json) {
+        CheckParseOutcome.Help => {
+            let _ = write_stdout(check_help_text())
+            return 0
+        },
+        CheckParseOutcome.Failure { failure } => return check_parse_failure(root_json, failure.clone()),
+        CheckParseOutcome.Parsed { options: parsed } => parsed
+    }
+    let envelope_errors: Vec<EnvelopeError> = []
+    let findings = CheckFindings {
+        lint: .None,
+        format_paths: [],
+        files_skipped: 0u64,
+        failures: [],
+        stage_errors: [],
+        test_status: "skipped",
+        test_error: "",
+        test_failed_without_failures: false
+    }
+    let findings = findings
+    let stages: Vec<CheckStage> = []
+    // All three stages skipped is a usage error, checked before config load.
+    if options.skip_format && options.skip_lint && options.skip_test {
+        stages.push(check_skipped_stage("format", "--skip-format"))
+        stages.push(check_skipped_stage("lint", "--skip-lint"))
+        stages.push(check_skipped_stage("test", "--skip-test"))
+        let message = "All stages skipped: enable at least one of format, lint, test."
+        let _ = write_stderr("Error: ${message}\n")
+        let hint = "Pass --skip-format/--skip-lint/--skip-test selectively, or run without skip flags."
+        envelope_errors.push(envelope_error("UsageError", message, .Some(hint)))
+        check_finish(stages, 2u8, findings, options.report_format.clone(), root_json, options.quiet, envelope_errors)
+        return 2
+    }
+    let loaded = format_load_config(options.clone().project)
+    let gd_config = match loaded.0 {
+        .Some(config) => config,
+        .None => {
+            let message = loaded.1.clone().unwrap_or("Invalid configuration")
+            let _ = write_stderr("Error: ${message}\n")
+            let err_text = message.clone()
+            stages.push(check_error_stage("format", err_text.clone(), 2))
+            stages.push(check_error_stage("lint", err_text.clone(), 2))
+            stages.push(check_error_stage("test", err_text.clone(), 2))
+            findings.stage_errors.push(err_text.clone())
+            findings.stage_errors.push(err_text.clone())
+            findings.stage_errors.push(err_text)
+            envelope_errors.push(config_error_entry(loaded.1.clone().unwrap_or("Invalid configuration")))
+            check_finish(stages, 2u8, findings, options.report_format.clone(), root_json, options.quiet, envelope_errors)
+            return 2
+        }
+    }
+    let search_paths = check_search_paths(options.clone())
+    let shared_excludes = gd_config.clone().format.exclude == gd_config.clone().lint.exclude
+    let shared_files: Option<Vec<str>> = .None
+    // Blood's shared `discover_gd_files_many` is infallible (unlike upstream's
+    // `discover_files`), so no discovery-error stage branch is needed here.
+    if !options.skip_format && !options.skip_lint && shared_excludes {
+        let found = discover_gd_files_many(search_paths.clone(), .Some(gd_config.clone().format.exclude))
+        shared_files = .Some(found)
+    }
+    let text_mode = options.report_format == "text"
+    let route_stderr = !text_mode || root_json
+    let code: u8 = 0
+    // Stage 1: format.
+    if options.skip_format {
+        stages.push(check_skipped_stage("format", "--skip-format"))
+    } else {
+        let paths = if shared_files is .Some(files) { files.clone() } else { search_paths.clone() }
+        let stage = check_run_format_stage(options.clone(), gd_config.clone(), paths, options.report_format.clone(), route_stderr)
+        code = check_max_stage_code(code, stage.status.clone())
+        findings.format_paths = extract_format_paths(stage.clone().json)
+        findings.files_skipped = extract_files_skipped(stage.clone().json)
+        stages.push(stage)
+    }
+    if options.fail_fast && code != 0u8 {
+        stages = check_mark_fail_fast(stages.clone(), 1u64)
+        check_finish(stages, code, findings, options.report_format.clone(), root_json, options.quiet, envelope_errors)
+        return code
+    }
+    // Stage 2: lint.
+    if options.skip_lint {
+        stages.push(check_skipped_stage("lint", "--skip-lint"))
+    } else {
+        let paths = if shared_files is .Some(files) { files.clone() } else { search_paths.clone() }
+        let (stage, lint_result) = check_run_lint_stage(options.clone(), gd_config.clone(), paths, options.report_format.clone(), route_stderr)
+        code = check_max_stage_code(code, stage.status.clone())
+        if stage.status == "error" {
+            findings.stage_errors.push(stage.clone().detail.clone())
+        }
+        findings.lint = .Some(lint_result)
+        stages.push(stage)
+    }
+    if options.fail_fast && code != 0u8 {
+        stages = check_mark_fail_fast(stages.clone(), 2u64)
+        check_finish(stages, code, findings, options.report_format.clone(), root_json, options.quiet, envelope_errors)
+        return code
+    }
+    // Stage 3: test.
+    if options.skip_test {
+        stages.push(check_skipped_stage("test", "--skip-test"))
+    } else {
+        let (stage, failures, test_error, failed_without_failures) = provide { std.tasks.Tasks.Deterministic } {
+            check_run_test_stage(options.clone(), gd_config.clone(), options.report_format.clone())
+        }
+        code = check_max_stage_code(code, stage.status.clone())
+        if stage.status == "error" {
+            findings.stage_errors.push(test_error.clone())
+        }
+        findings.failures = failures
+        findings.test_status = stage.status.clone()
+        findings.test_error = test_error
+        findings.test_failed_without_failures = failed_without_failures
+        stages.push(stage)
+    }
+    check_finish(stages, code, findings, options.report_format.clone(), root_json, options.quiet, envelope_errors)
+    code
+}
+
+/// Extract `files_needing_format_paths` from the serialized format stage.
+priv fn extract_format_paths(json: str) -> Vec<str> {
+    let key = "\"files_needing_format_paths\": ["
+    let found: Option<u64> = try {
+        .Some(std.text.find(json.clone(), key)?)
+    } catch {
+        std.NotFound { .. } => Option.None
+    }
+    let paths: Vec<str> = []
+    if found is .None {
+        return paths
+    }
+    let begin = (found ?? 0u64) + key.len()
+    let end = begin
+    while end < json.len() && std.text.byte(json, end) != 93 {
+        end += 1
+    }
+    let list = json[begin..end].clone()
+    let i: u64 = 0
+    while i < list.len() {
+        if std.text.byte(list, i) == 34 {
+            let j_start = i + 1u64
+            let j = j_start
+            while j < list.len() {
+                if std.text.byte(list, j) == 92 {
+                    j += 2
+                } else if std.text.byte(list, j) == 34 {
+                    break
+                } else {
+                    j += 1
+                }
+            }
+            let raw = list[j_start..j].clone()
+            paths.push(std.text.replace(std.text.replace(raw, "\\\"", "\""), "\\\\", "\\"))
+            i = j + 1u64
+        } else {
+            i += 1
+        }
+    }
+    paths
+}
+
+/// Extract `files_skipped` from the serialized format stage.
+priv fn extract_files_skipped(json: str) -> u64 {
+    let key = "\"files_skipped\": "
+    let found: Option<u64> = try {
+        .Some(std.text.find(json.clone(), key)?)
+    } catch {
+        std.NotFound { .. } => Option.None
+    }
+    if found is .None {
+        return 0u64
+    }
+    let begin = (found ?? 0u64) + key.len()
+    let end = begin
+    while end < json.len() && std.text.byte(json, end) >= 48 && std.text.byte(json, end) <= 57 {
+        end += 1
+    }
+    if end == begin {
+        return 0u64
+    }
+    let result: u64 = 0
+    let i = begin
+    while i < end {
+        result = result * 10u64 + (std.text.byte(json, i) - 48).to_u64()
+        i += 1
+    }
+    result
+}

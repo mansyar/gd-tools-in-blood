@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "check",
+    "--skip-format",
+    "--skip-lint",
+    "--skip-test",
+    "--report-format",
+    "github-actions"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: All stages skipped: enable at least one of format, lint, test.\ncheck: format: skipped (--skip-format), lint: skipped (--skip-lint), test: skipped (--skip-test)\n",
+    "stdout": ""
+  },
+  "description": "All skipped with --report-format github-actions",
+  "fixture": "clean",
+  "group": "usage_errors",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "all_skipped_gh"
+}

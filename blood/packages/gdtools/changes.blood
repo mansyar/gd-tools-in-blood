@@ -1,0 +1,133 @@
+namespace gdtools;
+
+// Git change collection for `gd-tools test --changed` (FR-5, AC-4).
+// Mirrors `gd_tools.changes.collect_changed_files` so working-tree and
+// base-ref change sets, error messages, and no-change notices match the
+// pinned Python oracle byte for byte.
+
+/// Environment/configuration failure raised by git change collection.
+/// Upstream `GitChangeError` is a `GdToolsError` with CLI exit code 2.
+priv struct GitChangeError {
+    priv message: str,
+    priv exit_code: u8
+}
+
+priv fn git_change_error(message: str) -> GitChangeError {
+    GitChangeError { message: message.clone(), exit_code: 2 }
+}
+
+/// Run a git command in `cwd`, capturing stdout and stderr.
+priv fn changes_git(args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let real_cmd = std.sys.command("git")
+    let i: u64 = 0
+    while i < args.len() {
+        std.sys.arg(mut real_cmd, args[i].clone())
+        i += 1
+    }
+    std.sys.in_dir(mut real_cmd, cwd.clone())
+    std.sys.Process.run_status(real_cmd)?
+}
+
+/// Run git and translate spawn/exit failures to upstream `GitChangeError`s.
+priv fn changes_git_checked(args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { GitChangeError } {
+    let no_output: Option<std.sys.Output> = Option.None
+    let outcome: Option<std.sys.Output> = try {
+        Option.Some(changes_git(args.clone(), cwd.clone())?)
+    } catch {
+        std.sys.IoError { .. } => no_output
+    }
+    let output = match outcome {
+        .Some(value) => value.clone(),
+        .None => fail git_change_error("git not found: --changed requires git on PATH. Install git or add it to PATH, then retry.")
+    }
+    if !is_success_exit(output.clone()) {
+        let stderr = std.text.trim(output.stderr.clone())
+        if std.text.contains(std.text.lower(stderr.clone()), "not a git repository") {
+            fail git_change_error("Not a git repository: --changed requires the project to be tracked by git.")
+        }
+        if args.len() > 0 && args[0].clone() == "merge-base" {
+            let base = if args.len() > 1 { args[1].clone() } else { "" }
+            fail git_change_error("Unknown base ref '${base}': --base must name an existing git ref (branch, tag, or commit).")
+        }
+        let command = if args.len() > 0 { args[0].clone() } else { "" }
+        fail git_change_error("git ${command} failed: ${stderr}")
+    }
+    output
+}
+
+/// Parse `git status --porcelain` output into project-relative paths.
+/// Strips the two-character status prefix, skips short lines, and keeps
+/// the destination path of rename entries (`R  old -> new`).
+priv fn changes_parse_porcelain(stdout: str) -> Vec<str> {
+    let lines = std.text.lines(stdout.clone())
+    let paths: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let raw = lines[i].clone()
+        let line = std.text.trim_matches(raw, "\r")
+        if line.len() < 4 {
+            i += 1
+            continue
+        }
+        let entry = line[3..line.len()].clone()
+        let pieces = std.text.splitn(entry.clone(), " -> ", 2)
+        if pieces.len() > 1 {
+            entry = pieces[1].clone()
+        }
+        paths.push(entry.clone())
+        i += 1
+    }
+    paths
+}
+
+/// Parse `git diff --name-only` output into project-relative paths.
+priv fn changes_parse_name_only(stdout: str) -> Vec<str> {
+    let lines = std.text.lines(stdout.clone())
+    let paths: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = std.text.trim_matches(lines[i].clone(), "\r")
+        if line.len() > 0 {
+            paths.push(line.clone())
+        }
+        i += 1
+    }
+    paths
+}
+
+/// Return the project-relative paths of changed files, in git output order.
+/// With `base = .None`, collects uncommitted working-tree changes via
+/// `git status --porcelain`; with a base ref, collects committed changes
+/// from `merge-base(base, HEAD)` to `HEAD` via `git diff --name-only`.
+priv fn collect_changed_files(project_root: str, base: Option<str>) -> Vec<str> needs { std.sys.Process } fails { GitChangeError } {
+    match base {
+        .None => {
+            let output = changes_git_checked(["status", "--porcelain"], project_root.clone())?
+            changes_parse_porcelain(output.stdout.clone())
+        },
+        .Some(ref_name) => {
+            let merge_base_out = changes_git_checked(["merge-base", ref_name.clone(), "HEAD"], project_root.clone())?
+            let merge_base = std.text.trim(merge_base_out.stdout.clone())
+            let diff_out = changes_git_checked(["diff", "--name-only", merge_base.clone(), "HEAD"], project_root.clone())?
+            changes_parse_name_only(diff_out.stdout.clone())
+        }
+    }
+}
+
+/// Describe the change source for the upstream no-change notice.
+priv fn changed_source_label(base: Option<str>) -> str {
+    match base {
+        .None => "working tree vs HEAD",
+        .Some(ref_name) => "base '${ref_name}'"
+    }
+}
+
+/// Upstream notice printed when git reports no changed files.
+priv fn changed_no_changes_notice(base: Option<str>) -> str {
+    "--changed: no changes detected (${changed_source_label(base)}); nothing to run.\n"
+}
+
+/// Upstream notice printed when no suites depend on the changed files.
+priv fn changed_no_affected_suites_notice() -> str {
+    "--changed: no affected suites; nothing to run.\n"
+}

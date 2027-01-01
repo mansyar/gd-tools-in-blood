@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "check",
+    "--skip-test",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 1, \"failed_stages\": [\"format\", \"lint\"], \"error_stages\": [], \"skipped_stages\": [\"test\"], \"stages\": {\"format\": {\"status\": \"failed\", \"files_checked\": 1, \"files_formatted\": 0, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"<TEMP_DIR>/work/a.gd\"], \"files_skipped\": 0, \"diffs\": [], \"check\": true, \"diff\": false}, \"lint\": {\"status\": \"failed\", \"files_checked\": 1, \"error_count\": 1, \"warning_count\": 0, \"errors\": [{\"file\": \"<TEMP_DIR>/work/a.gd\", \"line\": 4, \"column\": 6, \"rule\": \"unused-variable\", \"message\": \"unused variable 'x'\", \"severity\": \"error\"}], \"warnings\": []}, \"test\": {\"status\": \"skipped\", \"reason\": \"--skip-test\"}}}\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"check\", \"ok\": false, \"exit_code\": 1, \"data\": {\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 1, \"failed_stages\": [\"format\", \"lint\"], \"error_stages\": [], \"skipped_stages\": [\"test\"], \"stages\": {\"format\": {\"status\": \"failed\", \"files_checked\": 1, \"files_formatted\": 0, \"files_needing_format\": 1, \"files_needing_format_paths\": [\"<TEMP_DIR>/work/a.gd\"], \"files_skipped\": 0, \"diffs\": [], \"check\": true, \"diff\": false}, \"lint\": {\"status\": \"failed\", \"files_checked\": 1, \"error_count\": 1, \"warning_count\": 0, \"errors\": [{\"file\": \"<TEMP_DIR>/work/a.gd\", \"line\": 4, \"column\": 6, \"rule\": \"unused-variable\", \"message\": \"unused variable 'x'\", \"severity\": \"error\"}], \"warnings\": []}, \"test\": {\"status\": \"skipped\", \"reason\": \"--skip-test\"}}}, \"warnings\": [], \"errors\": [{\"code\": \"CommandError\", \"message\": \"Command 'check' exited with status 1.\", \"hint\": null}]}\n"
+  },
+  "description": "Root --json with --report-format json emits data line then envelope",
+  "fixture": "bad_fmt",
+  "group": "reports",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "format_failure_root_json"
+}

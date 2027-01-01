@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "check",
+    "--skip-test",
+    "--no-cache",
+    "-j",
+    "2"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "[OK] No lint issues found.\n[OK] format: passed\n[OK] lint: passed\ntest: skipped (--skip-test)\n[OK] All checks passed.\n"
+  },
+  "description": "Forwarded --no-cache and -j 2 with clean formatted files",
+  "fixture": "formatted",
+  "group": "passing",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "all_pass_no_cache_jobs"
+}

@@ -1,0 +1,51 @@
+{
+  "capture": {
+    "affected": {
+      "res://scripts/comment_only.gd": [],
+      "res://scripts/game.gd": []
+    },
+    "autoloads": {
+      "Config": "res://systems/config.gd",
+      "Music": "res://systems/music.gd"
+    },
+    "class_names": {
+      "BaseSystem": "res://systems/base.gd",
+      "ConfigStore": "res://systems/config.gd",
+      "MusicSystem": "res://systems/music.gd"
+    },
+    "forward": {
+      "res://scripts/comment_only.gd": [
+        "res://systems/music.gd"
+      ],
+      "res://scripts/game.gd": [
+        "res://art/icon.png",
+        "res://scenes/level.tscn",
+        "res://scripts/helper.gd",
+        "res://systems/base.gd",
+        "res://systems/config.gd",
+        "res://systems/music.gd"
+      ]
+    },
+    "impacted": {
+      "res://scripts/comment_only.gd": [
+        "res://scripts/comment_only.gd"
+      ],
+      "res://scripts/game.gd": [
+        "res://data/settings.tres",
+        "res://scripts/game.gd"
+      ]
+    },
+    "reverse": {
+      "res://scripts/comment_only.gd": [],
+      "res://scripts/game.gd": [
+        "res://data/settings.tres"
+      ]
+    }
+  },
+  "description": "preload, load, extends, ext_resource, class_name, and autoload resolution",
+  "group": "transitive",
+  "mode": "graph",
+  "phase": "2",
+  "schema_version": 1,
+  "vector_id": "graph_direct_and_transitive"
+}

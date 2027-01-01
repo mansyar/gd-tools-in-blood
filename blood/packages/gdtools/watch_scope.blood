@@ -1,0 +1,191 @@
+namespace gdtools;
+
+/// Standard watch excludes. Unlike the project-wide discovery excludes,
+/// watch mode only skips the deployed gd-tools addons so user addon code
+/// stays watchable; `.gd-tools` also covers the artifact index.
+priv fn watch_excludes() -> Vec<str> {
+    [
+        ".godot",
+        ".gd-tools",
+        ".git",
+        "addons/gd-tools-coverage",
+        "addons/gd-tools-test"
+    ]
+}
+
+/// Action the watch loop takes for a file-system event.
+@derive(Copy, Eq)
+pub enum WatchAction {
+    Run,
+    Ignore
+}
+
+/// Exclude entries that describe normalized path prefixes.
+priv fn watch_path_excludes() -> Vec<str> {
+    let result: Vec<str> = []
+    for entry in watch_excludes() {
+        if entry.contains("/") || entry.contains("\\") {
+            let normalized = std.text.replace(entry, "\\", "/")
+            result.push(std.text.trim_matches(normalized, "/").clone())
+        }
+    }
+    result
+}
+
+/// Exclude entries that are bare directory names.
+priv fn watch_bare_excludes() -> Vec<str> {
+    let result: Vec<str> = []
+    for entry in watch_excludes() {
+        if !entry.contains("/") && !entry.contains("\\") {
+            result.push(entry.clone())
+        }
+    }
+    result
+}
+
+/// True when a relative directory or any of its path segments is excluded.
+priv fn watch_in_excluded_dir(
+    relative_dir: str,
+    parts: Vec<str>,
+    prefixes: Vec<str>,
+    bare: Vec<str>
+) -> bool {
+    for i in 0..prefixes.len() {
+        let prefix = prefixes[i].clone()
+        let boundary = "${prefix}/"
+        if relative_dir == prefix || relative_dir.starts_with(boundary) {
+            return true
+        }
+    }
+    for i in 0..bare.len() {
+        if parts.contains(bare[i].clone()) {
+            return true
+        }
+    }
+    false
+}
+
+/// True when a project-relative POSIX path is inside the watch scope.
+///
+/// Scripts, scenes, resources, and the root `project.godot` are watched;
+/// standard watch excludes are honored for bare directory names and path
+/// prefixes.
+priv fn is_watched_path(relative_posix_path: str) -> bool {
+    let normalized = std.text.replace(relative_posix_path, "\\", "/")
+    let lower = std.text.lower(normalized.clone())
+    let is_source = lower.ends_with(".gd")
+        || lower.ends_with(".tscn")
+        || lower.ends_with(".tres")
+    let is_config = lower == "project.godot"
+    if !(is_source || is_config) {
+        return false
+    }
+    let parts = normalized.split("/")
+    let dir_parts: Vec<str> = []
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        dir_parts.push(parts[i].clone())
+        i += 1
+    }
+    let joined = std.text.join(dir_parts, "/")
+    !watch_in_excluded_dir(
+        joined,
+        parts,
+        watch_path_excludes(),
+        watch_bare_excludes()
+    )
+}
+
+/// True when `path` exists and is a directory after following symlinks.
+priv fn watch_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let result = try {
+        let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        stat.kind == std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    result
+}
+
+/// Recursively collect watched files below `fs_dir`, pruned by watch excludes.
+priv fn watch_collect(
+    fs_dir: str,
+    rel_dir: str,
+    prefixes: Vec<str>,
+    bare: Vec<str>,
+    mut out: Vec<str>
+) needs { std.sys.Fs } {
+    if watch_in_excluded_dir(rel_dir.clone(), [], prefixes.clone(), []) {
+        return
+    }
+    let entries = try {
+        std.sys.Fs.list(fs_dir.clone())?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    for i in 0..entries.len() {
+        let entry = entries[i]
+        if entry.kind != std.sys.FileKind.Dir {
+            continue
+        }
+        if bare.contains(entry.name.clone()) {
+            continue
+        }
+        let child_rel = if rel_dir.is_empty() {
+            entry.name.clone()
+        } else {
+            "${rel_dir}/${entry.name}"
+        }
+        let child_fs = std.path.join(fs_dir, entry.name.clone())
+        watch_collect(child_fs, child_rel, prefixes, bare, mut out)
+    }
+    for i in 0..entries.len() {
+        let entry = entries[i].clone()
+        if entry.kind == std.sys.FileKind.Dir {
+            continue
+        }
+        let lower = std.text.lower(entry.name.clone())
+        if lower == "project.godot" && rel_dir.is_empty() {
+            out.push(entry.name)
+            continue
+        }
+        let watched = lower.ends_with(".gd")
+            || lower.ends_with(".tscn")
+            || lower.ends_with(".tres")
+        if !watched {
+            continue
+        }
+        let relative = if rel_dir.is_empty() {
+            entry.name
+        } else {
+            "${rel_dir}/${entry.name}"
+        }
+        out.push(relative)
+    }
+}
+
+/// Sorted POSIX paths relative to `project_root` that make up the watch scope.
+priv fn resolve_watched_files(project_root: str) -> Vec<str> needs { std.sys.Fs } {
+    if !watch_is_dir(project_root.clone()) {
+        return []
+    }
+    let files: Vec<str> = []
+    watch_collect(
+        project_root,
+        "",
+        watch_path_excludes(),
+        watch_bare_excludes(),
+        mut files
+    )
+    files.sort()
+    files
+}
+
+/// Classify a file-system event into the action the watch loop takes.
+/// `modified`, `created`, and `moved` trigger a run; other events are ignored.
+priv fn classify_event(event_type: str) -> WatchAction {
+    if event_type == "modified" || event_type == "created" || event_type == "moved" {
+        return WatchAction.Run
+    }
+    WatchAction.Ignore
+}

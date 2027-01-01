@@ -1,0 +1,262 @@
+namespace gdtools;
+
+// Watch loop state machine (FR-8, FR-9, NFR-1, NFR-2).
+//
+// Pure and deterministic: the caller supplies clock time, keys, events,
+// discovered suites and run results. No real terminal or filesystem watcher is
+// needed to drive it, while the live watch session supplies those through the
+// injectable `watch_events` and `watch_keys` adapters.
+
+pub const WATCH_TICK_SLEEP_MS: u64 = 50u64
+
+/// One test outcome in a run result (used to derive failed suites).
+@derive(Eq)
+pub struct WatchTestResult {
+    pub suite: str,
+    pub status: str
+}
+
+/// A discovered suite carries both its native name (class name or file stem,
+/// used by `NativeResultDetail.suite`) and its project path (used by watch
+/// selection). Upstream `_failed_suites` matches a failing test against either.
+@derive(Eq)
+pub struct WatchSuite {
+    pub name: str,
+    pub path: str
+}
+
+/// Minimal run result shape required by the watch loop.
+@derive(Eq)
+pub struct WatchRunResult {
+    pub status: str,
+    pub tests: Vec<WatchTestResult>
+}
+
+/// Step action requested by the state machine; the caller executes it.
+@derive(Copy, Eq)
+pub enum WatchLoopAction {
+    Step,
+    Quit,
+    RunAll,
+    RunSelection,
+    RunFailed,
+    DiscoverChange
+}
+
+pub struct WatchLoopState {
+    pub interactive: bool,
+    pub output: Vec<str>,
+    pub sleep_ticks: Vec<u64>,
+    pub coalescer: RunCoalescer,
+    pub run_number: u64,
+    pub changed: Vec<str>,
+    pub last_selection: Vec<WatchSuite>,
+    pub failed_suites: Vec<WatchSuite>,
+    pub quit: bool,
+    pub terminal_setup_calls: u64,
+    pub terminal_restore_calls: u64
+}
+
+priv fn watch_loop_new(interactive: bool) -> WatchLoopState {
+    WatchLoopState {
+        interactive: interactive,
+        output: [],
+        sleep_ticks: [],
+        coalescer: run_coalescer_new(DEFAULT_DEBOUNCE_SECONDS),
+        run_number: 0u64,
+        changed: [],
+        last_selection: [],
+        failed_suites: [],
+        quit: false,
+        terminal_setup_calls: 0u64,
+        terminal_restore_calls: 0u64
+    }
+}
+
+/// Format the upstream run line: `Run {n}: {status} ({count} tests)`.
+priv fn watch_run_line(run_number: u64, status: str, test_count: u64) -> str {
+    "Run ${run_number}: ${status} (${test_count} tests)\n"
+}
+
+priv fn watch_is_failed_status(status: str) -> bool {
+    status == "failed" || status == "timeout" || status == "error" || status == "crashed"
+}
+
+/// Upstream `_failed_suites`: failing test suites, or all suites when the run
+/// itself failed/errored with no per-test failures. `WatchTestResult.suite` is
+/// `NativeResultDetail.suite` (a native suite name), so match it against either
+/// the discovered suite's name or its path.
+priv fn watch_failed_suites(suites: Vec<WatchSuite>, result: WatchRunResult) -> Vec<WatchSuite> {
+    let failed_names: Vec<str> = []
+    for case in result.tests {
+        if watch_is_failed_status(case.status) && !failed_names.contains(case.suite) {
+            failed_names.push(case.suite.clone())
+        }
+    }
+    if failed_names.len() > 0u64 {
+        let failed: Vec<WatchSuite> = []
+        for suite in suites.clone() {
+            if failed_names.contains(suite.name.clone()) || failed_names.contains(suite.path.clone()) {
+                failed.push(suite.clone())
+            }
+        }
+        if failed.len() > 0u64 {
+            return failed
+        }
+    }
+    if result.status == "failed" || result.status == "error" {
+        return suites.clone()
+    }
+    []
+}
+
+/// Record a completed run: increment run number, remember selection and failures.
+priv fn watch_loop_record_run(
+    move s: WatchLoopState,
+    selection: Vec<WatchSuite>,
+    result: WatchRunResult
+) -> WatchLoopState {
+    s.run_number += 1u64
+    s.last_selection = selection.clone()
+    s.failed_suites = watch_failed_suites(selection, result)
+    s.output.push(watch_run_line(s.run_number, result.status.clone(), result.tests.len()))
+    s
+}
+
+/// Start a session: emit the keys hint when interactive, then run initial discovery.
+priv fn watch_loop_begin(
+    move s: WatchLoopState,
+    suites: Vec<WatchSuite>,
+    result: WatchRunResult
+) -> WatchLoopState {
+    if s.interactive {
+        s.output.push("${WATCH_KEYS_HINT}\n")
+        s.terminal_setup_calls += 1u64
+    }
+    watch_loop_record_run(move s, suites, result)
+}
+
+/// Process one event-source iteration. `event` is None on a 0.1s poll tick.
+/// On a tick, sleep(0.05), dispatch the key (when interactive), then check the
+/// debounce window. On an event, filter and feed the coalescer.
+priv fn watch_loop_step(
+    move s: WatchLoopState,
+    now: f64,
+    key: Option<str>,
+    event: Option<FileEvent>
+) -> (WatchLoopState, WatchLoopAction) {
+    if s.quit {
+        return (s, WatchLoopAction.Quit)
+    }
+    match event {
+        .Some(ev) => {
+            if classify_event(ev.event_type.clone()) is WatchAction.Run {
+                run_coalescer_notify_change(mut s.coalescer, now)
+                if !s.changed.contains(ev.path.clone()) {
+                    s.changed.push(ev.path.clone())
+                }
+            }
+            (s, WatchLoopAction.Step)
+        },
+        .None => {
+            s.sleep_ticks.push(WATCH_TICK_SLEEP_MS)
+            if s.interactive {
+                match dispatch_watch_key(key) {
+                    .Quit => {
+                        s.output.push(WATCH_QUIT_MESSAGE.clone())
+                        s.quit = true
+                        return (s, WatchLoopAction.Quit)
+                    },
+                    .RunAll => return (s, WatchLoopAction.RunAll),
+                    .RerunFailed => {
+                        if s.failed_suites.len() > 0u64 {
+                            return (s, WatchLoopAction.RunFailed)
+                        }
+                        s.output.push(WATCH_NO_FAILED_MESSAGE.clone())
+                        return (s, WatchLoopAction.Step)
+                    },
+                    .Rerun => {
+                        if s.last_selection.len() > 0u64 {
+                            return (s, WatchLoopAction.RunSelection)
+                        }
+                        return (s, WatchLoopAction.Step)
+                    },
+                    .NoCommand => ()
+                }
+            }
+            if run_coalescer_should_run(s.coalescer, now) {
+                run_coalescer_start_run(mut s.coalescer)
+                return (s, WatchLoopAction.DiscoverChange)
+            }
+            (s, WatchLoopAction.Step)
+        }
+    }
+}
+
+/// Finish a change-triggered run: clear accumulated paths, finish the coalescer,
+/// and emit notices for global config, unmapped or ignored changes.
+priv fn watch_loop_finish_change(
+    move s: WatchLoopState,
+    selection: ChangeSelection
+) -> (WatchLoopState, WatchLoopAction) {
+    s.changed.clear()
+    run_coalescer_finish_run(mut s.coalescer)
+    if change_selection_run_all(selection) {
+        if selection.global_change {
+            s.output.push(global_config_notice())
+        }
+        let u: u64 = 0
+        while u < selection.unmapped.len() {
+            s.output.push(unmapped_suite_notice(selection.unmapped[u].clone()))
+            u += 1
+        }
+        return (s, WatchLoopAction.RunAll)
+    }
+    if change_selection_should_run(selection) {
+        let chosen: Vec<WatchSuite> = []
+        let k: u64 = 0
+        while k < selection.selected.len() {
+            chosen.push(WatchSuite {
+                name: selection.selected[k].name.clone(),
+                path: selection.selected[k].path.clone()
+            })
+            k += 1
+        }
+        s.last_selection = chosen
+        return (s, WatchLoopAction.RunSelection)
+    }
+    let i: u64 = 0
+    while i < selection.ignored.len() {
+        s.output.push(ignored_change_notice(selection.ignored[i].clone()))
+        i += 1
+    }
+    (s, WatchLoopAction.Step)
+}
+
+/// End a session: restore the terminal (when interactive) and return exit code 0.
+priv fn watch_loop_end(mut s: WatchLoopState) -> u64 {
+    if s.interactive {
+        s.terminal_restore_calls += 1u64
+    }
+    0u64
+}
+
+/// Flush pending output lines to stdout; failures degrade safely (NFR-2).
+priv fn watch_loop_flush_output(move s: WatchLoopState) -> WatchLoopState
+    needs { std.sys.Stdio }
+{
+    let i: u64 = 0
+    while i < s.output.len() {
+        let builder = std.text.Builder.from_str(s.output[i].clone())
+        let written = try {
+            std.sys.Stdio.write_out(builder.view_of())?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = written
+        i += 1
+    }
+    s.output.clear()
+    s
+}

@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "check",
+    "--skip-format",
+    "--skip-lint",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: All stages skipped: enable at least one of format, lint, test.\nformat: skipped (--skip-format)\nlint: skipped (--skip-lint)\ntest: skipped (--skip-test)\n[FAIL] Check could not complete (see errors above).\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"check\", \"ok\": false, \"exit_code\": 2, \"data\": {\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [], \"error_stages\": [], \"skipped_stages\": [\"format\", \"lint\", \"test\"], \"stages\": {\"format\": {\"status\": \"skipped\", \"reason\": \"--skip-format\"}, \"lint\": {\"status\": \"skipped\", \"reason\": \"--skip-lint\"}, \"test\": {\"status\": \"skipped\", \"reason\": \"--skip-test\"}}}, \"warnings\": [\"format: skipped (--skip-format)\", \"lint: skipped (--skip-lint)\", \"test: skipped (--skip-test)\"], \"errors\": [{\"code\": \"UsageError\", \"message\": \"All stages skipped: enable at least one of format, lint, test.\", \"hint\": \"Pass --skip-format/--skip-lint/--skip-test selectively, or run without skip flags.\"}]}\n"
+  },
+  "description": "All skipped under root --json envelope with UsageError hint",
+  "fixture": "clean",
+  "group": "usage_errors",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "all_skipped_root_json"
+}

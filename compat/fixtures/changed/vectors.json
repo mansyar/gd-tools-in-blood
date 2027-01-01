@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "description": "Additive parity vectors for gd-tools test --watch/--changed/--base option and staged validation contracts, and collect_changed_files git path sets.",
+  "fixtures_root": "compat/fixtures/changed/repos",
+  "goldens_root": "compat/goldens/changed_additive",
+  "native_binary": "blood/.blood/bin/gdtools",
+  "capability_probes": {
+    "changed_cli": ["--json", "test", "--changed"]
+  },
+  "vectors": [
+    {
+      "id": "changed_clean_tree",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "Clean working tree with no changes emits the working-tree notice.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]}
+      ],
+      "expect": {
+        "paths": [],
+        "error": null,
+        "notice": "--changed: no changes detected (working tree vs HEAD); nothing to run.\n"
+      }
+    },
+    {
+      "id": "changed_staged_new_file",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "A staged new file is reported in git porcelain order.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "write", "path": "scripts/helper.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "scripts/helper.gd"]}
+      ],
+      "expect": {
+        "paths": ["scripts/helper.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_unstaged_modification",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "An unstaged modification to a tracked file is reported.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n\nfunc run() -> void:\n\tpass\n"}
+      ],
+      "expect": {
+        "paths": ["scripts/main.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_untracked_files",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "Untracked files in nested directories are reported in git order.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "write", "path": "notes.txt", "content": "draft\n"},
+        {"op": "write", "path": "addons/new/plugin.gd", "content": "extends Node\n"},
+        {"op": "write", "path": "scenes/ui.tscn", "content": "[gd_scene]\n"}
+      ],
+      "expect": {
+        "paths": ["addons", "notes.txt", "scenes"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_deleted_tracked_file",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "A staged deletion of a tracked file is reported.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n"},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["rm", "-q", "scripts/main.gd"]}
+      ],
+      "expect": {
+        "paths": ["scripts/main.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_renamed_staged_file",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "A staged rename reports only the destination path.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "scripts/old.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["mv", "scripts/old.gd", "scripts/new.gd"]}
+      ],
+      "expect": {
+        "paths": ["scripts/new.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_mixed_working_tree",
+      "phase": 1,
+      "group": "working_tree",
+      "description": "Staged, unstaged, untracked, deleted, and renamed entries preserve exact git porcelain order.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n"},
+        {"op": "write", "path": "scripts/other.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "write", "path": "scripts/staged.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "scripts/staged.gd"]},
+        {"op": "write", "path": "scripts/main.gd", "content": "extends Node\n\nfunc tick() -> void:\n\tpass\n"},
+        {"op": "write", "path": "scenes/extra.tscn", "content": "[gd_scene]\n"},
+        {"op": "git", "args": ["rm", "-q", "project.godot"]},
+        {"op": "git", "args": ["mv", "scripts/other.gd", "scripts/moved.gd"]}
+      ],
+      "expect": {
+        "paths": [
+          "project.godot",
+          "scripts/main.gd",
+          "scripts/moved.gd",
+          "scripts/staged.gd",
+          "scenes"
+        ],
+        "error": null,
+        "notice": null,
+        "porcelain_contains": "R  scripts/other.gd -> scripts/moved.gd"
+      }
+    },
+    {
+      "id": "changed_base_clean_tree",
+      "phase": 1,
+      "group": "base_ref",
+      "description": "Base ref with no commits since merge-base emits the base notice.",
+      "mode": "changes",
+      "base": "master",
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["checkout", "-q", "-b", "topic"]}
+      ],
+      "expect": {
+        "paths": [],
+        "error": null,
+        "notice": "--changed: no changes detected (base 'master'); nothing to run.\n"
+      }
+    },
+    {
+      "id": "changed_base_committed_files",
+      "phase": 1,
+      "group": "base_ref",
+      "description": "Committed changes since merge-base(ref, HEAD) use git diff --name-only order.",
+      "mode": "changes",
+      "base": "master",
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["checkout", "-q", "-b", "topic"]},
+        {"op": "write", "path": "scripts/feature.gd", "content": "extends Node\n"},
+        {"op": "write", "path": "scenes/feature.tscn", "content": "[gd_scene]\n"},
+        {"op": "git", "args": ["add", "scripts/feature.gd", "scenes/feature.tscn"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "feature"]}
+      ],
+      "expect": {
+        "paths": ["scenes/feature.tscn", "scripts/feature.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_base_unknown_ref",
+      "phase": 1,
+      "group": "errors",
+      "description": "An unknown base ref produces the exact upstream GitChangeError message.",
+      "mode": "changes",
+      "base": "no-such-ref",
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]}
+      ],
+      "expect": {
+        "paths": [],
+        "error": "GitChangeError: Unknown base ref 'no-such-ref': --base must name an existing git ref (branch, tag, or commit).",
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_not_a_git_repository",
+      "phase": 1,
+      "group": "errors",
+      "description": "A directory outside any git repository produces the exact upstream GitChangeError message.",
+      "mode": "changes",
+      "base": null,
+      "steps": [
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"}
+      ],
+      "expect": {
+        "paths": [],
+        "error": "GitChangeError: Not a git repository: --changed requires the project to be tracked by git.",
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_base_tag",
+      "phase": 1,
+      "group": "base_ref",
+      "description": "A tag is accepted as a base ref and diffs from its merge-base with HEAD.",
+      "mode": "changes",
+      "base": "v0.1.0",
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["tag", "v0.1.0"]},
+        {"op": "git", "args": ["checkout", "-q", "-b", "topic"]},
+        {"op": "write", "path": "scripts/tagged.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "scripts/tagged.gd"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "tagged change"]}
+      ],
+      "expect": {
+        "paths": ["scripts/tagged.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "changed_base_diverged_merge_base",
+      "phase": 1,
+      "group": "base_ref",
+      "description": "Diverged branches diff from the merge-base, excluding changes made only on the base branch.",
+      "mode": "changes",
+      "base": "master",
+      "steps": [
+        {"op": "git", "args": ["init", "-q", "-b", "master"]},
+        {"op": "write", "path": "project.godot", "content": "config_version=5\n"},
+        {"op": "git", "args": ["add", "."]},
+        {"op": "git", "args": ["commit", "-q", "-m", "initial"]},
+        {"op": "git", "args": ["checkout", "-q", "-b", "topic"]},
+        {"op": "write", "path": "scripts/topic.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "scripts/topic.gd"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "topic change"]},
+        {"op": "git", "args": ["checkout", "-q", "master"]},
+        {"op": "write", "path": "scripts/master.gd", "content": "extends Node\n"},
+        {"op": "git", "args": ["add", "scripts/master.gd"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "master change"]},
+        {"op": "git", "args": ["checkout", "-q", "topic"]}
+      ],
+      "expect": {
+        "paths": ["scripts/topic.gd"],
+        "error": null,
+        "notice": null
+      }
+    },
+    {
+      "id": "validation_base_requires_changed",
+      "phase": 1,
+      "group": "validation",
+      "description": "--base without --changed is a PRE_CONFIG error.",
+      "mode": "validation",
+      "stage": "pre_config",
+      "state": {"base": "main"},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --base requires --changed.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_changed_watch_exclusive",
+      "phase": 1,
+      "group": "validation",
+      "description": "--changed with --watch is a PRE_CONFIG error.",
+      "mode": "validation",
+      "stage": "pre_config",
+      "state": {"changed": true, "watch": true},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --changed and --watch cannot be combined; --watch already selects suites per change.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_shard_watch_exclusive",
+      "phase": 1,
+      "group": "validation",
+      "description": "--shard with --watch is a PRE_CONFIG error.",
+      "mode": "validation",
+      "stage": "pre_config",
+      "state": {"shard": "1/2", "watch": true},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_snapshot_check_update_exclusive",
+      "phase": 1,
+      "group": "validation",
+      "description": "--snapshot-check with --snapshot-update is a PRE_CONFIG error.",
+      "mode": "validation",
+      "stage": "pre_config",
+      "state": {"snapshot_check": true, "snapshot_update": true},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --snapshot-check and --snapshot-update cannot be combined.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_min_without_coverage_warning",
+      "phase": 1,
+      "group": "validation",
+      "description": "--min without --coverage is a POST_CONFIG warning and does not fail.",
+      "mode": "validation",
+      "stage": "post_config",
+      "state": {"min": 80},
+      "env": {},
+      "expect": {
+        "exit_code": 0,
+        "stderr": "",
+        "warnings": ["Warning: --min is only valid with --coverage; ignoring."]
+      }
+    },
+    {
+      "id": "validation_show_uncovered_without_coverage_warning",
+      "phase": 1,
+      "group": "validation",
+      "description": "--show-uncovered without --coverage is a POST_CONFIG warning and does not fail.",
+      "mode": "validation",
+      "stage": "post_config",
+      "state": {"show_uncovered": true},
+      "env": {},
+      "expect": {
+        "exit_code": 0,
+        "stderr": "",
+        "warnings": ["Warning: --show-uncovered is only valid with --coverage; ignoring."]
+      }
+    },
+    {
+      "id": "validation_watch_with_ci_true",
+      "phase": 1,
+      "group": "validation",
+      "description": "--watch with CI=true is a PRE_DISPATCH error.",
+      "mode": "validation",
+      "stage": "pre_dispatch",
+      "state": {"watch": true},
+      "env": {"CI": "true"},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --watch is interactive and cannot run with CI=true.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_watch_with_path_args",
+      "phase": 1,
+      "group": "validation",
+      "description": "--watch with path arguments is a PRE_DISPATCH error.",
+      "mode": "validation",
+      "stage": "pre_dispatch",
+      "state": {"watch": true, "paths": ["scripts/main.gd"]},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --watch does not accept path arguments; it watches the whole project scope.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_first_violation_wins",
+      "phase": 1,
+      "group": "validation",
+      "description": "The first violated PRE_CONFIG rule in table order wins.",
+      "mode": "validation",
+      "stage": "pre_config",
+      "state": {"base": "main", "changed": true, "watch": true, "shard": "1/2"},
+      "env": {},
+      "expect": {
+        "exit_code": 2,
+        "stderr": "Error: --changed and --watch cannot be combined; --watch already selects suites per change.\n",
+        "warnings": []
+      }
+    },
+    {
+      "id": "validation_watch_clean_pre_dispatch",
+      "phase": 1,
+      "group": "validation",
+      "description": "--watch with CI unset and no paths passes PRE_DISPATCH validation.",
+      "mode": "validation",
+      "stage": "pre_dispatch",
+      "state": {"watch": true},
+      "env": {},
+      "expect": {
+        "exit_code": 0,
+        "stderr": "",
+        "warnings": []
+      }
+    }
+  ]
+}

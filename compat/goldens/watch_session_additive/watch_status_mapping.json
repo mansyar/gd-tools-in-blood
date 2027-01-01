@@ -1,0 +1,8 @@
+{
+  "banner": "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.",
+  "status_map": {
+    "fail": "failed",
+    "pass": "passed",
+    "skip": "skipped"
+  }
+}

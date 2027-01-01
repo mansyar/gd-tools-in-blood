@@ -1,0 +1,58 @@
+{
+  "banner": "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.",
+  "exit_code": 0,
+  "lines": [
+    "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.",
+    "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.",
+    "Run 1: passed (2 tests)",
+    "No suite mapped for 'test/test_alpha.gd'; running full suite.",
+    "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included). Press Ctrl+C or 'q' to stop; TTY keys: a=all, f=failed, r/Enter=rerun.",
+    "Run 2: passed (2 tests)"
+  ],
+  "run_kwargs": [
+    {
+      "coverage": false,
+      "durations": null,
+      "exitfirst": false,
+      "junit_xml": null,
+      "min_branch_percent": null,
+      "min_percent": null,
+      "no_cache": false,
+      "parallel": null,
+      "random_order": false,
+      "seed": null,
+      "show_uncovered": false,
+      "snapshot_check": false,
+      "snapshot_update": false,
+      "strict_orphans": false,
+      "suite": null,
+      "suite_paths": null,
+      "tags": [],
+      "test_name": null,
+      "test_timeout": null,
+      "timeout": 300
+    },
+    {
+      "coverage": false,
+      "durations": null,
+      "exitfirst": false,
+      "junit_xml": null,
+      "min_branch_percent": null,
+      "min_percent": null,
+      "no_cache": false,
+      "parallel": null,
+      "random_order": false,
+      "seed": null,
+      "show_uncovered": false,
+      "snapshot_check": false,
+      "snapshot_update": false,
+      "strict_orphans": false,
+      "suite": null,
+      "suite_paths": null,
+      "tags": [],
+      "test_name": null,
+      "test_timeout": null,
+      "timeout": 300
+    }
+  ]
+}

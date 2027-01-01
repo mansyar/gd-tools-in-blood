@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "check",
+    "--fail-fast",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "[FAIL] format: failed\nlint: skipped (fail-fast)\ntest: skipped (fail-fast)\n[FAIL] Check failed: format.\n"
+  },
+  "description": "Fail fast stops after format failure with exact skip reasons",
+  "fixture": "bad_fmt",
+  "group": "fail_fast",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "fail_fast_format"
+}

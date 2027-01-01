@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "check",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: while parsing a flow sequence\n  in \"<unicode string>\", line 1, column 1:\n    [invalid\n    ^\nexpected ',' or ']', but got '<stream end>'\n  in \"<unicode string>\", line 2, column 1:\n    \n    ^\n",
+    "stdout": "{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [\"test\"], \"error_stages\": [\"lint\"], \"skipped_stages\": [], \"stages\": {\"format\": {\"status\": \"passed\", \"files_checked\": 1, \"files_formatted\": 0, \"files_needing_format\": 0, \"files_needing_format_paths\": [], \"files_skipped\": 0, \"diffs\": [], \"check\": true, \"diff\": false}, \"lint\": {\"status\": \"error\", \"error\": \"while parsing a flow sequence\\n  in \\\"<unicode string>\\\", line 1, column 1:\\n    [invalid\\n    ^\\nexpected ',' or ']', but got '<stream end>'\\n  in \\\"<unicode string>\\\", line 2, column 1:\\n    \\n    ^\", \"exit_code\": 2}, \"test\": {\"status\": \"failed\", \"total\": 1, \"passed\": 0, \"failed\": 1, \"skipped\": 0, \"duration\": 0.0, \"junit_xml\": null, \"coverage_data\": null, \"artifact_index\": null, \"failures\": [{\"suite\": \"test_fail\", \"test\": \"test_deliberate_failure\", \"message\": \"assert_true\", \"snippet\": \"assert_true\"}]}}}\n"
+  },
+  "description": "Invalid gdlint config error (2) followed by a failing test (1) keeps exit_code 2 without --fail-fast",
+  "fixture": "lint_config_failing_test",
+  "group": "check_pipeline",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_lint_config_error_then_test_failed"
+}

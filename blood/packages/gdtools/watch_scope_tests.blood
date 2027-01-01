@@ -1,0 +1,98 @@
+namespace gdtools;
+
+priv fn assert_wg_str(got: str, want: str) needs { std.r#test.Asserts } {
+    std.r#test.assert_eq_str("watch scope string", got.clone(), want.clone())
+}
+
+priv fn assert_wg_eq<T: std.Eq>(got: T, want: T) needs { std.test.Asserts } {
+    std.test.assert_eq("watch scope value", got, want)
+}
+
+priv fn assert_wg_vec(got: Vec<str>, want: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("watch scope count", got.len(), want.len())
+    let i: u64 = 0
+    while i < want.len() {
+        std.test.assert_eq("watch scope entry", got[i].clone(), want[i].clone())
+        i += 1
+    }
+}
+
+priv fn wg_write(root: str, rel: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let full = std.path.join(root, rel)
+    let parent = std.path.parent(full.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(full, text)?
+}
+
+test "watch_excludes prunes gd-tools addons and tool state without user addons" {
+    assert_wg_vec(watch_excludes(), [
+        ".godot",
+        ".gd-tools",
+        ".git",
+        "addons/gd-tools-coverage",
+        "addons/gd-tools-test"
+    ])
+}
+
+test "is_watched_path honors suffixes, root config, case, and excludes" {
+    assert_wg_eq(is_watched_path("scripts/player.gd"), true)
+    assert_wg_eq(is_watched_path("scenes/Main.TSCN"), true)
+    assert_wg_eq(is_watched_path("data/settings.Tres"), true)
+    assert_wg_eq(is_watched_path("project.godot"), true)
+    assert_wg_eq(is_watched_path("PROJECT.GODOT"), true)
+    assert_wg_eq(is_watched_path("docs/project.godot"), false)
+    assert_wg_eq(is_watched_path("scripts/player.gdshader"), false)
+    assert_wg_eq(is_watched_path("README.md"), false)
+    assert_wg_eq(is_watched_path(".godot/cache.gd"), false)
+    assert_wg_eq(is_watched_path(".git/hooks.gd"), false)
+    assert_wg_eq(is_watched_path(".gd-tools/artifacts/index.gd"), false)
+    assert_wg_eq(is_watched_path("addons/gd-tools-test/test_runner.gd"), false)
+    assert_wg_eq(is_watched_path("addons/gd-tools-coverage/cov.gd"), false)
+    assert_wg_eq(is_watched_path("addons/my_plugin/plugin.gd"), true)
+    assert_wg_eq(is_watched_path("src\\.godot\\skip.gd"), false)
+    assert_wg_eq(is_watched_path("src\\nested\\ok.gd"), true)
+}
+
+test "classify_event triggers only on modified, created, and moved" {
+    assert_wg_eq(classify_event("modified") is WatchAction.Run, true)
+    assert_wg_eq(classify_event("created") is WatchAction.Run, true)
+    assert_wg_eq(classify_event("moved") is WatchAction.Run, true)
+    assert_wg_eq(classify_event("deleted") is WatchAction.Ignore, true)
+    assert_wg_eq(classify_event("renamed") is WatchAction.Ignore, true)
+    assert_wg_eq(classify_event("") is WatchAction.Ignore, true)
+}
+
+test "resolve_watched_files walks deterministically with excludes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_watch_scope")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let _a = wg_write(root.clone(), "project.godot", "")?
+        let _b = wg_write(root.clone(), "z.gd", "")?
+        let _c = wg_write(root.clone(), "a.gd", "")?
+        let _d = wg_write(root.clone(), "README.md", "")?
+        let _e = wg_write(root.clone(), "scenes/Main.tscn", "")?
+        let _f = wg_write(root.clone(), "data/res.tres", "")?
+        let _g = wg_write(root.clone(), ".godot/cache.gd", "")?
+        let _h = wg_write(root.clone(), "nested/.git/hook.gd", "")?
+        let _i = wg_write(root.clone(), "addons/gd-tools-test/runner.gd", "")?
+        let _j = wg_write(root.clone(), "addons/custom/plugin.gd", "")?
+        assert_wg_vec(resolve_watched_files(root.clone()), [
+            "a.gd",
+            "addons/custom/plugin.gd",
+            "data/res.tres",
+            "project.godot",
+            "scenes/Main.tscn",
+            "z.gd"
+        ])
+    }
+}
+
+test "resolve_watched_files returns empty for missing root" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools_watch_scope_missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let missing = std.path.join(tmp.path(), "absent")
+        assert_wg_eq(resolve_watched_files(missing).len(), 0)
+    }
+}
