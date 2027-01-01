@@ -89,7 +89,7 @@
 - **Verification:** `t3_environment_links` confirms `MSI` reachable/full-access; on that environment run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows` and commit its output plus checksums in `verification/windows.md`; on Linux run `(cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools) && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
 - **Status:** verified
 - **Result:** verified
-- **Checkpoint:** 1ce0870
+- **Checkpoint:** `a4cebe8` (published range `eeaef7c..a4cebe8`; fallback range retained because MSI evidence commits were already pushed to `origin`, and no force-push is permitted)
 - **Evidence:** conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-4.md
 - **Retry:** Per user direction, the pinned Blood toolchain was upgraded from `0.0.19` to `0.0.23` (commit `c93afa6`) to obtain the first official Windows x86_64 release archive; Phase 4 validated natively on `MSI` with pinned Blood `0.0.23` without modifying `blood/package.lock`.
 - **NFR-3 exception:** Windows `doctor` AC-6 requires our native Godot executable detection (`blood/packages/gdtools/godot.blood`) to recognize Windows `.exe`/`.cmd`/`.bat` and `;`-delimited `PATH` instead of POSIX execute bits, matching Python `shutil.which` parity; the two `blood/packages/gdtools/godot*.blood` files are the sole product-source touch added for this fix.
