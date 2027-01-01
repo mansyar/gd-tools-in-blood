@@ -136,12 +136,12 @@ are not collected as golden files).
   compatibility mapping of native `0.1.0`; addon rows and `--json` payloads
   report native `0.1.0` consistently (debt F9 / RM-28).
 - Root `--help` omits the five lifecycle commands added after Phase 1 to keep
-  the Phase 1 contract golden bytes stable (debt F8 / RM-28); see
+  the Phase 1 contract golden bytes stable (debt F8); see
   [`cli-contract.md`](cli-contract.md).
 - The emitted Click-style shell-completion scripts reference the
   `_GD_TOOLS_COMPLETE=<shell>_complete` callback protocol, which the native
   binary does not implement; only script generation and invalid-shell handling
   are covered by the `completion` suite. Runtime completion callbacks are
-  deferred under RM-15 (debt F10 / RM-28).
+  deferred under RM-15 (debt F10).
 - Linux is authoritative for filesystem, path, and console-width behavior;
   Windows support remains out of scope (RM-18).

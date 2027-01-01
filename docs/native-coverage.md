@@ -216,10 +216,10 @@ and `clean` without a flag only prints an inventory.
   history; raw readdir parity on arbitrary hosts remains a Host capability gap.
 - Root `--help` lists `coverage` but still omits five lifecycle commands added
   after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, `completion`) for
-  contract-golden compatibility (debt F8 / RM-28).
-- RM-11 (`--watch`, `--changed`, `--base` on `test`) and RM-13+ remain outside
-  this capability's scope; `--watch` / `--changed` conflict with `--coverage`
-  flags with upstream `Error: ` wording and first-violation-wins ordering.
+  contract-golden compatibility (debt F8).
+- RM-11 (`--watch`, `--changed`, `--base` on `test`, and `check --coverage`) is
+  delivered; see [`native-watch-and-check.md`](native-watch-and-check.md).
+  RM-13+ remains outside this capability's scope.
 
 ## Verification
 

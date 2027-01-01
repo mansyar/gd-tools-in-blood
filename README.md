@@ -5,12 +5,13 @@ Rebuilding [`gd-tools`](https://github.com/mansyar/gd-tools) and the parts of
 [Blood](https://github.com/anomalyco/blood) — Anomaly's pre-alpha systems
 language.
 
-**Status:** active implementation (2026-12-27). The pure-Blood lossless
+**Status:** active implementation (2027-01-01). The pure-Blood lossless
 GDScript lexer/parser (`gdscript`), the native linter/search and formatter
 toolkit (`gdtoolkit`), the shared config/CLI/discovery slice, native test
-runner, and lifecycle commands (`gdtools`, including `gdtools lint`,
-`gdtools format`, `gdtools test`, `gdtools coverage`, `version`, `doctor`, `init`, `addons`,
-`clean`, `install-hooks`, and `completion`), the dev-only
+runner, combined `check` workflow, and lifecycle commands (`gdtools`,
+including `gdtools check`, `gdtools lint`, `gdtools format`, `gdtools test`
+with `--watch`/`--changed`/`--base`, `gdtools coverage`, `version`, `doctor`,
+`init`, `addons`, `clean`, `install-hooks`, and `completion`), the dev-only
 parser/linter/formatter observation probes (`gdscriptprobe`, `lintprobe`,
 `formatprobe`), and runtime capability probes (`runtimeprobes`) are implemented
 and tested on Linux. The pinned Python/gdtoolkit compatibility harness under
@@ -24,11 +25,11 @@ and tested on Linux. The pinned Python/gdtoolkit compatibility harness under
 is exercised through the remote. Doctor's `Legacy GUT` check is byte-faithful
 to the pinned Python oracle for arbitrary `extends ... GutTest` whitespace and
 `addons/gut` directory-kind, verified by six additive lifecycle vectors outside
-the unchanged golden baseline. The native coverage planner, runtime collection,
-six report formats, and `coverage` command group are implemented and verified
-against the pinned coverage goldens (persistent lint/format caches and parallel
-workers are deferred optimization debt); Windows validation is `Unverified` and
-deferred (RM-18).
+the unchanged golden baseline. The native coverage planner, runtime collection, six report formats, and
+`coverage` command group are implemented and verified against the pinned
+coverage goldens. Persistent preflight/import caches, parallel Godot workers,
+and the RM-11 combined `check` / `--watch` / `--changed` workflow are shipped
+(RM-28, RM-29, RM-11); Windows validation is `Unverified` and deferred (RM-18).
 Local Linux verification with pinned Godot 4.8 for the real-Godot integration
 suite is the authoritative evidence; no specific live GitHub Actions run
 status is asserted here.
@@ -40,6 +41,10 @@ rules/directives, CLI, formats, probe/comparator, divergences),
 [`docs/native-formatter.md`](docs/native-formatter.md) (formatter engine API,
 safety gates, config/CLI, probe/comparator, divergences),
 [`docs/cli-contract.md`](docs/cli-contract.md) (shared config/CLI contract),
+[`docs/native-test-runner.md`](docs/native-test-runner.md) (`test` command and
+runtime pipeline),
+[`docs/native-watch-and-check.md`](docs/native-watch-and-check.md) (`check`,
+`--watch`, `--changed`, and `--base` workflow contract),
 [`docs/native-coverage.md`](docs/native-coverage.md) (coverage planner,
 `[coverage]` config, runtime collection, six reports, `coverage` CLI group,
 caches, and verification),
@@ -93,7 +98,7 @@ gd-tools-in-blood/
 │   ├── packages/    ← gdscript, gdtoolkit, gdtools, gdscriptprobe, lintprobe, formatprobe, runtimeprobes
 │   └── README.md    ← package boundaries, commands, CI status
 ├── compat/          ← dev/CI-only Python/gdtoolkit oracle (venv, corpus, goldens, CLI)
-├── docs/            ← parser-contract.md, native-linter.md, native-formatter.md, cli-contract.md, native-lifecycle.md, runtime-capabilities.md
+├── docs/            ← parser-contract.md, native-linter.md, native-formatter.md, cli-contract.md, native-test-runner.md, native-watch-and-check.md, native-coverage.md, native-lifecycle.md, runtime-capabilities.md
 ├── conductor/       ← Conductor tracks, specs, plans, verification evidence
 ├── .github/workflows/ci.yml  ← Linux Blood job + Python contract/parity job
 └── gd-tools/        ← upstream Python snapshot, unmodified reference
@@ -171,9 +176,13 @@ blood build lintprobe.main -o .blood/bin/lintprobe            # dev-only linter 
 blood build formatprobe.main -o .blood/bin/formatprobe        # dev-only formatter probe
 blood build gdtools.main -o .blood/bin/gdtools                # standalone native CLI
 .blood/bin/gdtools --smoke                                    # hidden smoke marker
+.blood/bin/gdtools check                                      # format check + lint + test in sequence
+.blood/bin/gdtools check --changed --base main                # check only stages affected by a PR diff
 .blood/bin/gdtools lint path/to/script.gd                     # lint GDScript files
 .blood/bin/gdtools format path/to/script.gd                   # format GDScript files
 .blood/bin/gdtools test                                       # native Godot test runner
+.blood/bin/gdtools test --changed                             # run suites affected by git changes
+.blood/bin/gdtools test --watch                               # watch files and re-run affected suites
 .blood/bin/gdtools version                                    # native release identity
 .blood/bin/gdtools doctor                                     # native environment checks
 
@@ -199,10 +208,14 @@ and 27/27 canonical structured errors (487 corpus observations) plus 3/3 runner
 goldens (`format`, `check`, `diff`), with
 `compare-native-formatter` reporting `checked: 490, mismatches: []`. CLI
 contract parity checks 98 vectors (`compare-native`), test-runner parity checks
-20 vectors (`compare-native-test-runner`), lifecycle parity checks 37 vectors
+19 vectors (`compare-native-test-runner`), lifecycle parity checks 37 vectors
 across 7 suites (`compare-native-lifecycle`) plus 6 additive legacy-GUT vectors
 outside the golden baseline, and `addon-assets --check` pins
-the eleven bundled `.gd` addon files. All of these are enforced in CI's Linux
+the eleven bundled `.gd` addon files. The RM-11 additive watch/check contract
+suite (`GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest
+compat.tests.test_watch_check_contract`) replays 27 consolidated native CLI
+vectors byte-for-byte against the Python oracle and verifies SHA-256 digests of
+all seven pinned baselines. All of these are enforced in CI's Linux
 `contract` job with pinned Blood 0.0.19; `origin` exists and live CI/PR runs
 are exercised through the remote. See
 [`docs/parser-contract.md`](docs/parser-contract.md) for the public API,
@@ -210,16 +223,19 @@ grammar/trivia/CST model, spans/locations, diagnostic schema, recovery and
 limits, probe/comparator workflow, and documented divergences,
 [`docs/native-linter.md`](docs/native-linter.md) for the linter contract,
 [`docs/native-formatter.md`](docs/native-formatter.md) for the formatter
-contract, and [`docs/native-lifecycle.md`](docs/native-lifecycle.md) for
-lifecycle commands and divergences.
+contract, [`docs/native-lifecycle.md`](docs/native-lifecycle.md) for
+lifecycle commands and divergences, and
+[`docs/native-watch-and-check.md`](docs/native-watch-and-check.md) for the
+combined `check`/`--watch`/`--changed` workflow.
 
 ## Open questions for the design thread
 
 _Most strategy questions below were resolved during foundation and parser
 tracks; kept as historical context. Current status and contracts are in
 `docs/parser-contract.md`, `docs/native-linter.md`,
-`docs/native-formatter.md`, `docs/cli-contract.md`, `blood/README.md`, and
-`compat/README.md`._
+`docs/native-formatter.md`, `docs/cli-contract.md`,
+`docs/native-test-runner.md`, `docs/native-watch-and-check.md`,
+`blood/README.md`, and `compat/README.md`._
 
 1. **Package layout** in `blood/workspace.blood`: single `gd-tools` package vs
    split (`gdtoolkit`-equivalent parser/linter/formatter packages + `gd-tools`
