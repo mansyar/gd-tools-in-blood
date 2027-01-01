@@ -29,7 +29,7 @@ ok: built gdtools.main -> /root/.t3/worktrees/gd-tools-in-blood/t3-546887d2-2f53
 [release] --smoke: gdtools-dev-smoke-ok
 [release] --help: ok (hidden --smoke absent)
 [release] version / --version: ok
-[release] doctor: 8/8 checks passed                                                
+[release] doctor: 8/8 checks passed
 gdtools-0.1.0-linux-x86_64.tar.gz: OK
 gdtools-0.1.0-linux-x86_64/gdtools: OK
 gdtools-0.1.0-linux-x86_64/LICENSE: OK
@@ -54,7 +54,7 @@ THIRD-PARTY-NOTICES.md: OK
 README.md: OK
 [release-verify] extracted --smoke: gdtools-dev-smoke-ok
 [release-verify] extracted --help / version: ok
-[release-verify] extracted doctor: 8/8 checks passed                                                
+[release-verify] extracted doctor: 8/8 checks passed
 [release-verify] linux release verification passed
 ```
 

@@ -191,10 +191,11 @@ priv fn require_supported_godot(info: GodotInfo) fails { GodotError } {
     }
 }
 
-/// True when `path` is a regular file (following symlinks) with an execute bit.
-/// Windows filesystems expose no POSIX execute bits, so executable-ness is
-/// decided by the standard executable extensions (matching Python's shutil.which
-/// on Windows). Called only when the native target is Windows.
+/// POSIX checks that `path` is a regular file (following symlinks) with an
+/// execute bit; Windows checks the standard `.exe`/`.cmd`/`.bat` executable
+/// extensions instead (matching Python's `shutil.which`), since Windows
+/// filesystems expose no POSIX execute bits. The extension check below is
+/// called only when the native target is Windows.
 priv fn is_windows_executable_name(path: str) -> bool {
     let lower = std.text.ascii_lower_str(path)
     std.text.ends_with(lower.clone(), ".exe")

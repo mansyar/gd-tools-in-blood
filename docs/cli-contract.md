@@ -607,7 +607,7 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   lifecycle command contracts and native-only divergences are in
   [`native-lifecycle.md`](native-lifecycle.md).
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
-  0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
+  0.0.23, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,
   pinned Blood `blood pkg fetch`, builds `gdscriptprobe.main`,
   `lintprobe.main`, `formatprobe.main`, and `gdtools.main`, `manifest --check`,
@@ -617,7 +617,10 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   --check`, and oracle unit tests). Remote `origin`
   (`https://github.com/mansyar/gd-tools-in-blood.git`) exists, so live CI/PR
   execution is exercised through the remote; local Linux verification with
-  pinned Godot 4.8 is the authoritative evidence recorded, and Windows remains
-  `Unverified` (RM-18).
+  pinned Godot 4.8 is the authoritative evidence recorded, and native Windows
+  x86_64 release validation with pinned Blood `0.0.23` and `doctor 8/8 checks
+  passed` is recorded in
+  [`../verification/windows.md`](../verification/windows.md) (RM-18 now covers
+  permanent Windows CI/MSI only).
   `compat/` never feeds Python or dependencies into the `linux` job or the
   shipped binary.
