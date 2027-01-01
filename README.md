@@ -90,11 +90,14 @@ tar -xzf gdtools-0.1.0-linux-x86_64.tar.gz
 # Windows x86_64 (PowerShell) — verify the archive, extract, then verify bundled files
 Get-FileHash gdtools-0.1.0-windows-x86_64.zip -Algorithm SHA256
 # Compare against the archive entry in gdtools-windows-x86_64-SHA256SUMS.txt, then:
-Expand-Archive gdtools-0.1.0-windows-x86_64.zip
-(cd gdtools-0.1.0-windows-x86_64; Get-Content SHA256SUMS | ForEach-Object {
-  $h, $f = $_ -split '  ', 2
-  if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $h) { throw "checksum mismatch: $f" }
-})
+Expand-Archive gdtools-0.1.0-windows-x86_64.zip -DestinationPath .
+Push-Location gdtools-0.1.0-windows-x86_64
+try {
+  Get-Content SHA256SUMS | ForEach-Object {
+    $h, $f = $_ -split '  ', 2
+    if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $h) { throw "checksum mismatch: $f" }
+  }
+} finally { Pop-Location }
 .\gdtools-0.1.0-windows-x86_64\gdtools.exe --smoke   # prints gdtools-dev-smoke-ok
 ```
 
