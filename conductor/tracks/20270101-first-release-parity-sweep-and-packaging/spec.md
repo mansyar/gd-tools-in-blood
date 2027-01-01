@@ -15,7 +15,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 ## Goals & Success Metrics
 
 - **Goal:** Verified first-release parity, accurate legal/divergence documentation, and validated portable Linux + Windows release artifacts.
-- **Metric:** All six comparators, `addon-assets --check`, both `unittest` suites, and live Godot 4.8 discovery pass; pinned baselines stay byte-identical; every documented divergence matches shipped behaviour; Linux and Windows `--release` binaries pass `--smoke` and CLI checks; SHA256SUMS verify on both archives; CI and release workflows use pinned Blood `0.0.19`.
+- **Metric:** All six comparators, `addon-assets --check`, both `unittest` suites, and live Godot 4.8 discovery pass; pinned baselines stay byte-identical; every documented divergence matches shipped behaviour; Linux and Windows `--release` binaries pass `--smoke` and CLI checks; SHA256SUMS verify on both archives; CI and release workflows use pinned Blood `0.0.23`.
 
 ## Scope
 
@@ -25,7 +25,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 - Licensing and notices: root `LICENSE` (MIT), `THIRD-PARTY-NOTICES.md` enumerating Blood (Anomaly, MIT), upstream `gd-tools` (mansyar, MIT), `gdtoolkit` (MIT), Unicode License V3 and Apache 2.0 notcurses notices bundled with the pinned Blood toolchain, and an audit of pinned addon `.gd` assets and coverage HTML templates. Explicit note that MIT grants no trademark rights to upstream names.
 - Linux release packaging: `blood build gdtools.main --release`, distribution directory containing the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, documentation pointer, `SHA256SUMS`, tarball generation and verification script, plus `--smoke` (`gdtools-dev-smoke-ok`) and `version`/`doctor` sanity checks.
 - Windows release packaging: native `--release` build and equivalent smoke/CLI/notice/archive validation executed on the linked `MSI` environment via a T3 thread (`environmentId` of the reachable full-access link); Windows archive and checksums validated there. No Linux cross-compilation.
-- Release workflow: `.github/workflows/release.yml` triggered on `v*` tags and `workflow_dispatch`, with Linux and Windows jobs pinning Blood `0.0.19` and publishing checksummed release archives; Windows CI/MSI permanence remains RM-18.
+- Release workflow: `.github/workflows/release.yml` triggered on `v*` tags and `workflow_dispatch`, with Linux and Windows jobs pinning Blood `0.0.23` and publishing checksummed release archives; Windows CI/MSI permanence remains RM-18.
 - Documentation and roadmap sync: reconcile divergence notes, release/install instructions, README status, and retire RM-13 in `conductor/roadmap.md`; write `verification/integrated.md` with full evidence.
 
 ### Out of Scope
@@ -50,7 +50,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 | FR-4 | Produce a Linux `--release` binary via `blood build gdtools.main --release -o ...`, verify `--smoke` prints `gdtools-dev-smoke-ok`, and verify CLI basics (`--help`, `version`, `doctor`) against the expected contract | must |
 | FR-5 | Produce a distribution packaging layout and script for Linux containing the release binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`/docs pointer, and `SHA256SUMS`; generate a `.tar.gz` archive and verify extraction plus `sha256sum -c SHA256SUMS` | must |
 | FR-6 | Run native Windows `--release` build, `--smoke`, CLI basics, notices inclusion, archive creation, and checksum verification on the linked `MSI` environment via a T3 thread with its `environmentId`; record evidence in `verification/windows.md` and commit it | must |
-| FR-7 | Add `.github/workflows/release.yml` triggered by `v*` tags and `workflow_dispatch`, with Linux and Windows jobs pinning Blood `0.0.19` (matching CI), building release artifacts, verifying `--smoke` and checksums, and uploading release archives/checksums | must |
+| FR-7 | Add `.github/workflows/release.yml` triggered by `v*` tags and `workflow_dispatch`, with Linux and Windows jobs pinning Blood `0.0.23` (matching CI), building release artifacts, verifying `--smoke` and checksums, and uploading release archives/checksums | must |
 | FR-8 | Keep all pinned baselines byte-stable (`git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`) and keep `gd-tools/` untouched | must |
 | FR-9 | Update `README.md` status/release/install sections and `conductor/roadmap.md` to reflect first-release readiness and retire shipped RM-13 (without altering unrelated roadmap rows) | must |
 | FR-10 | Write `verification/integrated.md` with exact commands, exit codes, Linux and Windows artifact checksums, divergence audit table, and notices audit results | must |
@@ -59,7 +59,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 
 | ID | Requirement |
 | --- | --- |
-| NFR-1 | Pinned toolchain parity: release jobs use Blood `0.0.19` and verify `blood --version`; Linux CI pins Clang/LLD 18 as in `.github/workflows/ci.yml` |
+| NFR-1 | Pinned toolchain parity: release jobs use Blood `0.0.23` and verify `blood --version`; Linux CI pins Clang/LLD 18 as in `.github/workflows/ci.yml` |
 | NFR-2 | Offline reproducibility: all comparators and compat unittests run without network; release archives contain all runtime notices |
 | NFR-3 | Touch boundary: only root `LICENSE`, `THIRD-PARTY-NOTICES.md`, `scripts/release*`/`packaging*`, `.github/workflows/release.yml`, `docs/*`, `README.md`, `conductor/roadmap.md`, `verification/*`, and Conductor state; no edits to `gd-tools/`, `compat/src/gdtools_oracle/*`, pinned baseline goldens, or pinned addon `.gd` |
 | NFR-4 | Determinism and verifiability: `SHA256SUMS` are generated from release artifacts inside the distribution layout and verified with `sha256sum -c` (or Windows equivalent) on both platforms |
@@ -76,7 +76,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 | AC-4 | Linux `--release` binary prints exactly `gdtools-dev-smoke-ok` for `--smoke`, and `--help`/`version`/`doctor` succeed | FR-4 |
 | AC-5 | Linux distribution directory and `.tar.gz` contain binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, and `SHA256SUMS`; extraction and `sha256sum -c SHA256SUMS` succeed | FR-5 |
 | AC-6 | Windows native `--release` build, `--smoke`, CLI basics, archive and checksum verification succeed on the `MSI` environment, with evidence committed in `verification/windows.md` | FR-6 |
-| AC-7 | `.github/workflows/release.yml` parses cleanly, pins `BLOOD_VERSION: "0.0.19"`, triggers on `v*` tags and `workflow_dispatch`, and defines Linux + Windows jobs with smoke and checksum verification | FR-7 |
+| AC-7 | `.github/workflows/release.yml` parses cleanly, pins `BLOOD_VERSION: "0.0.23"`, triggers on `v*` tags and `workflow_dispatch`, and defines Linux + Windows jobs with smoke and checksum verification | FR-7 |
 | AC-8 | `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` passes | FR-8 |
 | AC-9 | `README.md` status and roadmap RM-13 row are accurate; `conductor/roadmap.md` retires RM-13 with reason and leaves RM-20 and Later rows intact | FR-9 |
 | AC-10 | `verification/integrated.md` records all commands, results, checksums, and audit tables | FR-10 |
@@ -95,7 +95,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 ## Dependencies
 
 - **Tracks:** `20261224-native-linter`, `20261226-native-formatter`, `20270101-native-watch-and-check-workflow`, `20261227-native-lifecycle-version-doctor` (all archived complete).
-- **External:** Pinned Blood `0.0.19` Linux archive (CI), reachable linked `MSI` Windows environment with Blood installed (for FR-6), pinned Godot 4.8 binary `/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64`, `compat/.venv` Python 3.11 oracle.
+- **External:** Pinned Blood `0.0.23` Linux archive (CI), reachable linked `MSI` Windows environment with Blood installed (for FR-6), pinned Godot 4.8 binary `/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64`, `compat/.venv` Python 3.11 oracle.
 
 ## Open Questions & Assumptions
 
@@ -110,5 +110,7 @@ Eighteen feature, parity, and optimization tracks have merged, and `docs/cli-con
 - `conductor/product.md` (Constraints, Assumptions and Open Questions)
 - `README.md`, `docs/cli-contract.md`, `docs/native-test-runner.md`, `docs/native-watch-and-check.md`
 - `.github/workflows/ci.yml`, `gd-tools/pyproject.toml`, `gd-tools/.github/workflows/release.yml`
-- `/root/.blood/toolchains/v0.0.19/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt}`
+- `/root/.blood/toolchains/v0.0.23/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt}`
 - `blood/packages/gdtools/main.blood` (`--smoke`), `compat/README.md`
+
+- **Toolchain upgrade decision (2027-01-02):** Per user direction and the Open Questions allowance, the pinned Blood toolchain was upgraded from `0.0.19` to `0.0.23` (first upstream release shipping `blood-0.0.23-windows-x86_64.zip` and compatible with the unmodified Blood workspace). `0.0.26` was tested and rejected because its new `IoKind.NotPermitted` / `view_escapes` checks fail `blood check` on unmodified product source.
