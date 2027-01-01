@@ -62,19 +62,23 @@
 - **Covers:** FR-4, FR-5, NFR-1, NFR-4, NFR-5, AC-4, AC-5
 - **Touches:** `scripts/release.sh`, `scripts/release-verify.sh`, `.gitignore`, `verification/linux.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && bash scripts/release.sh linux && bash scripts/release-verify.sh linux`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P3.T1: Implement Linux release build script** — covers: FR-4, NFR-1, AC-4
-  - [ ] **P3.T1.1: Run `blood --version` pin check and `blood pkg fetch`**
-  - [ ] **P3.T1.2: Build `blood build gdtools.main --release -o <dist>/gdtools`**
-  - [ ] **P3.T1.3: Verify `--smoke` prints `gdtools-dev-smoke-ok` and `--help`/`version`/`doctor` succeed**
-- [ ] **P3.T2: Implement Linux distribution layout, tarball, and SHA256SUMS** — covers: FR-5, NFR-4, AC-5
-  - [ ] **P3.T2.1: Assemble distribution directory with binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, and `SHA256SUMS`**
-  - [ ] **P3.T2.2: Create `.tar.gz` archive and generate `SHA256SUMS` for archive and binary**
-  - [ ] **P3.T2.3: Add `.release/` to `.gitignore`**
-- [ ] **P3.T3: Implement and run `scripts/release-verify.sh linux`** — covers: FR-5, AC-5
-  - [ ] **P3.T3.1: Extract the tarball into a clean temp dir, run `sha256sum -c SHA256SUMS`, and re-run `--smoke` on the extracted binary**
-  - [ ] **P3.T3.2: Record command output, artifact names, and checksums in `verification/linux.md`**
+- [x] **P3.T1: Implement Linux release build script** — covers: FR-4, NFR-1, AC-4
+  - [x] **P3.T1.1: Run `blood --version` pin check and `blood pkg fetch`**
+  - [x] **P3.T1.2: Build `blood build gdtools.main --release -o <dist>/gdtools`**
+  - [x] **P3.T1.3: Verify `--smoke` prints `gdtools-dev-smoke-ok` and `--help`/`version`/`doctor` succeed**
+- [x] **P3.T2: Implement Linux distribution layout, tarball, and SHA256SUMS** — covers: FR-5, NFR-4, AC-5
+  - [x] **P3.T2.1: Assemble distribution directory with binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, and `SHA256SUMS`**
+  - [x] **P3.T2.2: Create `.tar.gz` archive and generate `SHA256SUMS` for archive and binary**
+  - [x] **P3.T2.3: Add `.release/` to `.gitignore`**
+- [x] **P3.T3: Implement and run `scripts/release-verify.sh linux`** — covers: FR-5, AC-5
+  - [x] **P3.T3.1: Extract the tarball into a clean temp dir, run `sha256sum -c SHA256SUMS`, and re-run `--smoke` on the extracted binary**
+  - [x] **P3.T3.2: Record command output, artifact names, and checksums in `verification/linux.md`**
+
+**Result:** verified
+**Checkpoint:** 36a747e
+**Evidence:** conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-3.md
 
 ## Phase 4: Native Windows Release Build and Validation on MSI Environment
 
