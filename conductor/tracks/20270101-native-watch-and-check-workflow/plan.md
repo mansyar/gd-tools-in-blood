@@ -156,13 +156,16 @@
 - **Covers:** FR-12, AC-10, AC-11, AC-12, NFR-3, NFR-4
 - **Touches:** `docs/native-watch-and-check.md`, `docs/cli-contract.md`, `docs/native-test-runner.md`, `README.md`, `conductor/roadmap.md`, `conductor/tracks/20270101-native-watch-and-check-workflow/verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e30d855
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-7.md
 
-- [ ] **P7.T1: Document native watch/check/changed workflow** — covers: FR-12, AC-11
-  - [ ] **P7.T1.1: Add `docs/native-watch-and-check.md` and sync `docs/cli-contract.md` + `docs/native-test-runner.md`**
-  - [ ] **P7.T1.2: Correct stale `README.md` status and coverage/deferred claims**
-- [ ] **P7.T2: Retire roadmap items and audit touch boundary** — covers: FR-12, AC-11, AC-12, NFR-4
-  - [ ] **P7.T2.1: Retire RM-11 and stale shipped roadmap rows**
-  - [ ] **P7.T2.2: Confirm all edits remain inside NFR-4 touch boundary**
-- [ ] **P7.T3: Record integrated verification evidence** — covers: AC-10, NFR-3, NFR-5
-  - [ ] **P7.T3.1: Capture final full-matrix results in `verification/integrated.md`**
+- [x] **P7.T1: Document native watch/check/changed workflow** — covers: FR-12, AC-11
+  - [x] **P7.T1.1: Add `docs/native-watch-and-check.md` and sync `docs/cli-contract.md` + `docs/native-test-runner.md`**
+  - [x] **P7.T1.2: Correct stale `README.md` status and coverage/deferred claims**
+- [x] **P7.T2: Retire roadmap items and audit touch boundary** — covers: FR-12, AC-11, AC-12, NFR-4
+  - [x] **P7.T2.1: Retire RM-11 and stale shipped roadmap rows**
+  - [x] **P7.T2.2: Confirm all edits remain inside NFR-4 touch boundary**
+- [x] **P7.T3: Record integrated verification evidence** — covers: AC-10, NFR-3, NFR-5
+  - [x] **P7.T3.1: Capture final full-matrix results in `verification/integrated.md`**

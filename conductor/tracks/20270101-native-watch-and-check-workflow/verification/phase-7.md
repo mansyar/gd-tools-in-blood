@@ -5,7 +5,7 @@
 - Date: 2027-01-01
 - Branch: `feat/20270101-native-watch-and-check-workflow`
 - Base commit: `476417a`
-- Head commit (verified delivered tree): `6c02cce`
+- Head commit (squashed verified delivered tree): `e30d855`
 - Result: **verified**
 
 ## Commands
