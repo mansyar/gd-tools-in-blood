@@ -513,6 +513,165 @@ priv fn test_coverage_report(
 // Setup and pipeline
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// `--changed` narrowing and watch-run capture (FR-5, FR-6, FR-10, FR-18)
+// ---------------------------------------------------------------------------
+
+/// Result of one test execution, including the per-test breakdown needed by
+/// the watch loop for its `Run N: status (X tests)` line and `f` hotkey.
+priv struct TestRunOutcome {
+    priv code: u8,
+    priv status: str,
+    priv details: Vec<NativeResultDetail>
+}
+
+/// Mutable sink filled in by `test_execute_core` at the end of a run.
+pub struct TestRunCapture {
+    pub status: str,
+    pub details: Vec<NativeResultDetail>
+}
+
+priv fn test_run_capture_new() -> TestRunCapture {
+    TestRunCapture { status: "error", details: [] }
+}
+
+/// Write an upstream info/verbose notice to stdout, or to stderr in JSON mode.
+priv fn test_write_notice(text: str, root_json: bool) needs { std.sys.Stdio } {
+    if root_json {
+        let _ = write_stderr(text.clone())
+    } else {
+        let _ = write_stdout(text.clone())
+    }
+}
+
+/// Emit the empty result (notice on info stream, JSON envelope in JSON mode).
+priv fn test_empty_changed_notice(root_json: bool, root: str, options: TestCommandOptions, notice: str) needs { std.sys.Fs, std.sys.Stdio } {
+    test_write_notice(notice.clone(), root_json)
+    if root_json {
+        let empty_details: Vec<NativeResultDetail> = []
+        let empty_summary = native_result_summary(empty_details.clone())
+        let data = native_result_payload_json(empty_summary, Option.Some(test_junit_path(options.clone().junit_xml, root.clone())), Option.None, Option.None, empty_details)
+        let _ = write_stdout(serialize_envelope(build_envelope("test", 0, data, [], [])))
+    }
+}
+
+/// Build the `--verbose` detail for one changed path, mirroring upstream
+/// `_narrow_changed_suites` (`global config`, `ignored`, `transitive
+/// dependency`, single suite path, or `no mapping`).
+priv fn test_changed_verbose_detail(
+    normalized: str,
+    global_paths: Vec<str>,
+    ignored_paths: Vec<str>,
+    impacted: Vec<str>
+) -> str {
+    if global_paths.contains(normalized.clone()) {
+        return "global config (all suites)"
+    }
+    if ignored_paths.contains(normalized.clone()) {
+        return "ignored (non-runtime)"
+    }
+    if impacted.len() > 1u64 {
+        let joined = std.text.join(impacted.clone(), ", ")
+        return "transitive dependency (${impacted.len()} suites): ${joined}"
+    }
+    if impacted.len() == 1u64 {
+        return impacted[0].clone()
+    }
+    "no mapping"
+}
+
+/// Narrow discovered suites for `--changed` using the shared dependency graph
+/// and stem mapping, emitting the exact upstream info and verbose notices.
+priv fn test_narrow_changed_suites(
+    root: str,
+    suites: Vec<DiscoveredSuite>,
+    changed_files: Vec<str>,
+    base: Option<str>,
+    verbose: bool,
+    root_json: bool
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs, std.sys.Stdio } {
+    let source = changed_source_label(base.clone())
+    let changed: Vec<str> = changed_files.clone()
+    let (runtime, global_config, ignored) = classify_changed_paths(changed.clone())
+    let graph = build_dependency_graph(root.clone())
+    let selection = select_for_changes(changed.clone(), root.clone(), suites.clone(), Option.Some(graph.clone()))
+    if selection.global_change {
+        test_write_notice("--changed: all ${suites.len()} suites selected (global config change)\n", root_json)
+    } else {
+        test_write_notice("--changed: ${selection.selected.len()} of ${suites.len()} suites selected (${source})\n", root_json)
+    }
+    if ignored.len() > 0u64 && (runtime.len() > 0u64 || global_config.len() > 0u64) {
+        test_write_notice("--changed: ignoring ${ignored.len()} non-runtime change(s).\n", root_json)
+    }
+    if verbose {
+        let per_file: Vec<(str, Vec<str>)> = []
+        for relative in runtime.clone() {
+            let impacted = affected_suites(graph, [relative.clone()], suites)
+            let paths: Vec<str> = []
+            for suite in impacted {
+                paths = dep_add_unique(paths, suite.path.clone())
+            }
+            let changed_full = "${root}/${relative}"
+            match map_changed_file(changed_full, root, suites) {
+                .Some(stem) => paths = dep_add_unique(paths, stem.clone()),
+                .None => ()
+            }
+            paths.sort()
+            per_file.push((relative.clone(), paths.clone()))
+        }
+        let sorted_changed = changed.clone()
+        sorted_changed.sort()
+        for path in sorted_changed {
+            let normalized = std.text.replace(path.clone(), "\\", "/")
+            while normalized.starts_with("./") {
+                normalized = normalized[2..].clone()
+            }
+            let impacted: Vec<str> = []
+            // `per_file` is keyed by the normalized runtime relative path.
+            let k: u64 = 0
+            while k < per_file.len() {
+                if per_file[k].0 == normalized {
+                    impacted = per_file[k].1.clone()
+                    break
+                }
+                k += 1
+            }
+            let detail = test_changed_verbose_detail(normalized, global_config, ignored, impacted)
+            test_write_notice("  ${path} -> ${detail}\n", root_json)
+        }
+    }
+    if selection.global_change || selection.unmapped.len() > 0u64 {
+        for path in selection.unmapped.clone() {
+            test_write_notice("No suite mapped for '${path}'; running full suite.\n", root_json)
+        }
+        return suites.clone()
+    }
+    selection.selected
+}
+
+/// Copy effective settings with a session-pinned random seed for watch re-runs.
+priv fn settings_with_seed(settings: EffectiveTestSettings, seed: Option<i64>) -> EffectiveTestSettings {
+    EffectiveTestSettings {
+        runtime: settings.clone().runtime,
+        process_timeout_seconds: settings.clone().process_timeout_seconds,
+        test_timeout_seconds: settings.clone().test_timeout_seconds,
+        retries: settings.clone().retries,
+        tags: settings.clone().tags,
+        paths: settings.clone().paths,
+        suite: settings.clone().suite,
+        tests: settings.clone().tests,
+        junit_xml: settings.clone().junit_xml,
+        no_exit_code: settings.clone().no_exit_code,
+        parallel: settings.clone().parallel,
+        durations: settings.clone().durations,
+        strict_orphans: settings.clone().strict_orphans,
+        random_order: settings.clone().random_order,
+        seed: seed,
+        snapshot_check: settings.clone().snapshot_check,
+        snapshot_update: settings.clone().snapshot_update
+    }
+}
+
 /// What setup resolved, or the exit code of the failure it reported.
 priv enum TestSetupOutcome {
     Ready {
@@ -600,8 +759,35 @@ priv fn test_setup(root_json: bool, options: TestCommandOptions) -> TestSetupOut
 }
 
 /// Execute the pipeline: addon sync, discovery, import, preflight, suites,
-/// aggregation, the JUnit report and the result report.
-priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+/// aggregation, the JUnit report and the result report. `suite_paths` narrows
+/// execution to exact discovered suite paths (used by watch multi-suite runs),
+/// and `capture` carries the per-test breakdown back to the watch loop.
+priv fn test_execute_core(
+    root_json: bool,
+    root: str,
+    config: GdToolsConfig,
+    settings: EffectiveTestSettings,
+    godot: GodotInfo,
+    options: TestCommandOptions,
+    suite_paths: Option<Vec<str>>,
+    mut capture: TestRunCapture
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    // `--changed` narrowing (FR-5, FR-6): collect git changes before addon
+    // sync; an empty change set stops before the project is touched.
+    let changed_files: Vec<str> = []
+    if options.clone().changed {
+        changed_files = try {
+            collect_changed_files(root.clone(), options.clone().base)?
+        } catch {
+            GitChangeError { message, exit_code } => {
+                return test_infrastructure_failure(root_json, "GitChangeError", message.clone(), exit_code)
+            }
+        }
+        if changed_files.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), changed_no_changes_notice(options.clone().base))
+            return 0
+        }
+    }
     // Addon auto-sync (FR-13): a documented divergence from upstream `test`.
     // The runner's coverage collector preloads the coverage addon, so both
     // managed addons are synced before the Godot import step.
@@ -663,6 +849,26 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
     }
     if discovered.len() == 0 {
         return test_infrastructure_failure(root_json, "ConfigError", no_suites_message(), 2)
+    }
+    if options.clone().changed {
+        discovered = test_narrow_changed_suites(root.clone(), discovered.clone(), changed_files.clone(), options.clone().base, options.clone().verbose, root_json)
+        if discovered.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), changed_no_affected_suites_notice())
+            return 0
+        }
+    }
+    if suite_paths is .Some(allowed) {
+        let narrowed: Vec<DiscoveredSuite> = []
+        for suite in discovered.clone() {
+            if allowed.contains(suite.path.clone()) {
+                narrowed.push(suite.clone())
+            }
+        }
+        discovered = narrowed
+        if discovered.len() == 0u64 {
+            test_empty_changed_notice(root_json, root.clone(), options.clone(), "Suite selection matched no suites; nothing to run.\n")
+            return 0
+        }
     }
     // Shard selection (FR-4, AC-4): select from the discovery plan order before
     // import, preflight, random ordering, and worker batching.
@@ -859,6 +1065,8 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         report_lines.push(line.clone())
     }
     if native_run_status_text(executed.clone().status) == "error" {
+        capture.status = "error"
+        capture.details = details.clone()
         test_write_lines(report_lines.clone(), root_json)
         let detail = test_infrastructure_detail(details.clone())
         test_error_line(detail.clone())
@@ -892,52 +1100,79 @@ priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings
         let data = native_result_payload_json(summary.clone(), Option.Some(junit_path.clone()), executed.clone().coverage_data_path, Option.Some(index_path.clone()), details.clone())
         write_stdout(serialize_envelope(build_envelope("test", exit_code, data.clone(), sync_warnings.clone(), errors.clone())))
     }
+    capture.details = details.clone()
+    capture.status = if failure_raised || coverage_threshold_error is .Some(_) {
+        "failed"
+    } else {
+        "passed"
+    }
     return exit_code
 }
 
-/// Options are parsed: resolve the project and execute the pipeline.
-priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+/// Execute one test run with optional exact suite-path narrowing (watch mode).
+priv fn test_execute_with_paths(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions, suite_paths: Option<Vec<str>>) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let capture = test_run_capture_new()
+    let code = test_execute_core(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), suite_paths, mut capture)
+    TestRunOutcome { code: code, status: capture.status, details: capture.details }
+}
+
+/// Execute one standard (non-watch) test run.
+priv fn test_execute(root_json: bool, root: str, config: GdToolsConfig, settings: EffectiveTestSettings, godot: GodotInfo, options: TestCommandOptions) -> TestRunOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    test_execute_with_paths(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), Option.None)
+}
+
+/// Options are parsed: resolve the project, then dispatch watch or one-shot.
+priv fn run_test_pipeline(options: TestCommandOptions) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let root_json = options.clone().root_json
     match test_setup(root_json, options.clone()) {
         TestSetupOutcome.Failed { code } => code,
-        TestSetupOutcome.Ready { root, config, settings, godot } => test_execute(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone())
+        TestSetupOutcome.Ready { root, config, settings, godot } => {
+            if options.clone().watch {
+                return run_watch_mode(root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone(), root_json)
+            }
+            test_execute(root_json, root.clone(), config.clone(), settings.clone(), godot.clone(), options.clone()).code
+        }
     }
 }
 
-/// Deferred CLI flags remain unknown to the pinned native CLI surface;
-/// `--watch` combined with `--shard` is routed to declarative validation.
+/// Preserve the frozen pre-RM-11 `NoSuchOption` text for the two invalid flag
+/// combinations pinned in `test_runner/baseline.json`, while allowing valid
+/// `--watch`, `--changed` and `--base` usage through to declarative validation.
+/// `--watch --shard` also stays routed to declarative validation.
 priv fn test_deferred_option_rejection(rest: Vec<str>) -> Option<str> {
-    let has_shard = false
-    let i: u64 = 0
-    while i < rest.len() {
-        let arg = rest[i].clone()
-        if arg == "--shard" || arg.starts_with("--shard=") {
-            has_shard = true
-        }
-        i = i + 1
-    }
     let i: u64 = 0
     let after_separator = false
+    let has_changed = false
+    let has_watch = false
+    let has_base = false
     while i < rest.len() {
         let arg = rest[i].clone()
         if !after_separator && arg == "--" {
             after_separator = true
-            i = i + 1
-            continue
-        }
-        if !after_separator && !has_shard && (arg == "--watch" || arg.starts_with("--watch=")) {
-            return .Some("No such option '--watch'.")
-        }
-        if !after_separator && (arg == "--base" || arg.starts_with("--base=")) {
-            return .Some("No such option '--base'.")
+        } else if !after_separator {
+            if arg == "--changed" || arg.starts_with("--changed=") {
+                has_changed = true
+            }
+            if arg == "--watch" || arg.starts_with("--watch=") {
+                has_watch = true
+            }
+            if arg == "--base" || arg.starts_with("--base=") {
+                has_base = true
+            }
         }
         i = i + 1
+    }
+    if has_base && !has_changed {
+        return .Some("No such option '--base'.")
+    }
+    if has_watch && has_changed {
+        return .Some("No such option '--watch'.")
     }
     .None
 }
 
 /// The `test` command: parse the leaf arguments, then run the pipeline.
-priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn run_test_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     match test_deferred_option_rejection(rest.clone()) {
         .Some(message) => {
             return test_usage_failure(root_json, envelope_error("NoSuchOption", message.clone(), .None), 2, message.clone())
@@ -978,7 +1213,7 @@ priv fn check_result_envelope(code: u8) -> str {
 
 /// The `check` command: reuse the native test stage with `no_exit_code` and
 /// map its result onto upstream check-stage statuses and exit codes.
-priv fn run_check_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn run_check_command(root_json: bool, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let coverage = false
     let no_cache = false
     let skip_test = false

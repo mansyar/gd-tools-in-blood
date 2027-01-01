@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "native_binary": "blood/.blood/bin/gdtools",
+  "fixture_project": "compat/fixtures/watch_session/project",
+  "goldens_root": "compat/goldens/watch_session_additive",
+  "capability_probes": {
+    "watch_session": ["--json", "test", "--watch"]
+  },
+  "vectors": [
+    {
+      "id": "watch_banner_and_clean_exit",
+      "description": "Upstream banner, keys hint, first run line, and clean q shutdown",
+      "expect": {
+        "exit_code": 0,
+        "banner_prefix": "Watching 4 files (.gd, .tscn, .tres, project.godot; atomic-save moves included)."
+      }
+    },
+    {
+      "id": "session_seed_and_flag_forwarding",
+      "description": "One session seed and identical forwarded flags across re-runs",
+      "expect": {
+        "seed": 4242,
+        "runs": 2
+      }
+    },
+    {
+      "id": "watch_status_mapping",
+      "description": "Native detail statuses map to passed/failed/skipped, errors do not abort",
+      "expect": {
+        "statuses": ["passed", "failed", "skipped"]
+      }
+    },
+    {
+      "id": "startup_godot_validation",
+      "description": "Unsupported Godot version is a startup GdToolsError",
+      "expect": {
+        "exception": "GdToolsError",
+        "message_prefix": "Godot "
+      }
+    }
+  ]
+}

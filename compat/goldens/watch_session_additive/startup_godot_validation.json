@@ -1,0 +1,4 @@
+{
+  "exception": "GdToolsError",
+  "message": "Godot 4.3.0 is not supported; gd-tools requires Godot 4.5+"
+}

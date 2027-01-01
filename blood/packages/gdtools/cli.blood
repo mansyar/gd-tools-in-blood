@@ -810,7 +810,7 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
     dispatch_config_schema(subargs, root_json)
 }
 
-priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+priv fn run_cli(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let root_json = has_root_json_flag(args.clone())
     match parse_root_args(args.clone()) {
         RootAction.Help => {

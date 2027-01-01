@@ -569,7 +569,7 @@ test "format json no-files warning appears in envelope and diagnostics stay on s
 }
 
 test "format -q suppresses no-files message and envelope warning but keeps skip warnings" {
-    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+    provide { std.os.Libc, std.sys.Poll.Live, std.sys.Tty.Live, std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
         let tmp = std.test.TempDir.with_prefix("gdtools-fmtquiet")?
         defer std.test.TempDir.close_quiet(move tmp)
         let project = tmp.join("project")?
