@@ -21,7 +21,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | chore | high | 20261224-native-linter, 20261226-native-formatter, RM-11, 20261227-native-lifecycle-version-doctor | — | user |
 | RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 
 ## Later
@@ -47,3 +46,4 @@
 | RM-11 | Implement watch mode and combined check workflow | Fixed in 20270101-native-watch-and-check-workflow via `gdtools check`, `test --watch`, `--changed`/`--base`, dependency-graph selection, watch hotkeys, and 27 additive contract vectors (checkpoint `476417a`) |
 | RM-28 | Add persistent lint cache and parallel worker execution | Fixed in 20261228-lint-format-caches-and-parallel-workers via persistent lint cache and parallel worker execution (checkpoint `87bc04d`) |
 | RM-29 | Add persistent format cache and parallel worker execution | Fixed in 20261228-lint-format-caches-and-parallel-workers via persistent format cache and parallel worker execution (checkpoint `87bc04d`) |
+| RM-13 | Run first-release parity sweep, notices audit, and portable Linux/Windows packaging | Shipped in `20270101-first-release-parity-sweep-and-packaging` (checkpoint `82ef724`): full parity sweep, MIT/third-party notices, pinned Blood `0.0.23`, Linux and native Windows `MSI` release packaging with doctor `8/8`, release workflow, and integrated verification; permanent Windows CI/MSI remains RM-18 |

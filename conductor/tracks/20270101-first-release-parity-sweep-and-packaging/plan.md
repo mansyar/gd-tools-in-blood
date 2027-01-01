@@ -110,21 +110,18 @@
 - **Covers:** FR-7, FR-8, FR-9, FR-10, NFR-1, NFR-2, NFR-3, NFR-5, AC-7, AC-8, AC-9, AC-10, AC-12
 - **Touches:** `.github/workflows/release.yml`, `README.md`, `conductor/roadmap.md`, `verification/integrated.md`
 - **Verification:** `(cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools && BLOOD_TOOLCHAIN=0.0.23 blood build gdscriptprobe.main -o .blood/bin/gdscriptprobe && BLOOD_TOOLCHAIN=0.0.23 blood build lintprobe.main -o .blood/bin/lintprobe && BLOOD_TOOLCHAIN=0.0.23 blood build formatprobe.main -o .blood/bin/formatprobe) && compat/.venv/bin/python -c "import yaml; d=yaml.safe_load(open('.github/workflows/release.yml')); assert 'v*' in d[True]['push']['tags']; assert d['env']['BLOOD_VERSION']=='0.0.23'" && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **P5.T1: Add `.github/workflows/release.yml`** — covers: FR-7, NFR-1, AC-7
-  - [ ] **P5.T1.1: Trigger on `v*` tags and `workflow_dispatch`, pin `BLOOD_VERSION: "0.0.23"`, install Clang/LLD 18 on Linux**
-  - [ ] **P5.T1.2: Define Linux and Windows jobs calling the release scripts, verifying `--smoke` and checksums, and uploading release archives with SHA256SUMS**
-- [ ] **P5.T2: Sync README and roadmap** — covers: FR-9, NFR-3, AC-9
-  - [ ] **P5.T2.1: Update `README.md` status, release/install instructions, Linux/Windows support statements, and notice pointer**
-  - [ ] **P5.T2.2: Move RM-13 to `Dropped` with reason linking this track and its PR; leave RM-20 and Later rows intact**
-- [ ] **P5.T3: Integrated verification and evidence** — covers: FR-8, FR-10, NFR-2, NFR-3, NFR-5, AC-8, AC-10, AC-12
-  - [ ] **P5.T3.1: Re-run the full comparator, unittest, live Godot, build, and baseline-diff chain**
-  - [ ] **P5.T3.2: Write `verification/integrated.md` with exact commands, exit codes, Linux/Windows checksums, and divergence/notices audit tables**
+- [x] **P5.T1: Add `.github/workflows/release.yml`** — covers: FR-7, NFR-1, AC-7
+  - [x] **P5.T1.1: Trigger on `v*` tags and `workflow_dispatch`, pin `BLOOD_VERSION: "0.0.23"`, install Clang/LLD 18 on Linux**
+  - [x] **P5.T1.2: Define Linux and Windows jobs calling the release scripts, verifying `--smoke` and checksums, and uploading release archives with SHA256SUMS**
+- [x] **P5.T2: Sync README and roadmap** — covers: FR-9, NFR-3, AC-9
+  - [x] **P5.T2.1: Update `README.md` status, release/install instructions, Linux/Windows support statements, and notice pointer**
+  - [x] **P5.T2.2: Move RM-13 to `Dropped` with reason linking this track and its PR; leave RM-20 and Later rows intact**
+- [x] **P5.T3: Integrated verification and evidence** — covers: FR-8, FR-10, NFR-2, NFR-3, NFR-5, AC-8, AC-10, AC-12
+  - [x] **P5.T3.1: Re-run the full comparator, unittest, live Godot, build, and baseline-diff chain**
+  - [x] **P5.T3.2: Write `verification/integrated.md` with exact commands, exit codes, Linux/Windows checksums, and divergence/notices audit tables**
 
-<!--
-The primary appends after acceptance:
 **Result:** verified
-**Checkpoint:** <short-sha>
-**Evidence:** conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/integrated.md
--->
+**Checkpoint:** 82ef724
+**Evidence:** conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-5.md
