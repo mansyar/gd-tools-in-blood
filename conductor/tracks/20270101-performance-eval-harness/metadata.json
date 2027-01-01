@@ -1,0 +1,35 @@
+{
+  "id": "20270101-performance-eval-harness",
+  "title": "Add a reusable performance eval harness comparing the Blood binary against the Python oracle",
+  "type": "chore",
+  "status": "new",
+  "priority": "medium",
+  "depends_on": [
+    "20261223-shared-cli-contract",
+    "20261229-native-coverage-planner-and-reporters",
+    "20270101-native-watch-and-check-workflow"
+  ],
+  "created_at": "2027-01-01T19:28:44Z",
+  "updated_at": "2027-01-01T19:28:44Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "chore/20270101-performance-eval-harness",
+  "base_branch": "main",
+  "base_sha": "c852c16b6203a8fb281cce77401516eac8464347",
+  "progress": {
+    "phases_total": 4,
+    "phases_verified": 0,
+    "tasks_total": 42,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}

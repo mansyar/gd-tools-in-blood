@@ -1,0 +1,90 @@
+# Performance Eval Harness — Implementation Plan
+
+> **Branch:** `chore/20270101-performance-eval-harness`
+> **Base:** `main` @ `c852c16b6203a8fb281cce77401516eac8464347`
+>
+> Phase states are `pending`, `in_progress`, `verified`, `failed`, or `blocked`.
+> Only the primary agent writes this file. Phase subagents report results and the
+> primary records them.
+
+## Phase 1: Core CLI, metrics, and deterministic corpora
+
+- **Goal:** Provide the `python -m gdtools_oracle.perf_eval` entry point with argument parsing, portable monotonic wall-clock and peak-RSS sampling, statistical aggregation, and deterministic 200/1000-file `.gd` corpus generation covered by unit tests.
+- **Depends on:** none
+- **Covers:** FR-1, FR-7, FR-8, FR-10, NFR-3, NFR-5, NFR-6, AC-1, AC-5, AC-7, AC-11
+- **Touches:** `compat/src/gdtools_oracle/perf_eval.py`, `compat/tests/test_perf_eval.py`, `benchmarks/corpora/`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --help && compat/.venv/bin/python -m unittest compat/tests/test_perf_eval.py`
+- **Status:** pending
+
+- [ ] **P1.T1: Implement CLI scaffolding and flag validation** — covers: FR-1, AC-1, NFR-6
+  - [ ] **P1.T1.1: Define argparse options and defaults** (`--binary`, `--build-release`, `--compare-dev`, `--dev-binary`, `--python`, `--oracle-src`, `--samples`, `--warmup`, `--workloads`, `--modes`, `--json`, `--markdown`, `--quiet`)
+  - [ ] **P1.T1.2: Validate mutually exclusive options and error exit code 2**
+- [ ] **P1.T2: Implement portable timing and peak-RSS sampling** — covers: FR-7, FR-8, AC-7, AC-11
+  - [ ] **P1.T2.1: Monotonic wall-clock measurement via `time.perf_counter_ns`**
+  - [ ] **P1.T2.2: Linux `/usr/bin/time` or `resource.getrusage` peak RSS; Windows `ctypes` `GetProcessTimes`/process memory fallback with explicit `measurement` caveat and `null` RSS**
+- [ ] **P1.T3: Implement aggregation and ratio statistics** — covers: FR-7, AC-7
+  - [ ] **P1.T3.1: Median, p95, min, max, peak-RSS median/max, files/second throughput, Blood/Python ratio**
+  - [ ] **P1.T3.2: Sample-level exit-code mismatch detection**
+- [ ] **P1.T4: Implement deterministic scale corpus generator** — covers: FR-5, AC-5, NFR-5
+  - [ ] **P1.T4.1: Seeded generator for 200-file and 1000-file valid `.gd` project corpora with manifest digest**
+  - [ ] **P1.T4.2: Commit corpus manifest and seed metadata under `benchmarks/corpora/`**
+- [ ] **P1.T5: Add unit tests with mocked invocations** — covers: FR-1, FR-7, FR-8, NFR-4, AC-1, AC-5, AC-7, AC-11
+
+## Phase 2: Binary provisioning, workloads, and cold/warm execution
+
+- **Goal:** Execute identical argv/cwd/env invocations of the Blood `--release` binary (and `gdscriptprobe`) against the pinned Python oracle across all six workload families in cold and warm modes, with correctness sanity checks.
+- **Depends on:** Phase 1
+- **Covers:** FR-2, FR-3, FR-4, FR-6, NFR-2, NFR-3, NFR-6, AC-2, AC-3, AC-4, AC-6, AC-10
+- **Touches:** `compat/src/gdtools_oracle/perf_workloads.py`, `compat/tests/test_perf_workloads.py`, `benchmarks/workloads.json`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --workloads parse,lint --samples 2 --warmup 0 --modes cold --json /tmp/opencode/perf-smoke.json && compat/.venv/bin/python -m unittest compat/tests/test_perf_workloads.py && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
+- **Status:** pending
+
+- [ ] **P2.T1: Implement Blood binary provisioning** — covers: FR-2, AC-2, NFR-6
+  - [ ] **P2.T1.1: Build `blood build gdtools.main --release -o <tmp>/gdtools-release` when `--binary` absent**
+  - [ ] **P2.T1.2: Support `--binary` and `--compare-dev`/`--dev-binary`, record SHA-256, build mode, and `blood --version`**
+- [ ] **P2.T2: Implement pinned Python oracle invocation** — covers: FR-3, NFR-2, AC-3, AC-10
+  - [ ] **P2.T2.1: `compat/.venv/bin/python` with `PYTHONPATH=gd-tools/src` running `gd_tools.cli:cli`**
+  - [ ] **P2.T2.2: Parse-workload driver for `gdscriptprobe` vs pinned Python `gdtoolkit` parser**
+  - [ ] **P2.T2.3: Exit-code agreement check and bootstrap hint on missing venv/src**
+- [ ] **P2.T3: Define six pinned workload cases** — covers: FR-4, FR-10, AC-4
+  - [ ] **P2.T3.1: `parse`, `lint`, `format --check`, `test`, `coverage` planner, `check` argv + fixture/corpus bindings in `benchmarks/workloads.json`**
+  - [ ] **P2.T3.2: Identical per-case input copy for Blood and Python**
+- [ ] **P2.T4: Implement cold and warm execution modes** — covers: FR-6, AC-6
+  - [ ] **P2.T4.1: Cold mode fresh temp copy per sample with `--no-cache` where supported**
+  - [ ] **P2.T4.2: Warm mode single working dir reused across warmup and samples with caches enabled**
+  - [ ] **P2.T4.3: Warmup before measured samples; temp dir cleanup on all paths**
+- [ ] **P2.T5: Add unit tests for provisioning, argv parity, and mode behavior** — covers: FR-2, FR-3, FR-4, FR-6, NFR-4, AC-2, AC-3, AC-4, AC-6
+
+## Phase 3: Reporters and committed baseline snapshot
+
+- **Goal:** Emit schema-versioned JSON and a readable Markdown comparison table from real measured samples, and commit the Linux baseline snapshot.
+- **Depends on:** Phase 2
+- **Covers:** FR-9, NFR-3, NFR-4, AC-8, AC-9, AC-10
+- **Touches:** `compat/src/gdtools_oracle/perf_report.py`, `compat/tests/test_perf_report.py`, `benchmarks/results/`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --json benchmarks/results/linux-baseline.json --markdown benchmarks/results/linux-baseline.md && compat/.venv/bin/python -m unittest compat/tests/test_perf_report.py`
+- **Status:** pending
+
+- [ ] **P3.T1: Implement schema-versioned JSON reporter** — covers: FR-9, AC-8
+  - [ ] **P3.T1.1: Environment metadata (OS, CPU, Python/Blood version, binary hashes, timestamp) and per-case samples/aggregates**
+  - [ ] **P3.T1.2: Atomic write to `--json` path**
+- [ ] **P3.T2: Implement Markdown comparison reporter** — covers: FR-9, AC-8
+  - [ ] **P3.T2.1: Environment header and per-case median/p95 wall time, peak RSS, throughput, Blood/Python ratio table**
+  - [ ] **P3.T2.2: Explicit caveats for `null` RSS and cold/warm definitions**
+- [ ] **P3.T3: Wire reporters into main CLI entry point** — covers: FR-1, FR-9, AC-1, AC-8
+- [ ] **P3.T4: Add reporter unit tests on a fixed JSON fixture** — covers: FR-9, NFR-4, AC-8
+- [ ] **P3.T5: Generate and commit Linux baseline snapshot** — covers: FR-9, NFR-3, AC-8, AC-9
+
+## Phase 4: Documentation and integrated verification
+
+- **Goal:** Document methodology and Windows/MSI invocation, and prove full parity, disjointness, and clean integrated verification.
+- **Depends on:** Phase 3
+- **Covers:** FR-10, NFR-1, NFR-2, NFR-3, NFR-4, AC-9, AC-10, AC-11
+- **Touches:** `docs/performance-eval.md`, `verification/integrated.md`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- README.md conductor/roadmap.md docs/cli-contract.md scripts/release.sh scripts/release.ps1 .github/workflows/release.yml .gitignore compat/goldens gd-tools compat/src/gdtools_oracle/cli.py`
+- **Status:** pending
+
+- [ ] **P4.T1: Write `docs/performance-eval.md`** — covers: FR-10, AC-9, AC-11
+  - [ ] **P4.T1.1: Prerequisites, Linux and Windows/MSI commands, `--binary` usage**
+  - [ ] **P4.T1.2: Workload argv table, cold/warm methodology, metric definitions, caveats, and optional `blood profile` follow-up**
+- [ ] **P4.T2: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, NFR-4, AC-10
+- [ ] **P4.T3: Audit disjointness against in-flight RM-13** — covers: NFR-2, NFR-3, AC-9, AC-10
