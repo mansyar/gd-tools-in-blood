@@ -2,7 +2,7 @@
   "id": "20270101-first-release-parity-sweep-and-packaging",
   "title": "Run first-release parity sweep, notices audit, and portable Linux/Windows packaging (RM-13)",
   "type": "chore",
-  "status": "blocked",
+  "status": "in_progress",
   "priority": "high",
   "depends_on": [
     "20261224-native-linter",
