@@ -14,22 +14,25 @@
 - **Covers:** FR-1, FR-2, NFR-2, NFR-4, AC-1, AC-2, AC-8, AC-11
 - **Touches:** `docs/cli-contract.md`, `docs/native-test-runner.md`, `docs/native-watch-and-check.md`, `verification/parity-sweep.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `dc8e980`
+- **Evidence:** `conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-1.md`
 
-- [ ] **P1.T1: Run static, unit, and build gates** — covers: FR-1, AC-11
-  - [ ] **P1.T1.1: Run `blood check`, `blood lint`, `blood test`, `blood build gdtools.main -o .blood/bin/gdtools`**
-  - [ ] **P1.T1.2: Verify `blood --version` reports pinned `0.0.19`**
-- [ ] **P1.T2: Run all six comparators, manifest, verify, and addon-assets check** — covers: FR-1, AC-1, AC-8
-  - [ ] **P1.T2.1: Run `manifest --check` and `verify` against pinned goldens**
-  - [ ] **P1.T2.2: Run `compare-native-parser`, `compare-native-linter`, `compare-native-formatter`, `compare-native`, `compare-native-test-runner`, `compare-native-lifecycle`, and `addon-assets --check`**
-  - [ ] **P1.T2.3: Assert `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`**
-- [ ] **P1.T3: Run offline and live Godot compat unittests** — covers: FR-1, NFR-2, AC-1
-  - [ ] **P1.T3.1: Run `unittest discover -s compat/tests` offline**
-  - [ ] **P1.T3.2: Run live Godot `unittest` with pinned `GODOT_BIN`**
-- [ ] **P1.T4: Reconcile documented divergences against shipped behaviour** — covers: FR-2, AC-2
-  - [ ] **P1.T4.1: Audit every entry in `docs/cli-contract.md` ("Intentional divergences and limits"), `docs/native-test-runner.md`, and `docs/native-watch-and-check.md`**
-  - [ ] **P1.T4.2: Retire stale shipped divergences and retain only genuine intentional divergences (`migrate`, F8 root help, ANSI styling, standalone wrappers, schema-1 JSON cache, sorted discovery order)**
-  - [ ] **P1.T4.3: Record exact commands, results, and divergence audit table in `verification/parity-sweep.md`**
+- [x] **P1.T1: Run static, unit, and build gates** — covers: FR-1, AC-11
+  - [x] **P1.T1.1: Run `blood check`, `blood lint`, `blood test`, `blood build gdtools.main -o .blood/bin/gdtools`**
+  - [x] **P1.T1.2: Verify `blood --version` reports pinned `0.0.19`**
+- [x] **P1.T2: Run all six comparators, manifest, verify, and addon-assets check** — covers: FR-1, AC-1, AC-8
+  - [x] **P1.T2.1: Run `manifest --check` and `verify` against pinned goldens**
+  - [x] **P1.T2.2: Run `compare-native-parser`, `compare-native-linter`, `compare-native-formatter`, `compare-native`, `compare-native-test-runner`, `compare-native-lifecycle`, and `addon-assets --check`**
+  - [x] **P1.T2.3: Assert `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`**
+- [x] **P1.T3: Run offline and live Godot compat unittests** — covers: FR-1, NFR-2, AC-1
+  - [x] **P1.T3.1: Run `unittest discover -s compat/tests` offline**
+  - [x] **P1.T3.2: Run live Godot `unittest` with pinned `GODOT_BIN`**
+- [x] **P1.T4: Reconcile documented divergences against shipped behaviour** — covers: FR-2, AC-2
+  - [x] **P1.T4.1: Audit every entry in `docs/cli-contract.md` ("Intentional divergences and limits"), `docs/native-test-runner.md`, and `docs/native-watch-and-check.md`**
+  - [x] **P1.T4.2: Retire stale shipped divergences and retain only genuine intentional divergences (`migrate`, F8 root help, ANSI styling, standalone wrappers, schema-1 JSON cache, sorted discovery order)**
+  - [x] **P1.T4.3: Record exact commands, results, and divergence audit table in `verification/parity-sweep.md`**
 
 ## Phase 2: MIT Licensing and Third-Party Notices Audit
 
