@@ -131,14 +131,17 @@
 - **Goal:** Resolve review findings F1–F4 (README Windows checksum snippet, stale Blood 0.0.19/Windows Unverified doc claims, trailing whitespace, stale is_executable_file doc comment).
 - **Depends on:** Phase 5
 - **Covers:** F1, F2, F3, F4
-- **Touches:** `README.md`, `docs/cli-contract.md`, `docs/parser-contract.md`, `docs/runtime-capabilities.md`, `verification/linux.md`, `blood/packages/gdtools/godot.blood`
+- **Touches:** `README.md`, `docs/cli-contract.md`, `docs/parser-contract.md`, `docs/runtime-capabilities.md`, `docs/native-coverage.md` (reported deviation for F2 stale-version grep), `verification/linux.md`, `blood/packages/gdtools/godot.blood`
 - **Verification:** `git diff --check c852c16b6203a8fb281cce77401516eac8464347..HEAD -- . ':!conductor' && (cd blood && BLOOD_TOOLCHAIN=0.0.23 blood check && BLOOD_TOOLCHAIN=0.0.23 blood lint && BLOOD_TOOLCHAIN=0.0.23 blood test && BLOOD_TOOLCHAIN=0.0.23 blood build gdtools.main -o .blood/bin/gdtools) && ! grep -En 'Blood 0\.0\.19|pinned Blood 0\.0\.19|Windows.*Unverified' docs/*.md`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `8e20b51` (published fallback range `67d306d..8e20b51`; primary verification evidence `a409217`)
+- **Evidence:** `conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-R1.md`
 
-- [ ] **R1.T1: Resolve F1** — covers: F1
-  - [ ] **R1.T1.1: Fix `README.md:95` PowerShell checksum split and validate snippet on Windows**
-- [ ] **R1.T2: Resolve F2** — covers: F2
-  - [ ] **R1.T2.1: Remove stale Blood 0.0.19 CI claims and Windows Unverified statements from `docs/cli-contract.md`, `docs/parser-contract.md`, and `docs/runtime-capabilities.md`**
-- [ ] **R1.T3: Resolve F3 and F4** — covers: F3, F4
-  - [ ] **R1.T3.1: Trim trailing whitespace in `verification/linux.md:32,57`**
-  - [ ] **R1.T3.2: Update `blood/packages/gdtools/godot.blood:194` doc comment for POSIX vs Windows executability**
+- [x] **R1.T1: Resolve F1** — covers: F1
+  - [x] **R1.T1.1: Fix `README.md:95` PowerShell checksum split and validate snippet on Windows**
+- [x] **R1.T2: Resolve F2** — covers: F2
+  - [x] **R1.T2.1: Remove stale Blood 0.0.19 CI claims and Windows Unverified statements from `docs/cli-contract.md`, `docs/parser-contract.md`, and `docs/runtime-capabilities.md`** (plus reported deviation in `docs/native-coverage.md:143`)
+- [x] **R1.T3: Resolve F3 and F4** — covers: F3, F4
+  - [x] **R1.T3.1: Trim trailing whitespace in `verification/linux.md:32,57`**
+  - [x] **R1.T3.2: Update `blood/packages/gdtools/godot.blood:194` doc comment for POSIX vs Windows executability**
