@@ -187,3 +187,14 @@
 - [x] **R1.T3: Resolve F3 (consume all watch events per tick)** — covers: F3
 - [x] **R1.T4: Resolve F4 (watch infrastructure error stream)** — covers: F4
 - [x] **R1.T5: Resolve F5 and F6 (dead branches and `-j=2` validation)** — covers: F5, F6
+
+## Phase R2: Review Fixes
+
+- **Goal:** Resolve review finding N1 (direct unit coverage for monotone check stage exit-code max).
+- **Depends on:** Phase R1
+- **Covers:** N1
+- **Touches:** `blood/packages/gdtools/check_command_tests.blood`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
+- **Status:** pending
+
+- [ ] **R2.T1: Resolve N1 (direct `check_max_stage_code` unit tests)** — covers: N1
