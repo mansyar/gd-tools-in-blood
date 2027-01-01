@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "check",
+    "--report-format",
+    "xml"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli check [OPTIONS] [PATHS]...\nTry 'cli check --help' for help.\n\nError: Invalid value for '--report-format': 'xml' is not one of 'text', 'json', 'sarif', 'github-actions'.\n",
+    "stdout": ""
+  },
+  "description": "Unknown --report-format is rejected by Click Choice",
+  "fixture": "clean",
+  "group": "check_validation",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_unknown_report"
+}

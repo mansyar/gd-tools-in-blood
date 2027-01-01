@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "test",
+    "--watch",
+    "--shard",
+    "2/4",
+    "--coverage"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.\n",
+    "stdout": ""
+  },
+  "description": "--watch --shard --coverage reports the shard/watch conflict first",
+  "fixture": "clean",
+  "group": "watch_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "watch_shard_coverage"
+}

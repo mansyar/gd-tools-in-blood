@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "test",
+    "--watch=yes"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Option '--watch' does not take a value.\n",
+    "stdout": ""
+  },
+  "description": "--watch is a flag and rejects an attached value",
+  "fixture": "clean",
+  "group": "watch_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "watch_attached_value"
+}

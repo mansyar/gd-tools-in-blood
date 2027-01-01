@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "check",
+    "--skip-test",
+    "--report-format",
+    "json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\nlint.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n{\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [], \"error_stages\": [\"format\", \"lint\", \"test\"], \"skipped_stages\": [], \"stages\": {\"format\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}, \"lint\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}, \"test\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}}}\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"check\", \"ok\": false, \"exit_code\": 2, \"data\": {\"all_passed\": false, \"status\": \"failed\", \"exit_code\": 2, \"failed_stages\": [], \"error_stages\": [\"format\", \"lint\", \"test\"], \"skipped_stages\": [], \"stages\": {\"format\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}, \"lint\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}, \"test\": {\"status\": \"error\", \"error\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"exit_code\": 2}}}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\\nlint.bogus\\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\", \"hint\": null}]}\n"
+  },
+  "description": "Invalid gd-tools.toml under root --json and aggregate JSON",
+  "fixture": "bad_toml",
+  "group": "check_config_errors",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "check_bad_toml_json"
+}

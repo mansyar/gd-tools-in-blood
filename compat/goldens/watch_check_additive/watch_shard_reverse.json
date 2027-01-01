@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "test",
+    "--shard",
+    "1/2",
+    "--watch"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: --shard and --watch cannot be combined; --shard is a CI concern and --watch is a dev-loop concern.\n",
+    "stdout": ""
+  },
+  "description": "--shard before --watch still triggers staged validation",
+  "fixture": "clean",
+  "group": "watch_options",
+  "phase": 6,
+  "schema_version": 1,
+  "vector_id": "watch_shard_reverse"
+}
