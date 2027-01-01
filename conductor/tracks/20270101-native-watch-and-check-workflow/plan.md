@@ -91,18 +91,21 @@
 - **Covers:** FR-5, FR-6, FR-10, AC-4, AC-5, AC-8, NFR-5
 - **Touches:** `blood/packages/gdtools/watch_session.blood`, `blood/packages/gdtools/test_command.blood`, `blood/packages/gdtools/test_command_tests.blood`, `blood/packages/gdtools/test_orchestrator.blood`, `compat/fixtures/watch_session/`, `compat/goldens/watch_session_additive/`, `compat/tests/test_watch_session_additive.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 171dbb4
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-4.md
 
-- [ ] **P4.T1: Implement `--changed` suite narrowing in the native test command** — covers: FR-5, FR-6, AC-4, AC-5
-  - [ ] **P4.T1.1: Wire `collect_changed_files` and `select_for_changes` into discovery**
-  - [ ] **P4.T1.2: Emit no-change, selection-count, ignored, and unmapped-fallback notices**
-- [ ] **P4.T2: Implement `run_watch_mode` session orchestration** — covers: FR-9, FR-10, AC-8
-  - [ ] **P4.T2.1: Validate Godot startup, print banner, re-resolve watched files each snapshot, and preserve session seed**
-  - [ ] **P4.T2.2: Forward all execution flags and narrow multi-suite runs via exact `suite_paths`**
-  - [ ] **P4.T2.3: Report per-run failures without aborting; exit 0 on clean Ctrl+C or `q`**
-- [ ] **P4.T3: Wire `test` dispatch to watch mode and add additive session vectors** — covers: FR-10, AC-8, NFR-5
-  - [ ] **P4.T3.1: Dispatch watch after config/flag/env validation with watch JSON payload**
-  - [ ] **P4.T3.2: Verify additive narrowed-run and live Godot compat results**
+- [x] **P4.T1: Implement `--changed` suite narrowing in the native test command** — covers: FR-5, FR-6, AC-4, AC-5
+  - [x] **P4.T1.1: Wire `collect_changed_files` and `select_for_changes` into discovery**
+  - [x] **P4.T1.2: Emit no-change, selection-count, ignored, and unmapped-fallback notices**
+- [x] **P4.T2: Implement `run_watch_mode` session orchestration** — covers: FR-9, FR-10, AC-8
+  - [x] **P4.T2.1: Validate Godot startup, print banner, re-resolve watched files each snapshot, and preserve session seed**
+  - [x] **P4.T2.2: Forward all execution flags and narrow multi-suite runs via exact `suite_paths`**
+  - [x] **P4.T2.3: Report per-run failures without aborting; exit 0 on clean Ctrl+C or `q`**
+- [x] **P4.T3: Wire `test` dispatch to watch mode and add additive session vectors** — covers: FR-10, AC-8, NFR-5
+  - [x] **P4.T3.1: Dispatch watch after config/flag/env validation with watch JSON payload**
+  - [x] **P4.T3.2: Verify additive narrowed-run and live Godot compat results**
 
 ## Phase 5: Combined `check` staged pipeline and aggregate reporting
 

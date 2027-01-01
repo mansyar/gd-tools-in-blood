@@ -58,3 +58,9 @@ Combined verification command (run exactly as specified in the phase brief):
 - `GDTOOLS_NATIVE_COMPARE=1` is set on the pinned comparator as required by the phase contract; the new additive watch-session native assertions are opt-in via the same env var.
 - `blood lint` emits pre-existing `advice lint` lines (no `warning lint`), so exit code is 0.
 - The verification command exceeded the 600 s foreground shell timeout by a few seconds and was auto-moved to background; it finished with exit 0 and is reported here in full.
+
+## Primary verification
+
+Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests`
+Exit code: 0
+Result: `blood check` ok; `blood lint` advice-only (stdout redirected to `/tmp/opencode/phase4-lint.log` in independent run, no errors); `blood test` `ok listed=0 picked=490 executed=223 passed=490 failed=0 skipped=0 refused=0 cached=267`; `blood build` ok; `compare-native-test-runner` `checked=19, mismatches=[]` with `GDTOOLS_NATIVE_COMPARE=1`; compat unittest `Ran 272 tests ... OK (skipped=7)`. Squashed checkpoint: `171dbb4`.
