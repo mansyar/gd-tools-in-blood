@@ -41,16 +41,19 @@
 - **Covers:** FR-3, AC-3, NFR-3
 - **Touches:** `LICENSE`, `THIRD-PARTY-NOTICES.md`, `verification/notices.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && test -f LICENSE && test -f THIRD-PARTY-NOTICES.md && grep -Fq "Copyright (c) 2026 Anomaly" LICENSE && grep -Fq "mansyar" THIRD-PARTY-NOTICES.md && grep -Fq "Unicode License V3" THIRD-PARTY-NOTICES.md && grep -Fq "Apache" THIRD-PARTY-NOTICES.md && grep -Fiq "trademark" THIRD-PARTY-NOTICES.md`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** `06e42fd`
+- **Evidence:** `conductor/tracks/20270101-first-release-parity-sweep-and-packaging/verification/phase-2.md`
 
-- [ ] **P2.T1: Add root MIT `LICENSE`** — covers: FR-3, AC-3
-  - [ ] **P2.T1.1: Include full MIT text and preserve Blood/Anomaly copyright notice from the pinned toolchain**
-- [ ] **P2.T2: Add `THIRD-PARTY-NOTICES.md`** — covers: FR-3, AC-3
-  - [ ] **P2.T2.1: Attribute Blood (`Copyright (c) 2026 Anomaly`, MIT), upstream `gd-tools` (`mansyar`, MIT per `gd-tools/pyproject.toml`), and `gdtoolkit` (MIT)**
-  - [ ] **P2.T2.2: Include Unicode License V3 and Apache 2.0 notcurses notices from `/root/.blood/toolchains/v0.0.19/`**
-  - [ ] **P2.T2.3: Inventory pinned addon `.gd` assets and coverage HTML templates, and state that MIT grants no trademark rights to upstream project names**
-- [ ] **P2.T3: Record notices audit evidence** — covers: FR-3, NFR-3
-  - [ ] **P2.T3.1: Write `verification/notices.md` mapping every bundled asset to its licence and notice file**
+- [x] **P2.T1: Add root MIT `LICENSE`** — covers: FR-3, AC-3
+  - [x] **P2.T1.1: Include full MIT text and preserve Blood/Anomaly copyright notice from the pinned toolchain**
+- [x] **P2.T2: Add `THIRD-PARTY-NOTICES.md`** — covers: FR-3, AC-3
+  - [x] **P2.T2.1: Attribute Blood (`Copyright (c) 2026 Anomaly`, MIT), upstream `gd-tools` (`mansyar`, MIT per `gd-tools/pyproject.toml`), and `gdtoolkit` (MIT)**
+  - [x] **P2.T2.2: Include Unicode License V3 and Apache 2.0 notcurses notices from `/root/.blood/toolchains/v0.0.19/`**
+  - [x] **P2.T2.3: Inventory pinned addon `.gd` assets and coverage HTML templates, and state that MIT grants no trademark rights to upstream project names**
+- [x] **P2.T3: Record notices audit evidence** — covers: FR-3, NFR-3
+  - [x] **P2.T3.1: Write `verification/notices.md` mapping every bundled asset to its licence and notice file**
 
 ## Phase 3: Linux Release Build and Portable Packaging
 
