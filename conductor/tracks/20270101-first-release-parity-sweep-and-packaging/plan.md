@@ -87,7 +87,9 @@
 - **Covers:** FR-6, NFR-4, NFR-6, AC-6
 - **Touches:** `scripts/release.ps1`, `verification/windows.md`
 - **Verification:** `t3_environment_links` confirms `MSI` reachable/full-access; on that environment run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows` and commit its output plus checksums in `verification/windows.md`; on Linux run `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** blocked
+- **Result:** blocked
+- **Blocker:** Pinned Blood 0.0.19 has no Windows binary (upstream v0.0.19 excludes Windows; Windows native CI failed); MSI has Blood 0.0.26 which rejects the v0.0.19-pinned `package.lock`, and `blood toolchain install 0.0.19` is unsupported on Windows. Native Windows validation cannot be performed without violating the pinned-toolchain requirement.
 
 - [ ] **P4.T1: Implement Windows release and verification script** — covers: FR-6, NFR-4, NFR-6
   - [ ] **P4.T1.1: Verify `blood --version`, fetch packages, and build `blood build gdtools.main --release` natively on Windows**
