@@ -169,3 +169,18 @@
   - [x] **P7.T2.2: Confirm all edits remain inside NFR-4 touch boundary**
 - [x] **P7.T3: Record integrated verification evidence** — covers: AC-10, NFR-3, NFR-5
   - [x] **P7.T3.1: Capture final full-matrix results in `verification/integrated.md`**
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1, F2, F3, F4, F5, F6.
+- **Depends on:** Phase 7
+- **Covers:** F1, F2, F3, F4, F5, F6
+- **Touches:** `blood/packages/gdtools/watch_loop.blood`, `blood/packages/gdtools/watch_loop_tests.blood`, `blood/packages/gdtools/watch_session.blood`, `blood/packages/gdtools/check_command.blood`, `blood/packages/gdtools/test_command.blood`, `compat/fixtures/watch_check_contract/`, `compat/goldens/check_additive/`, `compat/goldens/watch_check_additive/`, `compat/tests/test_watch_check_contract.py`, `compat/tests/test_watch_session_additive.py`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 (live `f` failed-suite name/path mismatch)** — covers: F1
+- [ ] **R1.T2: Resolve F2 (check exit code monotone max)** — covers: F2
+- [ ] **R1.T3: Resolve F3 (consume all watch events per tick)** — covers: F3
+- [ ] **R1.T4: Resolve F4 (watch infrastructure error stream)** — covers: F4
+- [ ] **R1.T5: Resolve F5 and F6 (dead branches and `-j=2` validation)** — covers: F5, F6
