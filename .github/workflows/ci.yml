@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: "0.0.19"
+  BLOOD_VERSION: "0.0.23"
 
 jobs:
   linux:
@@ -28,7 +28,7 @@ jobs:
           sudo update-alternatives --install /usr/bin/lld lld /usr/bin/lld-18 100
           clang --version
 
-      - name: Install Blood 0.0.19 (pinned)
+      - name: Install Blood 0.0.23 (pinned)
         run: |
           set -euo pipefail
           download_dir="$RUNNER_TEMP/blood-download"
@@ -80,7 +80,7 @@ jobs:
           fi
 
   contract:
-    name: Compatibility Contract and Parser Parity (ubuntu-latest, Python 3.11 + Blood 0.0.19)
+    name: Compatibility Contract and Parser Parity (ubuntu-latest, Python 3.11 + Blood 0.0.23)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -100,7 +100,7 @@ jobs:
           sudo update-alternatives --install /usr/bin/lld lld /usr/bin/lld-18 100
           clang --version
 
-      - name: Install Blood 0.0.19 (pinned)
+      - name: Install Blood 0.0.23 (pinned)
         run: |
           set -euo pipefail
           download_dir="$RUNNER_TEMP/blood-download"

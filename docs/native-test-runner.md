@@ -626,12 +626,13 @@ These are intentional, accepted divergences from the read-only Python
 
 ## Deferred surface
 
-Not implemented by this vertical slice (the flags are rejected, not accepted):
-
-- Stale `REMOVED_COVERAGE_FILES` cleanup beyond `clean --coverage` (RM-12).
-  Deploying the coverage addon files and backing up/removing legacy
-  `pre_run_hook.gd`/`post_run_hook.gd` is part of `gdtools test` and
-  `gdtools clean --coverage`.
+No `test` command options remain deferred: every upstream `test` flag is
+implemented. `migrate` (RM-14) is the only deferred CLI command; see
+[`cli-contract.md`](cli-contract.md#intentional-divergences-and-limits).
+Stale `REMOVED_COVERAGE_FILES` cleanup is handled by `gdtools clean --coverage`,
+and deploying the coverage addon files plus backing up/removing legacy
+`pre_run_hook.gd`/`post_run_hook.gd` is part of `gdtools test` and
+`gdtools clean --coverage`.
 
 Implemented in RM-9a (no longer deferred): `--parallel`, `--durations`,
 `--no-cache`, `-x`/`--exitfirst`, `--strict-orphans`/`--no-strict-orphans`,

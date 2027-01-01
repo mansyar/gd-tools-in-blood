@@ -1,6 +1,9 @@
 # Blood build caches
 .blood/
 
+# Release build artifacts
+.release/
+
 # Python /
 __pycache__/
 *.py[cod]

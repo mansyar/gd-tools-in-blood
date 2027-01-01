@@ -449,66 +449,8 @@ remains solely for startup/linkage/smoke checks.
 `version` and `doctor` are implemented and byte-verified by the lifecycle
 oracle suite (see divergences below for the remaining deferred surface).
 
-## Intentional divergences and limits
+## Implementation boundary and platform status
 
-- **No network update/addon checks.** The native binary never performs network
-  update checks or addon-version notices. This is equivalent to running the
-  Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
-  network capability is declared or used.
-- **Deferred lifecycle surface.** Only `migrate` remains deferred. The parser,
-  linter (`lint`), formatter (`format`), test runner (`test`), combined `check`
-  command, interactive `test --watch` mode, `--changed`/`--base` selection,
-  coverage planner/reporters (`coverage`, plus `test --coverage` /
-  `check --coverage`, see [`native-coverage.md`](native-coverage.md)), `version`,
-  `doctor`, `init`, `addons`, `clean`, `install-hooks`, and `completion` are
-  implemented as native vertical slices; see
-  [`native-watch-and-check.md`](native-watch-and-check.md) for the RM-11
-  workflow contract. The root `--help` command list advertises `check`,
-  `coverage`, `doctor`, and `version` but still omits the five lifecycle commands
-  added after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and
-  `completion`) so the Phase 1 contract golden vectors remain byte-compatible;
-  this is a documented compatibility mapping (debt F8), not a claim that root
-  help lists every implemented command. Root help text is not byte-compared for
-  lifecycle commands, while lifecycle behavior is verified by
-  `compare-native-lifecycle`. Interactive ANSI styling and standalone `gdlint`
-  executable are intentionally not implemented (see
-  [`native-linter.md`](native-linter.md)); the `test` command's implemented
-  RM-9a/RM-9b/RM-10 flags, config fallback, ordering, snapshot env, coverage
-  collection, and artifact index are listed in
-  [`native-test-runner.md`](native-test-runner.md).
-- **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
-  instead of bare Python tracebacks; interactive ANSI styling is not
-  byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
-  strict; persistent caching and bounded parallel dispatch follow the upstream
-  contract using schema-1 JSON cache entries under `.gd-tools/cache/lint`
-  rather than the upstream SQLite store, with deterministic bounded-fiber
-  ordering in place of completion-ordered process-pool results; `--fix` only
-  emits the pinned read-only warning and bypasses the cache.
-- **Formatter divergences.** `format` uses a pure-Blood engine
-  (`gdtoolkit.format_code` plus the three `check_formatting_safety` gates) with
-  `# gdformat: off/on` restoration. Persistent caching and bounded parallel
-  dispatch use schema-1 JSON entries under `.gd-tools/cache/format` rather than
-  the upstream SQLite store, with deterministic bounded-fiber ordering in place
-  of completion-ordered process-pool results. Invalid TOML / config produces
-  clean structured `ConfigError` output without Python TOML parser detail.
-  There is no standalone `gdformat` binary and no indent
-  CLI/config surface (`spaces_for_indent` is API-only). ANSI styling,
-  human-mode usage/help blocks, root `--json` help command lists, Python startup
-  addon warnings, and cache-file creation may differ, while JSON envelopes,
-  error codes/messages, `data` payloads, and runner observations match. See
-  [`native-formatter.md`](native-formatter.md).
-- **Linux-first; Windows deferred.** Linux is the authoritative platform and
-  is what is verified. Windows path behavior is written with portable
-  primitives in mind, but Windows runtime validation is deferred under RM-18.
-- **Discovery traversal order (RM-21, accepted intentional divergence).** As
-  described above, native lists entries in sorted name order on Linux, matching
-  the deterministic sorted-order oracle baseline; raw `os.walk`/`os.scandir`
-  order in the unmodified Python source at runtime is intentionally not
-  reproduced. All 20 discovery cases' contents, exclusions, and dedup match, and
-  the additive sorted-order vector pins the accepted behavior.
-- **Simplified human output.** Help text and human tables may be simpler where
-  contract vectors use `exit_only`/`ignore`. All exact JSON, TOML, schema,
-  envelope, error, and data payload surfaces are byte-compatible.
 - **Pure-Blood product.** Product code uses only Blood with
   `std.sys.Env`, `std.sys.Stdio`, `std.sys.Fs`, `std.sys.Process` (Godot version
   probes and `git` for `--changed`), `std.sys.Clock`, `std.sys.Poll`,
@@ -518,6 +460,68 @@ oracle suite (see divergences below for the remaining deferred surface).
   Ffi {}` declaration in `blood/packages/gdtools/package.blood`. There is no
   Python, arbitrary subprocess fallback, network, telemetry, or custom FFI in
   shipped code. `compat/` and Python are development/CI-only.
+- **Platform status.** Linux is the authoritative verified platform; Windows
+  release binaries are built natively on Windows (no Linux cross-compilation).
+  Permanent Windows CI/MSI validation remains tracked under RM-18, and the
+  current Windows validation status is recorded in `README.md` and
+  [`runtime-capabilities.md`](runtime-capabilities.md). Platform support is not
+  an intentional divergence from the upstream CLI contract.
+
+## Intentional divergences and limits
+
+- **No network update/addon checks.** The native binary never performs network
+  update checks or addon-version notices. This is equivalent to running the
+  Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
+  network capability is declared or used.
+- **Deferred lifecycle command (`migrate`) and frozen root help (F8).** Only
+  `migrate` (RM-14) remains unimplemented. The parser, linter (`lint`),
+  formatter (`format`), test runner (`test`, including RM-9a/RM-9b/RM-10/RM-11
+  flags, config fallback, ordering, snapshot env, coverage collection, and
+  artifact index; see [`native-test-runner.md`](native-test-runner.md)),
+  combined `check` command, interactive `test --watch` mode, `--changed`/`--base`
+  selection, coverage planner/reporters (`coverage`, plus `test --coverage` /
+  `check --coverage`, see [`native-coverage.md`](native-coverage.md)), `version`,
+  `doctor`, `init`, `addons`, `clean`, `install-hooks`, and `completion` are
+  implemented; see [`native-watch-and-check.md`](native-watch-and-check.md) for
+  the RM-11 workflow contract. The root `--help` command list advertises
+  `check`, `coverage`, `doctor`, and `version` but still omits the five lifecycle
+  commands added after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and
+  `completion`) so the Phase 1 contract golden vectors remain byte-compatible;
+  this is a documented compatibility mapping (debt F8), not a claim that root
+  help lists every implemented command. Root help text is not byte-compared for
+  lifecycle commands, while lifecycle behavior is verified by
+  `compare-native-lifecycle`.
+- **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
+  instead of bare Python tracebacks; interactive ANSI styling is not
+  byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
+  strict; persistent caching and bounded parallel dispatch follow the upstream
+  contract using schema-1 JSON cache entries under `.gd-tools/cache/lint`
+  rather than the upstream SQLite store, with deterministic bounded-fiber
+  ordering in place of completion-ordered process-pool results; `--fix` only
+  emits the pinned read-only warning (matching upstream) and bypasses the cache
+  (native-only). There is no standalone `gdlint` executable.
+- **Formatter divergences.** `format` uses a pure-Blood engine
+  (`gdtoolkit.format_code` plus the three `check_formatting_safety` gates) with
+  `# gdformat: off/on` restoration. Persistent caching and bounded parallel
+  dispatch use schema-1 JSON entries under `.gd-tools/cache/format` rather than
+  the upstream SQLite store, with deterministic bounded-fiber ordering in place
+  of completion-ordered process-pool results. There is no standalone `gdformat`
+  binary and no indent CLI/config surface (`spaces_for_indent` is API-only).
+  ANSI styling, human-mode usage/help blocks, root `--json` help command lists,
+  Python startup addon warnings (upstream prints `WARNING: ... version file not
+  found ...` lines that native omits), and cache-file creation may differ, while
+  JSON envelopes, error codes/messages, `data` payloads, and runner observations
+  match. See [`native-formatter.md`](native-formatter.md).
+- **Discovery traversal order (RM-21, accepted intentional divergence).** As
+  described above, native lists entries in sorted name order on Linux, matching
+  the deterministic sorted-order oracle baseline; raw `os.walk`/`os.scandir`
+  order in the unmodified Python source at runtime is intentionally not
+  reproduced. All 20 discovery cases' contents, exclusions, and dedup match, and
+  the additive sorted-order vector pins the accepted behavior.
+- **Simplified human output.** Help text and human tables may be simpler where
+  contract vectors use `exit_only`/`ignore`; interactive ANSI styling is not
+  byte-matched. All exact JSON, TOML, schema, envelope, error, and data payload
+  surfaces are byte-compatible.
 
 ## Development and verification workflow
 
@@ -603,7 +607,7 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   lifecycle command contracts and native-only divergences are in
   [`native-lifecycle.md`](native-lifecycle.md).
 - CI `.github/workflows/ci.yml` has two Linux jobs: `linux` (unchanged: Blood
-  0.0.19, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
+  0.0.23, Clang/LLD 18, Python-free `blood check`, `blood test`, build, and
   `--smoke` assertion) and `contract` (Python 3.11, bootstrap pinned oracle,
   pinned Blood `blood pkg fetch`, builds `gdscriptprobe.main`,
   `lintprobe.main`, `formatprobe.main`, and `gdtools.main`, `manifest --check`,
@@ -613,7 +617,10 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary bloo
   --check`, and oracle unit tests). Remote `origin`
   (`https://github.com/mansyar/gd-tools-in-blood.git`) exists, so live CI/PR
   execution is exercised through the remote; local Linux verification with
-  pinned Godot 4.8 is the authoritative evidence recorded, and Windows remains
-  `Unverified` (RM-18).
+  pinned Godot 4.8 is the authoritative evidence recorded, and native Windows
+  x86_64 release validation with pinned Blood `0.0.23` and `doctor 8/8 checks
+  passed` is recorded in
+  [`../verification/windows.md`](../verification/windows.md) (RM-18 now covers
+  permanent Windows CI/MSI only).
   `compat/` never feeds Python or dependencies into the `linux` job or the
   shipped binary.

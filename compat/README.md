@@ -716,11 +716,11 @@ determinism, and fixture-project discovery on temporary copies.
 
 `.github/workflows/ci.yml` has two independent Linux jobs:
 
-- `linux` — the existing Blood job (Clang/LLD 18, pinned Blood 0.0.19,
+- `linux` — the existing Blood job (Clang/LLD 18, pinned Blood 0.0.23,
   `blood check`, `blood test`, `blood build gdtools.main`, and the `--smoke`
   assertion). It is unchanged and runs without Python.
 - `contract` — a separate `ubuntu-latest` job that provisions Python 3.11 with
-  `actions/setup-python@v5`, installs Clang/LLD 18 and pinned Blood 0.0.19,
+  `actions/setup-python@v5`, installs Clang/LLD 18 and pinned Blood 0.0.23,
   runs `blood pkg fetch` and builds `gdscriptprobe.main`, `lintprobe.main`,
   `formatprobe.main`, and `gdtools.main`, runs `bash compat/bootstrap.sh`, then
   runs `compat/.venv/bin/python -m gdtools_oracle manifest --check`,
@@ -743,7 +743,7 @@ determinism, and fixture-project discovery on temporary copies.
 The `contract` job never feeds Python or `compat/` into the `linux` job, build,
 or binary. The `linux` (Blood) job stays Python-free; all six native comparators
 plus `addon-assets --check` are enforced in the Linux `contract` job with pinned
-Blood 0.0.19 and Python tooling.
+Blood 0.0.23 and Python tooling.
 
 **CI execution:** remote `origin`
 (`https://github.com/mansyar/gd-tools-in-blood.git`) exists, so live CI/PR

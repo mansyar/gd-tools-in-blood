@@ -38,7 +38,7 @@ A pure-Blood native replacement for the `gd-tools` CLI and the `gdtoolkit` parse
 - **Out of scope:** in-Godot GDScript addons (`GdToolsTest`, coverage collector, editor plugin); Python runtime or runtime sidecar; macOS as a first-release platform; changing project config formats or observable data contracts.
 
 ## Constraints
-- Blood 0.0.19 is pre-alpha: syntax/APIs may change; ownership-checker gaps; known mutation bug; Windows support experimental and must be proven early.
+- Blood 0.0.23 is pre-alpha: syntax/APIs may change; ownership-checker gaps; known mutation bug; Windows support experimental and must be proven early.
 - Development machine is memory-constrained; keep builds scoped and prefer `blood check`/`blood test`.
 - MIT licensing for Blood, gdtoolkit, and gd-tools; preserve notices and audit bundled assets. MIT grants no trademark rights to upstream names.
 - Compatibility oracle is the Python implementation and its tests; `gd-tools/` is a read-only reference snapshot.
@@ -50,7 +50,7 @@ A pure-Blood native replacement for the `gd-tools` CLI and the `gdtoolkit` parse
 - No network services or telemetry assumed.
 
 ## Risks & Unknowns
-- Blood 0.0.19 process, streaming, timeout, signal/kill, filesystem watching, and Windows behaviour may force design changes or block a first-class Windows release.
+- Blood 0.0.23 process, streaming, timeout, signal/kill, filesystem watching, and Windows behaviour may force design changes or block a first-class Windows release.
 - Formatter data loss/comment handling is the highest correctness risk; parser/Lark semantics must be captured in a single lossless native parser.
 - Strict parity freezes upstream quirks and can make intentional divergences (e.g. `doctor` Python/gdtoolkit checks, `version --json` fields) delicate to communicate.
 - The required native test runner/coverage/watch scope expands the critical path beyond parser/linter/formatter.

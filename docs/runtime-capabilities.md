@@ -1,8 +1,8 @@
-# Blood 0.0.19 Runtime Capabilities — gd-tools Spike Report
+# Blood `0.0.19` Runtime Capabilities — gd-tools Spike Report
 
 - **Track:** `20261223-platform-runtime-capability-spike` (roadmap RM-2)
 - **Date:** 2026-12-23
-- **Platform:** Linux x86-64 (Ubuntu, Clang/LLD 18.1.8, Blood 0.0.19 pre-alpha)
+- **Platform:** Linux x86-64 (Ubuntu, Clang/LLD 18.1.8, Blood `0.0.19` pre-alpha at spike time)
 - **Scope:** Linux-only, dev-only evidence; no product command behavior was added
   in this track.
 
@@ -21,7 +21,10 @@ Policy: block a downstream track only for a critical workflow capability that is
   `DirEntry.hidden` is `false` for dotfiles, `Fs.list` has no built-in
   hidden/exclude predicate, a mode-000 file read was not EACCES-observable as
   root, and there is no first-class compile-time asset-embedding API.
-- Windows is `Unverified` and deferred to RM-18; no Windows claims are made.
+- Windows was unverified during this Linux-only spike; current first-release
+  Windows status is recorded in
+  [`../verification/windows.md`](../verification/windows.md) (RM-18 now covers
+  permanent Windows CI/MSI only).
 
 Meaning for downstream tracks:
 
@@ -70,7 +73,7 @@ noted otherwise.
 | Diagnostics and exit mapping | **Pass** | Same Phase 3 command. `cli` observations PASS for explicit error categories (`usage`/`config` → exit 2, `runtime` → exit 1), TOML parse failure → config exit 2, no globals/exceptions, and main entrypoint no-args/unknown-mode exit 2. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-3.md`. | Map usage/config failures to 2 and runtime failures to 1 in product CLI; centralize error rendering. |
 | Watch | **Pass** | Phase R1 command above. `watch` suite: **4 PASS, 0 GAP, 0 FAIL** — recursive create/modify/delete/rename events (create=true modify=true delete=true rename=true count=4), debounce/coalescing (coalesce_ms=60 writes=5 events=1 update=true window_ms=350), ignored-path handling (ignored_written=true filtered=true real_create=true watch_count=4), clean shutdown (watch_closed=true temp_closed=true temp_gone_after_close=true in_process_watch=true no_child_processes_spawned=true). Dependency `watch` (with transitive `walk`) is pinned in `blood/package.lock`, workspace grant `Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }` is in `blood/workspace.blood`, and `runtimeprobes/package.blood` declares `ffi: Ffi {}`. `in_process_watch=true` records that `pkg/watch` operates in-process; `no_child_processes_spawned=true` records that the watch probe spawns no child processes. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R2.md` (current output) and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md` (probe implementation). |
 | Build time and binary size | **Pass** | Phase 4 measurement commands in "Measurements" below; cold/warm `blood check`/`blood test`/`blood build` timings and `stat` sizes recorded. Phase R1 current binary sizes: `runtimeprobes` 2,558,336 bytes; `gdtools` 121,400 bytes. Phase R1 `blood test`: `ok listed=0 picked=20 executed=3 passed=20 failed=0 skipped=0 refused=0 cached=17`. Evidence: `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md` and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-4.md`. | Observations are informational, not pass/fail thresholds; cold builds rebuild `blood/.blood` and can take tens of seconds on the constrained 4-core machine. Prefer scoped `blood check`/`blood test` while developing. |
-| Windows | **Unverified** | No Windows execution occurred; all evidence is Linux-only on Blood 0.0.19 with Clang/LLD 18.1.8. Remote `origin` (`https://github.com/mansyar/gd-tools-in-blood.git`) exists and CI/PR execution is exercised through the remote, but the Linux-only workflow provides no Windows runner. Evidence: this report and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md`. | Windows is `Unverified` on Blood 0.0.19 (Linux-only evidence) and deferred to RM-18 until a Blood Windows release archive exists. Retain `runtimeprobes` for future Windows revalidation; do not infer Windows behavior from Linux probes. |
+| Windows | **Pass** | Historical 2026-12-23 Linux-only spike: no Windows execution occurred; evidence was Linux-only on Blood `0.0.19` with Clang/LLD 18.1.8 (this report and `conductor/tracks/20261223-platform-runtime-capability-spike/verification/phase-R1.md`). Current first-release status: native Windows x86_64 release validation on `MSI` with pinned Blood `0.0.23` and `doctor 8/8 checks passed`, recorded in [`../verification/windows.md`](../verification/windows.md). | RM-18 now covers permanent Windows CI/MSI only; retain `runtimeprobes` for future Windows revalidation; do not infer Windows behavior from the historical Linux-only spike. |
 
 ## Phase R1 YAML and watch probe results
 
@@ -112,7 +115,7 @@ child processes).
 ## Measurements (informational, not thresholds)
 
 Measured on the constrained Linux development machine (4 cores, ~5.9 GB RAM,
-Blood 0.0.19, Clang 18.1.8). Cold means `blood/.blood` was removed immediately
+Blood `0.0.19`, Clang 18.1.8). Cold means `blood/.blood` was removed immediately
 before the command; warm was run immediately after the cold run. Timing used
 bash `TIMEFORMAT='elapsed_seconds=%3R'` and `time`; sizes used `stat -c '%s'`.
 
@@ -171,4 +174,7 @@ native comparators plus `addon-assets --check` into the Linux `contract` job in
 `.github/workflows/ci.yml`, keeping the `linux` job Python-free. Remote `origin`
 exists and live CI/PR execution is exercised through the remote; local Linux
 verification is the authoritative evidence recorded here, no specific live
-GitHub Actions run status is asserted, and Windows remains `Unverified` (RM-18).
+GitHub Actions run status is asserted, and the spike's Windows status is
+superseded by native Windows validation in
+[`../verification/windows.md`](../verification/windows.md) (RM-18 covers
+permanent Windows CI/MSI only).
