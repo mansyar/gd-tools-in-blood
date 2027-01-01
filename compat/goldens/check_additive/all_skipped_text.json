@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "check",
+    "--skip-format",
+    "--skip-lint",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: All stages skipped: enable at least one of format, lint, test.\n",
+    "stdout": "format: skipped (--skip-format)\nlint: skipped (--skip-lint)\ntest: skipped (--skip-test)\n[FAIL] Check could not complete (see errors above).\n"
+  },
+  "description": "All three skip flags produce usage error exit 2 with skipped reasons",
+  "fixture": "clean",
+  "group": "usage_errors",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "all_skipped_text"
+}

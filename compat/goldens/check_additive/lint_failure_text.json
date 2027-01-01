@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "--skip-test"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "<TEMP_DIR>/work/a.gd:5:6: unused-variable: unused variable 'x'  [ERROR]\n\n1 errors, 0 warnings, 1 files checked\n[OK] format: passed\n[FAIL] lint: failed\ntest: skipped (--skip-test)\n[FAIL] Check failed: lint.\n"
+  },
+  "description": "Lint failure with format passing and test skipped",
+  "fixture": "bad_lint",
+  "group": "stage_failures",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "lint_failure_text"
+}

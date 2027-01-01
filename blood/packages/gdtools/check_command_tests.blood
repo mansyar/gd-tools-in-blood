@@ -1,0 +1,194 @@
+namespace gdtools;
+
+// Pure aggregate-report unit tests covering the pinned check envelope contract.
+
+priv fn check_test_stage(name: str, status: str, detail: str, json: str) -> CheckStage {
+    CheckStage { name: name.clone(), status: status.clone(), detail: detail.clone(), json: json.clone() }
+}
+
+priv fn check_test_pass_stage(name: str) -> CheckStage {
+    check_test_stage(name, "passed", "", "{\"status\": \"passed\"}")
+}
+
+priv fn check_test_skip_stage(name: str, reason: str) -> CheckStage {
+    check_test_stage(name, "skipped", reason, "{\"status\": \"skipped\", \"reason\": \"${reason}\"}")
+}
+
+priv fn check_test_error_stage(name: str, message: str) -> CheckStage {
+    check_test_stage(name, "error", message, "{\"status\": \"error\", \"error\": \"${message}\", \"exit_code\": 2}")
+}
+
+priv fn check_test_assert_eq<T: std.Eq>(got: T, want: T) needs { std.r#test.Asserts } {
+    assert got == want
+}
+
+test "check aggregate data uses pinned envelope keys and stage order" {
+    let stages: Vec<CheckStage> = []
+    stages.push(check_test_pass_stage("format"))
+    stages.push(check_test_pass_stage("lint"))
+    stages.push(check_test_skip_stage("test", "--skip-test"))
+    check_test_assert_eq(
+        check_data_json(stages.clone(), 0u8),
+        r##"{"all_passed": true, "status": "passed", "exit_code": 0, "failed_stages": [], "error_stages": [], "skipped_stages": ["test"], "stages": {"format": {"status": "passed"}, "lint": {"status": "passed"}, "test": {"status": "skipped", "reason": "--skip-test"}}}"##
+    )
+    check_test_assert_eq(check_warning_lines(stages.clone()), ["test: skipped (--skip-test)"])
+    check_test_assert_eq(check_aggregate_summary(stages), "check: format: passed, lint: passed, test: skipped (--skip-test)")
+}
+
+test "check text report prefixes passed failed and error lines" {
+    let stages: Vec<CheckStage> = []
+    stages.push(check_test_stage("format", "failed", "", "{\"status\": \"failed\"}"))
+    stages.push(check_test_error_stage("lint", "bad config"))
+    stages.push(check_test_skip_stage("test", "fail-fast"))
+    let lines = check_text_lines(stages.clone(), 2u8, false)
+    check_test_assert_eq(
+        lines,
+        [
+            "[FAIL] format: failed\n",
+            "[FAIL] lint: error (bad config)\n",
+            "test: skipped (fail-fast)\n",
+            "[FAIL] Check could not complete (see errors above).\n"
+        ]
+    )
+    check_test_assert_eq(
+        check_aggregate_summary(stages),
+        "check: format: failed, lint: error (bad config), test: skipped (fail-fast)"
+    )
+}
+
+test "check all skipped usage error keeps exact reasons and exit code 2" {
+    let stages: Vec<CheckStage> = []
+    stages.push(check_test_skip_stage("format", "--skip-format"))
+    stages.push(check_test_skip_stage("lint", "--skip-lint"))
+    stages.push(check_test_skip_stage("test", "--skip-test"))
+    check_test_assert_eq(
+        check_data_json(stages.clone(), 2u8),
+        r##"{"all_passed": false, "status": "failed", "exit_code": 2, "failed_stages": [], "error_stages": [], "skipped_stages": ["format", "lint", "test"], "stages": {"format": {"status": "skipped", "reason": "--skip-format"}, "lint": {"status": "skipped", "reason": "--skip-lint"}, "test": {"status": "skipped", "reason": "--skip-test"}}}"##
+    )
+    check_test_assert_eq(
+        check_text_lines(stages.clone(), 2u8, false),
+        [
+            "format: skipped (--skip-format)\n",
+            "lint: skipped (--skip-lint)\n",
+            "test: skipped (--skip-test)\n",
+            "[FAIL] Check could not complete (see errors above).\n"
+        ]
+    )
+    check_test_assert_eq(check_text_lines(stages.clone(), 2u8, true), ["[FAIL] Check could not complete (see errors above).\n"])
+    check_test_assert_eq(check_warning_lines(stages), ["format: skipped (--skip-format)", "lint: skipped (--skip-lint)", "test: skipped (--skip-test)"])
+}
+
+test "check fail fast marks later stages with exact reason" {
+    let stages: Vec<CheckStage> = []
+    stages.push(check_test_stage("format", "failed", "", "{\"status\": \"failed\"}"))
+    stages = check_mark_fail_fast(stages, 1u64)
+    check_test_assert_eq(check_data_json(stages.clone(), 1u8), r##"{"all_passed": false, "status": "failed", "exit_code": 1, "failed_stages": ["format"], "error_stages": [], "skipped_stages": ["lint", "test"], "stages": {"format": {"status": "failed"}, "lint": {"status": "skipped", "reason": "fail-fast"}, "test": {"status": "skipped", "reason": "fail-fast"}}}"##)
+    check_test_assert_eq(check_text_lines(stages, 1u8, false), ["[FAIL] format: failed\n", "lint: skipped (fail-fast)\n", "test: skipped (fail-fast)\n", "[FAIL] Check failed: format.\n"])
+}
+
+test "check sarif report derives sorted rules from findings" {
+    let lint_result = LintRunResult {
+        files_checked: 1u64,
+        errors: [LintIssue { file: "/p/a.gd", line: 4u64, column: 6u64, rule: "unused-variable", message: "unused variable 'x'", severity: "error" }],
+        warnings: []
+    }
+    let failure = CheckFailure { suite: "test_suite", r#test: "test_case", message: "assertion failed", location: "res://test/test_suite.gd:12:3" }
+    let findings = CheckFindings {
+        lint: .Some(lint_result),
+        format_paths: ["/p/a.gd"],
+        files_skipped: 0u64,
+        failures: [failure],
+        stage_errors: ["bad config"],
+        test_status: "failed",
+        test_error: "",
+        test_failed_without_failures: false
+    }
+    let sarif = check_sarif_report(findings)
+    assert std.text.starts_with(sarif.clone(), r##"{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{"tool": {"driver": {"name": "gd-tools", "rules": [{"id": "check-error", "name": "check-error", "shortDescription": {"text": "check-error"}, "defaultConfiguration": {"level": "error"}}, {"id": "format-check", "name": "format-check", "shortDescription": {"text": "format-check"}, "defaultConfiguration": {"level": "warning"}}, {"id": "test-failure", "name": "test-failure", "shortDescription": {"text": "test-failure"}, "defaultConfiguration": {"level": "error"}}, {"id": "unused-variable", "name": "unused-variable", "shortDescription": {"text": "unused-variable"}, "defaultConfiguration": {"level": "error"}}], "version": "1.0.0", "semanticVersion": "1.0.0"}}, "results": ["##)
+    assert std.text.contains(sarif.clone(), r##""level": "warning", "message": {"text": "File needs formatting"}, "ruleId": "format-check", "locations": [{"physicalLocation": {"artifactLocation": {"uri": "/p/a.gd"}}}]"##)
+    assert std.text.contains(sarif.clone(), r##""level": "error", "message": {"text": "test_suite.test_case: assertion failed"}, "ruleId": "test-failure", "locations": [{"physicalLocation": {"artifactLocation": {"uri": "test/test_suite.gd"}, "region": {"startLine": 12, "startColumn": 3}}}]"##)
+    assert std.text.ends_with(sarif, r##""level": "error", "message": {"text": "bad config"}, "ruleId": "check-error"}]}]}"##)
+}
+
+test "check github actions lines emit format lint and test annotations" {
+    let lint_result = LintRunResult {
+        files_checked: 1u64,
+        errors: [LintIssue { file: "res://a.gd", line: 4u64, column: 6u64, rule: "unused-variable", message: "unused variable 'x'", severity: "error" }],
+        warnings: []
+    }
+    let failure = CheckFailure { suite: "test_suite", r#test: "test_case", message: "assertion failed", location: "res://test/test_suite.gd:12" }
+    let findings = CheckFindings {
+        lint: .Some(lint_result),
+        format_paths: ["res://a.gd"],
+        files_skipped: 0u64,
+        failures: [failure],
+        stage_errors: [],
+        test_status: "failed",
+        test_error: "",
+        test_failed_without_failures: false
+    }
+    let lines = check_github_actions_lines(findings)
+    assert lines.len() == 3u64
+    check_test_assert_eq(lines[0].clone(), "::error file=a.gd,title=format-check::File needs formatting\n")
+    check_test_assert_eq(lines[1].clone(), "::error file=a.gd,line=4,col=6,title=unused-variable::unused variable 'x'\n")
+    check_test_assert_eq(lines[2].clone(), "::error file=test/test_suite.gd,line=12,title=test-failure::test_suite.test_case: assertion failed\n")
+}
+
+test "check leaf option parsing forwards every flag" {
+    let argv: Vec<str> = [
+        "--skip-format", "--skip-lint", "--coverage", "--changed", "--fail-fast",
+        "--no-cache", "-j", "3", "--report-format", "sarif"
+    ]
+    let project: Option<str> = .Some("/p")
+    provide { std.sys.SystemFs } {
+        match parse_check_leaf_args(project, true, false, argv, false) {
+            CheckParseOutcome.Parsed { options: opts } => {
+                assert opts.skip_format
+                assert opts.skip_lint
+                assert !opts.skip_test
+                assert opts.coverage
+                assert opts.changed
+                assert opts.fail_fast
+                assert opts.no_cache
+                assert opts.jobs == .Some(3i64)
+                assert opts.report_format == "sarif"
+                assert opts.project == .Some("/p")
+                assert opts.verbose
+                assert !opts.quiet
+                assert !opts.root_json
+            },
+            _ => assert false
+        }
+    }
+}
+
+test "check leaf option validation matches pinned click wording" {
+    assert check_help_text().starts_with("Usage: cli check [OPTIONS] [PATHS]...\n")
+    let bad_jobs = check_parse_jobs("0")
+    assert bad_jobs.1 is .Some(err) && err.message == "Invalid value for '--jobs' / '-j': 0 is not in the range x>=1."
+    let non_numeric = check_parse_jobs("abc")
+    assert non_numeric.1 is .Some(err) && err.message == "Invalid value for '--jobs' / '-j': 'abc' is not a valid integer range."
+    let good_jobs = check_parse_jobs("2")
+    assert good_jobs.0 == .Some(2i64) && good_jobs.1 is .None
+    let bad_format = check_validate_report_format("xml")
+    assert bad_format is .Some(err) && err.message == "Invalid value for '--report-format': 'xml' is not one of 'text', 'json', 'sarif', 'github-actions'."
+    assert check_validate_report_format("github-actions") is .None
+    let no_project: Option<str> = .None
+    provide { std.sys.SystemFs } {
+        match parse_check_leaf_args(no_project, false, false, ["--json"], false) {
+            CheckParseOutcome.Failure { failure } => assert failure.message == "No such option '--json'. Did you mean '--jobs'?",
+            _ => assert false
+        }
+    }
+}
+
+test "check compact failure locations keep res prefix and reverse line column" {
+    let (uri, line, column) = check_parse_location("res://test/test_suite.gd:12:3")
+    check_test_assert_eq(uri, "res://test/test_suite.gd")
+    check_test_assert_eq(line, 12i64)
+    check_test_assert_eq(column, 3i64)
+    let (only_uri, only_line, only_col) = check_parse_location("line 42")
+    check_test_assert_eq(only_uri, "")
+    check_test_assert_eq(only_line, 42i64)
+    check_test_assert_eq(only_col, -1i64)
+}

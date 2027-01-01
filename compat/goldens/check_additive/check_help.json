@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "check",
+    "--help"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Usage: cli check [OPTIONS] [PATHS]...\n\n  Run format check, lint, and tests in sequence.\n\n  Exit 0 when every stage that ran passed, 1 when any stage failed, and 2 on\n  configuration/environment errors (including when every stage was skipped).\n\nOptions:\n  --skip-format                   Skip the format check stage.\n  --skip-lint                     Skip the lint stage.\n  --skip-test                     Skip the test stage.\n  --coverage                      Collect coverage during the test stage\n                                  (requires the test addon).\n  --changed                       Only run tests affected by local changes (test\n                                  stage).\n  --fail-fast                     Stop after the first failing stage; later\n                                  stages are reported skipped.\n  --no-cache                      Disable result caching for the format and lint\n                                  stages.\n  -j, --jobs INTEGER RANGE        Parallel workers for the format and lint\n                                  stages.  [x>=1]\n  --report-format [text|json|sarif|github-actions]\n                                  Output format for the aggregate report.\n                                  [default: text]\n  --help                          Show this message and exit.\n"
+  },
+  "description": "Exact check --help text",
+  "fixture": "clean",
+  "group": "options",
+  "phase": 5,
+  "schema_version": 1,
+  "vector_id": "check_help"
+}

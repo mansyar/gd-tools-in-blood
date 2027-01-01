@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "phase": 5,
+  "native_binary": "blood/.blood/bin/gdtools",
+  "goldens_root": "compat/goldens/check_additive",
+  "fixtures": {
+    "no_project": {
+      "files": {
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
+      }
+    },
+    "bad_toml": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "gd-tools.toml": "[lint]\nbogus = true\n"
+      }
+    },
+    "clean": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
+      }
+    },
+    "bad_lint": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\n\nfunc f():\n\tvar x = 1\n"
+      }
+    },
+    "bad_fmt": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\nfunc f():\n\tvar x=1\n"
+      }
+    },
+    "bad_both": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\nfunc f():\n\tvar x=1\n\tvar y=2\n"
+      }
+    },
+    "formatted": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "a.gd": "extends Node\n\n\nfunc f():\n\tpass\n"
+      }
+    }
+  },
+  "vectors": [
+    {
+      "id": "check_help",
+      "group": "options",
+      "description": "Exact check --help text",
+      "fixture": "clean",
+      "argv": ["check", "--help"]
+    },
+    {
+      "id": "all_skipped_text",
+      "group": "usage_errors",
+      "description": "All three skip flags produce usage error exit 2 with skipped reasons",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test"]
+    },
+    {
+      "id": "all_skipped_json",
+      "group": "usage_errors",
+      "description": "All skipped with --report-format json",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "all_skipped_sarif",
+      "group": "usage_errors",
+      "description": "All skipped with --report-format sarif",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test", "--report-format", "sarif"]
+    },
+    {
+      "id": "all_skipped_gh",
+      "group": "usage_errors",
+      "description": "All skipped with --report-format github-actions",
+      "fixture": "clean",
+      "argv": ["check", "--skip-format", "--skip-lint", "--skip-test", "--report-format", "github-actions"]
+    },
+    {
+      "id": "all_skipped_root_json",
+      "group": "usage_errors",
+      "description": "All skipped under root --json envelope with UsageError hint",
+      "fixture": "clean",
+      "argv": ["--json", "check", "--skip-format", "--skip-lint", "--skip-test"]
+    },
+    {
+      "id": "config_error_no_project",
+      "group": "config_errors",
+      "description": "Missing project.godot produces error stages for all three stages and exit 2",
+      "fixture": "no_project",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "config_error_invalid_toml",
+      "group": "config_errors",
+      "description": "Invalid gd-tools.toml produces error stages for all three stages and exit 2",
+      "fixture": "bad_toml",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "config_error_root_json",
+      "group": "config_errors",
+      "description": "Missing project.godot under root --json",
+      "fixture": "no_project",
+      "argv": ["--json", "check", "--skip-test"]
+    },
+    {
+      "id": "all_pass_skip_test",
+      "group": "passing",
+      "description": "Format and lint pass with test skipped",
+      "fixture": "clean",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "all_pass_skip_test_json",
+      "group": "passing",
+      "description": "Passing check with --report-format json",
+      "fixture": "clean",
+      "argv": ["check", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "all_pass_root_json_text",
+      "group": "passing",
+      "description": "Passing check under root --json text mode records skipped warning",
+      "fixture": "clean",
+      "argv": ["--json", "check", "--skip-test"]
+    },
+    {
+      "id": "all_pass_no_cache_jobs",
+      "group": "passing",
+      "description": "Forwarded --no-cache and -j 2 with clean formatted files",
+      "fixture": "formatted",
+      "argv": ["check", "--skip-test", "--no-cache", "-j", "2"]
+    },
+    {
+      "id": "lint_failure_text",
+      "group": "stage_failures",
+      "description": "Lint failure with format passing and test skipped",
+      "fixture": "bad_lint",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "format_and_lint_failure_text",
+      "group": "stage_failures",
+      "description": "Both format and lint fail, test skipped",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test"]
+    },
+    {
+      "id": "fail_fast_format",
+      "group": "fail_fast",
+      "description": "Fail fast stops after format failure with exact skip reasons",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--fail-fast", "--skip-test"]
+    },
+    {
+      "id": "fail_fast_format_all_stages",
+      "group": "fail_fast",
+      "description": "Fail fast marks lint and test skipped after format failure",
+      "fixture": "bad_both",
+      "argv": ["check", "--fail-fast"]
+    },
+    {
+      "id": "fail_fast_json",
+      "group": "fail_fast",
+      "description": "Fail fast aggregate JSON envelope",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--fail-fast", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "format_failure_json",
+      "group": "reports",
+      "description": "Aggregate JSON report for format and lint failures",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "format_failure_sarif",
+      "group": "reports",
+      "description": "Aggregate SARIF report for format and lint failures",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test", "--report-format", "sarif"]
+    },
+    {
+      "id": "format_failure_gh",
+      "group": "reports",
+      "description": "Aggregate GitHub Actions annotations and stderr summary",
+      "fixture": "bad_fmt",
+      "argv": ["check", "--skip-test", "--report-format", "github-actions"]
+    },
+    {
+      "id": "format_failure_root_json",
+      "group": "reports",
+      "description": "Root --json with --report-format json emits data line then envelope",
+      "fixture": "bad_fmt",
+      "argv": ["--json", "check", "--skip-test", "--report-format", "json"]
+    },
+    {
+      "id": "lint_warning_sarif",
+      "group": "reports",
+      "description": "SARIF report with lint warning and format-check rule",
+      "fixture": "bad_both",
+      "argv": ["check", "--skip-test", "--report-format", "sarif"]
+    },
+    {
+      "id": "bad_jobs",
+      "group": "options",
+      "description": "--jobs 0 is rejected by IntRange(min=1)",
+      "fixture": "clean",
+      "argv": ["check", "--jobs", "0"]
+    },
+    {
+      "id": "bad_report_format",
+      "group": "options",
+      "description": "Unknown --report-format is rejected by Choice",
+      "fixture": "clean",
+      "argv": ["check", "--report-format", "xml"]
+    },
+    {
+      "id": "unknown_option",
+      "group": "options",
+      "description": "--json after check is a leaf NoSuchOption error",
+      "fixture": "clean",
+      "argv": ["check", "--json"]
+    },
+    {
+      "id": "missing_path",
+      "group": "options",
+      "description": "Nonexistent positional path is rejected by Click exists=True",
+      "fixture": "clean",
+      "argv": ["check", "missing.gd"]
+    }
+  ]
+}

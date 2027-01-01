@@ -18,6 +18,7 @@ Options:
   --help                   Show this message and exit.
 
 Commands:
+  check          Run format check, lint, and tests in sequence.
   config         Configuration management commands.
   coverage       Coverage reporting commands.
   doctor         Check the environment for required tools.
