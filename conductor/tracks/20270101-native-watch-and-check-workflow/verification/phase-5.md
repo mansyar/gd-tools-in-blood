@@ -63,4 +63,4 @@ Combined verification command (run exactly as specified in the phase brief):
 
 Command: `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
 Exit code: 0
-Result: `blood check` ok; `blood lint` advice-only; `blood test` `ok listed=0 picked=499 executed=225 passed=499 failed=0 skipped=0 refused=0 cached=274`; `blood build` ok; `compare-native` `checked=98, mismatches=[], status=ok`; compat unittest `Ran 301 tests in 482.537s — OK (skipped=23)`.
+Result: `blood check` ok; `blood lint` advice-only; `blood test` `ok listed=0 picked=499 executed=225 passed=499 failed=0 skipped=0 refused=0 cached=274`; `blood build` ok; `compare-native` `checked=98, mismatches=[], status=ok`; compat unittest `Ran 301 tests in 605.655s — OK (skipped=7)` with `GODOT_BIN` set. Checkpoint: `4903fa4`.

@@ -114,18 +114,21 @@
 - **Covers:** FR-1, FR-2, FR-3, AC-1, AC-2, NFR-1, NFR-6
 - **Touches:** `blood/packages/gdtools/check_command.blood`, `blood/packages/gdtools/check_report.blood`, `blood/packages/gdtools/check_command_tests.blood`, `blood/packages/gdtools/cli.blood`, `compat/fixtures/check/`, `compat/goldens/check_additive/`, `compat/tests/test_check_additive.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m unittest discover -s compat/tests`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 4903fa4
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-5.md
 
-- [ ] **P5.T1: Implement check CLI options and sequential stage execution** — covers: FR-1, FR-2, AC-1
-  - [ ] **P5.T1.1: Declare paths, `--skip-*`, `--coverage`, `--changed`, `--fail-fast`, `--no-cache`, `-j/--jobs`, `--report-format`**
-  - [ ] **P5.T1.2: Execute format → lint → test with shared file discovery and option forwarding**
-  - [ ] **P5.T1.3: Map pass/fail/error/all-skipped/config-error to exit 0/1/2 and exact skip/fail-fast reasons**
-- [ ] **P5.T2: Implement aggregate JSON, text, SARIF, and GitHub Actions reports** — covers: FR-3, AC-2, NFR-6
-  - [ ] **P5.T2.1: Emit exact envelope data keys and text summary/status lines**
-  - [ ] **P5.T2.2: Emit SARIF via `format_sarif_report` and GitHub Actions annotations with stderr summary**
-- [ ] **P5.T3: Add check additive vectors and unit tests** — covers: FR-1, FR-2, FR-3, AC-1, AC-2
-  - [ ] **P5.T3.1: Cover all-skip usage error, config error, fail-fast, stage failure, and all-pass**
-  - [ ] **P5.T3.2: Compare all four report formats against additive pinned-Python expectations**
+- [x] **P5.T1: Implement check CLI options and sequential stage execution** — covers: FR-1, FR-2, AC-1
+  - [x] **P5.T1.1: Declare paths, `--skip-*`, `--coverage`, `--changed`, `--fail-fast`, `--no-cache`, `-j/--jobs`, `--report-format`**
+  - [x] **P5.T1.2: Execute format → lint → test with shared file discovery and option forwarding**
+  - [x] **P5.T1.3: Map pass/fail/error/all-skipped/config-error to exit 0/1/2 and exact skip/fail-fast reasons**
+- [x] **P5.T2: Implement aggregate JSON, text, SARIF, and GitHub Actions reports** — covers: FR-3, AC-2, NFR-6
+  - [x] **P5.T2.1: Emit exact envelope data keys and text summary/status lines**
+  - [x] **P5.T2.2: Emit SARIF via `format_sarif_report` and GitHub Actions annotations with stderr summary**
+- [x] **P5.T3: Add check additive vectors and unit tests** — covers: FR-1, FR-2, FR-3, AC-1, AC-2
+  - [x] **P5.T3.1: Cover all-skip usage error, config error, fail-fast, stage failure, and all-pass**
+  - [x] **P5.T3.2: Compare all four report formats against additive pinned-Python expectations**
 
 ## Phase 6: Full additive oracle parity and pinned-baseline protection
 
