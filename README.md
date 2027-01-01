@@ -5,31 +5,36 @@ Rebuilding [`gd-tools`](https://github.com/mansyar/gd-tools) and the parts of
 [Blood](https://github.com/anomalyco/blood) — Anomaly's pre-alpha systems
 language.
 
-**Status:** active implementation (2027-01-01). The pure-Blood lossless
-GDScript lexer/parser (`gdscript`), the native linter/search and formatter
-toolkit (`gdtoolkit`), the shared config/CLI/discovery slice, native test
-runner, combined `check` workflow, and lifecycle commands (`gdtools`,
-including `gdtools check`, `gdtools lint`, `gdtools format`, `gdtools test`
-with `--watch`/`--changed`/`--base`, `gdtools coverage`, `version`, `doctor`,
-`init`, `addons`, `clean`, `install-hooks`, and `completion`), the dev-only
-parser/linter/formatter observation probes (`gdscriptprobe`, `lintprobe`,
-`formatprobe`), and runtime capability probes (`runtimeprobes`) are implemented
-and tested on Linux. The pinned Python/gdtoolkit compatibility harness under
-`compat/` verifies goldens and native parity for all six comparators:
-`compare-native`, `compare-native-parser`, `compare-native-test-runner`,
-`compare-native-linter`, `compare-native-formatter`, and
-`compare-native-lifecycle`, plus `addon-assets --check`. All six comparators and
-`addon-assets --check` are enforced in the Linux `contract` CI job while the
-`linux` Blood job remains Python-free; remote `origin` exists
+**Status:** first-release ready (2027-01-02), built with pinned Blood **0.0.23**.
+The pure-Blood lossless GDScript lexer/parser (`gdscript`), the native
+linter/search and formatter toolkit (`gdtoolkit`), the shared
+config/CLI/discovery slice, native test runner, combined `check` workflow, and
+lifecycle commands (`gdtools`, including `gdtools check`, `gdtools lint`,
+`gdtools format`, `gdtools test` with `--watch`/`--changed`/`--base`,
+`gdtools coverage`, `version`, `doctor`, `init`, `addons`, `clean`,
+`install-hooks`, and `completion`), the dev-only parser/linter/formatter
+observation probes (`gdscriptprobe`, `lintprobe`, `formatprobe`), and runtime
+capability probes (`runtimeprobes`) are implemented and tested on Linux, with
+the native `--release` binary and checksummed distribution validated on both
+Linux x86_64 and native Windows x86_64. The pinned Python/gdtoolkit
+compatibility harness under `compat/` verifies goldens and native parity for
+all six comparators: `compare-native`, `compare-native-parser`,
+`compare-native-test-runner`, `compare-native-linter`,
+`compare-native-formatter`, and `compare-native-lifecycle`, plus
+`addon-assets --check`. All six comparators and `addon-assets --check` are
+enforced in the Linux `contract` CI job while the `linux` Blood job remains
+Python-free; remote `origin` exists
 (`https://github.com/mansyar/gd-tools-in-blood.git`) and live CI/PR execution
 is exercised through the remote. Doctor's `Legacy GUT` check is byte-faithful
 to the pinned Python oracle for arbitrary `extends ... GutTest` whitespace and
 `addons/gut` directory-kind, verified by six additive lifecycle vectors outside
-the unchanged golden baseline. The native coverage planner, runtime collection, six report formats, and
-`coverage` command group are implemented and verified against the pinned
-coverage goldens. Persistent preflight/import caches, parallel Godot workers,
-and the RM-11 combined `check` / `--watch` / `--changed` workflow are shipped
-(RM-28, RM-29, RM-11); Windows validation is `Unverified` and deferred (RM-18).
+the unchanged golden baseline. The native coverage planner, runtime collection,
+six report formats, and `coverage` command group are implemented and verified
+against the pinned coverage goldens. Persistent preflight/import caches,
+parallel Godot workers, and the RM-11 combined `check` / `--watch` /
+`--changed` workflow are shipped (RM-28, RM-29, RM-11). Permanent Windows CI
+and MSI packaging remain deferred (RM-18); native Windows release packaging
+and validation on a Windows x86_64 host are complete for this release.
 Local Linux verification with pinned Godot 4.8 for the real-Godot integration
 suite is the authoritative evidence; no specific live GitHub Actions run
 status is asserted here.
@@ -50,8 +55,65 @@ runtime pipeline),
 caches, and verification),
 [`docs/native-lifecycle.md`](docs/native-lifecycle.md) (lifecycle commands,
 release identity, doctor, and native-only divergences), and
-[`docs/runtime-capabilities.md`](docs/runtime-capabilities.md) (Linux runtime
-capability evidence and Windows `Unverified` status).
+[`docs/runtime-capabilities.md`](docs/runtime-capabilities.md) (initial Linux
+runtime capability spike; superseded for Windows release status by
+[`verification/windows.md`](verification/windows.md)).
+
+## Releases, installation, and legal notices
+
+First-release artifacts are produced by
+[`.github/workflows/release.yml`](.github/workflows/release.yml) on `v*` tags
+(and on `workflow_dispatch` as run-scoped workflow artifacts), with Linux and
+Windows jobs both pinning Blood `0.0.23`. Supported release platforms are
+**Linux x86_64** (`gdtools-0.1.0-linux-x86_64.tar.gz`) and **native Windows
+x86_64** (`gdtools-0.1.0-windows-x86_64.zip`). The Windows binary is built on
+Windows, not cross-compiled from Linux.
+
+Each release archive contains the standalone native binary (`gdtools` or
+`gdtools.exe`), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `README.md`, and
+`SHA256SUMS`. Downloads are published alongside platform-scoped checksum files
+(`gdtools-linux-x86_64-SHA256SUMS.txt`,
+`gdtools-windows-x86_64-SHA256SUMS.txt`) and `ALL-SHA256SUMS.txt`.
+
+From a directory containing the downloaded release assets (archive and
+`SHA256SUMS` files together):
+
+```bash
+# Linux x86_64 — verify the archive, extract, then verify bundled files
+sha256sum -c ALL-SHA256SUMS.txt                 # or gdtools-linux-x86_64-SHA256SUMS.txt
+tar -xzf gdtools-0.1.0-linux-x86_64.tar.gz
+(cd gdtools-0.1.0-linux-x86_64 && sha256sum -c SHA256SUMS)
+./gdtools-0.1.0-linux-x86_64/gdtools --smoke   # prints gdtools-dev-smoke-ok
+```
+
+```powershell
+# Windows x86_64 (PowerShell) — verify the archive, extract, then verify bundled files
+Get-FileHash gdtools-0.1.0-windows-x86_64.zip -Algorithm SHA256
+# Compare against the archive entry in gdtools-windows-x86_64-SHA256SUMS.txt, then:
+Expand-Archive gdtools-0.1.0-windows-x86_64.zip
+(cd gdtools-0.1.0-windows-x86_64; Get-Content SHA256SUMS | ForEach-Object {
+  $h, $f = $_.Split('  ', 2)
+  if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant() -ne $h) { throw "checksum mismatch: $f" }
+})
+.\gdtools-0.1.0-windows-x86_64\gdtools.exe --smoke   # prints gdtools-dev-smoke-ok
+```
+
+`--smoke` is a hidden release validation flag that prints exactly
+`gdtools-dev-smoke-ok` (one line) and does not appear in `--help`. Release
+scripts (`scripts/release.sh linux`, `scripts/release-verify.sh linux`, and
+on Windows `powershell -NoProfile -ExecutionPolicy Bypass -File
+scripts/release.ps1 -Platform windows`) check `--smoke`, `--help` /
+`--version` / `version` / `doctor`, and `SHA256SUMS` automatically.
+
+To build from source, install pinned Blood `0.0.23` (Clang/LLD 18 on Linux),
+then run `blood pkg fetch`, `blood check`, `blood test`, and
+`blood build gdtools.main --release -o <path>` from `blood/`.
+
+Licensing: see [`LICENSE`](LICENSE) (MIT, `Copyright (c) 2026 Anomaly`) and
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) for Blood, upstream
+`mansyar`/gd-tools, `gdtoolkit`, Unicode License V3, notcurses Apache 2.0,
+pinned addon `.gd` assets, coverage HTML templates, and the no-trademark
+statement. Both notice files travel inside every release archive.
 
 ## Goal
 
@@ -100,7 +162,12 @@ gd-tools-in-blood/
 ├── compat/          ← dev/CI-only Python/gdtoolkit oracle (venv, corpus, goldens, CLI)
 ├── docs/            ← parser-contract.md, native-linter.md, native-formatter.md, cli-contract.md, native-test-runner.md, native-watch-and-check.md, native-coverage.md, native-lifecycle.md, runtime-capabilities.md
 ├── conductor/       ← Conductor tracks, specs, plans, verification evidence
-├── .github/workflows/ci.yml  ← Linux Blood job + Python contract/parity job
+├── scripts/         ← release.sh, release-verify.sh, release.ps1
+├── verification/    ← parity-sweep.md, notices.md, linux.md, windows.md, integrated.md
+├── LICENSE          ← MIT License (Copyright (c) 2026 Anomaly)
+├── THIRD-PARTY-NOTICES.md ← upstream/toolchain licences and notices
+├── .github/workflows/ci.yml      ← Linux Blood job + Python contract/parity job
+├── .github/workflows/release.yml ← tagged/manual Linux + Windows release jobs
 └── gd-tools/        ← upstream Python snapshot, unmodified reference
 ```
 
@@ -116,12 +183,12 @@ gd-tools-in-blood/
 - `compat/` is development/CI-only. No product Blood package or shipped binary
   depends on Python or `compat/`.
 
-## Environment on this machine (verified 2026-12-23)
+## Environment on this machine (updated 2027-01-02)
 
 | Tool | State |
 |---|---|
-| Blood | **0.0.19** installed at `/root/.blood` (`blood` on PATH, default toolchain symlinked). Release archive SHA-256 verified. |
-| Clang / LLD | **18.1.8** (`/usr/local/bin/clang`, `clang++`, `lld`, `ld.lld`), installed from apt.llvm.org. Blood requires Clang 16+. |
+| Blood | Pinned **0.0.23** for all checks, builds, CI, and releases: `BLOOD_TOOLCHAIN=0.0.23 blood ...` (or `/tmp/opencode/blood-0.0.23/blood`) on Linux, and the SHA256-verified `blood-0.0.23-windows-x86_64.zip` on Windows. The default `blood` on this Linux PATH is still `0.0.19` (`/root/.blood`), so set `BLOOD_TOOLCHAIN=0.0.23` explicitly; release archive SHA-256 verified. |
+| Clang / LLD | **18.1.8** (`/usr/local/bin/clang`, `clang++`, `lld`, `ld.lld`), installed from apt.llvm.org; `.github/workflows/ci.yml` and `.github/workflows/release.yml` pin `clang-18`/`lld-18`. Blood requires Clang 16+. |
 | Host | Ubuntu 22.04.5, kernel 5.15, x86-64, AMD EPYC with AVX2 + BMI2 (x86-64-v3), glibc 2.35, 4 cores |
 | Memory | 5.9 GB RAM + 4 GB swapfile (`vm.swappiness=10`). ~2.3 GB RAM available in practice — the box also runs 32 Docker/Coolify containers and the T3/opencode stack. |
 | Disk | ~66 GB free |
@@ -148,7 +215,7 @@ Smoke test already passed on this machine: `blood check` (0.6 s),
   if a heavy command is unavoidable, cap it, e.g.
   `systemd-run --scope -p MemoryHigh=2G -p MemoryMax=3G -- blood build …`.
   Stopping a few idle containers frees 0.7–1 GB if needed.
-- **Blood is early pre-alpha (0.0.19):**
+- **Blood is pre-alpha (pinned 0.0.23):**
   - no backward compatibility before 1.0; syntax, APIs and cache formats will
     change; `blood update` pulls newer releases explicitly
   - ownership checker has known gaps; safe Blood can call trusted native code
@@ -164,6 +231,10 @@ Smoke test already passed on this machine: `blood check` (0.6 s),
   and `/usr/local/bin/blood -> /root/.blood/bin/blood`.
 
 ## Working commands
+
+Set `BLOOD_TOOLCHAIN=0.0.23` (or use `/tmp/opencode/blood-0.0.23/blood`) for
+all Blood commands on this Linux host; CI and the release workflow pin Blood
+`0.0.23` and Clang/LLD 18.
 
 ```bash
 # Blood workspace (from blood/)
@@ -197,6 +268,10 @@ compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood
 compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools
 compat/.venv/bin/python -m gdtools_oracle addon-assets --check
 GODOT_BIN=/path/to/godot compat/.venv/bin/python -m unittest discover -s compat/tests
+
+# Release packaging (repository root, pinned Blood 0.0.23)
+bash scripts/release.sh linux && bash scripts/release-verify.sh linux
+# Native Windows: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows
 ```
 
 Parser parity currently checks all 487 corpus files plus 12 declared edge inputs
@@ -216,7 +291,7 @@ suite (`GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest
 compat.tests.test_watch_check_contract`) replays 27 consolidated native CLI
 vectors byte-for-byte against the Python oracle and verifies SHA-256 digests of
 all seven pinned baselines. All of these are enforced in CI's Linux
-`contract` job with pinned Blood 0.0.19; `origin` exists and live CI/PR runs
+`contract` job with pinned Blood 0.0.23; `origin` exists and live CI/PR runs
 are exercised through the remote. See
 [`docs/parser-contract.md`](docs/parser-contract.md) for the public API,
 grammar/trivia/CST model, spans/locations, diagnostic schema, recovery and
@@ -259,8 +334,8 @@ tracks; kept as historical context. Current status and contracts are in
    slice that ends in a working native binary for real users?
 7. **Native runtime boundaries**: what still shells out to Godot and gdtoolkit,
    and what does `gd-tools` need from the OS (process spawning, pipes, JSON,
-   TOML/YAML, file walking, watch mode)? Any Blood 0.0.19 gaps that force a
-   workaround or a design change?
+   TOML/YAML, file walking, watch mode)? Any pinned Blood (0.0.23) gaps that
+   force a workaround or a design change?
 8. **Milestones and risks**: propose 3–5 concrete milestones starting from a
    walking skeleton, with the first spike scoped to fit a few sessions on this
    machine (~2.3 GB free RAM, 4 cores shared with containers).
