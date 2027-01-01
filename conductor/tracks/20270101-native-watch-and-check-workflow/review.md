@@ -3,13 +3,13 @@
 - **Track:** `20270101-native-watch-and-check-workflow`
 - **Type:** track
 - **Branch:** `feat/20270101-native-watch-and-check-workflow`
-- **Range:** `589509d8c536a5ca2eb38ec3bb41f2b3b824614e..9ef431b`
+- **Range:** `589509d8c536a5ca2eb38ec3bb41f2b3b824614e..07dee24`
 - **Date:** 2027-01-01
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS`
 
 ## Summary
 
-The track delivers the staged `check` pipeline, watch/changed validation, dependency graph, coalescer, additive vectors, and documentation with all configured checks passing, but two High-severity live-session/exit-code divergences from the pinned upstream oracle block: `f` (rerun failed suites) cannot match native suite names against path selections, and an error stage followed by a failed test stage downgrades the `check` exit code from 2 to 1. Two Medium and two Low findings are also recorded.
+The track delivers the staged `check` pipeline, watch/changed validation, dependency graph, coalescer, additive vectors, and documentation. Round-1 findings F1–F6 and delta finding N1 were all fixed at root cause with concrete tests in review phases R1 (`2b6541e`) and R2 (`d692e92`); the final delta re-review is PASS with zero remaining findings. The complete 16-layer verification matrix passes with zero mismatches and a clean NFR-4 touch boundary.
 
 ## Verification
 
@@ -17,21 +17,23 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
 | --- | --- | --- | --- |
 | test/build/static/oracle/full matrix | `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` | pass | `verification/integrated.md` (16-row matrix on `e30d855`; zero non-`conductor/` changes since) |
 | additive contract tests | `GDTOOLS_NATIVE_COMPARE=1 compat/.venv/bin/python -m unittest compat.tests.test_watch_check_contract` | pass | 30 tests OK (27 additive vectors + 3 baseline SHA-256 checks) |
+| Phase R1 full matrix | Phase R1 `Verification` command (16 layers) | pass | `verification/phase-R1.md` (`2b6541e`; Blood 500 passed, all comparators 0 mismatches, 336 compat tests OK with and without Godot 4.8, upstream/pinned diff clean) |
+| Phase R2 full matrix | Phase R2 `Verification` command (16 layers) | pass | `verification/phase-R2.md` (`d692e92`; Blood 501 passed, all comparators 0 mismatches, 336 compat tests OK with and without Godot 4.8, upstream/pinned diff clean) |
 
 ## Requirements
 
 | ID | Implemented by | Verified by | Status |
 | --- | --- | --- | --- |
-| FR-1 | P5 | `check_command.blood`, `compat/tests/test_check_additive.py`, `compat/tests/test_watch_check_contract.py` | partial (F2) |
+| FR-1 | P5 | `check_command.blood`, `compat/tests/test_check_additive.py`, `compat/tests/test_watch_check_contract.py` | covered (F2 fixed in R1/R2) |
 | FR-2 | P5 | `check_command.blood`, `compat/fixtures/watch_check_contract/vectors.json` | covered |
 | FR-3 | P5 | `check_report.blood`, `check_command_tests.blood`, `compat/goldens/watch_check_additive/` | covered |
 | FR-4 | P1 | `test_validation.blood`, `compat/tests/test_changed_additive.py`, `compat/tests/test_watch_check_contract.py` | covered |
 | FR-5 | P1, P4 | `changes.blood`, `compat/fixtures/changed/`, `compat/goldens/changed_additive/` | covered |
-| FR-6 | P2 | `watch_dep_graph.blood`, `watch_mapping.blood`, `compat/tests/test_watch_graph_additive.py` | partial (F3) |
+| FR-6 | P2 | `watch_dep_graph.blood`, `watch_mapping.blood`, `compat/tests/test_watch_graph_additive.py` | covered (F3 fixed in R1) |
 | FR-7 | P2, P3 | `watch_scope.blood`, `watch_events.blood`, `package.blood` | covered |
-| FR-8 | P3 | `watch_coalescer.blood`, `watch_loop.blood`, `watch_loop_tests.blood` | partial (F3) |
-| FR-9 | P3, P4 | `watch_keys.blood`, `watch_loop.blood`, `watch_session.blood` | partial (F1) |
-| FR-10 | P4 | `watch_session.blood`, `compat/fixtures/watch_session/`, `compat/tests/test_watch_session_additive.py` | partial (F4) |
+| FR-8 | P3 | `watch_coalescer.blood`, `watch_loop.blood`, `watch_loop_tests.blood` | covered (F3 fixed in R1) |
+| FR-9 | P3, P4 | `watch_keys.blood`, `watch_loop.blood`, `watch_session.blood` | covered (F1 fixed in R1) |
+| FR-10 | P4 | `watch_session.blood`, `compat/fixtures/watch_session/`, `compat/tests/test_watch_session_additive.py` | covered (F4 fixed in R1) |
 | FR-11 | P6 | `compat/tests/test_watch_check_contract.py`, `compat/goldens/watch_check_additive/` | covered |
 | FR-12 | P7 | `docs/native-watch-and-check.md`, `docs/cli-contract.md`, `docs/native-test-runner.md`, `README.md`, `conductor/roadmap.md` | covered |
 | NFR-1 | P2, P3, P5 | `watch_loop_tests.blood`, `check_command_tests.blood` | covered |
@@ -39,15 +41,15 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
 | NFR-3 | P7 | `verification/integrated.md` | covered |
 | NFR-4 | P1–P7 | `verification/phase-7.md` touch-boundary audit, upstream diff check | covered |
 | NFR-5 | P7 | `verification/integrated.md` matrix rows 1–15 | covered |
-| NFR-6 | P5 | `check_command.blood`, `compat/tests/test_watch_check_contract.py` | partial (F4) |
-| AC-1 | P5 | `compat/fixtures/watch_check_contract/vectors.json`, `compat/goldens/watch_check_additive/` | partial (F2) |
+| NFR-6 | P5 | `check_command.blood`, `compat/tests/test_watch_check_contract.py` | covered (F4 fixed in R1) |
+| AC-1 | P5 | `compat/fixtures/watch_check_contract/vectors.json`, `compat/goldens/watch_check_additive/` | covered (F2 fixed in R1/R2) |
 | AC-2 | P5 | `GDTOOLS_NATIVE_COMPARE=1 unittest compat.tests.test_watch_check_contract` | covered |
 | AC-3 | P1 | `compat/tests/test_changed_additive.py`, `compat/tests/test_watch_check_contract.py` | covered |
 | AC-4 | P1, P4 | `compat/tests/test_changed_additive.py` | covered |
-| AC-5 | P2 | `compat/tests/test_watch_graph_additive.py`, `watch_mapping.blood` | partial (F3) |
-| AC-6 | P2, P3 | `watch_loop_tests.blood`, `compat/tests/test_watch_loop_additive.py` | partial (F3) |
-| AC-7 | P3, P4 | `watch_loop_tests.blood`, `watch_loop_keys.blood`, `compat/tests/test_watch_session_additive.py` | partial (F1) |
-| AC-8 | P4 | `compat/tests/test_watch_session_additive.py`, `test_command_tests.blood` | partial (F4) |
+| AC-5 | P2 | `compat/tests/test_watch_graph_additive.py`, `watch_mapping.blood` | covered (F3 fixed in R1) |
+| AC-6 | P2, P3 | `watch_loop_tests.blood`, `compat/tests/test_watch_loop_additive.py` | covered (F3 fixed in R1) |
+| AC-7 | P3, P4 | `watch_loop_tests.blood`, `watch_loop_keys.blood`, `compat/tests/test_watch_session_additive.py` | covered (F1 fixed in R1) |
+| AC-8 | P4 | `compat/tests/test_watch_session_additive.py`, `test_command_tests.blood` | covered (F4 fixed in R1) |
 | AC-9 | P6 | pinned baseline SHA-256 checks, upstream diff check | covered |
 | AC-10 | P7 | `verification/integrated.md` combined command exit 0 | covered |
 | AC-11 | P7 | `docs/cli-contract.md`, `docs/native-watch-and-check.md`, `conductor/roadmap.md` | covered |
@@ -59,7 +61,7 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
 
 - <none>
 
-### High
+### High (all resolved in Phase R1 / R2)
 
 - **F1 — Live `f` hotkey cannot match failing suite names to path selections**
   - **File:** `blood/packages/gdtools/watch_loop.blood:84`
@@ -77,7 +79,7 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
   - **Requirement:** FR-1/AC-1
   - **Test gap:** Add an additive `watch_check_contract` vector with an invalid lint config plus a failing test (without `--fail-fast`) expecting exit code 2 and aggregate JSON `exit_code` 2.
 
-### Medium
+### Medium (all resolved in Phase R1 / R2)
 
 - **F3 — Live watch loop discards all events after the first per poll tick**
   - **File:** `blood/packages/gdtools/watch_session.blood:329-338`
@@ -95,7 +97,7 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
   - **Requirement:** FR-10/AC-8
   - **Test gap:** Add a native watch test triggering a mid-run infrastructure error and assert `Error: ...` appears on stdout with status `error` in the run line.
 
-### Low
+### Low (all resolved in Phase R1)
 
 - **F5 — Unreachable `discovery_error` branches and unused `WatchEventSource`**
   - **File:** `blood/packages/gdtools/check_command.blood:590`
@@ -117,9 +119,21 @@ The track delivers the staged `check` pipeline, watch/changed validation, depend
 
 - <none>
 
+## Review fix rounds
+
+| Finding | Round | Resolution | Evidence |
+| --- | --- | --- | --- |
+| F1 (High) | R1 | `WatchSuite {name, path}` + name-or-path failed-suite matching, `.RunFailed` dispatch, unit + live `f` regression tests | `verification/phase-R1.md` |
+| F2 (High) | R1, R2 | `check_max_stage_code` monotone max across all stages, additive vector + golden, direct Blood unit test for `max(2, "failed") == 2` | `verification/phase-R1.md`, `verification/phase-R2.md`, `blood/packages/gdtools/check_command_tests.blood:196-204` |
+| F3 (Medium) | R1 | Consume all events in a watch snapshot batch, multi-file live regression test | `verification/phase-R1.md` |
+| F4 (Medium) | R1 | Route watch infrastructure errors to stdout, live regression test | `verification/phase-R1.md` |
+| F5 (Low) | R1 | Remove unreachable `discovery_error` branches; document `WatchEventSource` test-only status | `verification/phase-R1.md` |
+| F6 (Low) | R1 | Reject `-j=2` via upstream Click BadParameter path; additive vector + golden | `verification/phase-R1.md` |
+| N1 (Medium, delta) | R2 | Direct `check_max_stage_code` Blood unit test covering all six monotone cases | `verification/phase-R2.md` |
+
 ## Plan compliance
 
-All 7 phase checkpoints (`5d33aaf`, `306f69f`, `6634787`, `171dbb4`, `4903fa4`, `99352fa`, `e30d855`) are recorded as verified in `plan.md` with phase verification docs and the integrated verification report. Phase-to-requirement mapping matches the brief. NFR-4 touch boundary is clean: `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` passes, and `verification/phase-7.md` audits the name-only diff. Two documented intentional divergences remain (two frozen pre-RM-11 NoSuchOption strings and live snapshot polling instead of linear `WatchEventSource` due to Blood use-after-move). The two High findings are behavioral divergences not covered by existing additive vectors.
+All 7 phase checkpoints (`5d33aaf`, `306f69f`, `6634787`, `171dbb4`, `4903fa4`, `99352fa`, `e30d855`) plus review-fix checkpoints (`2b6541e`, `d692e92`) are recorded as verified in `plan.md` with phase verification docs and the integrated verification report. Phase-to-requirement mapping matches the brief. NFR-4 touch boundary is clean: `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` passes, and `verification/phase-7.md` audits the name-only diff. Two documented intentional divergences remain (two frozen pre-RM-11 NoSuchOption strings and live snapshot polling instead of linear `WatchEventSource` due to Blood use-after-move). All round-1 findings and delta finding N1 were resolved with targeted regression tests; no blocking findings remain.
 
 ## Out of scope
 
@@ -127,14 +141,16 @@ All 7 phase checkpoints (`5d33aaf`, `306f69f`, `6634787`, `171dbb4`, `4903fa4`, 
 
 ## Debt
 
-- <none yet; deferred findings will be recorded here after fix rounds if unresolved>
+- <none>
 
 ## Doc sync
 
-`pending` — post-review sync pending after review fixes.
+`none` — post-review doc sync found no stale product, tech-stack, guideline, or user documentation claims after review fixes; `docs/native-watch-and-check.md` already specifies exit code 2 for stage errors and Click-compatible `-j` validation.
 
 ## History
 
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 2 | 2 | 2 | 0 |
+| 2 (R1 delta) | PASS WITH FINDINGS | 0 | 0 | 1 (N1) | 0 | 6 |
+| 3 (R2 delta) | PASS | 0 | 0 | 0 | 0 | 1 (N1) |
