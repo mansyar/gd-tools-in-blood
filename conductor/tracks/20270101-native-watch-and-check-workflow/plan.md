@@ -137,14 +137,17 @@
 - **Covers:** FR-11, AC-9, NFR-2, NFR-3, NFR-5
 - **Touches:** `compat/fixtures/watch_check_contract/`, `compat/goldens/watch_check_additive/`, `compat/tests/test_watch_check_contract.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 99352fa
+- **Evidence:** conductor/tracks/20270101-native-watch-and-check-workflow/verification/phase-6.md
 
-- [ ] **P6.T1: Consolidate additive watch/check contract vectors** — covers: FR-11, AC-9
-  - [ ] **P6.T1.1: Add opt-in additive CLI vectors under `GDTOOLS_NATIVE_COMPARE=1`**
-  - [ ] **P6.T1.2: Verify pinned golden and corpus byte-stability**
-- [ ] **P6.T2: Run full verification matrix** — covers: AC-9, NFR-2, NFR-3, NFR-5
-  - [ ] **P6.T2.1: Execute all oracle comparators, addon-assets check, and both unittest suites**
-  - [ ] **P6.T2.2: Assert zero diff in `gd-tools/`, `compat/src/gdtools_oracle/`, and pinned baselines**
+- [x] **P6.T1: Consolidate additive watch/check contract vectors** — covers: FR-11, AC-9
+  - [x] **P6.T1.1: Add opt-in additive CLI vectors under `GDTOOLS_NATIVE_COMPARE=1`**
+  - [x] **P6.T1.2: Verify pinned golden and corpus byte-stability**
+- [x] **P6.T2: Run full verification matrix** — covers: AC-9, NFR-2, NFR-3, NFR-5
+  - [x] **P6.T2.1: Execute all oracle comparators, addon-assets check, and both unittest suites**
+  - [x] **P6.T2.2: Assert zero diff in `gd-tools/`, `compat/src/gdtools_oracle/`, and pinned baselines**
 
 ## Phase 7: Documentation and roadmap sync with integrated verification
 
