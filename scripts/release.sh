@@ -3,7 +3,7 @@
 # Usage: bash scripts/release.sh linux
 set -euo pipefail
 
-BLOOD_VERSION="0.0.19"
+BLOOD_VERSION="0.0.23"
 GDTOOLS_VERSION="0.1.0"  # matches blood/packages/gdtools/package.blood
 SMOKE_EXPECTED="gdtools-dev-smoke-ok"
 

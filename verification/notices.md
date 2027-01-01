@@ -11,8 +11,8 @@
 
 | Notice file | Role | Verbatim provenance |
 | --- | --- | --- |
-| `LICENSE` | Root MIT License, `Copyright (c) 2026 Anomaly`; travels with every release archive | Byte-identical to `/root/.blood/toolchains/v0.0.19/LICENSE` |
-| `THIRD-PARTY-NOTICES.md` | Full attribution for Blood, upstream `gd-tools`, `gdtoolkit`, bundled assets, no-trademark statement, Unicode License V3, and pinned Blood 0.0.19 third-party notices | Unicode License V3 block byte-identical to `/root/.blood/toolchains/v0.0.19/UNICODE-LICENSE.txt`; Appendix A byte-identical to `/root/.blood/toolchains/v0.0.19/THIRD-PARTY-NOTICES.md` (includes notcurses Apache 2.0 notice and full Apache License 2.0 text) |
+| `LICENSE` | Root MIT License, `Copyright (c) 2026 Anomaly`; travels with every release archive | Byte-identical to `/root/.blood/toolchains/v0.0.23/LICENSE` |
+| `THIRD-PARTY-NOTICES.md` | Full attribution for Blood, upstream `gd-tools`, `gdtoolkit`, bundled assets, no-trademark statement, Unicode License V3, and pinned Blood 0.0.23 third-party notices | Unicode License V3 block byte-identical to `/root/.blood/toolchains/v0.0.23/UNICODE-LICENSE.txt`; Appendix A byte-identical to `/root/.blood/toolchains/v0.0.23/THIRD-PARTY-NOTICES.md` (includes cursor-shape-v1 and wlr-protocols HPND-sell-variant notices, notcurses Apache 2.0 notice, and full Apache License 2.0 text) |
 | `compat/NOTICE` | Development/CI-only provenance for the Python/gdtoolkit oracle and pinned snapshot (not shipped in the release archive) | Repository record |
 | `compat/corpus/upstream-gdtoolkit-4.8.0/LICENSE` | Full MIT text for pinned gdtoolkit 4.8.0 (oracle only) | `Scony/godot-gdscript-toolkit@79bd258d3c048e842403088708f82365e8fefd8f` |
 
@@ -20,10 +20,10 @@
 
 | Bundled asset / component | Origin | Embedded / linked form | Licence | Notice file |
 | --- | --- | --- | --- | --- |
-| Blood compiler runtime, `std/*`, `pkg/*` (pinned `0.0.19`, `blood/package.lock`), generated C/LLVM output | `anomalyco/blood` 0.0.19 | Statically linked into `gdtools` | MIT (`Copyright (c) 2026 Anomaly`) plus component licences listed in Appendix A | `LICENSE`; `THIRD-PARTY-NOTICES.md` (Appendix A) |
+| Blood compiler runtime, `std/*`, `pkg/*` (pinned `0.0.23`, `blood/package.lock`), generated C/LLVM output | `anomalyco/blood` 0.0.23 | Statically linked into `gdtools` | MIT (`Copyright (c) 2026 Anomaly`) plus component licences listed in Appendix A | `LICENSE`; `THIRD-PARTY-NOTICES.md` (Appendix A) |
 | Unicode character data / property tables (`std/unicode.blood`, `pkg/regex/`) | Unicode, Inc. | Compiled into Blood stdlib in binary | Unicode License V3, Copyright © 1991-2026 Unicode, Inc. | `THIRD-PARTY-NOTICES.md` ("Unicode License V3" verbatim block and Appendix A) |
 | Octant lookup table (`pkg/terminal/subcell.blood`, derived from notcurses `octtrans`) | `dankamongmen/notcurses` | Compiled into Blood stdlib in binary | Apache License, Version 2.0; Copyright (c) Nick Black and notcurses contributors | `THIRD-PARTY-NOTICES.md` (Appendix A "notcurses — Apache License 2.0" and full "Apache License 2.0" text) |
-| Other Blood toolchain third-party works (Wycheproof vectors, Zstandard BSD planner, libdeflate, Ghostty, musl, FDLIBM, Brotli dictionary, image-rs, tree-sitter-javascript, jsdiff, OpenCode, OpenTUI, Żmij, Dragonbox, 1BRC, Zoekt, wayland-protocols) | Pinned Blood 0.0.19 `/root/.blood/toolchains/v0.0.19/THIRD-PARTY-NOTICES.md` | Only the portions included by the pinned toolchain's standard/library modules are linked | Per-entry upstream licences (MIT / Apache 2.0 / BSD / LicenseRef-FDLIBM) | `THIRD-PARTY-NOTICES.md` (Appendix A, verbatim) |
+| Other Blood toolchain third-party works (Wycheproof vectors, Zstandard BSD planner, libdeflate, Ghostty, musl, FDLIBM, Brotli dictionary, image-rs, tree-sitter-javascript, jsdiff, OpenCode, OpenTUI, Żmij, Dragonbox, 1BRC, Zoekt, wayland-protocols, cursor-shape-v1, wlr-protocols) | Pinned Blood 0.0.23 `/root/.blood/toolchains/v0.0.23/THIRD-PARTY-NOTICES.md` | Only the portions included by the pinned toolchain's standard/library modules are linked | Per-entry upstream licences (MIT / Apache 2.0 / BSD / HPND-sell-variant / LicenseRef-FDLIBM) | `THIRD-PARTY-NOTICES.md` (Appendix A, verbatim) |
 | Pure-Blood product source (`blood/packages/gdscript/`, `gdtoolkit/`, `gdtools/`) | Port of `mansyar/gd-tools` and `gdtoolkit` 4.8.0 | Compiled into `gdtools` | MIT (`Copyright (c) 2026 Anomaly`; upstream `mansyar` and `Copyright (c) 2019 Pawel Lampe` attributed) | `LICENSE`; `THIRD-PARTY-NOTICES.md` ("Upstream gd-tools", "gdtoolkit", Appendix A MIT permission notice) |
 
 ## Pinned addon `.gd` assets embedded in `gdtools`
