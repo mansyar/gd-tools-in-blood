@@ -1207,10 +1207,7 @@ def write_json_atomic(path: Path, payload: Any) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the Phase 1 CLI: validate flags and paths, or write a manifest.
-
-    Later phases extend this entry point with workload execution and
-    reporting while importing the shared API from this module.
+    """Run the perf_eval CLI: write a manifest or execute the workload sweep.
 
     Args:
         argv: Optional argument vector; ``None`` reads ``sys.argv[1:]``.
@@ -1234,23 +1231,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                     % (size, entry["seed"], entry["digest"][:16])
                 )
         return 0
+    from gdtools_oracle import perf_workloads
+
     try:
-        validate_runtime_paths(config)
+        result = perf_workloads.run_workloads(config)
     except PerfConfigError as exc:
         parser.print_usage(sys.stderr)
         print("error: %s" % exc, file=sys.stderr)
         return 2
+    if config.json:
+        write_json_atomic(Path(config.json), result)
     if not config.quiet:
         print(
-            "perf_eval: configuration validated (workloads: %s, modes: %s, "
-            "samples: %d, warmup: %d, rss: %s)"
-            % (
-                ",".join(config.workloads),
-                ",".join(config.modes),
-                config.samples,
-                config.warmup,
-                select_rss_strategy(),
-            )
+            "perf_eval: completed %d case(s) (rss: %s)"
+            % (len(result["cases"]), select_rss_strategy())
         )
     return 0
 

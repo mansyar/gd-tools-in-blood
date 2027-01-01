@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "description": "Pinned workloads for Blood vs Python performance eval.",
+  "defaults": {
+    "corpus_seed": 20270101,
+    "no_cache_flag": "--no-cache",
+    "cwd": "."
+  },
+  "workloads": {
+    "parse": {
+      "family": "parse",
+      "description": "Native gdscriptprobe vs pinned gdtoolkit.parser.parse.",
+      "driver": "parse",
+      "input": {
+        "kind": "corpus",
+        "size": 200,
+        "seed": 20270101
+      },
+      "argv": ["--batch"],
+      "argv_glob": "scripts/*.gd",
+      "files": 200,
+      "supports_no_cache": false,
+      "stage_addons": false,
+      "requires_godot": false
+    },
+    "lint": {
+      "family": "lint",
+      "description": "CLI lint of the 200-file generated GDScript corpus.",
+      "driver": "cli",
+      "input": {
+        "kind": "corpus",
+        "size": 200,
+        "seed": 20270101
+      },
+      "argv": ["lint", "--report-format", "json", "scripts"],
+      "files": 200,
+      "supports_no_cache": true,
+      "stage_addons": false,
+      "requires_godot": false
+    },
+    "format": {
+      "family": "format",
+      "description": "CLI format --check on the generated corpus.",
+      "driver": "cli",
+      "input": {
+        "kind": "corpus",
+        "size": 200,
+        "seed": 20270101
+      },
+      "argv": ["format", "--check", "scripts"],
+      "files": 200,
+      "supports_no_cache": true,
+      "stage_addons": false,
+      "requires_godot": false
+    },
+    "test": {
+      "family": "test",
+      "description": "Godot test runner on the generated smoke suite.",
+      "driver": "cli",
+      "input": {
+        "kind": "corpus",
+        "size": 200,
+        "seed": 20270101
+      },
+      "argv": ["test"],
+      "files": 201,
+      "supports_no_cache": true,
+      "stage_addons": true,
+      "requires_godot": true
+    },
+    "coverage": {
+      "family": "coverage",
+      "description": "Coverage CLI report over pinned planner output.",
+      "driver": "cli",
+      "input": {
+        "kind": "fixture",
+        "path": "compat/fixtures/coverage/projects/basic"
+      },
+      "argv": ["coverage", "report", "--report-format", "json"],
+      "files": 4,
+      "supports_no_cache": false,
+      "stage_addons": false,
+      "requires_godot": false
+    },
+    "check": {
+      "family": "check",
+      "description": "Combined check workflow on the generated corpus.",
+      "driver": "cli",
+      "input": {
+        "kind": "corpus",
+        "size": 200,
+        "seed": 20270101
+      },
+      "argv": ["check", "--report-format", "json"],
+      "files": 201,
+      "supports_no_cache": true,
+      "stage_addons": true,
+      "requires_godot": true
+    }
+  }
+}
