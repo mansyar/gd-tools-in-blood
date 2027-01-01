@@ -192,6 +192,16 @@ priv fn require_supported_godot(info: GodotInfo) fails { GodotError } {
 }
 
 /// True when `path` is a regular file (following symlinks) with an execute bit.
+/// Windows filesystems expose no POSIX execute bits, so executable-ness is
+/// decided by the standard executable extensions (matching Python's shutil.which
+/// on Windows). Called only when the native target is Windows.
+priv fn is_windows_executable_name(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    std.text.ends_with(lower.clone(), ".exe")
+        || std.text.ends_with(lower.clone(), ".cmd")
+        || std.text.ends_with(lower, ".bat")
+}
+
 priv fn is_executable_file(path: str) -> bool needs { std.sys.Fs } {
     let stat = try {
         std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
@@ -200,6 +210,9 @@ priv fn is_executable_file(path: str) -> bool needs { std.sys.Fs } {
     }
     if stat.kind != .File {
         return false
+    }
+    if std.os.target() is .Windows {
+        return is_windows_executable_name(path)
     }
     (stat.mode & 73) != 0
 }
@@ -211,15 +224,28 @@ priv fn find_executable_on_path(name: str) -> Option<str> needs { std.sys.Env, s
         if raw_path.len() == 0 {
             return .None
         }
-        let dirs = std.text.split(raw_path.clone(), ":")
+        let sep = if std.os.target() is .Windows { ";" } else { ":" }
+        let dirs = std.text.split(raw_path.clone(), sep)
         for i in 0..dirs.len() {
             let dir = dirs[i].clone()
             if dir.len() == 0 {
                 continue
             }
-            let candidate = std.path.join(dir, name)
-            if is_executable_file(candidate.clone()) {
-                return .Some(candidate)
+            let candidates: Vec<str> = if std.os.target() is .Windows {
+                [
+                    std.path.join(dir.clone(), name.clone()),
+                    std.path.join(dir.clone(), "${name}.exe"),
+                    std.path.join(dir.clone(), "${name}.cmd"),
+                    std.path.join(dir, "${name}.bat")
+                ]
+            } else {
+                [std.path.join(dir, name.clone())]
+            }
+            for j in 0..candidates.len() {
+                let candidate = candidates[j].clone()
+                if is_executable_file(candidate.clone()) {
+                    return .Some(candidate)
+                }
             }
         }
     }

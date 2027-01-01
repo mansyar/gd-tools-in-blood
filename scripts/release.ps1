@@ -176,8 +176,8 @@ function Check-Cli([string]$Binary, [string]$TmpDir, [string]$Label) {
         (Join-Path $fixture 'project.godot'),
         "config_version=5`n`n[application]`n`nconfig/name=`"ReleaseDoctorFixture`"",
         $utf8NoBom)
-    # The native doctor checks the execute bit of GODOT_BIN; Windows .cmd
-    # files do not qualify, so compile a small native stub with .NET csc.
+    # Compile a native Windows Godot stub with .NET csc so doctor exercises
+    # real GODOT_BIN resolution and version probing on Windows.
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { Die "missing .NET Framework compiler at $csc" }
     $stubSrc = Join-Path $fixture 'fake_godot.cs'
@@ -199,27 +199,14 @@ function Check-Cli([string]$Binary, [string]$TmpDir, [string]$Label) {
         $env:GODOT_BIN = $oldGodot
     }
     $doctorText = $doctor.Lines -join "`n"
-    if ($doctorText -notmatch 'checks passed') {
-        Die "${Label}doctor did not emit its checks summary (exit $($doctor.Code)): $doctorText"
+    if ($doctor.Code -ne 0) {
+        Die "${Label}doctor failed with exit $($doctor.Code): $doctorText"
+    }
+    if ($doctorText -notmatch '8/8 checks passed') {
+        Die "${Label}doctor did not report 8/8 checks passed: $doctorText"
     }
     $summary = @($doctor.Lines | Where-Object { $_ -match 'checks passed' } | Select-Object -Last 1)[0].Trim()
-    $bar = [string][char]0x2502
-    $cross = [string][char]0x2717
-    $failRegex = [regex]::Escape($bar) + '\s*' + [regex]::Escape($cross)
-    $failedRows = @($doctor.Lines | Where-Object { $_ -match $failRegex })
-    $unexpected = @($failedRows | Where-Object { $_ -notmatch 'Godot Binary|Godot Version' })
-    if ($unexpected.Count -gt 0) {
-        Die "${Label}doctor failed unexpected checks (exit $($doctor.Code)): $($unexpected -join ' | ')"
-    }
-    if ($doctor.Code -eq 0) {
-        Log "${Label}doctor: $summary"
-    } else {
-        # Windows limitation in blood/packages/gdtools/godot.blood:
-        # is_executable_file requires (stat.mode & 0o111) != 0, but Windows
-        # stat_follow_os reports 0o100644 for every file, so GODOT_BIN is
-        # always rejected. The other 6 project checks must still pass.
-        Log "${Label}doctor: $summary (exit 1; Windows Godot Binary/Version checks blocked by upstream POSIX execute-bit check)"
-    }
+    Log "${Label}doctor: $summary"
 }
 
 function Package-Windows([string]$Blood, [string]$TmpDir) {
