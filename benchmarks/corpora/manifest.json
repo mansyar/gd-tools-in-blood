@@ -1,0 +1,26 @@
+{
+  "corpora": {
+    "1000": {
+      "digest": "0bfa2eec14765f82f2fda70f38c4517d88805319ee2ef250c18cbfd48d6e372e",
+      "file_count": 1003,
+      "gd_file_count": 1001,
+      "generator_version": 1,
+      "root": "benchmarks/corpora/gd_1000",
+      "seed": 20270101,
+      "size": 1000
+    },
+    "200": {
+      "digest": "3c3cde1245ce4aeca4e7a2c5fab8533fdb35cbf45c0b724ae137ca5458669fa2",
+      "file_count": 203,
+      "gd_file_count": 201,
+      "generator_version": 1,
+      "root": "benchmarks/corpora/gd_200",
+      "seed": 20270101,
+      "size": 200
+    }
+  },
+  "generator": "gdtools_oracle.perf_eval",
+  "generator_version": 1,
+  "schema_version": "1.0",
+  "seed": 20270101
+}
