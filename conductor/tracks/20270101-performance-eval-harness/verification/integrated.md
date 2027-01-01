@@ -4,7 +4,7 @@
 - **Phase:** 4 — Documentation and integrated verification
 - **Date:** 2027-01-02
 - **Branch:** `chore/20270101-performance-eval-harness`
-- **Base / head commits:** base `322de8e`; head `615cdd4` (`docs(perf-eval): document methodology and Linux/Windows invocation` `664540b`; `test(perf-eval): align main() dispatch assertions with wired CLI` `615cdd4`; evidence files committed on top)
+- **Base / head commits:** base `322de8e`; head `e25321a` (squashed Phase 4 checkpoint covering `664540b` docs, `615cdd4` test alignment, and evidence files)
 - **Result:** verified
 - **Phase chain and checkpoints:**
   - Phase 1 (`Core CLI, metrics, and deterministic corpora`) — code `acba6a9`, state `a00654a`, evidence `verification/phase-1.md`
@@ -28,6 +28,14 @@ individually; every command exited `0`):
   processes; each finished with exit code `0` before the next layer started
   and before this report was written. No commands were started with background
   execution explicitly requested.
+- **Primary independent re-run:** the exact command above was re-run in full by
+  the primary agent on checkpoint `e25321a` (exit `0`): `blood check` ok,
+  advisory-only `blood lint`, `blood test` `501/501`, `gdtools.main` built;
+  `manifest --check` 487 files, `verify` 482 (`mismatches: []`), all six
+  comparators (`499`, `994`, `490`, `98`, `19`, `37`) and `addon-assets --check`
+  clean; `unittest discover -s compat/tests` `Ran 396 tests in 533.510s — OK
+  (skipped=26)` and live Godot 4.8 `Ran 396 tests in 698.038s — OK
+  (skipped=10)`; RM-13 disjointness `git diff --exit-code main -- ...` exit `0`.
 
 ## Commands
 
