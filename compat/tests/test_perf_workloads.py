@@ -456,7 +456,14 @@ class RunCaseTests(unittest.TestCase):
             self.assertEqual(code, 0)
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0], config)
-            self.assertEqual(json.loads(output.read_text()), result)
+            payload = json.loads(output.read_text())
+            self.assertEqual(
+                payload["schema_version"], result["schema_version"]
+            )
+            self.assertEqual(payload["cases"], result["cases"])
+            self.assertEqual(
+                payload["report"]["schema_version"], result["schema_version"]
+            )
 
 
 if __name__ == "__main__":

@@ -237,11 +237,17 @@ class CliParsingTests(unittest.TestCase):
             self.assertIn("compat/bootstrap.sh", str(raised.exception))
 
     def test_default_configuration_validates_on_this_host(self) -> None:
+        validate_runtime_paths(parse_args([]))
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            self.assertEqual(main([]), 0)
-        self.assertIn("configuration validated", stdout.getvalue())
-        self.assertEqual(main(["--quiet"]), 0)
+        result = {"schema_version": SCHEMA_VERSION, "cases": []}
+        with mock.patch(
+            "gdtools_oracle.perf_workloads.run_workloads",
+            return_value=result,
+        ):
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(main([]), 0)
+            self.assertIn("perf_eval: completed 0 case(s)", stdout.getvalue())
+            self.assertEqual(main(["--quiet"]), 0)
 
     def test_write_corpus_manifest_option(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
