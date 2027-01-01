@@ -1231,16 +1231,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                     % (size, entry["seed"], entry["digest"][:16])
                 )
         return 0
-    from gdtools_oracle import perf_workloads
+    from gdtools_oracle import perf_report, perf_workloads
 
     try:
         result = perf_workloads.run_workloads(config)
-    except PerfConfigError as exc:
+        timestamp = perf_report.utc_timestamp()
+        if config.json:
+            perf_report.write_json_report(
+                Path(config.json), result, timestamp=timestamp
+            )
+        if config.markdown:
+            perf_report.write_markdown_report(
+                Path(config.markdown), result, timestamp=timestamp
+            )
+    except (PerfConfigError, perf_report.PerfReportError) as exc:
         parser.print_usage(sys.stderr)
         print("error: %s" % exc, file=sys.stderr)
         return 2
-    if config.json:
-        write_json_atomic(Path(config.json), result)
     if not config.quiet:
         print(
             "perf_eval: completed %d case(s) (rss: %s)"
