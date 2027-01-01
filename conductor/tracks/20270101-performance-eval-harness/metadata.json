@@ -2,7 +2,7 @@
   "id": "20270101-performance-eval-harness",
   "title": "Add a reusable performance eval harness comparing the Blood binary against the Python oracle",
   "type": "chore",
-  "status": "new",
+  "status": "in_progress",
   "priority": "medium",
   "depends_on": [
     "20261223-shared-cli-contract",
