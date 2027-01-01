@@ -68,17 +68,20 @@
 - **Covers:** FR-9, NFR-3, NFR-4, AC-8, AC-9, AC-10
 - **Touches:** `compat/src/gdtools_oracle/perf_report.py`, `compat/tests/test_perf_report.py`, `benchmarks/results/`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --json benchmarks/results/linux-baseline.json --markdown benchmarks/results/linux-baseline.md && compat/.venv/bin/python -m unittest compat/tests/test_perf_report.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 17477b9
+- **Evidence:** conductor/tracks/20270101-performance-eval-harness/verification/phase-3.md
 
-- [ ] **P3.T1: Implement schema-versioned JSON reporter** — covers: FR-9, AC-8
-  - [ ] **P3.T1.1: Environment metadata (OS, CPU, Python/Blood version, binary hashes, timestamp) and per-case samples/aggregates**
-  - [ ] **P3.T1.2: Atomic write to `--json` path**
-- [ ] **P3.T2: Implement Markdown comparison reporter** — covers: FR-9, AC-8
-  - [ ] **P3.T2.1: Environment header and per-case median/p95 wall time, peak RSS, throughput, Blood/Python ratio table**
-  - [ ] **P3.T2.2: Explicit caveats for `null` RSS and cold/warm definitions**
-- [ ] **P3.T3: Wire reporters into main CLI entry point** — covers: FR-1, FR-9, AC-1, AC-8
-- [ ] **P3.T4: Add reporter unit tests on a fixed JSON fixture** — covers: FR-9, NFR-4, AC-8
-- [ ] **P3.T5: Generate and commit Linux baseline snapshot** — covers: FR-9, NFR-3, AC-8, AC-9
+- [x] **P3.T1: Implement schema-versioned JSON reporter** — covers: FR-9, AC-8
+  - [x] **P3.T1.1: Environment metadata (OS, CPU, Python/Blood version, binary hashes, timestamp) and per-case samples/aggregates**
+  - [x] **P3.T1.2: Atomic write to `--json` path**
+- [x] **P3.T2: Implement Markdown comparison reporter** — covers: FR-9, AC-8
+  - [x] **P3.T2.1: Environment header and per-case median/p95 wall time, peak RSS, throughput, Blood/Python ratio table**
+  - [x] **P3.T2.2: Explicit caveats for `null` RSS and cold/warm definitions**
+- [x] **P3.T3: Wire reporters into main CLI entry point** — covers: FR-1, FR-9, AC-1, AC-8
+- [x] **P3.T4: Add reporter unit tests on a fixed JSON fixture** — covers: FR-9, NFR-4, AC-8
+- [x] **P3.T5: Generate and commit Linux baseline snapshot** — covers: FR-9, NFR-3, AC-8, AC-9
 
 ## Phase 4: Documentation and integrated verification
 

@@ -10,7 +10,7 @@
     "20270101-native-watch-and-check-workflow"
   ],
   "created_at": "2027-01-01T19:28:44Z",
-  "updated_at": "2027-01-01T20:23:00Z",
+  "updated_at": "2027-01-01T20:48:36Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "chore/20270101-performance-eval-harness",
@@ -18,11 +18,11 @@
   "base_sha": "c852c16b6203a8fb281cce77401516eac8464347",
   "progress": {
     "phases_total": 4,
-    "phases_verified": 2,
+    "phases_verified": 3,
     "tasks_total": 42,
-    "tasks_done": 28
+    "tasks_done": 37
   },
-  "last_checkpoint": "265b81e0b8191104c4dd5ad733897f114a01914a",
+  "last_checkpoint": "17477b994dfe082a9a02d11e57619ee5b4c28437",
   "review_verdict": null,
   "review_rounds": 0,
   "doc_sync": "pending",

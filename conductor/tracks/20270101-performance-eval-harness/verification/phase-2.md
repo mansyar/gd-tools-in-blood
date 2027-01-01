@@ -46,3 +46,10 @@ Covers FR-2, FR-3, FR-4, FR-6, NFR-2, NFR-3, NFR-6, AC-2, AC-3, AC-4, AC-6; AC-1
 - `coverage` is bound to the pinned fixture `compat/fixtures/coverage/projects/basic` with `coverage report --report-format json` (consuming the planner's `plan.json`/`coverage.json`), because `coverage run` on a fresh generated corpus lacks `_GDTCoverage` autoload/main scene and exits 2 on both implementations.
 - `test` and `check` stage pinned `gd-tools-test` and `gd-tools-coverage` addon `.gd` files plus `_version.txt = "1.0.0\n"` into the identical per-case input copy for both implementations to reach exit-code parity.
 - `blood lint` prints pre-existing advisory diagnostics for `blood/` sources and exits 0; no Blood sources were changed in Phase 2.
+
+## Primary verification
+
+- **Command:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle.perf_eval --workloads parse,lint --samples 2 --warmup 0 --modes cold --json /tmp/opencode/perf-smoke.json && compat/.venv/bin/python -m unittest compat/tests/test_perf_workloads.py && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify`
+- **Exit code:** 0
+- **Result:** verified — `ok: check`; advisory-only `blood lint`; `ok listed=0 picked=501 executed=225 passed=501 failed=0 skipped=0 refused=0 cached=276`; `ok: built gdtools.main -> .blood/bin/gdtools`; `perf_eval: completed 2 case(s) (rss: time_rss)`; `Ran 19 tests ... OK`; `manifest --check` `status: ok` (487 files); `verify` checked 482 with `mismatches: []`.
+- **Deterministic guard:** `phase_guard.py --phase 2 --phase-base 102c7d0 --reported-commits d714946,da80bf5,3844fb5` returned `ok: true`, `outside_touches: ["compat/src/gdtools_oracle/perf_eval.py"]` (recorded deviation, within touch boundary), `can_squash: true`.
