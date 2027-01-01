@@ -4,10 +4,10 @@
 - Phase: 4 (Covers FR-6, NFR-4, NFR-6, AC-6)
 - Date: 2027-01-02
 - Branch: `chore/20270101-first-release-parity-sweep-and-packaging`
-- Phase base: `4da661e` (pinned Blood `0.0.23` after user-directed upgrade in `c93afa6`)
+- Phase base: `eeaef7c` (fix-round: Windows `doctor` Godot executable detection + `8/8` enforcement; pinned Blood `0.0.23` after user-directed upgrade in `c93afa6` / `4da661e`)
 - Environment: linked `MSI` Windows x86_64 host, native PowerShell 5.1
 - Toolchain: official Blood `0.0.23` (`blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)`), from SHA256-verified `blood-0.0.23-windows-x86_64.zip` (official release SHA256 `5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc`)
-- Result: **verified** (with documented upstream Windows `doctor` Godot-resolution limitation; see Deviations)
+- Result: **verified**
 
 ## Historical toolchain note
 
@@ -22,13 +22,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platfor
 - Exit code: `0`
 - Blood version: `blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)` (contains pinned `0.0.23`)
 - `--smoke`: `gdtools-dev-smoke-ok` (single line, exact match; repeated on extracted archive binary)
-- CLI checks (built and extracted binaries): `--help` exit 0 and hidden `--smoke` absent; `--version` prints `gd-tools 0.1.0`; `version` prints the component versions table; `doctor --help` exit 0; `doctor` emits `6/8 checks passed` in a healthy project fixture (see Deviations)
+- CLI checks (built and extracted binaries): `--help` exit 0 and hidden `--smoke` absent; `--version` prints `gd-tools 0.1.0`; `version` prints the component versions table; `doctor --help` exit 0; `doctor` emits `8/8 checks passed` (exit 0) in a healthy project fixture with a native Windows Godot stub
 
 Supporting checks:
 
 | Command | Exit | Result |
 | --- | --- | --- |
-| `& 'D:\Projects\bloodshot\target\win\bin\blood.exe' --version` | 0 | `blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)` |
+| `& 'C:\Users\Ansyar\.t3\scratch\gd-tools-in-blood-phase4\.release\toolchain\blood-0.0.23-windows-x86_64\bin\blood.exe' --version` | 0 | `blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)` |
 | `(cd blood && <blood-0.0.23> pkg fetch)` | 0 | `pkg: 4 verified dependencies` (`walk`, `watch`) |
 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform linux` | 1 | `[release] ERROR: unsupported platform: linux (expected: windows)` |
 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1` | 1 | `[release] ERROR: usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows` |
@@ -48,7 +48,7 @@ Supporting checks:
 [release] --help: ok (hidden --smoke absent)
 [release] version / --version: ok
 [release] doctor --help: ok
-[release] doctor: 6/8 checks passed (exit 1; Windows Godot Binary/Version checks blocked by upstream POSIX execute-bit check)
+[release] doctor: 8/8 checks passed
 [release] distribution SHA256SUMS:
 [release] gdtools.exe : OK
 [release] LICENSE : OK
@@ -70,12 +70,12 @@ Supporting checks:
 [release] extracted --help: ok (hidden --smoke absent)
 [release] extracted version / --version: ok
 [release] extracted doctor --help: ok
-[release] extracted doctor: 6/8 checks passed (exit 1; Windows Godot Binary/Version checks blocked by upstream POSIX execute-bit check)
+[release] extracted doctor: 8/8 checks passed
 [release] distribution: C:\Users\Ansyar\.t3\scratch\gd-tools-in-blood-phase4\.release\windows\gdtools-0.1.0-windows-x86_64
 [release] archive: C:\Users\Ansyar\.t3\scratch\gd-tools-in-blood-phase4\.release\windows\gdtools-0.1.0-windows-x86_64.zip
 [release] checksums: C:\Users\Ansyar\.t3\scratch\gd-tools-in-blood-phase4\.release\windows\SHA256SUMS
-[release] archive sha256: 147888740635a08da5e9952f131becd866a108ac54ec50dc0452ab6d3f5f9e58
-[release] binary sha256: b5df07e45d7cfd54b6f12eab2c3966f13c559e3d0838ea70cdaa78145b33beff
+[release] archive sha256: 2b7c59839c3eaaa06001febed48d9fed68de278b51fd7199ea1087bf83e2e497
+[release] binary sha256: c7706a908c17a3dbad022471be30be0795522d1717a992b6e5bbc07276173d05
 [release] windows release verification passed
 ```
 
@@ -86,7 +86,7 @@ All artifacts live under the gitignored `.release/windows/` directory:
 ```text
 .release/windows/
 ├── SHA256SUMS                                         # 638 bytes; archive + all dist files
-├── gdtools-0.1.0-windows-x86_64.zip                   # 2,395,835 bytes; 5 entries with forward-slash paths
+├── gdtools-0.1.0-windows-x86_64.zip                   # 2,397,130 bytes; 5 entries with forward-slash paths
 └── gdtools-0.1.0-windows-x86_64/
     ├── gdtools.exe                                    # 5,297,152 bytes; Blood --release binary
     ├── LICENSE                                        # 1,064 bytes; root MIT License
@@ -103,25 +103,25 @@ The archive was extracted into a clean temporary directory and every extracted f
 ### SHA256SUMS — `.release/windows/SHA256SUMS`
 
 ```text
-147888740635a08da5e9952f131becd866a108ac54ec50dc0452ab6d3f5f9e58  gdtools-0.1.0-windows-x86_64.zip
-b5df07e45d7cfd54b6f12eab2c3966f13c559e3d0838ea70cdaa78145b33beff  gdtools-0.1.0-windows-x86_64/gdtools.exe
+2b7c59839c3eaaa06001febed48d9fed68de278b51fd7199ea1087bf83e2e497  gdtools-0.1.0-windows-x86_64.zip
+c7706a908c17a3dbad022471be30be0795522d1717a992b6e5bbc07276173d05  gdtools-0.1.0-windows-x86_64/gdtools.exe
 b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021  gdtools-0.1.0-windows-x86_64/LICENSE
 ccf07c764550424473617b4009c36d27f333ad0efef9471e7283795b93ab8c01  gdtools-0.1.0-windows-x86_64/THIRD-PARTY-NOTICES.md
 54aa82153fbc2e8b9449127d66be70836e3270a87ac0d053bd303807fad0e2ba  gdtools-0.1.0-windows-x86_64/README.md
-6d3ee8ead399bbf7657828f696d32ce306d8a72a636427a0c116ddc006e415f4  gdtools-0.1.0-windows-x86_64/SHA256SUMS
+c54636038d3a817d65f531398ec994f27995cfa00656e82645d9855c73e2a836  gdtools-0.1.0-windows-x86_64/SHA256SUMS
 ```
 
 ### SHA256SUMS — `.release/windows/gdtools-0.1.0-windows-x86_64/SHA256SUMS` (bundled in archive)
 
 ```text
-b5df07e45d7cfd54b6f12eab2c3966f13c559e3d0838ea70cdaa78145b33beff  gdtools.exe
+c7706a908c17a3dbad022471be30be0795522d1717a992b6e5bbc07276173d05  gdtools.exe
 b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021  LICENSE
 ccf07c764550424473617b4009c36d27f333ad0efef9471e7283795b93ab8c01  THIRD-PARTY-NOTICES.md
 54aa82153fbc2e8b9449127d66be70836e3270a87ac0d053bd303807fad0e2ba  README.md
 ```
 
-- Archive SHA256: `147888740635a08da5e9952f131becd866a108ac54ec50dc0452ab6d3f5f9e58`
-- Binary SHA256: `b5df07e45d7cfd54b6f12eab2c3966f13c559e3d0838ea70cdaa78145b33beff`
+- Archive SHA256: `2b7c59839c3eaaa06001febed48d9fed68de278b51fd7199ea1087bf83e2e497`
+- Binary SHA256: `c7706a908c17a3dbad022471be30be0795522d1717a992b6e5bbc07276173d05`
 - `SHA256SUMS` files use lowercase hex, two spaces, LF endings, no BOM; `sha256sum -c SHA256SUMS` exits 0 in both `.release/windows/` and the distribution directory.
 
 ## Notice bundling verification
@@ -134,6 +134,6 @@ The bundled `LICENSE` and `THIRD-PARTY-NOTICES.md` are byte-identical to the rep
 ## Deviations and notes
 
 1. **Blood binary selection:** MSI default PATH contains Blood `0.0.26`, which rejects the pinned `0.0.23` lock. A source-built `blood 0.0.23` at `D:\Projects\bloodshot\target\win\bin\blood.exe` passed `--version` and `pkg fetch` but failed `blood check`/`build` because it lacks the 0.0.23 std store. The script therefore downloads the official `blood-0.0.23-windows-x86_64.zip` into gitignored `.release/toolchain/`, verifies it against the release's `SHA256SUMS.txt`, extracts it, and prefers that binary (while also accepting an explicit `-BloodExe` / `$env:BLOOD_EXE` or PATH binary that passes both `--version` pin and `blood check`). No file outside Phase 4 Touches was modified.
-2. **Upstream Windows `doctor` Godot probe limitation:** In the healthy fixture, `doctor` passes all 6 non-Godot checks (`Native Test Addon`, `Legacy GUT`, `Coverage Addon`, `Editor Plugin`, `gd-tools.toml`, `Autoload`) and reports `6/8 checks passed`, exiting `1`. The two `Godot Binary` / `Godot Version` checks fail with `Godot binary not found` even when `GODOT_BIN` points to a compiled native stub `.exe` returning `4.8.0` for `--version`. Root cause confirmed with a Blood probe: `std.sys.Fs.stat_follow_os` on Windows reports `mode=33188` (`0o100644`, no POSIX execute bits) for every file, while `blood/packages/gdtools/godot.blood:195` `is_executable_file` requires `(stat.mode & 73) != 0` (`0o111`). Fixing this requires an upstream change in `godot.blood`, which is outside Phase 4 Touches. `scripts/release.ps1` explicitly checks that no other doctor check fails and logs this known limitation instead of claiming `8/8`.
-3. **Stub Godot compilation:** Unlike Linux's shell `fake_godot`, Windows requires a native `.exe` because Blood's `stat_follow_os` reports no execute bits for `.cmd` files; the script compiles a tiny C# stub with the built-in .NET Framework `csc.exe` into the temporary fixture.
+2. **Windows `doctor` fix-round (`eeaef7c`):** The prior `6/8` (exit 1) limitation was resolved in `blood/packages/gdtools/godot.blood`: `is_executable_file` now recognizes Windows `.exe`/`.cmd`/`.bat` executables and `find_executable_on_path` splits `PATH` on `;` (matching Python `shutil.which`), with a Linux unit test added in `godot_tests.blood`. `scripts/release.ps1` now requires `doctor` exit 0 and `8/8 checks passed` for both the built and extracted binaries; this native Windows run confirms `8/8 checks passed` (exit 0) for both. No deviations remain for Phase 4.
+3. **Stub Godot compilation:** The script compiles a tiny C# stub `.exe` with the built-in .NET Framework `csc.exe` into the temporary fixture so `doctor` exercises real `GODOT_BIN` resolution and version probing (`4.8.0`) on Windows without requiring a Godot installation.
 4. **Two `SHA256SUMS` files by design:** distribution `SHA256SUMS` covers the 4 bundled files; release-root `SHA256SUMS` covers the `.zip` plus all distribution files including the bundled `SHA256SUMS`, avoiding archive self-reference.
