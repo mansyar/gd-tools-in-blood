@@ -90,10 +90,13 @@
 - **Covers:** FR-10, NFR-1, NFR-2, NFR-3, NFR-4, AC-9, AC-10, AC-11
 - **Touches:** `docs/performance-eval.md`, `verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- README.md conductor/roadmap.md docs/cli-contract.md scripts/release.sh scripts/release.ps1 .github/workflows/release.yml .gitignore compat/goldens gd-tools compat/src/gdtools_oracle/cli.py`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e25321a
+- **Evidence:** conductor/tracks/20270101-performance-eval-harness/verification/phase-4.md
 
-- [ ] **P4.T1: Write `docs/performance-eval.md`** — covers: FR-10, AC-9, AC-11
-  - [ ] **P4.T1.1: Prerequisites, Linux and Windows/MSI commands, `--binary` usage**
-  - [ ] **P4.T1.2: Workload argv table, cold/warm methodology, metric definitions, caveats, and optional `blood profile` follow-up**
-- [ ] **P4.T2: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, NFR-4, AC-10
-- [ ] **P4.T3: Audit disjointness against in-flight RM-13** — covers: NFR-2, NFR-3, AC-9, AC-10
+- [x] **P4.T1: Write `docs/performance-eval.md`** — covers: FR-10, AC-9, AC-11
+  - [x] **P4.T1.1: Prerequisites, Linux and Windows/MSI commands, `--binary` usage**
+  - [x] **P4.T1.2: Workload argv table, cold/warm methodology, metric definitions, caveats, and optional `blood profile` follow-up**
+- [x] **P4.T2: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, NFR-4, AC-10
+- [x] **P4.T3: Audit disjointness against in-flight RM-13** — covers: NFR-2, NFR-3, AC-9, AC-10
