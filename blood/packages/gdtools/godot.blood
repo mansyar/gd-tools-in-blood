@@ -225,24 +225,19 @@ priv fn find_executable_on_path(name: str) -> Option<str> needs { std.sys.Env, s
             return .None
         }
         let sep = if std.os.target() is .Windows { ";" } else { ":" }
+        let suffixes: Vec<str> = if std.os.target() is .Windows {
+            [name.clone(), "${name}.exe", "${name}.cmd", "${name}.bat"]
+        } else {
+            [name.clone()]
+        }
         let dirs = std.text.split(raw_path.clone(), sep)
         for i in 0..dirs.len() {
-            let dir = dirs[i].clone()
+            let dir = dirs[i]
             if dir.len() == 0 {
                 continue
             }
-            let candidates: Vec<str> = if std.os.target() is .Windows {
-                [
-                    std.path.join(dir.clone(), name.clone()),
-                    std.path.join(dir.clone(), "${name}.exe"),
-                    std.path.join(dir.clone(), "${name}.cmd"),
-                    std.path.join(dir, "${name}.bat")
-                ]
-            } else {
-                [std.path.join(dir, name.clone())]
-            }
-            for j in 0..candidates.len() {
-                let candidate = candidates[j].clone()
+            for j in 0..suffixes.len() {
+                let candidate = std.path.join(dir, suffixes[j])
                 if is_executable_file(candidate.clone()) {
                     return .Some(candidate)
                 }
