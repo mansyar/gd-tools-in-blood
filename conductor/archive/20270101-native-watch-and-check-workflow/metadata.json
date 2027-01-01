@@ -2,7 +2,7 @@
   "id": "20270101-native-watch-and-check-workflow",
   "title": "Implement native watch mode and combined check workflow (RM-11)",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "high",
   "depends_on": [
     "20261223-shared-cli-contract",
@@ -13,7 +13,7 @@
     "20261229-shared-cli-repr-and-discovery-parity"
   ],
   "created_at": "2026-12-31T21:28:36Z",
-  "updated_at": "2026-12-31T21:28:36Z",
+  "updated_at": "2027-01-01T01:10:00Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "feat/20270101-native-watch-and-check-workflow",
@@ -29,10 +29,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "none",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/18",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2027-01-01T01:10:00Z",
+  "archive_path": "conductor/archive/20270101-native-watch-and-check-workflow"
 }
