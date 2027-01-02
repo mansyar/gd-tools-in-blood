@@ -1,0 +1,208 @@
+namespace gdtools;
+
+// Blood unit tests for `.gutconfig.json` inventory/classification, TOML update
+// planning, and Rich-compatible ANSI migration report rendering (FR-5, FR-6,
+// FR-7, AC-4, AC-5, AC-6, AC-13). Exact expected bytes are captured from the
+// pinned Python oracle (`gd_tools.migration.*`).
+
+/// Assert the exact ordered `(key, handling, target, note)` inventory.
+test "migrate_gutconfig inventory preserves upstream order handling targets and notes" {
+    let options = gutconfig_options()
+    std.test.assert_eq("inventory count", options.len(), 8u64)
+    let expected: Vec<(str, str, str, str)> = [
+        ("dirs", "translate", "test.test_dirs", "Test directories become test.test_dirs in gd-tools.toml."),
+        ("prefix", "translate", "test.prefix", "Test file prefix becomes test.prefix in gd-tools.toml."),
+        ("suffix", "translate", "test.suffix", "Test file suffix becomes test.suffix in gd-tools.toml."),
+        ("junit_xml_file", "translate", "--junit-xml", "Pass the path to 'gd-tools test --junit-xml'; there is no gd-tools.toml key for it."),
+        ("include_subdirs", "no-op", "", "gd-tools test discovery always scans test directories recursively."),
+        ("should_exit", "no-op", "", "gd-tools always exits when the run finishes."),
+        ("pre_run_script", "drop", "", "Coverage hook scripts are replaced by the native coverage autoload installed by 'gd-tools init --coverage'."),
+        ("post_run_script", "drop", "", "Coverage hook scripts are replaced by the native coverage autoload installed by 'gd-tools init --coverage'."),
+    ]
+    let i: u64 = 0
+    while i < expected.len() {
+        let (key, handling, target, note) = expected[i]
+        std.test.assert_eq("key ${i}", options[i].key, key)
+        std.test.assert_eq("handling ${key}", options[i].handling, handling)
+        let actual_target = match options[i].target {
+            .Some(t) => t,
+            .None => "",
+        }
+        std.test.assert_eq("target ${key}", actual_target, target)
+        std.test.assert_eq("note ${key}", options[i].note, note)
+        match gutconfig_option_for(key) {
+            .Some(found) => std.test.assert_eq("lookup note ${key}", found.note, note),
+            .None => std.test.assert_eq("lookup found ${key}", 0u64, 1u64),
+        }
+        i += 1u64
+    }
+    assert (gutconfig_option_for("nonexistent") is .None)
+}
+
+/// Assert classification buckets preserve input order with unknown keys last.
+test "migrate_gutconfig classifies keys in JSON order with unknown keys last" {
+    let obj = std.json.Value.parse("{\"log_level\": 1, \"post_run_script\": \"res://post.gd\", \"pre_run_script\": \"res://pre.gd\", \"should_exit\": true, \"include_subdirs\": true, \"junit_xml_file\": \".gd-tools/results.xml\", \"suffix\": \".gd\", \"prefix\": \"test_\", \"dirs\": [\"res://test/\"]}") ?? std.json.Value.Null
+    let translation = translate_gutconfig(obj)
+    let mapped: Vec<(str, str)> = [
+        ("junit_xml_file", "--junit-xml"),
+        ("suffix", "test.suffix"),
+        ("prefix", "test.prefix"),
+        ("dirs", "test.test_dirs"),
+    ]
+    std.test.assert_eq("mapped count", translation.mapped.len(), mapped.len())
+    let i: u64 = 0
+    while i < mapped.len() {
+        std.test.assert_eq("mapped key ${i}", translation.mapped[i].0, mapped[i].0)
+        std.test.assert_eq("mapped target ${i}", translation.mapped[i].1, mapped[i].1)
+        i += 1u64
+    }
+    std.test.assert_eq("noop", std.text.join(translation.noop, ","), "should_exit,include_subdirs")
+    std.test.assert_eq("dropped", std.text.join(translation.dropped, ","), "post_run_script,pre_run_script")
+    std.test.assert_eq("unknown", std.text.join(translation.unknown, ","), "log_level")
+}
+
+/// Confirm dir normalization strips one `res://` prefix and all trailing slashes.
+test "migrate_translate normalizes GUT directory values" {
+    std.test.assert_eq("strip one prefix and slash", normalize_gut_dir("res://test/"), "test")
+    std.test.assert_eq("strip all trailing slashes", normalize_gut_dir("res://test///"), "test")
+    std.test.assert_eq("relative dir", normalize_gut_dir("test/"), "test")
+    std.test.assert_eq("prefix only", normalize_gut_dir("res://"), "")
+    std.test.assert_eq("nested dir", normalize_gut_dir("res://test/sub//"), "test/sub")
+    std.test.assert_eq("no prefix", normalize_gut_dir("res/res://test/"), "res/res://test")
+}
+
+/// Verify existing `[test]` keys are never clobbered and are reported skipped.
+test "migrate_translate preserves existing gd-tools.toml values and reports skipped" {
+    let obj = std.json.Value.parse("{\"log_level\": 1, \"post_run_script\": \"res://post.gd\", \"pre_run_script\": \"res://pre.gd\", \"should_exit\": true, \"include_subdirs\": true, \"junit_xml_file\": \".gd-tools/results.xml\", \"suffix\": \".gd\", \"prefix\": \"test_\", \"dirs\": [\"res://test/\", \"res://custom\"]}") ?? std.json.Value.Null
+    let existing = toml.parse("[test]\ntest_dirs = [\"res://existing/\"]\n") ?? toml.Value.Table { entries: [] }
+    let update = build_config_update(obj, existing)
+    std.test.assert_eq("test_values count", update.test_values.len(), 2u64)
+    std.test.assert_eq("first test key", update.test_values[0].key, "suffix")
+    std.test.assert_eq("second test key", update.test_values[1].key, "prefix")
+    std.test.assert_eq("cli_flags count", update.cli_flags.len(), 1u64)
+    std.test.assert_eq("cli flag name", update.cli_flags[0].0, "--junit-xml")
+    std.test.assert_eq("cli flag value", update.cli_flags[0].1, ".gd-tools/results.xml")
+    std.test.assert_eq("skipped count", update.skipped.len(), 1u64)
+    std.test.assert_eq("skipped gut key", update.skipped[0].0, "dirs")
+    std.test.assert_eq("skipped target", update.skipped[0].1, "test.test_dirs")
+    std.test.assert_eq("untouched", std.text.join(update.untouched_keys, ","), "log_level,post_run_script,pre_run_script,should_exit,include_subdirs")
+}
+
+/// Verify translation normalizes dirs when no `[test]` values exist yet.
+test "migrate_translate produces normalized test_dirs and untouched keys without existing config" {
+    let obj = std.json.Value.parse("{\"dirs\": [\"res://test/\", \"res://custom//\"], \"prefix\": \"test_\", \"suffix\": \".gd\", \"junit_xml_file\": \".gd-tools/results.xml\", \"should_exit\": true}") ?? std.json.Value.Null
+    let existing = toml.Value.Table { entries: [] }
+    let update = build_config_update(obj, existing)
+    std.test.assert_eq("test_values count", update.test_values.len(), 3u64)
+    std.test.assert_eq("test_dirs key", update.test_values[0].key, "test_dirs")
+    let dirs = match update.test_values[0].value {
+        toml.Value.Array { items } => items,
+        _ => [],
+    }
+    std.test.assert_eq("dir count", dirs.len(), 2u64)
+    let first = match dirs[0] {
+        toml.Value.Str { v } => v,
+        _ => "",
+    }
+    let second = match dirs[1] {
+        toml.Value.Str { v } => v,
+        _ => "",
+    }
+    std.test.assert_eq("first dir", first, "test")
+    std.test.assert_eq("second dir", second, "custom")
+    std.test.assert_eq("skipped count", update.skipped.len(), 0u64)
+    std.test.assert_eq("untouched", std.text.join(update.untouched_keys, ","), "should_exit")
+}
+
+/// Verify non-list `dirs` is treated as untouched rather than iterated per character.
+test "migrate_translate leaves malformed dirs untouched" {
+    let obj = std.json.Value.parse("{\"dirs\": \"res://test/\", \"prefix\": \"test_\"}") ?? std.json.Value.Null
+    let update = build_config_update(obj, toml.Value.Table { entries: [] })
+    std.test.assert_eq("test_values count", update.test_values.len(), 1u64)
+    std.test.assert_eq("only prefix", update.test_values[0].key, "prefix")
+    std.test.assert_eq("untouched", std.text.join(update.untouched_keys, ","), "dirs")
+}
+
+/// Assert byte-exact ANSI migration report with width-100 wrapping.
+test "migrate_report renders exact upstream ANSI report with config and proposed diff" {
+    let suite = SuiteReport {
+        path: "res://test/legacy_test.gd",
+        test_count: 3u64,
+        unsupported: [
+            ConstructHit { name: "double", line: 4u64 },
+            ConstructHit { name: "stub", line: 5u64 },
+        ],
+        aliases: [ConstructHit { name: "assert_in", line: 7u64 }],
+    }
+    let clean = SuiteReport {
+        path: "res://test/clean_test.gd",
+        test_count: 2u64,
+        unsupported: [],
+        aliases: [ConstructHit { name: "pending_test", line: 12u64 }],
+    }
+    let report = MigrationReport {
+        suites: [suite, clean],
+        gutconfig_path: .Some("res://.gutconfig.json"),
+    }
+    let obj = std.json.Value.parse("{\"log_level\": 1, \"post_run_script\": \"res://post.gd\", \"pre_run_script\": \"res://pre.gd\", \"should_exit\": true, \"include_subdirs\": true, \"junit_xml_file\": \".gd-tools/results.xml\", \"suffix\": \".gd\", \"prefix\": \"test_\", \"dirs\": [\"res://test/\"]}") ?? std.json.Value.Null
+    let translation = translate_gutconfig(obj)
+    let diffs: Vec<(str, str)> = [
+        ("res://test/legacy_test.gd", "--- a\n+++ b\n"),
+        ("res://test/clean_test.gd", "--- res://test/clean_test.gd\n+++ res://test/clean_test.gd\n@@ -1 +1 @@\n-extends GutTest\n+extends GdToolsTest\n"),
+    ]
+    let expected = "\x1b[36mMigration Report\x1b[0m\n\n\x1b[31m[FAIL] res://test/legacy_test.gd (3 tests)\x1b[0m\n    Unsupported constructs (the native runtime cannot run these):\n      line 4: double\n      line 5: stub\n    Legacy aliases (rename during migration):\n      line 7: assert_in\n\n\x1b[32m[OK] res://test/clean_test.gd (2 tests, no unsupported constructs)\x1b[0m\n    Legacy aliases (rename during migration):\n      line 12: pending_test\n\nSummary: 1 suite needs migration, 1 suite is ready\n\n\x1b[36mProposed rewrites (--apply):\x1b[0m\n\n--- res://test/clean_test.gd\n+++ res://test/clean_test.gd\n@@ -1 +1 @@\n-extends GutTest\n+extends GdToolsTest\n\n\n.gutconfig.json (res://.gutconfig.json):\n   junit_xml_file -> --junit-xml - Pass the path to 'gd-tools test --junit-xml'; there is no \ngd-tools.toml key for it.\n   suffix -> test.suffix - Test file suffix becomes test.suffix in gd-tools.toml.\n   prefix -> test.prefix - Test file prefix becomes test.prefix in gd-tools.toml.\n   dirs -> test.test_dirs - Test directories become test.test_dirs in gd-tools.toml.\n   should_exit (handled automatically)\n   include_subdirs (handled automatically)\n   post_run_script (no equivalent, file preserved) - Coverage hook scripts are replaced by the \nnative coverage autoload installed by 'gd-tools init --coverage'.\n   pre_run_script (no equivalent, file preserved) - Coverage hook scripts are replaced by the native\ncoverage autoload installed by 'gd-tools init --coverage'.\n   log_level (not in the migration inventory)\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n"
+    let rendered = render_migration_report(report, translation, diffs)
+    std.test.assert_eq("exact ANSI report", rendered, expected)
+    std.test.assert_eq("deterministic repeat", render_migration_report(report, translation, diffs), expected)
+}
+
+/// Assert empty-report, singular summary, and styled word-wrapping bytes.
+test "migrate_report renders empty suites singular summary and width-100 wrapping" {
+    let empty_translation = ConfigTranslation { mapped: [], noop: [], dropped: [], unknown: [] }
+    let empty = render_migration_report(
+        MigrationReport { suites: [], gutconfig_path: .None },
+        empty_translation,
+        [],
+    )
+    std.test.assert_eq("empty report", empty, "\x1b[36mMigration Report\x1b[0m\n\nNo GUT suites found\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n")
+    let single = render_migration_report(
+        MigrationReport {
+            suites: [SuiteReport { path: "res://test/a.gd", test_count: 1u64, unsupported: [], aliases: [] }],
+            gutconfig_path: .None,
+        },
+        empty_translation,
+        [],
+    )
+    std.test.assert_eq("singular summary", single, "\x1b[36mMigration Report\x1b[0m\n\n\x1b[32m[OK] res://test/a.gd (1 tests, no unsupported constructs)\x1b[0m\nSummary: 0 suites need migration, 1 suite is ready\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n")
+    let long_path = "res://${std.text.repeat("a", 110u64)}/test_x.gd"
+    let long = render_migration_report(
+        MigrationReport {
+            suites: [SuiteReport {
+                path: long_path,
+                test_count: 2u64,
+                unsupported: [ConstructHit { name: "double", line: 4u64 }],
+                aliases: [],
+            }],
+            gutconfig_path: .None,
+        },
+        empty_translation,
+        [],
+    )
+    let expected_long = "\x1b[36mMigration Report\x1b[0m\n\n\x1b[31m[FAIL] \x1b[0m\n\x1b[31mres://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x1b[0m\n\x1b[31maaaaaaaaaaaaaaaa/test_x.gd (2 tests)\x1b[0m\n    Unsupported constructs (the native runtime cannot run these):\n      line 4: double\n\nSummary: 1 suite needs migration, 0 suites are ready\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n"
+    std.test.assert_eq("long styled line wrap", long, expected_long)
+    let long_word = render_migration_report(
+        MigrationReport {
+            suites: [SuiteReport {
+                path: "res://test/${std.text.repeat("b", 120u64)}.gd",
+                test_count: 1u64,
+                unsupported: [],
+                aliases: [],
+            }],
+            gutconfig_path: .None,
+        },
+        empty_translation,
+        [],
+    )
+    let expected_word = "\x1b[36mMigration Report\x1b[0m\n\n\x1b[32m[OK] \x1b[0m\n\x1b[32mres://test/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\x1b[0m\n\x1b[32mbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.gd (1 tests, no unsupported constructs)\x1b[0m\nSummary: 0 suites need migration, 1 suite is ready\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n"
+    std.test.assert_eq("long word fold", long_word, expected_word)
+}
