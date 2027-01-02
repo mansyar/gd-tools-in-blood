@@ -1,0 +1,343 @@
+namespace gdtools;
+
+// Static analysis of legacy GUT suites for migration reporting (FR-2, FR-3).
+//
+// The catalog and call-site matching mirror upstream
+// `gd_tools.native_test.bridge_scan.find_unsupported_constructs` and
+// `gd_tools.migration.scan.scan_source` so the migration report agrees with
+// the Python compatibility oracle on construct names and line numbers.
+
+/// Canonical `res://` location of a root `.gutconfig.json`.
+pub const GUTCONFIG_RES_PATH: str = "res://.gutconfig.json";
+
+/// One unsupported-construct or bridge-alias call site in a suite source.
+pub struct ConstructHit {
+    pub name: str,
+    pub line: u64,
+}
+
+/// Scan findings for one suite source, each list ordered by source line.
+pub struct SuiteFindings {
+    pub unsupported: Vec<ConstructHit>,
+    pub aliases: Vec<ConstructHit>,
+}
+
+/// Migration status of one discovered legacy GUT suite.
+pub struct SuiteReport {
+    pub path: str,
+    pub test_count: u64,
+    pub unsupported: Vec<ConstructHit>,
+    pub aliases: Vec<ConstructHit>,
+}
+
+/// Full migration status of a project's test suites.
+pub struct MigrationReport {
+    pub suites: Vec<SuiteReport>,
+    pub gutconfig_path: Option<str>,
+}
+
+/// A suite listed for migration could not be read on disk.
+pub struct MigrationScanError {
+    pub message: str,
+}
+
+/// Constructs the native test runtime cannot run, longest names first.
+///
+/// This is upstream's `sorted((...), key=len, reverse=True)` order: longest
+/// names first so regex alternation captures full construct names such as
+/// `assert_property_with_backing_variable` rather than `assert_property`.
+priv fn unsupported_names() -> Vec<str> {
+    [
+        "pause_before_teardown",
+        "assert_engine_error",
+        "assert_accessors",
+        "assert_property",
+        "assert_exports",
+        "assert_setget",
+        "assert_freed",
+        "assert_push_",
+    ]
+}
+
+/// Bridge-only aliases: constructs the native base class already provides.
+priv fn alias_names() -> Vec<str> {
+    ["assert_in", "pending_test"]
+}
+
+/// Whether the Unicode char starting at `at` matches Python's `\w`.
+priv fn scan_is_word_at(source: str, at: u64) -> bool {
+    if at >= source.len() {
+        return false
+    }
+    let decoded = std.text.decode_char(source, at)
+    std.text.is_alphanumeric(std.text.Char(decoded.c)) || decoded.c == 95u32
+}
+
+/// Whether the char ending at `at` blocks the `(?<![\w.])` lookbehind.
+priv fn scan_lookbehind_blocks(source: str, at: u64) -> bool {
+    if at == 0u64 {
+        return false
+    }
+    let start = std.text.char_start_before(source, at)
+    let byte = source.byte(start)
+    if byte == 46u8 {
+        return true
+    }
+    if byte < 128u8 {
+        return std.text.is_ascii_alnum(byte) || byte == 95u8
+    }
+    let decoded = std.text.decode_char(source, start)
+    std.text.is_alphanumeric(std.text.Char(decoded.c)) || decoded.c == 95u32
+}
+
+/// Whether the Unicode char starting at `at` matches Python's `\s`.
+priv fn scan_is_space_at(source: str, at: u64) -> bool {
+    if at >= source.len() {
+        return false
+    }
+    let byte = source.byte(at)
+    if byte < 128u8 {
+        return byte == 9u8 || byte == 10u8 || byte == 11u8 || byte == 12u8
+            || byte == 13u8 || byte == 28u8 || byte == 29u8 || byte == 30u8
+            || byte == 32u8
+    }
+    let decoded = std.text.decode_char(source, at)
+    std.text.is_whitespace(std.text.Char(decoded.c)) || decoded.c == 133u32
+}
+
+/// Advance from a char boundary by one Unicode character.
+priv fn scan_next_char(source: str, at: u64) -> u64 {
+    if at >= source.len() {
+        return at
+    }
+    if source.byte(at) < 128u8 {
+        return at + 1u64
+    }
+    at + std.text.decode_char(source, at).len
+}
+
+/// 1-based line number of byte offset `at`: `source.count("\n", 0, at) + 1`.
+priv fn scan_line_at(source: str, at: u64) -> u64 {
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < at {
+        if source.byte(i) == 10u8 {
+            line += 1
+        }
+        i += 1
+    }
+    line
+}
+
+/// Match `(?<![\w.])((?:names)\w*)\s*\(` at `at` and return `(name, start, end)`.
+/// With `word_suffix` false, matches the alias regex `(?<![\w.])(names)\s*\(`.
+priv fn scan_match_at(
+    source: str,
+    at: u64,
+    names: Vec<str>,
+    word_suffix: bool
+) -> Option<(str, u64, u64)> {
+    if scan_lookbehind_blocks(source, at) {
+        return .None
+    }
+    let matched: Option<str> = .None
+    for i in 0..names.len() {
+        if std.text.matches_at(source, at, names[i]) {
+            matched = .Some(names[i].clone())
+            break
+        }
+    }
+    let name = match matched {
+        .Some(found) => found,
+        .None => return .None,
+    }
+    let word_end = at + name.len()
+    if word_suffix {
+        while scan_is_word_at(source, word_end) {
+            word_end = scan_next_char(source, word_end)
+        }
+    }
+    let paren_at = word_end
+    while scan_is_space_at(source, paren_at) {
+        paren_at = scan_next_char(source, paren_at)
+    }
+    if paren_at < source.len() && source.byte(paren_at) == 40u8 {
+        return .Some((source[at..word_end].clone(), at, paren_at + 1u64))
+    }
+    .None
+}
+
+/// Collect non-overlapping regex matches in source order as `(name, start, end)`.
+priv fn scan_all_matches(
+    source: str,
+    names: Vec<str>,
+    word_suffix: bool
+) -> Vec<(str, u64, u64)> {
+    let out: Vec<(str, u64, u64)> = []
+    let at: u64 = 0
+    while at < source.len() {
+        match scan_match_at(source, at, names, word_suffix) {
+            .Some((name, start, end)) => {
+                out.push((name, start, end))
+                at = end
+            }
+            .None => at = scan_next_char(source, at),
+        }
+    }
+    out
+}
+
+/// Return every unsupported construct call in `source` with its 1-based line.
+priv fn find_unsupported_constructs(source: str) -> Vec<ConstructHit> {
+    let hits: Vec<ConstructHit> = []
+    let matches = scan_all_matches(source, unsupported_names(), true)
+    for i in 0..matches.len() {
+        let (name, start, _end) = matches[i]
+        hits.push(ConstructHit { name: name.clone(), line: scan_line_at(source, start) })
+    }
+    hits
+}
+
+/// Return every bridge-only alias call in `source` with its 1-based line.
+priv fn find_alias_calls(source: str) -> Vec<ConstructHit> {
+    let hits: Vec<ConstructHit> = []
+    let matches = scan_all_matches(source, alias_names(), false)
+    for i in 0..matches.len() {
+        let (name, start, _end) = matches[i]
+        hits.push(ConstructHit { name: name.clone(), line: scan_line_at(source, start) })
+    }
+    hits
+}
+
+/// Return unsupported constructs and bridge-only aliases in suite source.
+priv fn scan_source(source: str) -> SuiteFindings {
+    SuiteFindings {
+        unsupported: find_unsupported_constructs(source),
+        aliases: find_alias_calls(source),
+    }
+}
+
+/// Whether a suite uses only constructs the native runtime supports.
+priv fn suite_is_clean(report: SuiteReport) -> bool {
+    report.unsupported.len() == 0u64
+}
+
+/// Discover native and legacy GUT suites in deterministic file order.
+///
+/// Mirrors upstream `discover_native_suites(..., allow_legacy=True)` so
+/// `build_migration_report` can be exercised against fixture projects.
+priv fn discover_migration_suites(
+    project_root: str,
+    test_dirs: Vec<str>
+) -> Vec<DiscoveredSuite> needs { std.sys.Fs } fails { ConfigError } {
+    let root = try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => project_root.clone(),
+    }
+    let files = resolve_test_files(root.clone(), test_dirs)
+    let suites: Vec<DiscoveredSuite> = []
+    for file_path in files {
+        let res_path = resource_path(root, file_path.clone())
+        let source = try {
+            std.sys.Fs.read_text(file_path.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail ConfigError.Message("Unable to read test file $res_path: ${std.sys.IoKind.message(kind)}"),
+            std.Malformed { .. } => fail ConfigError.Message("Unable to read test file $res_path: invalid UTF-8"),
+        }
+        let native = source_extends_native(source.clone())
+        let runtime = if native {
+            "native"
+        } else if source_extends_gut(source.clone()) {
+            "gut"
+        } else if source_test_names(source.clone()).len() > 0u64 {
+            let base = match source_extends_base(source.clone()) {
+                Option.Some(name) => name,
+                Option.None => "no base class",
+            }
+            fail ConfigError.Message("$res_path declares test methods but extends $base. Suites must extend GdToolsTest (native).")
+        } else {
+            continue
+        }
+        let methods = source_test_names(source.clone())
+        if methods.len() == 0u64 {
+            continue
+        }
+        let suite_name = match source_class_name(source.clone()) {
+            Option.Some(name) => name,
+            Option.None => path_stem(file_path.clone()),
+        }
+        let suite_tags = source_tags(source.clone())
+        let tests: Vec<DiscoveredTest> = []
+        for i in 0..methods.len() {
+            tests.push(DiscoveredTest {
+                name: methods[i].clone(),
+                tags: [],
+                timeout_seconds: 5.0,
+                retries: 0,
+                integration: .None,
+                parameters: .None,
+            })
+        }
+        suites.push(DiscoveredSuite {
+            name: suite_name,
+            path: res_path,
+            runtime: runtime,
+            isolated: source_is_isolated(source.clone()),
+            integration_declared: source_declares_integration(source.clone()),
+            integration: .None,
+            tags: suite_tags,
+            tests: tests,
+        })
+    }
+    suites
+}
+
+/// Scan discovered `GutTest` suites and assemble the migration report model.
+///
+/// Only suites with `runtime == "gut"` are scanned; native suites pass through
+/// untouched. `gutconfig_path` is set when a root `.gutconfig.json` file exists.
+priv fn build_migration_report(
+    project_root: str,
+    suites: Vec<DiscoveredSuite>
+) -> MigrationReport needs { std.sys.Fs } fails { MigrationScanError } {
+    let root = try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => project_root.clone(),
+    }
+    let reports: Vec<SuiteReport> = []
+    for suite in suites {
+        if suite.runtime != "gut" {
+            continue
+        }
+        let rel = if suite.path.starts_with("res://") {
+            suite.path[6u64..suite.path.len()].clone()
+        } else {
+            suite.path.clone()
+        }
+        let source_path = std.path.join(root, rel)
+        let source = try {
+            std.sys.Fs.read_text(source_path)?
+        } catch {
+            std.sys.IoError { kind, .. } => fail MigrationScanError { message: "Cannot read suite '${suite.path}': ${std.sys.IoKind.message(kind)}" },
+            std.Malformed { .. } => fail MigrationScanError { message: "Cannot read suite '${suite.path}': invalid UTF-8" },
+        }
+        let findings = scan_source(source)
+        reports.push(SuiteReport {
+            path: suite.path,
+            test_count: suite.tests.len(),
+            unsupported: findings.unsupported,
+            aliases: findings.aliases,
+        })
+    }
+    let gutconfig_path: Option<str> = if path_is_file(std.path.join(root.clone(), ".gutconfig.json")) {
+        Option.Some(GUTCONFIG_RES_PATH)
+    } else {
+        .None
+    }
+    MigrationReport {
+        suites: reports,
+        gutconfig_path: gutconfig_path,
+    }
+}
