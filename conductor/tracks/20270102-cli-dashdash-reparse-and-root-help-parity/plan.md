@@ -58,10 +58,14 @@
 - **Covers:** FR-6, NFR-1, NFR-2, NFR-3, NFR-5, AC-8, AC-9, AC-10, AC-11
 - **Touches:** `docs/cli-contract.md`, `conductor/roadmap.md`, `verification/integrated.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** e5ff90d
+- **Evidence:** conductor/tracks/20270102-cli-dashdash-reparse-and-root-help-parity/verification/phase-3.md
+- **Integrated evidence:** conductor/tracks/20270102-cli-dashdash-reparse-and-root-help-parity/verification/integrated.md
 
-- [ ] **P3.T1: Sync `docs/cli-contract.md`** — covers: FR-6, NFR-5, AC-8
-  - [ ] **P3.T1.1: Replace the abbreviated root help block with the exact 14-command upstream text**
-  - [ ] **P3.T1.2: Retire F8 and F6 from intentional divergences/limits; state that `migrate` stays RM-14 while advertised in help**
-- [ ] **P3.T2: Retire RM-20 in `conductor/roadmap.md`** — covers: FR-6, AC-9
-- [ ] **P3.T3: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, AC-10, AC-11
+- [x] **P3.T1: Sync `docs/cli-contract.md`** — covers: FR-6, NFR-5, AC-8
+  - [x] **P3.T1.1: Replace the abbreviated root help block with the exact 14-command upstream text**
+  - [x] **P3.T1.2: Retire F8 and F6 from intentional divergences/limits; state that `migrate` stays RM-14 while advertised in help**
+- [x] **P3.T2: Retire RM-20 in `conductor/roadmap.md`** — covers: FR-6, AC-9
+- [x] **P3.T3: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, AC-10, AC-11
