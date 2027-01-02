@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "config",
+    "--",
+    "--help"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Usage: cli config [OPTIONS] COMMAND [ARGS]...\n\n  Configuration management commands.\n\nOptions:\n  --help  Show this message and exit.\n\nCommands:\n  schema    Print the JSON Schema for gd-tools.toml.\n  show      Show the resolved configuration.\n  validate  Validate the configuration file.\n"
+  },
+  "description": "FR-2: config -- reparse of --help renders exact config help",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "config_dashdash_reparse",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "config_dashdash_help"
+}

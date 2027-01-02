@@ -1,0 +1,29 @@
+{
+  "argv": [
+    "--json",
+    "--",
+    "--project",
+    "../project",
+    "config",
+    "show"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such command '--project'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchCommand\", \"message\": \"No such command '--project'.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-1 + FR-3: -- --project value before group name under root --json",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_dashdash_project_then_config"
+}

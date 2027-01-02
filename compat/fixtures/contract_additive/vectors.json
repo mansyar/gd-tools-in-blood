@@ -1,0 +1,378 @@
+{
+  "compare_modes": {
+    "exact": {
+      "exit_code": "exact",
+      "stderr": "exact",
+      "stdout": "exact"
+    },
+    "human": {
+      "exit_code": "exact",
+      "stderr": "exit_only",
+      "stdout": "exit_only"
+    }
+  },
+  "fixtures": {
+    "project": {
+      "dirs": [
+        "outside"
+      ],
+      "files": {
+        "project/gd-tools.toml": "[test]\nretries = 1\n",
+        "project/project.godot": "config_version=5\n"
+      }
+    }
+  },
+  "phase": 2,
+  "schema_version": 1,
+  "track": "20270102-cli-dashdash-reparse-and-root-help-parity",
+  "vectors": [
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of --json=x reports BadOptionUsage",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "--json=x"
+      ],
+      "id": "root_dashdash_json_equals"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of --project reports missing argument",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "--project"
+      ],
+      "id": "root_dashdash_project_long"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of -p reports missing argument",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "-p"
+      ],
+      "id": "root_dashdash_project_short"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of -v dispatches as unknown command",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "-v"
+      ],
+      "id": "root_dashdash_verbose"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of --help renders exact root help",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "--help"
+      ],
+      "id": "root_dashdash_help"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "FR-1: root -- reparse of --bogus reports unknown option",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "--bogus"
+      ],
+      "id": "root_dashdash_bogus"
+    },
+    {
+      "compare": "exact",
+      "cwd": "project",
+      "description": "FR-1: root -- reparse of lint dispatches the lint command",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "lint"
+      ],
+      "id": "root_dashdash_lint"
+    },
+    {
+      "compare": "exact",
+      "cwd": "project",
+      "description": "FR-1 + FR-3: root --json flag followed by -- reparse of --json config show",
+      "fixture": "project",
+      "group": "root_dashdash_option_like",
+      "argv": [
+        "--",
+        "--json",
+        "config",
+        "show",
+        "--json"
+      ],
+      "id": "root_dashdash_json_then_config_show"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "FR-2: config -- reparse of -- reports unknown command '--'",
+      "fixture": "project",
+      "group": "config_dashdash_reparse",
+      "argv": [
+        "config",
+        "--",
+        "--"
+      ],
+      "id": "config_dashdash_dashdash"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-2: config -- reparse of --help renders exact config help",
+      "fixture": "project",
+      "group": "config_dashdash_reparse",
+      "argv": [
+        "config",
+        "--",
+        "--help"
+      ],
+      "id": "config_dashdash_help"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "FR-2: config -- reparse of bogus reports unknown command",
+      "fixture": "project",
+      "group": "config_dashdash_reparse",
+      "argv": [
+        "config",
+        "--",
+        "bogus"
+      ],
+      "id": "config_dashdash_bogus"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "FR-2: config -- reparse of --json reports unknown option",
+      "fixture": "project",
+      "group": "config_dashdash_reparse",
+      "argv": [
+        "config",
+        "--",
+        "--json"
+      ],
+      "id": "config_dashdash_json_option"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- --json=x BadOptionUsage envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "--json=x",
+        "config"
+      ],
+      "id": "root_json_dashdash_json_equals"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- --project envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "--project"
+      ],
+      "id": "root_json_dashdash_project_long"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- -p envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "-p"
+      ],
+      "id": "root_json_dashdash_project_short"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- -v unknown-command envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "-v"
+      ],
+      "id": "root_json_dashdash_verbose"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- --help help envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json framing of -- --bogus unknown-option envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "--bogus"
+      ],
+      "id": "root_json_dashdash_bogus"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json --project + -- --json=x reparse error envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--project",
+        "../project",
+        "--",
+        "--json=x",
+        "config",
+        "show"
+      ],
+      "id": "root_json_project_dashdash_json_equals"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: root --json --project + -- --help help envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--project",
+        "../project",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_project_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-1 + FR-3: -- --project value before group name under root --json",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "--",
+        "--project",
+        "../project",
+        "config",
+        "show"
+      ],
+      "id": "root_json_dashdash_project_then_config"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-3: --project before -- with --json command on reparse error",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--project",
+        "../project",
+        "--",
+        "--json=x",
+        "config",
+        "show",
+        "--json"
+      ],
+      "id": "root_project_dashdash_json_equals_json_command"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-2 + FR-3: root --json config -- -- envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "config",
+        "--",
+        "--"
+      ],
+      "id": "root_json_config_dashdash_dashdash"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-2 + FR-3: root --json config -- --help envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "config",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_config_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-2 + FR-3: root --json config -- bogus envelope",
+      "fixture": "project",
+      "group": "root_json_framing",
+      "argv": [
+        "--json",
+        "config",
+        "--",
+        "bogus"
+      ],
+      "id": "root_json_config_dashdash_bogus"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "FR-4: byte-for-byte root --help stdout parity (14 commands incl. migrate)",
+      "fixture": "project",
+      "group": "root_help_exact",
+      "argv": [
+        "--help"
+      ],
+      "id": "root_help_exact_stdout"
+    }
+  ]
+}

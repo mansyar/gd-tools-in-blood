@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "--json",
+    "--",
+    "--json=x",
+    "config"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Option '--json' does not take a value.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadOptionUsage\", \"message\": \"Option '--json' does not take a value.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-3: root --json framing of -- --json=x BadOptionUsage envelope",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_dashdash_json_equals"
+}

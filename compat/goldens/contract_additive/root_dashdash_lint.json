@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--",
+    "lint"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "No GDScript files found.\n"
+  },
+  "description": "FR-1: root -- reparse of lint dispatches the lint command",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_dashdash_option_like",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_dashdash_lint"
+}

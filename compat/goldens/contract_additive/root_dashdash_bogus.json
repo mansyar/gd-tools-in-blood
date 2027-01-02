@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "--",
+    "--bogus"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: No such option '--bogus'. Did you mean '--verbose'?\n",
+    "stdout": ""
+  },
+  "description": "FR-1: root -- reparse of --bogus reports unknown option",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_dashdash_option_like",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_dashdash_bogus"
+}
