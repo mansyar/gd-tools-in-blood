@@ -55,6 +55,80 @@ test "migrate_parse_args enforces exact option grammar" {
     assert extra.failure_code == "UsageError"
 }
 
+test "migrate NoSuchOption suggestions match Click and difflib close matches" {
+    let appl = migrate_parse_args(mc_args(["--appl"]))
+    assert appl.failure_code == "NoSuchOption"
+    assert appl.failure_message == "No such option '--appl'. Did you mean '--apply'?"
+
+    let cfg = migrate_parse_args(mc_args(["--config-onl"]))
+    assert cfg.failure_code == "NoSuchOption"
+    assert cfg.failure_message == "No such option '--config-onl'. Did you mean '--config-only'?"
+
+    let multi = migrate_parse_args(mc_args(["--ap"]))
+    assert multi.failure_code == "NoSuchOption"
+    assert multi.failure_message == "No such option '--ap'. (Did you mean one of: '--apply', '--help'?)"
+
+    let bare = migrate_parse_args(mc_args(["--zzzz"]))
+    assert bare.failure_code == "NoSuchOption"
+    assert bare.failure_message == "No such option '--zzzz'."
+
+    // SequenceMatcher asymmetry: `get_close_matches` puts the candidate in `a`.
+    let asym = migrate_parse_args(mc_args(["-----hl"]))
+    assert asym.failure_code == "NoSuchOption"
+    assert asym.failure_message == "No such option '-----hl'. Did you mean '--help'?"
+}
+
+test "migrate_parse_args collects extra positional arguments in order" {
+    let three = migrate_parse_args(mc_args([".", "b", "c"]))
+    assert three.failure_code == "UsageError"
+    assert three.failure_prefix == ""
+    assert three.failure_message == "Got unexpected extra arguments (b c)"
+
+    let one = migrate_parse_args(mc_args([".", "b"]))
+    assert one.failure_code == "UsageError"
+    assert one.failure_message == "Got unexpected extra argument (b)"
+
+    let interleaved = migrate_parse_args(mc_args([".", "b", "--apply", "c"]))
+    assert interleaved.failure_code == "UsageError"
+    assert interleaved.apply
+    assert interleaved.failure_message == "Got unexpected extra arguments (b c)"
+
+    // Click's eager --help callback wins over collected extra arguments.
+    let eager_help = migrate_parse_args(mc_args([".", "b", "c", "--help"]))
+    assert eager_help.failure_code.len() == 0u64
+    assert eager_help.help
+}
+
+test "migrate NoSuchOption suggestions follow Click standalone vs root JSON rendering" {
+    provide { std.sys.Stdio.Capture } {
+        let parsed = migrate_parse_args(mc_args(["--appl"]))
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let human = migrate_usage_failure(false, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.failure_prefix.clone())
+        assert human == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "${MIGRATE_USAGE_HEADER}Error: No such option '--appl'. Did you mean '--apply'?\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+
+        // Root --json catches ClickException in non-standalone mode and renders
+        // `str(exc)`, so the suggestion suffix is absent in both streams.
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let json = migrate_usage_failure(true, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.failure_prefix.clone())
+        assert json == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such option '--appl'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchOption", "message": "No such option '--appl'.", "hint": null}]}
+"##
+
+        let multi = migrate_parse_args(mc_args(["--ap"]))
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let _unused = migrate_usage_failure(true, multi.failure_code.clone(), multi.failure_message.clone(), multi.failure_prefix.clone())
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such option '--ap'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchOption", "message": "No such option '--ap'.", "hint": null}]}
+"##
+    }
+}
+
 test "migrate --help and usage failures match Click strings" {
     provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
         let tmp = std.test.TempDir.with_prefix("gdtools-migrate-help")?

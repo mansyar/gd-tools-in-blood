@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "migrate",
+    ".",
+    "b"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\nError: Got unexpected extra argument (b)\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Singular unexpected positional argument after PATH",
+  "fixture": "empty_project",
+  "group": "usage_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "extra_positional_single"
+}

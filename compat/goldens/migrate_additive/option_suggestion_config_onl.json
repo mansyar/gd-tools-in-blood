@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "migrate",
+    "--config-onl"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\nError: No such option '--config-onl'. Did you mean '--config-only'?\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Click NoSuchOption close-match suggestion for --config-onl",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "option_suggestion_config_onl"
+}

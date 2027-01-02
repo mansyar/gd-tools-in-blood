@@ -108,12 +108,186 @@ priv fn migrate_json_error_detail(text: str, at: u64, expected: str) -> str {
     "$reason: line $line column $column (char $char_index)"
 }
 
+/// Known long options in Click's `_long_opt` dict insertion order.
+priv const MIGRATE_LONG_OPTIONS: Vec<str> = ["--apply", "--config-only", "--help"];
+
+/// Decode a string into Unicode scalar values (Python `str` element sequence).
+priv fn migrate_codepoints(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c: u32 in text.chars() {
+        out.push(c)
+    }
+    out
+}
+
+/// `difflib.SequenceMatcher(None, ...).find_longest_match(alo, ahi, blo, bhi)`
+/// for short strings (no autojunk, no junk predicate). Ties resolve to the
+/// earliest `a` index, then the earliest `b` index, matching CPython 3.11.
+priv fn difflib_find_longest_match(
+    a: Vec<u32>,
+    alo: u64,
+    ahi: u64,
+    b: Vec<u32>,
+    blo: u64,
+    bhi: u64
+) -> (u64, u64, u64) {
+    let besti = alo
+    let bestj = blo
+    let bestsize: u64 = 0u64
+    let j2len = std.Map.new<u64, u64>()
+    let i = alo
+    while i < ahi {
+        let ai = a[i]
+        let newj2len = std.Map.new<u64, u64>()
+        let j = blo
+        while j < bhi {
+            if b[j] == ai {
+                let prev = match j2len.lookup(j) {
+                    .Some(v) => v,
+                    .None => 0u64,
+                }
+                let k = prev + 1u64
+                newj2len.insert(j + 1u64, k)
+                if k > bestsize {
+                    besti = i + 1u64 - k
+                    bestj = j + 1u64 - k
+                    bestsize = k
+                }
+            }
+            j += 1u64
+        }
+        j2len = newj2len
+        i += 1u64
+    }
+    while besti > alo && bestj > blo && a[besti - 1u64] == b[bestj - 1u64] {
+        besti -= 1u64
+        bestj -= 1u64
+        bestsize += 1u64
+    }
+    while besti + bestsize < ahi && bestj + bestsize < bhi
+        && a[besti + bestsize] == b[bestj + bestsize] {
+        bestsize += 1u64
+    }
+    (besti, bestj, bestsize)
+}
+
+/// Collect the sizes of all maximal matching blocks; their sum is `M` in
+/// `SequenceMatcher.ratio() = 2 * M / (len(a) + len(b))`. Collapsing adjacent
+/// blocks (as `get_matching_blocks` does) leaves that sum unchanged.
+priv fn difflib_collect_block_sizes(
+    a: Vec<u32>,
+    alo: u64,
+    ahi: u64,
+    b: Vec<u32>,
+    blo: u64,
+    bhi: u64,
+    mut sizes: Vec<u64>
+) {
+    let (i, j, k) = difflib_find_longest_match(a, alo, ahi, b, blo, bhi)
+    if k > 0u64 {
+        sizes.push(k)
+        if alo < i && blo < j {
+            difflib_collect_block_sizes(a, alo, i, b, blo, j, mut sizes)
+        }
+        if i + k < ahi && j + k < bhi {
+            difflib_collect_block_sizes(a, i + k, ahi, b, j + k, bhi, mut sizes)
+        }
+    }
+}
+
+/// One `get_close_matches` candidate with exact rational score `2*m/t`.
+priv struct CloseMatch {
+    pub option: str,
+    pub matches: u64,
+    pub total: u64,
+}
+
+/// Score one candidate as `2 * M / (len(word) + len(candidate))` with the
+/// candidate as `a` and the typo as `b`, matching `get_close_matches`'s
+/// `s.set_seq1(possibility); s.set_seq2(word)` argument order (which affects
+/// matching-block tie breaking).
+priv fn difflib_score(word_cps: Vec<u32>, candidate: str) -> CloseMatch {
+    let cand_cps = migrate_codepoints(candidate.clone())
+    let total = word_cps.len() + cand_cps.len()
+    let sizes: Vec<u64> = []
+    if total > 0u64 {
+        difflib_collect_block_sizes(cand_cps, 0u64, cand_cps.len(), word_cps, 0u64, word_cps.len(), mut sizes)
+    }
+    let matches: u64 = 0u64
+    for i in 0..sizes.len() {
+        matches += sizes[i]
+    }
+    CloseMatch {
+        option: candidate.clone(),
+        matches: matches,
+        total: total,
+    }
+}
+
+/// `difflib.get_close_matches(word, MIGRATE_LONG_OPTIONS, n=3, cutoff=0.6)`:
+/// `2*M/T >= 0.6` is exact integer `10*M >= 3*T`; ties keep dict order.
+priv fn migrate_close_matches(word: str) -> Vec<CloseMatch> {
+    let word_cps = migrate_codepoints(word)
+    let scored: Vec<CloseMatch> = []
+    for i in 0..MIGRATE_LONG_OPTIONS.len() {
+        let entry = difflib_score(word_cps, MIGRATE_LONG_OPTIONS[i].clone())
+        if entry.total == 0u64 || entry.matches * 10u64 >= entry.total * 3u64 {
+            scored.push(entry)
+        }
+    }
+    // heapq.nlargest(3, ...) is stable for equal scores: earliest wins.
+    let ordered: Vec<CloseMatch> = []
+    while ordered.len() < 3u64 && scored.len() > 0u64 {
+        let best: u64 = 0u64
+        let j: u64 = 1u64
+        while j < scored.len() {
+            let cand = scored[j]
+            let cur = scored[best]
+            if cand.matches * cur.total > cur.matches * cand.total {
+                best = j
+            }
+            j += 1u64
+        }
+        ordered.push(scored[best].clone())
+        let rest: Vec<CloseMatch> = []
+        let k: u64 = 0u64
+        while k < scored.len() {
+            if k != best {
+                rest.push(scored[k].clone())
+            }
+            k += 1u64
+        }
+        scored = rest
+    }
+    ordered
+}
+
+/// Click `NoSuchOption.format_message()` with `_format_possibilities`.
+priv fn migrate_no_such_option_message(name: str) -> str {
+    let matches = migrate_close_matches(name.clone())
+    if matches.len() == 0u64 {
+        return "No such option '$name'."
+    }
+    let quoted: Vec<str> = []
+    for i in 0..matches.len() {
+        quoted.push("'${matches[i].option}'")
+    }
+    quoted.sort()
+    let joined = std.text.join(quoted, ", ")
+    if quoted.len() == 1u64 {
+        "No such option '$name'. Did you mean $joined?"
+    } else {
+        "No such option '$name'. (Did you mean one of: $joined?)"
+    }
+}
+
 /// Parse the exact `migrate [OPTIONS] [PATH]` option grammar.
 priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
     let apply = false
     let config_only = false
     let help = false
     let path: Option<str> = .None
+    let extras: Vec<str> = []
     let failure_code: str = ""
     let failure_message: str = ""
     let failure_prefix: str = ""
@@ -147,7 +321,7 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
                 continue
             }
             failure_code = "NoSuchOption"
-            failure_message = "No such option '$name'."
+            failure_message = migrate_no_such_option_message(name.clone())
             break
         }
         if !end_of_options && arg.starts_with("-") && arg.len() > 1u64 {
@@ -157,13 +331,22 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
             break
         }
         if path is .Some(_) {
-            failure_code = "UsageError"
-            failure_message = "Got unexpected extra argument ($arg)"
-            failure_prefix = ""
-            break
+            extras.push(arg.clone())
+        } else {
+            path = .Some(arg)
         }
-        path = .Some(arg)
         i += 1u64
+    }
+    // Click's eager `--help` callback exits before the extra-args check.
+    if failure_code.len() == 0u64 && !help && extras.len() > 0u64 {
+        failure_code = "UsageError"
+        failure_prefix = ""
+        let joined = std.text.join(extras, " ")
+        failure_message = if extras.len() == 1u64 {
+            "Got unexpected extra argument ($joined)"
+        } else {
+            "Got unexpected extra arguments ($joined)"
+        }
     }
     MigrateArgs {
         apply: apply,
@@ -184,8 +367,21 @@ priv fn migrate_usage_failure(
     prefix: str
 ) -> u8 needs { std.sys.Stdio } {
     if root_json {
-        let _unused = write_stderr("Error: $message\n")
-        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), message.clone(), .None)]
+        // Upstream `gd_tools.cli.main` catches ClickException in non-standalone
+        // mode and renders `str(exc)` (bare message), bypassing Click's
+        // `format_message()` suggestion suffix in root --json mode.
+        let json_message = if code == "NoSuchOption" && message.contains("Did you mean") {
+            let head = message.split("Did you mean")[0].clone()
+            if head.ends_with(" (") {
+                head[0..head.len() - 2u64].clone()
+            } else {
+                head.trim().clone()
+            }
+        } else {
+            message.clone()
+        }
+        let _unused = write_stderr("Error: $json_message\n")
+        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), json_message.clone(), .None)]
         let _unused = write_stdout(single_failure_envelope("migrate", 2, "{}", errors[0].clone()))
     } else {
         let _unused = write_stderr("${MIGRATE_USAGE_HEADER}Error: ${prefix}${message}\n")
@@ -253,6 +449,20 @@ pub fn run_migrate_command(
     args: Vec<str>
 ) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let parsed = migrate_parse_args(args)
+    // Click converts declared parameters (`PATH` directory check) before
+    // reporting collected extra positional arguments.
+    if parsed.failure_code == "UsageError" {
+        if parsed.path is .Some(raw_path) {
+            if !path_is_dir(raw_path.clone()) {
+                let message = if path_is_file(raw_path.clone()) {
+                    "Directory '$raw_path' is a file."
+                } else {
+                    "Directory '$raw_path' does not exist."
+                }
+                return migrate_usage_failure(root_json, "BadParameter", message.clone(), "Invalid value for '[PATH]': ")
+            }
+        }
+    }
     if parsed.failure_code.len() > 0u64 {
         return migrate_usage_failure(root_json, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.failure_prefix.clone())
     }

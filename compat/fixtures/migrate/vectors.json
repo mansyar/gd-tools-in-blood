@@ -88,6 +88,12 @@
         "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
       }
     },
+    "markup_suite": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_markup.gd": "extends GutTest # [Translate] [CYAN] yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n# [Translate] [CYAN] review note\nvar x = 1\nfunc test_one():\n"
+      }
+    },
     "explicit_path": {
       "dirs": ["sub", "sub/nested"],
       "files": {
@@ -110,6 +116,83 @@
       "description": "Unknown migrate option exits 2 with Click usage error",
       "fixture": "empty_project",
       "argv": ["migrate", "--bogus"]
+    },
+    {
+      "id": "option_suggestion_appl",
+      "group": "options",
+      "description": "Click NoSuchOption close-match suggestion for --appl",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--appl"]
+    },
+    {
+      "id": "option_suggestion_appl_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption rendering for --appl (no suggestion)",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--appl"]
+    },
+    {
+      "id": "option_suggestion_config_onl",
+      "group": "options",
+      "description": "Click NoSuchOption close-match suggestion for --config-onl",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--config-onl"]
+    },
+    {
+      "id": "option_suggestion_config_onl_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption rendering for --config-onl (no suggestion)",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--config-onl"]
+    },
+    {
+      "id": "option_suggestion_multi",
+      "group": "options",
+      "description": "Multiple close-match possibilities sorted with repr quoting",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--ap"]
+    },
+    {
+      "id": "option_suggestion_none",
+      "group": "options",
+      "description": "No close match above cutoff produces bare NoSuchOption message",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--zzzz"]
+    },
+    {
+      "id": "extra_positional_args",
+      "group": "usage_errors",
+      "description": "Nonexistent PATH is validated before extra positional arguments",
+      "fixture": "empty_project",
+      "argv": ["migrate", "a", "b", "c"]
+    },
+    {
+      "id": "extra_positional_args_json",
+      "group": "usage_errors",
+      "description": "Nonexistent PATH is validated before extra positional arguments under root --json",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "a", "b", "c"]
+    },
+    {
+      "id": "extra_positional_single",
+      "group": "usage_errors",
+      "description": "Singular unexpected positional argument after PATH",
+      "fixture": "empty_project",
+      "argv": ["migrate", ".", "b"]
+    },
+    {
+      "id": "extra_positional_args_valid_path",
+      "group": "usage_errors",
+      "description": "Multiple unexpected positional arguments joined in usage error",
+      "fixture": "empty_project",
+      "argv": ["migrate", ".", "b", "c"]
+    },
+    {
+      "id": "extra_positional_args_valid_path_json",
+      "group": "usage_errors",
+      "description": "Multiple unexpected positional arguments under root --json",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", ".", "b", "c"]
     },
     {
       "id": "missing_path_dir",
@@ -188,6 +271,13 @@
       "description": "Clean suite read-only report under root --json",
       "fixture": "clean_suite",
       "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "markup_diff_report",
+      "group": "read_only",
+      "description": "Proposed diff preserves Rich-like tags and width-100 wrapping",
+      "fixture": "markup_suite",
+      "argv": ["migrate"]
     },
     {
       "id": "aliases_report",

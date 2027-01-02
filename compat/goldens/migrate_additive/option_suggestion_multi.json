@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "migrate",
+    "--ap"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\nError: No such option '--ap'. (Did you mean one of: '--apply', '--help'?)\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Multiple close-match possibilities sorted with repr quoting",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "option_suggestion_multi"
+}
