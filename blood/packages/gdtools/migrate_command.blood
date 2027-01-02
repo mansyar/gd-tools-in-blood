@@ -1,0 +1,394 @@
+namespace gdtools;
+
+// The `migrate` CLI command: exact option grammar, JSON envelopes, and
+// exit codes (FR-1, FR-8, FR-9, AC-1, AC-6, AC-7).
+//
+// Mirrors `gd_tools.commands.migrate.migrate` and the root group's JSON
+// envelope contract. Human-readable text goes to stdout, while `--json`
+// reserves stdout for the single envelope and routes all other text to stderr.
+
+pub const MIGRATE_USAGE_HEADER: str = "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\n";
+
+pub const MIGRATE_HELP_TEXT: str = r##"Usage: cli migrate [OPTIONS] [PATH]
+
+  Migrate GUT suites to the native runtime.
+
+  Without flags, prints a read-only migration report with proposed rewrites
+  (exit 1 when items are found, nothing is written). See docs/gut-
+  migration.md.
+
+Options:
+  --apply        Apply the proposed rewrites and config translation.
+  --config-only  Only translate .gutconfig.json into gd-tools.toml; never
+                 rewrite suites.
+  --help         Show this message and exit.
+"##;
+
+/// Parsed `migrate` arguments, including a deferred usage failure.
+priv struct MigrateArgs {
+    pub apply: bool,
+    pub config_only: bool,
+    pub help: bool,
+    pub path: Option<str>,
+    pub failure_code: str,
+    pub failure_message: str,
+    pub failure_prefix: str,
+}
+
+/// Serialize the five-field migrate envelope payload.
+priv fn migrate_payload(
+    suites: u64,
+    gutconfig_present: bool,
+    has_findings: bool,
+    applied: bool,
+    config_only: bool
+) -> str {
+    let out = std.text.Builder.new()
+    out.push_str("{\"suites\": ${suites}")
+    out.push_str(", \"gutconfig_present\": ")
+    out.push_str(if gutconfig_present { "true" } else { "false" })
+    out.push_str(", \"has_findings\": ")
+    out.push_str(if has_findings { "true" } else { "false" })
+    out.push_str(", \"applied\": ")
+    out.push_str(if applied { "true" } else { "false" })
+    out.push_str(", \"config_only\": ")
+    out.push_str(if config_only { "true" } else { "false" })
+    out.push_str("}")
+    out.finish()
+}
+
+/// Strip ANSI SGR sequences from the inner force-terminal report so piped
+/// output matches `output.console.print` with `NO_COLOR=1` and COLUMNS=10000.
+priv fn migrate_strip_ansi(text: str) -> str {
+    let out = std.text.Builder.new()
+    let at: u64 = 0
+    let n = text.len()
+    while at < n {
+        if text.byte(at) == 27u8 && at + 1u64 < n && text.byte(at + 1u64) == 91u8 {
+            let scan = at + 2u64
+            while scan < n {
+                let b = text.byte(scan)
+                if b >= 64u8 && b <= 126u8 {
+                    break
+                }
+                scan += 1u64
+            }
+            at = if scan < n { scan + 1u64 } else { n }
+            continue
+        }
+        let next = scan_next_char(text, at)
+        out.push_str(text[at..next])
+        at = next
+    }
+    out.finish()
+}
+
+/// Parse the exact `migrate [OPTIONS] [PATH]` option grammar.
+priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
+    let apply = false
+    let config_only = false
+    let help = false
+    let path: Option<str> = .None
+    let failure_code: str = ""
+    let failure_message: str = ""
+    let failure_prefix: str = ""
+    let end_of_options = false
+    let i: u64 = 0
+    while i < args.len() && failure_code.len() == 0u64 {
+        let arg = args[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i += 1u64
+            continue
+        }
+        if !end_of_options && arg.starts_with("--") {
+            let parts = split_long_option(arg)
+            let name = parts.0.clone()
+            let explicit = parts.1
+            if name == "--help" || name == "--apply" || name == "--config-only" {
+                if explicit is .Some(_) {
+                    failure_code = "BadOptionUsage"
+                    failure_message = "Option '$name' does not take a value."
+                    break
+                }
+                if name == "--help" {
+                    help = true
+                } else if name == "--apply" {
+                    apply = true
+                } else {
+                    config_only = true
+                }
+                i += 1u64
+                continue
+            }
+            failure_code = "NoSuchOption"
+            failure_message = "No such option '$name'."
+            break
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1u64 {
+            let short: str = arg[1..2].clone()
+            failure_code = "NoSuchOption"
+            failure_message = "No such option '-$short'."
+            break
+        }
+        if path is .Some(_) {
+            failure_code = "UsageError"
+            failure_message = "Got unexpected extra argument ($arg)"
+            failure_prefix = ""
+            break
+        }
+        path = .Some(arg)
+        i += 1u64
+    }
+    MigrateArgs {
+        apply: apply,
+        config_only: config_only,
+        help: help,
+        path: path,
+        failure_code: failure_code,
+        failure_message: failure_message,
+        failure_prefix: failure_prefix,
+    }
+}
+
+/// Emit a Click usage/parameter failure with its usage header in human mode.
+priv fn migrate_usage_failure(
+    root_json: bool,
+    code: str,
+    message: str,
+    prefix: str
+) -> u8 needs { std.sys.Stdio } {
+    if root_json {
+        let _unused = write_stderr("Error: $message\n")
+        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), message.clone(), .None)]
+        let _unused = write_stdout(single_failure_envelope("migrate", 2, "{}", errors[0].clone()))
+    } else {
+        let _unused = write_stderr("${MIGRATE_USAGE_HEADER}Error: ${prefix}${message}\n")
+    }
+    2
+}
+
+/// Emit a caught GdToolsError (ConfigError or MigrationScanError) with its
+/// structured envelope entry and the command's current data payload.
+priv fn migrate_captured_error(
+    root_json: bool,
+    code: str,
+    message: str,
+    data_json: str
+) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [envelope_error(code.clone(), message.clone(), .None)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("migrate", 2, data_json.clone(), [], errors)))
+    }
+    2
+}
+
+/// Emit an uncaught error (e.g. `.gutconfig.json` read failure), which the
+/// root group reports as a generic `CommandError` in JSON mode.
+priv fn migrate_command_failure(
+    root_json: bool,
+    message: str,
+    data_json: str
+) -> u8 needs { std.sys.Stdio } {
+    let _unused = write_stderr("Error: $message\n")
+    if root_json {
+        let errors: Vec<EnvelopeError> = [command_error_entry("migrate", 2)]
+        let _unused = write_stdout(serialize_envelope(build_envelope("migrate", 2, data_json.clone(), [], errors)))
+    }
+    2
+}
+
+/// Route one human-readable line to stdout (or stderr in JSON mode).
+priv fn migrate_emit(root_json: bool, text: str) -> () needs { std.sys.Stdio } {
+    if root_json {
+        let _unused = write_stderr(text.clone())
+    } else {
+        let _unused = write_stdout(text.clone())
+    }
+}
+
+/// Emit the single JSON envelope when root JSON mode is active.
+priv fn migrate_envelope(
+    root_json: bool,
+    exit_code: u8,
+    data_json: str,
+    warnings: Vec<str>,
+    errors: Vec<EnvelopeError>
+) -> () needs { std.sys.Stdio } {
+    if root_json {
+        let _unused = write_stdout(serialize_envelope(build_envelope("migrate", exit_code, data_json.clone(), warnings.clone(), errors.clone())))
+    }
+}
+
+/// Run the `migrate` command with parsed root options.
+pub fn run_migrate_command(
+    root_json: bool,
+    explicit: Option<str>,
+    args: Vec<str>
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let parsed = migrate_parse_args(args)
+    if parsed.failure_code.len() > 0u64 {
+        return migrate_usage_failure(root_json, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.failure_prefix.clone())
+    }
+    if parsed.help {
+        let _unused = write_stdout(MIGRATE_HELP_TEXT.clone())
+        return 0
+    }
+    if parsed.path is .Some(raw_path) {
+        if !path_is_dir(raw_path.clone()) {
+            let message = if path_is_file(raw_path.clone()) {
+                "Directory '$raw_path' is a file."
+            } else {
+                "Directory '$raw_path' does not exist."
+            }
+            return migrate_usage_failure(root_json, "BadParameter", message.clone(), "Invalid value for '[PATH]': ")
+        }
+    }
+
+    let config_only = parsed.config_only
+    let apply = parsed.apply
+    let zero_payload = migrate_payload(0u64, false, false, false, config_only)
+
+    let root: str = try {
+        find_project_root(explicit.clone(), .None)?
+    } catch {
+        ConfigError.Message(message) => return migrate_captured_error(root_json, "ConfigError", message.clone(), zero_payload.clone()),
+    }
+
+    let cfg = match load_config(root.clone()) {
+        ConfigLoadResult.Missing { config: loaded, .. } => loaded,
+        ConfigLoadResult.Loaded { config: loaded, .. } => loaded,
+        ConfigLoadResult.InvalidToml { config_file: file, detail } => {
+            return migrate_captured_error(root_json, "ConfigError", "Invalid TOML in $file: $detail", zero_payload.clone())
+        }
+        ConfigLoadResult.InvalidConfig { config_file: file, issues } => {
+            return migrate_captured_error(root_json, "ConfigError", "Invalid configuration in $file: ${format_pydantic_issues(issues)}", zero_payload.clone())
+        }
+    }
+
+    let suites = try {
+        discover_migration_suites(root.clone(), cfg.r#test.test_dirs.clone())?
+    } catch {
+        ConfigError.Message(message) => return migrate_captured_error(root_json, "ConfigError", message.clone(), zero_payload.clone()),
+    }
+
+    let report = try {
+        build_migration_report(root.clone(), suites)?
+    } catch {
+        MigrationScanError { message } => return migrate_captured_error(root_json, "MigrationScanError", message.clone(), zero_payload.clone()),
+    }
+
+    let options = std.json.Value.Null
+    let translation = ConfigTranslation { mapped: [], noop: [], dropped: [], unknown: [] }
+    if report.gutconfig_path is .Some(_) {
+        let gutconfig_file = std.path.join(root.clone(), ".gutconfig.json")
+        let text = try {
+            std.sys.Fs.read_text(gutconfig_file)?
+        } catch {
+            std.sys.IoError { kind, .. } => return migrate_command_failure(root_json, "Cannot read .gutconfig.json: ${std.sys.IoKind.message(kind)}", "{}"),
+            std.Malformed { .. } => return migrate_command_failure(root_json, "Cannot read .gutconfig.json: invalid UTF-8", "{}"),
+        }
+        let parsed_json = try {
+            std.json.Value.parse(text)?
+        } catch {
+            std.json.Bad { .. } => return migrate_command_failure(root_json, "Cannot read .gutconfig.json: invalid JSON", "{}"),
+        }
+        if !(parsed_json is std.json.Value.Object { .. }) {
+            return migrate_command_failure(root_json, ".gutconfig.json must contain a JSON object.", "{}")
+        }
+        options = parsed_json
+        translation = translate_gutconfig(options)
+    }
+
+    let findings = report.suites.len() > 0u64 || report.gutconfig_path is .Some(_)
+    let payload = migrate_payload(
+        report.suites.len(),
+        report.gutconfig_path is .Some(_),
+        findings,
+        false,
+        config_only,
+    )
+    if !findings {
+        migrate_emit(root_json, "[OK] Nothing to migrate: no GUT suites and no .gutconfig.json found.\n")
+        migrate_envelope(root_json, 0u8, payload.clone(), [], [])
+        return 0
+    }
+
+    let diffs: Vec<(str, str)> = []
+    if !config_only {
+        let plans = try {
+            plan_rewrites(root.clone(), report.clone())?
+        } catch {
+            MigrationScanError { message } => return migrate_captured_error(root_json, "MigrationScanError", message.clone(), payload.clone()),
+        }
+        for i in 0..plans.len() {
+            diffs.push((plans[i].path.clone(), generate_diff(plans[i].path.clone(), plans[i].old_source.clone(), plans[i].new_source.clone())))
+        }
+    }
+
+    // `output.console.print` adds one trailing newline to the inner report.
+    let rendered = "${migrate_strip_ansi(render_migration_report(report.clone(), translation, diffs))}\n"
+    migrate_emit(root_json, rendered.clone())
+
+    if !apply && !config_only {
+        let errors: Vec<EnvelopeError> = [command_error_entry("migrate", 1u8)]
+        migrate_envelope(root_json, 1u8, payload.clone(), [], errors)
+        return 1
+    }
+
+    if report.gutconfig_path is .None && config_only {
+        migrate_emit(root_json, "No .gutconfig.json found; nothing to translate.\n")
+    }
+
+    let result = try {
+        apply_migration(root.clone(), report.clone(), options, config_only)?
+    } catch {
+        MigrationScanError { message } => return migrate_captured_error(root_json, "MigrationScanError", message.clone(), payload.clone()),
+        ConfigError.Message(message) => return migrate_captured_error(root_json, "ConfigError", message.clone(), payload.clone()),
+        std.sys.IoError { kind, .. } => return migrate_command_failure(root_json, "Cannot write migration output: ${std.sys.IoKind.message(kind)}", payload.clone()),
+    }
+
+    let human = std.text.Builder.new()
+    let warnings: Vec<str> = []
+    if result.rewritten.len() > 0u64 {
+        human.push_str("[OK] Renamed base class in ${result.rewritten.len()} suite(s).\n")
+    }
+    let dirty_count: u64 = 0u64
+    for i in 0..report.suites.len() {
+        if !suite_is_clean(report.suites[i].clone()) {
+            dirty_count += 1u64
+        }
+    }
+    if dirty_count > 0u64 {
+        let line = "${dirty_count} suite(s) still need manual migration; see the report above."
+        human.push_str("$line\n")
+        let _unused = warnings.push(line.clone())
+    }
+    if result.config_updated {
+        human.push_str("[OK] Updated gd-tools.toml with translated settings.\n")
+    }
+    for i in 0..result.skipped.len() {
+        let (gut_key, target) = result.skipped[i]
+        let line = "Kept existing $target; .gutconfig.json '$gut_key' was not applied (merge, never clobber)."
+        human.push_str("$line\n")
+        let _unused = warnings.push(line.clone())
+    }
+    for i in 0..result.cli_flags.len() {
+        let (flag, value) = result.cli_flags[i]
+        let line = "Suggested flag: $flag $value"
+        human.push_str("$line\n")
+        let _unused = warnings.push(line.clone())
+    }
+
+    let applied_payload = migrate_payload(
+        report.suites.len(),
+        report.gutconfig_path is .Some(_),
+        findings,
+        true,
+        config_only,
+    )
+    migrate_emit(root_json, human.finish())
+    migrate_envelope(root_json, 0u8, applied_payload.clone(), warnings, [])
+    0
+}
