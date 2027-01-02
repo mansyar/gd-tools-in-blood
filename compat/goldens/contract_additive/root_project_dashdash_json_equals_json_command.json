@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "--project",
+    "../project",
+    "--",
+    "--json=x",
+    "config",
+    "show",
+    "--json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Option '--json' does not take a value.\n",
+    "stdout": ""
+  },
+  "description": "FR-3: --project before -- with --json command on reparse error",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_project_dashdash_json_equals_json_command"
+}

@@ -1,0 +1,37 @@
+namespace gdtools;
+
+/// Byte-exact pinned upstream root `--help` output (14 commands, CONSOLE_COLUMNS=10000).
+pub fn pinned_root_help_text() -> str {
+    r##"Usage: cli [OPTIONS] COMMAND [ARGS]...
+
+  gd-tools: A modern development workflow CLI for GDScript.
+
+Options:
+  --version                Show the version and exit.
+  -v, --verbose            Show verbose output including underlying commands and
+                           timing.
+  -q, --quiet              Suppress non-essential output (update checks,
+                           progress info).
+  -p, --project DIRECTORY  Path to the Godot project root. Defaults to discovery
+                           from the current working directory.
+  --json                   Emit one JSON envelope on stdout; send human output
+                           to stderr.
+  --help                   Show this message and exit.
+
+Commands:
+  addons         Inspect and update gd-tools' managed Godot addons.
+  check          Run format check, lint, and tests in sequence.
+  clean          Remove generated artifacts under .gd-tools (inventory only...
+  completion     Generate shell completion scripts for gd-tools.
+  config         Configuration management commands.
+  coverage       Coverage reporting commands.
+  doctor         Check the environment for required tools.
+  format         Format GDScript files.
+  init           Initialize a new gd-tools configuration.
+  install-hooks  Install pre-commit hooks for gd-tools in the current project.
+  lint           Lint GDScript files.
+  migrate        Migrate GUT suites to the native runtime.
+  test           Run GDScript tests with the native runtime.
+  version        Display version information for all components.
+"##
+}

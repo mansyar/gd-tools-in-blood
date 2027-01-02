@@ -406,7 +406,7 @@ class WatchSessionAdditiveTests(unittest.TestCase):
     def test_native_watch_banner_run_and_clean_exit(self) -> None:
         binary = native_binary()
         assert binary is not None
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+        with tempfile.TemporaryDirectory() as temp:
             project = copy_fixture(Path(temp))
             code, stdout, stderr = run_native_watch(binary, project, [])
         banner = upstream_session.WATCH_BANNER.format(count=4)
@@ -419,7 +419,7 @@ class WatchSessionAdditiveTests(unittest.TestCase):
     def test_native_watch_json_payload_and_validation(self) -> None:
         binary = native_binary()
         assert binary is not None
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+        with tempfile.TemporaryDirectory() as temp:
             project = copy_fixture(Path(temp))
             init_git_repo(project)
             env = native_env()
@@ -457,7 +457,7 @@ class WatchSessionAdditiveTests(unittest.TestCase):
         assert binary is not None
         env = native_env()
         env["GODOT_BIN"] = godot_binary()
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+        with tempfile.TemporaryDirectory() as temp:
             project = copy_fixture(Path(temp))
             beta = project / "test/test_beta.gd"
             beta.write_text(
@@ -484,7 +484,7 @@ class WatchSessionAdditiveTests(unittest.TestCase):
         assert binary is not None
         env = native_env()
         env["GODOT_BIN"] = godot_binary()
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+        with tempfile.TemporaryDirectory() as temp:
             project = copy_fixture(Path(temp))
             alpha_helper = project / "src/alpha_helper.gd"
             beta_helper = project / "src/beta_helper.gd"
@@ -528,7 +528,7 @@ class WatchSessionAdditiveTests(unittest.TestCase):
         assert binary is not None
         godot = godot_binary()
         assert godot is not None
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as temp:
+        with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             project = copy_fixture(base)
             disable = base / "disable_godot"

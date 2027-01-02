@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "--",
+    "-v"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such command '-v'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchCommand\", \"message\": \"No such command '-v'.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-3: root --json framing of -- -v unknown-command envelope",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_dashdash_verbose"
+}

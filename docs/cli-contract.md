@@ -33,9 +33,8 @@ Implemented commands:
 | `install-hooks` | Write `.pre-commit-hooks.yaml` and merge `.pre-commit-config.yaml` idempotently (`--all`, `--hooks`, `--non-interactive`). |
 | `completion` | Emit a Click-compatible shell completion script for `bash`, `zsh`, `fish`, or `powershell`. |
 
-Live native root usage (the frozen Phase 1 Python-snapshot root help vector in
-`compat/goldens/contract/` lists 15 commands and compares stdout `exit_only`,
-so root help text is not byte-matched across implementations):
+Live native root usage (byte-identical to the pinned Python `gd-tools`
+snapshot's `gdtools --help` stdout; 14 commands including `migrate`):
 
 ```text
 Usage: cli [OPTIONS] COMMAND [ARGS]...
@@ -55,21 +54,31 @@ Options:
   --help                   Show this message and exit.
 
 Commands:
+  addons         Inspect and update gd-tools' managed Godot addons.
   check          Run format check, lint, and tests in sequence.
+  clean          Remove generated artifacts under .gd-tools (inventory only...
+  completion     Generate shell completion scripts for gd-tools.
   config         Configuration management commands.
   coverage       Coverage reporting commands.
   doctor         Check the environment for required tools.
   format         Format GDScript files.
+  init           Initialize a new gd-tools configuration.
+  install-hooks  Install pre-commit hooks for gd-tools in the current project.
   lint           Lint GDScript files.
-  test           Run the native test suites.
+  migrate        Migrate GUT suites to the native runtime.
+  test           Run GDScript tests with the native runtime.
   version        Display version information for all components.
 ```
 
-The live root `--help` advertises `check`, `coverage`, and the implemented
-lifecycle commands `doctor` and `version` while omitting `init`, `addons`,
-`clean`, `install-hooks`, and `completion` (debt F8). Compare `check` and
-`coverage` behavior with `compare-native` and `compare-native-test-runner`, and
-lifecycle behavior with `compare-native-lifecycle`.
+Root `--help` advertises the full upstream 14-command surface, including
+`migrate` (still unimplemented under RM-14; `gdtools migrate` exits 2 with
+`No such command 'migrate'.`). The frozen Phase 1 Python-snapshot root help
+vector in `compat/goldens/contract/` lists 15 commands and compares stdout
+`exit_only`; exact byte parity is pinned by the additive
+`root_help_exact_stdout` vector in `compat/goldens/contract_additive/` and by
+the Blood unit test in `root_help_tests.blood`. Compare `check` and `coverage`
+behavior with `compare-native` and `compare-native-test-runner`, and lifecycle
+behavior with `compare-native-lifecycle`.
 
 Command-local options:
 
@@ -144,11 +153,22 @@ Root flags conflict/parse behavior:
   (`--json=x`) exits 2 with `Option '--json' does not take a value.`
 - `--` ends option parsing at the root, `config`, and leaf subcommand levels.
   Leaf extra positionals exit 2 with `Got unexpected extra argument (<arg>)`
-  (or plural `Got unexpected extra arguments (<args>)`); at group levels a
-  leading `-- --help` still prints help. For `lint`, `PATHS...` accepts
-  multiple positional paths and `--` makes subsequent tokens (including
-  `--fix`) paths. For `format`, `PATHS...` also accepts multiple positional
-  paths and `--` makes subsequent tokens paths.
+  (or plural `Got unexpected extra arguments (<args>)`). At the root and
+  `config` group levels, Click's `Group.resolve_command` reparse applies: when
+  the first remaining token after `--` starts with `-`, the remaining tokens
+  are reparsed as group options, so parser errors (`BadOptionUsage`,
+  `NoSuchOption`) and eager options (`--help`, `--version`) take precedence
+  over command dispatch. For example, `-- --json=x` exits 2 with
+  `Option '--json' does not take a value.`, `-- --project` and `-- -p` exit 2
+  with `Option '<option>' requires an argument.`, `-- --help` prints root help
+  (exit 0), and `-- -v` / `-- --version` are handled as root flags; root
+  `--json` envelopes reflect these outcomes. If the reparse succeeds without
+  an eager exit, or the first token after `--` is not option-like, dispatch
+  raises `NoSuchCommand` with the original token (for example `config -- --`
+  yields `No such command '--'.`). For `lint`, `PATHS...` accepts multiple
+  positional paths and `--` makes subsequent tokens (including `--fix`) paths.
+  For `format`, `PATHS...` also accepts multiple positional paths and `--`
+  makes subsequent tokens paths.
 - Only `--help` is accepted; `-h` is an unknown option (`NoSuchOption`
   `No such option '-h'.`) at the root, `config`, and every config subcommand.
 - An unknown root option exits 2 (`NoSuchOption`), an unknown root command exits
@@ -473,24 +493,22 @@ oracle suite (see divergences below for the remaining deferred surface).
   update checks or addon-version notices. This is equivalent to running the
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
-- **Deferred lifecycle command (`migrate`) and frozen root help (F8).** Only
-  `migrate` (RM-14) remains unimplemented. The parser, linter (`lint`),
-  formatter (`format`), test runner (`test`, including RM-9a/RM-9b/RM-10/RM-11
-  flags, config fallback, ordering, snapshot env, coverage collection, and
-  artifact index; see [`native-test-runner.md`](native-test-runner.md)),
-  combined `check` command, interactive `test --watch` mode, `--changed`/`--base`
-  selection, coverage planner/reporters (`coverage`, plus `test --coverage` /
-  `check --coverage`, see [`native-coverage.md`](native-coverage.md)), `version`,
-  `doctor`, `init`, `addons`, `clean`, `install-hooks`, and `completion` are
-  implemented; see [`native-watch-and-check.md`](native-watch-and-check.md) for
-  the RM-11 workflow contract. The root `--help` command list advertises
-  `check`, `coverage`, `doctor`, and `version` but still omits the five lifecycle
-  commands added after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, and
-  `completion`) so the Phase 1 contract golden vectors remain byte-compatible;
-  this is a documented compatibility mapping (debt F8), not a claim that root
-  help lists every implemented command. Root help text is not byte-compared for
-  lifecycle commands, while lifecycle behavior is verified by
-  `compare-native-lifecycle`.
+- **Deferred lifecycle command (`migrate`).** Only `migrate` (RM-14) remains
+  unimplemented. The parser, linter (`lint`), formatter (`format`), test runner
+  (`test`, including RM-9a/RM-9b/RM-10/RM-11 flags, config fallback, ordering,
+  snapshot env, coverage collection, and artifact index; see
+  [`native-test-runner.md`](native-test-runner.md)), combined `check` command,
+  interactive `test --watch` mode, `--changed`/`--base` selection, coverage
+  planner/reporters (`coverage`, plus `test --coverage` / `check --coverage`,
+  see [`native-coverage.md`](native-coverage.md)), `version`, `doctor`, `init`,
+  `addons`, `clean`, `install-hooks`, and `completion` are implemented; see
+  [`native-watch-and-check.md`](native-watch-and-check.md) for the RM-11
+  workflow contract. Root `--help` matches the pinned upstream text verbatim
+  and therefore advertises `migrate` as well, while `gdtools migrate` still
+  exits 2 with `NoSuchCommand` until RM-14 ships. The former root-help omission
+  (F8) and Click `--` group-reparse gap (F6 / RM-20) are retired: exact root
+  help bytes are pinned by the additive `root_help_exact_stdout` vector, and
+  after-`--` reparse parity is pinned by the `contract_additive` vectors.
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
   byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are
@@ -518,10 +536,11 @@ oracle suite (see divergences below for the remaining deferred surface).
   order in the unmodified Python source at runtime is intentionally not
   reproduced. All 20 discovery cases' contents, exclusions, and dedup match, and
   the additive sorted-order vector pins the accepted behavior.
-- **Simplified human output.** Help text and human tables may be simpler where
-  contract vectors use `exit_only`/`ignore`; interactive ANSI styling is not
-  byte-matched. All exact JSON, TOML, schema, envelope, error, and data payload
-  surfaces are byte-compatible.
+- **Simplified human output.** Command-local help text and human tables may be
+  simpler where contract vectors use `exit_only`/`ignore`; interactive ANSI
+  styling is not byte-matched. Root `--help` is byte-exact against the pinned
+  upstream snapshot. All exact JSON, TOML, schema, envelope, error, and data
+  payload surfaces are byte-compatible.
 
 ## Development and verification workflow
 

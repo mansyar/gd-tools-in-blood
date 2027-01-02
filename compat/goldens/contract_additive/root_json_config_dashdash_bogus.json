@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "--json",
+    "config",
+    "--",
+    "bogus"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such command 'bogus'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchCommand\", \"message\": \"No such command 'bogus'.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-2 + FR-3: root --json config -- bogus envelope",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_config_dashdash_bogus"
+}

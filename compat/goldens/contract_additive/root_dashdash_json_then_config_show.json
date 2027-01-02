@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--",
+    "--json",
+    "config",
+    "show",
+    "--json"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such command '--json'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"config\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchCommand\", \"message\": \"No such command '--json'.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-1 + FR-3: root --json flag followed by -- reparse of --json config show",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_dashdash_option_like",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_dashdash_json_then_config_show"
+}

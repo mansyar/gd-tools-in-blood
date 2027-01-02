@@ -1,0 +1,27 @@
+{
+  "argv": [
+    "--json",
+    "-p",
+    "--",
+    "--help"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Usage: cli [OPTIONS] COMMAND [ARGS]...\n\n  gd-tools: A modern development workflow CLI for GDScript.\n\nOptions:\n  --version                Show the version and exit.\n  -v, --verbose            Show verbose output including underlying commands and\n                           timing.\n  -q, --quiet              Suppress non-essential output (update checks,\n                           progress info).\n  -p, --project DIRECTORY  Path to the Godot project root. Defaults to discovery\n                           from the current working directory.\n  --json                   Emit one JSON envelope on stdout; send human output\n                           to stderr.\n  --help                   Show this message and exit.\n\nCommands:\n  addons         Inspect and update gd-tools' managed Godot addons.\n  check          Run format check, lint, and tests in sequence.\n  clean          Remove generated artifacts under .gd-tools (inventory only...\n  completion     Generate shell completion scripts for gd-tools.\n  config         Configuration management commands.\n  coverage       Coverage reporting commands.\n  doctor         Check the environment for required tools.\n  format         Format GDScript files.\n  init           Initialize a new gd-tools configuration.\n  install-hooks  Install pre-commit hooks for gd-tools in the current project.\n  lint           Lint GDScript files.\n  migrate        Migrate GUT suites to the native runtime.\n  test           Run GDScript tests with the native runtime.\n  version        Display version information for all components.\n"
+  },
+  "description": "R1-F2: -- as first-pass -p short value does not enable reparse",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_reparse_project_validation",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_short_project_dashdash_help"
+}

@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "--json",
+    "--",
+    "--bogus"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such option '--bogus'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--bogus'.\", \"hint\": null}]}\n"
+  },
+  "description": "FR-3: root --json framing of -- --bogus unknown-option envelope",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_json_framing",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_dashdash_bogus"
+}

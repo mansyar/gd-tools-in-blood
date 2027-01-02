@@ -1,32 +1,7 @@
 namespace gdtools;
 
 priv fn root_help_text() -> str {
-    r##"Usage: cli [OPTIONS] COMMAND [ARGS]...
-
-  gd-tools: A modern development workflow CLI for GDScript.
-
-Options:
-  --version                Show the version and exit.
-  -v, --verbose            Show verbose output including underlying commands and
-                           timing.
-  -q, --quiet              Suppress non-essential output (update checks,
-                           progress info).
-  -p, --project DIRECTORY  Path to the Godot project root. Defaults to discovery
-                           from the current working directory.
-  --json                   Emit one JSON envelope on stdout; send human output
-                           to stderr.
-  --help                   Show this message and exit.
-
-Commands:
-  check          Run format check, lint, and tests in sequence.
-  config         Configuration management commands.
-  coverage       Coverage reporting commands.
-  doctor         Check the environment for required tools.
-  format         Format GDScript files.
-  lint           Lint GDScript files.
-  test           Run the native test suites.
-  version        Display version information for all components.
-"##
+    pinned_root_help_text()
 }
 
 priv fn config_help_text() -> str {
@@ -253,13 +228,74 @@ enum RootAction {
     Command { command: str, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str> }
 }
 
+/// Whether an eager `--help`/`--version` appears in root option position
+/// before the first unconsumed `--` (Click's first pass).
+priv fn first_pass_eager(args: Vec<str>, dash_index: u64) -> bool {
+    let i: u64 = 0
+    let skip_next = false
+    while i < dash_index {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg == "--help" || arg == "--version" {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Whether `--help` lands in `ctx.args` after an unconsumed `--`, where
+/// `GdToolsGroup.invoke` bypasses JSON stdout framing.
+priv fn unframed_reparse_help(args: Vec<str>, dash_index: u64) -> bool {
+    let i: u64 = dash_index + 2
+    while i < args.len() {
+        if args[i].clone() == "--help" {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Whether eager help/version arises from Click's group reparse after an
+/// unconsumed `--` (and therefore carries the JSON envelope), rather than
+/// from first-pass parsing or from `ctx.args` where `GdToolsGroup.invoke`
+/// bypasses JSON stdout framing when `--help` is present.
+priv fn eager_after_dashdash(args: Vec<str>) -> bool {
+    match unconsumed_dashdash_index(args.clone()) {
+        Option.None => false,
+        Option.Some(dash_index) => {
+            !first_pass_eager(args.clone(), dash_index)
+                && !unframed_reparse_help(args.clone(), dash_index)
+        }
+    }
+}
+
 priv fn parse_root_args(args: Vec<str>) -> RootAction {
+    parse_root_args_with_reparse(args, .None)
+}
+
+/// Mirror Click `Group.parse_args` / `Group.resolve_command`: when the first
+/// command token after `--` is option-like, parse the remaining tokens as root
+/// group options (propagating parser errors and eager `--help`/`--version`),
+/// then raise `NoSuchCommand` with the original token if parsing succeeded.
+priv fn parse_root_args_with_reparse(args: Vec<str>, reparse_original: Option<str>) -> RootAction {
     let i: u64 = 0
     let verbose = false
     let quiet = false
     let project: Option<str> = .None
     let command: Option<str> = .None
     let end_of_options = false
+    let eager: Option<str> = .None
     while i < args.len() {
         let arg = args[i].clone()
         if !end_of_options && arg == "--" {
@@ -268,10 +304,18 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
             continue
         }
         if !end_of_options && arg == "--help" {
-            return RootAction.Help
+            if eager is .None {
+                eager = .Some("help")
+            }
+            i = i + 1
+            continue
         }
         if !end_of_options && arg == "--version" {
-            return RootAction.Version
+            if eager is .None {
+                eager = .Some("version")
+            }
+            i = i + 1
+            continue
         }
         if !end_of_options && arg == "--json" {
             i = i + 1
@@ -285,13 +329,21 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
                 if explicit is .Some(_) {
                     return RootAction.Failure { failure: bad_option_usage_entry("Option '--help' does not take a value.") }
                 }
-                return RootAction.Help
+                if eager is .None {
+                    eager = .Some("help")
+                }
+                i = i + 1
+                continue
             }
             if name == "--version" {
                 if explicit is .Some(_) {
                     return RootAction.Failure { failure: bad_option_usage_entry("Option '--version' does not take a value.") }
                 }
-                return RootAction.Version
+                if eager is .None {
+                    eager = .Some("version")
+                }
+                i = i + 1
+                continue
             }
             if name == "--json" || name == "--verbose" || name == "--quiet" {
                 if explicit is .Some(_) {
@@ -337,30 +389,40 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
             }
             continue
         }
-        if end_of_options && (arg == "--help" || arg.starts_with("-")) {
-            if arg == "--help" {
-                return RootAction.Help
-            }
-            if arg.starts_with("--") {
-                let parts = split_long_option(arg.clone())
-                let name = parts.0.clone()
-                let known = name == "--json" || name == "--verbose" || name == "--quiet" || name == "--project" || name == "--help"
-                if known {
-                    return RootAction.Failure { failure: envelope_error("NoSuchCommand", "No such command '$arg'.", .None) }
-                }
-                return RootAction.Failure { failure: no_such_option_entry(name.clone()) }
-            }
-            return RootAction.Failure { failure: no_such_option_entry(arg.clone()) }
-        }
         command = .Some(arg)
         i = i + 1
         break
+    }
+    if eager is .Some(which) {
+        if which == "help" {
+            return RootAction.Help
+        }
+        return RootAction.Version
     }
     if command is .Some(chosen) {
         let rest: Vec<str> = []
         while i < args.len() {
             rest.push(args[i].clone())
             i = i + 1
+        }
+        if reparse_original is .None && chosen.starts_with("-") {
+            let reparse_tokens: Vec<str> = []
+            reparse_tokens.push(chosen.clone())
+            let j: u64 = 0
+            while j < rest.len() {
+                reparse_tokens.push(rest[j].clone())
+                j = j + 1
+            }
+            match parse_root_args_with_reparse(reparse_tokens, Option.Some(chosen.clone())) {
+                RootAction.Help => return RootAction.Help,
+                RootAction.Version => return RootAction.Version,
+                RootAction.Failure { failure: reparse_err } => {
+                    return RootAction.Failure { failure: reparse_err.clone() }
+                }
+                _ => {
+                    return RootAction.Failure { failure: no_such_command_entry(chosen.clone()) }
+                }
+            }
         }
         return RootAction.Command {
             command: chosen.clone(),
@@ -369,6 +431,9 @@ priv fn parse_root_args(args: Vec<str>) -> RootAction {
             quiet: quiet,
             rest: rest
         }
+    }
+    if reparse_original is .Some(token) {
+        return RootAction.Failure { failure: no_such_command_entry(token.clone()) }
     }
     if args.len() == 0 {
         return RootAction.Help
@@ -389,6 +454,167 @@ priv fn validate_project_option(project: Option<str>) -> Option<EnvelopeError> n
     .None
 }
 
+/// Index of the first `--` that is not consumed as a `--project`/`-p` value,
+/// mirroring the raw-token scan used by `has_root_json_flag`.
+priv fn unconsumed_dashdash_index(args: Vec<str>) -> Option<u64> {
+    let i: u64 = 0
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg == "--" {
+            return Option.Some(i)
+        }
+        i = i + 1
+    }
+    Option.None
+}
+
+/// Final `--project`/`-p` value in root option position starting at `start`,
+/// stopping at an option terminator `--` or the first positional token.
+priv fn scan_root_project(args: Vec<str>, start: u64) -> Option<str> {
+    let project: Option<str> = .None
+    let skip_next = false
+    let i: u64 = start
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            project = .Some(arg)
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--" {
+            return project
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            if parts.0 == "--project" {
+                if parts.1 is .Some(value) {
+                    project = .Some(value.clone())
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("-") && arg.len() > 1 {
+            let j: u64 = 1
+            while j < arg.len() {
+                let ch: str = arg[j..j + 1].clone()
+                if ch == "p" {
+                    if j + 1 < arg.len() {
+                        project = .Some(arg[j + 1..arg.len()].clone())
+                        break
+                    }
+                    skip_next = true
+                    break
+                }
+                j = j + 1
+            }
+            i = i + 1
+            continue
+        }
+        return project
+    }
+    project
+}
+
+/// `BadParameter` from the first root option pass (before the first unconsumed
+/// `--`), matching Click's `click.Path` type conversion in `Group.parse_args`.
+priv fn root_first_pass_project_error(args: Vec<str>) -> Option<EnvelopeError> needs { std.sys.Fs } {
+    validate_project_option(scan_root_project(args.clone(), 0))
+}
+
+/// `BadParameter` from Click's group reparse pass triggered by an option-like
+/// first token after the first unconsumed `--`.
+priv fn root_reparse_project_error(args: Vec<str>) -> Option<EnvelopeError> needs { std.sys.Fs } {
+    match unconsumed_dashdash_index(args.clone()) {
+        Option.None => return .None,
+        Option.Some(dash_index) => {
+            let start: u64 = dash_index + 1
+            if start >= args.len() || !args[start].starts_with("-") {
+                return .None
+            }
+            validate_project_option(scan_root_project(args.clone(), start))
+        }
+    }
+}
+
+/// Resolve `--project`/`-p` path validation across Click's two-pass root
+/// parse: parser errors and eager help/version of the active pass win, then
+/// first-pass `BadParameter`, then reparse `BadParameter`, then `NoSuchCommand`.
+priv fn apply_root_project_validation(args: Vec<str>, move action: RootAction) -> RootAction needs { std.sys.Fs } {
+    let first_err = root_first_pass_project_error(args.clone())
+    match move action {
+        RootAction.Help => {
+            match unconsumed_dashdash_index(args.clone()) {
+                Option.Some(dash_index) => {
+                    if !first_pass_eager(args.clone(), dash_index)
+                        && !unframed_reparse_help(args.clone(), dash_index)
+                    {
+                        if first_err is .Some(err) {
+                            return RootAction.Failure { failure: err.clone() }
+                        }
+                    }
+                }
+                Option.None => {}
+            }
+            RootAction.Help
+        }
+        RootAction.Version => {
+            match unconsumed_dashdash_index(args.clone()) {
+                Option.Some(dash_index) => {
+                    if !first_pass_eager(args.clone(), dash_index)
+                        && !unframed_reparse_help(args.clone(), dash_index)
+                    {
+                        if first_err is .Some(err) {
+                            return RootAction.Failure { failure: err.clone() }
+                        }
+                    }
+                }
+                Option.None => {}
+            }
+            RootAction.Version
+        }
+        RootAction.Failure { failure: err } => {
+            let code = err.code.clone()
+            if (code == "NoSuchCommand" || reparse_triggered(args.clone())) && first_err is .Some(first) {
+                return RootAction.Failure { failure: first.clone() }
+            }
+            if code == "NoSuchCommand" {
+                let reparse_err = root_reparse_project_error(args.clone())
+                if reparse_err is .Some(reparse_bad) {
+                    return RootAction.Failure { failure: reparse_bad.clone() }
+                }
+            }
+            RootAction.Failure { failure: err.clone() }
+        }
+        RootAction.Command { command: cmd, project: proj, verbose: v, quiet: q, rest: tail } => {
+            RootAction.Command {
+                command: cmd,
+                project: proj,
+                verbose: v,
+                quiet: q,
+                rest: tail
+            }
+        }
+    }
+}
+
 priv fn single_failure_envelope(command: str, exit_code: u8, data_json: str, failure: EnvelopeError) -> str {
     let errors: Vec<EnvelopeError> = []
     errors.push(failure.clone())
@@ -399,6 +625,76 @@ priv fn single_failure_envelope(command: str, exit_code: u8, data_json: str, fai
 priv fn root_failure_envelope(args: Vec<str>, failure: EnvelopeError, exit_code: u8) -> str {
     let command = parse_error_command(args)
     single_failure_envelope(command, exit_code, "{}", failure)
+}
+
+/// True when `--json` was parsed in the root option pass (before `--` or the
+/// first positional). Only then is root JSON mode active inside
+/// `GdToolsGroup.invoke`, where reparse failures are wrapped with command
+/// `"cli"` rather than the best-effort subcommand name from the raw args.
+priv fn root_json_in_first_pass(args: Vec<str>) -> bool {
+    let i: u64 = 0
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--" {
+            return false
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("-") {
+            if arg == "--json" {
+                return true
+            }
+            i = i + 1
+            continue
+        }
+        return false
+    }
+    false
+}
+
+/// True when the first command token after `--` is option-like, i.e. Click's
+/// `Group.resolve_command` reparse path was taken.
+priv fn reparse_triggered(args: Vec<str>) -> bool {
+    let i: u64 = 0
+    let end_of_options = false
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if !end_of_options && (arg == "--project" || arg == "-p") {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("-") {
+            i = i + 1
+            continue
+        }
+        return end_of_options && arg.starts_with("-")
+    }
+    false
+}
+
+priv fn root_reparse_failure_envelope(failure: EnvelopeError, exit_code: u8) -> str {
+    single_failure_envelope("cli", exit_code, "{}", failure)
 }
 
 priv fn current_directory() -> str needs { std.sys.Fs } {
@@ -724,6 +1020,47 @@ priv fn dispatch_config_schema(args: Vec<str>, root_json: bool) -> u8 needs { st
     exit_code
 }
 
+/// Mirror Click `Group.resolve_command` for the `config` group: parse the
+/// remaining tokens as config options; return `Some(exit_code)` when an eager
+/// help or parser error terminates parsing, or `.None` to raise NoSuchCommand.
+priv fn config_reparse_tokens(tokens: Vec<str>, root_json: bool) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    let i: u64 = 0
+    let end_of_options = false
+    let eager_help = false
+    while i < tokens.len() {
+        let arg = tokens[i].clone()
+        if !end_of_options && arg == "--" {
+            end_of_options = true
+            i = i + 1
+            continue
+        }
+        if !end_of_options && arg.starts_with("-") && arg.len() > 1 {
+            if arg.starts_with("--") {
+                let parts = split_long_option(arg.clone())
+                let name = parts.0.clone()
+                let explicit = parts.1
+                if name == "--help" {
+                    if explicit is .Some(_) {
+                        return .Some(config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2))
+                    }
+                    eager_help = true
+                    i = i + 1
+                    continue
+                }
+                return .Some(config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2))
+            }
+            let short: str = arg[1..2].clone()
+            return .Some(config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2))
+        }
+        return .None
+    }
+    if eager_help {
+        write_stdout(config_help_text())
+        return .Some(0)
+    }
+    .None
+}
+
 priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if rest.len() == 0 {
         write_stderr(config_help_text())
@@ -765,27 +1102,6 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
             let short: str = arg[1..2].clone()
             return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
         }
-        if end_of_options && arg == "--help" {
-            write_stdout(config_help_text())
-            return 0
-        }
-        if end_of_options && arg.starts_with("-") && arg.len() > 1 {
-            if arg.starts_with("--") {
-                let parts = split_long_option(arg.clone())
-                let name = parts.0.clone()
-                let explicit = parts.1
-                if name == "--help" {
-                    if explicit is .Some(_) {
-                        return config_failure(root_json, "BadOptionUsage", "Option '--help' does not take a value.", 2)
-                    }
-                    write_stdout(config_help_text())
-                    return 0
-                }
-                return config_failure(root_json, "NoSuchOption", "No such option '$name'.", 2)
-            }
-            let short: str = arg[1..2].clone()
-            return config_failure(root_json, "NoSuchOption", "No such option '-$short'.", 2)
-        }
         first = arg
         have_first = true
         i = i + 1
@@ -795,6 +1111,19 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
         return config_failure(root_json, "UsageError", "Missing command.", 2)
     }
     if first != "show" && first != "validate" && first != "schema" {
+        if first.starts_with("-") && first.len() > 1 {
+            let reparse_tokens: Vec<str> = []
+            reparse_tokens.push(first.clone())
+            let j: u64 = i
+            while j < rest.len() {
+                reparse_tokens.push(rest[j].clone())
+                j = j + 1
+            }
+            let outcome = config_reparse_tokens(reparse_tokens, root_json)
+            if outcome is .Some(code) {
+                return code
+            }
+        }
         return config_failure(root_json, "NoSuchCommand", "No such command '$first'.", 2)
     }
     let subargs: Vec<str> = []
@@ -813,13 +1142,29 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
 
 priv fn run_cli(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let root_json = has_root_json_flag(args.clone())
-    match parse_root_args(args.clone()) {
+    let action = apply_root_project_validation(args.clone(), move parse_root_args(args.clone()))
+    match action {
         RootAction.Help => {
-            write_stdout(root_help_text())
+            if root_json && eager_after_dashdash(args.clone()) {
+                let warnings: Vec<str> = []
+                let errors: Vec<EnvelopeError> = []
+                write_stderr(root_help_text())
+                write_stdout(serialize_envelope(build_envelope("cli", 0, "{}", warnings, errors)))
+            } else {
+                write_stdout(root_help_text())
+            }
             0
         }
         RootAction.Version => {
-            write_stdout("gd-tools ${release_version()}\n")
+            let version_text = "gd-tools ${release_version()}\n"
+            if root_json && eager_after_dashdash(args.clone()) {
+                let warnings: Vec<str> = []
+                let errors: Vec<EnvelopeError> = []
+                write_stderr(version_text.clone())
+                write_stdout(serialize_envelope(build_envelope("cli", 0, "{}", warnings, errors)))
+            } else {
+                write_stdout(version_text)
+            }
             0
         }
         RootAction.Failure { failure: err } => {
@@ -828,7 +1173,11 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys
             let message = err.message.clone()
             write_stderr("Error: $message\n")
             if root_json {
-                write_stdout(root_failure_envelope(args.clone(), err.clone(), exit_code))
+                if reparse_triggered(args.clone()) && root_json_in_first_pass(args.clone()) {
+                    write_stdout(root_reparse_failure_envelope(err.clone(), exit_code))
+                } else {
+                    write_stdout(root_failure_envelope(args.clone(), err.clone(), exit_code))
+                }
             }
             exit_code
         }

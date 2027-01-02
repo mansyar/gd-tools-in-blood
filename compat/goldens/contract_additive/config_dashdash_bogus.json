@@ -1,0 +1,26 @@
+{
+  "argv": [
+    "config",
+    "--",
+    "bogus"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli config [OPTIONS] COMMAND [ARGS]...\nTry 'cli config --help' for help.\n\nError: No such command 'bogus'.\n",
+    "stdout": ""
+  },
+  "description": "FR-2: config -- reparse of bogus reports unknown command",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "config_dashdash_reparse",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "config_dashdash_bogus"
+}
