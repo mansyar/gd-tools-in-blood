@@ -20,10 +20,10 @@ The track delivers a pure-Blood `migrate` command with broad behavioral parity: 
 | typecheck | `cd blood && blood check` | pass | `ok: check` |
 | build | `cd blood && blood build gdtools.main -o .blood/bin/gdtools` | pass | `ok: built gdtools.main` |
 | contract | all six comparators, `manifest --check`, `verify`, `addon-assets --check` | pass | 0 mismatches across 499/994/490/98/19/37 + 482/487 + 11 pinned assets |
-| integration | `unittest discover -s compat/tests` (offline and `GODOT_BIN=.../Godot_v4.8-stable_linux.x86_64`) | pass | 473 tests OK each (26 / 10 skipped) |
+| integration | `unittest discover -s compat/tests` (offline and `GODOT_BIN=.../Godot_v4.8-stable_linux.x86_64`) | pass | 486 tests OK each (26 / 10 skipped) on final tree |
 | frozen | `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` | pass | exit 0 |
 
-Full chained command exit 0 on final track tree; see `/root/.local/share/opencode/shell/9b853aa228cbfbdea70f1af4eeb8cfd8101aaf9e/sh_2d6c0e92c001JbMtxKbOXg3DmT.out` and `verification/integrated.md`.
+Full chained command exit 0 on the final tree after R2 (`7e4ab66`); see `/root/.local/share/opencode/shell/9b853aa228cbfbdea70f1af4eeb8cfd8101aaf9e/sh_2d70c8e43001qhakMiRnIzuDdP.out` and `verification/integrated.md`.
 
 ## Requirements
 

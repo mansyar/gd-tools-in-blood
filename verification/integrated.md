@@ -60,9 +60,32 @@ Phase executor output:
 
 ## Final integrated sign-off
 
+## Final-tree replay after review fixes (R1/R2, exit 0)
+
+After the R1 and R2 review-fix phases (final app code `7e4ab66`), the primary
+replayed the exact Phase 5 chained command above with
+`PATH=/root/.blood/toolchains/v0.0.23:$PATH` and it exited `0`. Output:
+`/root/.local/share/opencode/shell/9b853aa228cbfbdea70f1af4eeb8cfd8101aaf9e/sh_2d70c8e43001qhakMiRnIzuDdP.out`.
+
+| Layer | Result summary (final-tree replay) |
+| --- | --- |
+| Blood toolchain | `ok: check`; lint advice-only; `ok listed=0 picked=551 executed=248 passed=551 failed=0 skipped=0 refused=0 cached=303`; built `gdtools.main` |
+| Corpus manifest / golden verify | `status: ok` 487 files; `checked: 482, mismatches: []` |
+| Six comparators | 499 / 994 / 490 / 98 / 19 / 37 checked, all `mismatches: []` |
+| Addon assets | `status: ok`, 11 pinned `.gd` assets byte-identical |
+| Additive migrate suite | `compat/tests/test_migrate_additive.py`: 46 tests OK, 46 oracle goldens |
+| Offline unittest | `Ran 486 tests in 572.404s — OK (skipped=26)` |
+| Live Godot 4.8 unittest | `Ran 486 tests in 644.468s — OK (skipped=10)` |
+| Frozen baseline invariance | `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json` exit 0 |
+
+Review-fix evidence: `conductor/tracks/20270103-legacy-migrate-command/verification/phase-R1.md`
+(F1–F4) and `verification/phase-R2.md` (N1).
+
+## Final integrated sign-off
+
 - [x] Final-tree freshness: primary replay of the exact Phase 5 chained
-  verification passed after all Phase 5 commits (`55b9fa6`); only evidence
-  commits follow.
+  verification passed after all app/test commits (`7e4ab66`); only Conductor
+  state, docs, and archive commits follow.
 - [x] Touch-boundary and no-regression sign-off (AC-10, AC-11, AC-12):
   `git diff --stat main` touches only `blood/packages/gdtools/migrate_*.blood`,
   minimal `cli.blood`/`cli_tests.blood` wiring, `compat/fixtures/migrate/`,
