@@ -421,3 +421,153 @@ test "clean target inventory includes tool cache in canonical order" {
     assert targets[4].path == "/proj/.gd-tools/cache"
     assert targets[4].label == ".gd-tools/cache"
 }
+
+priv fn assert_root_failure(args: Vec<str>, expected_code: str, expected_message: str) {
+    match parse_root_args(args) {
+        RootAction.Failure { failure: err } => {
+            assert err.code == expected_code
+            assert err.message == expected_message
+        }
+        _ => assert false
+    }
+}
+
+test "click group reparse after dashdash propagates option parse errors" {
+    assert_root_failure(argv2("--", "--json=x"), "BadOptionUsage", "Option '--json' does not take a value.")
+    assert_root_failure(argv2("--", "--verbose=x"), "BadOptionUsage", "Option '--verbose' does not take a value.")
+    assert_root_failure(argv2("--", "--help=x"), "BadOptionUsage", "Option '--help' does not take a value.")
+    assert_root_failure(argv2("--", "--version=x"), "BadOptionUsage", "Option '--version' does not take a value.")
+    assert_root_failure(argv2("--", "--project"), "BadOptionUsage", "Option '--project' requires an argument.")
+    assert_root_failure(argv2("--", "-p"), "BadOptionUsage", "Option '-p' requires an argument.")
+    assert_root_failure(argv3("--", "--help", "--bogus"), "NoSuchOption", "No such option '--bogus'.")
+    assert_root_failure(argv2("--", "-vh"), "NoSuchOption", "No such option '-h'.")
+    assert_root_failure(argv2("--", "--bogus"), "NoSuchOption", "No such option '--bogus'.")
+}
+
+test "click group reparse after dashdash honors help version and original no such command token" {
+    match parse_root_args(argv2("--", "--help")) {
+        RootAction.Help => assert true,
+        _ => assert false
+    }
+    match parse_root_args(argv2("--", "--version")) {
+        RootAction.Version => assert true,
+        _ => assert false
+    }
+
+    assert_root_failure(argv2("--", "-v"), "NoSuchCommand", "No such command '-v'.")
+    assert_root_failure(argv2("--", "-q"), "NoSuchCommand", "No such command '-q'.")
+    assert_root_failure(argv2("--", "--verbose"), "NoSuchCommand", "No such command '--verbose'.")
+    assert_root_failure(argv2("--", "-"), "NoSuchCommand", "No such command '-'.")
+    assert_root_failure(argv4("--", "--project", ".", "config"), "NoSuchCommand", "No such command '--project'.")
+    assert_root_failure(argv3("--", "--project=.", "config"), "NoSuchCommand", "No such command '--project=.'.")
+    assert_root_failure(argv3("--", "--", "--help"), "NoSuchCommand", "No such command '--'.")
+    assert_root_failure(argv4("--", "--json", "config", "show"), "NoSuchCommand", "No such command '--json'.")
+
+    assert eager_after_dashdash(argv3("--json", "--", "--help"))
+    assert eager_after_dashdash(argv3("--json", "--", "--version"))
+    assert !eager_after_dashdash(argv2("--json", "--help"))
+    assert !eager_after_dashdash(argv2("--json", "--version"))
+    assert !eager_after_dashdash(argv4("--help", "--", "config", "show"))
+}
+
+test "root json envelope framing survives click group reparse" {
+    provide { std.os.Libc, std.sys.Poll.Live, std.sys.Tty.Live, std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let bad_flag = run_cli(argv4("--json", "--", "--json=x", "config"))
+        assert bad_flag == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: Option '--json' does not take a value.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "cli", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "BadOptionUsage", "message": "Option '--json' does not take a value.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let help_code = run_cli(argv3("--json", "--", "--help"))
+        assert help_code == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == pinned_root_help_text()
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "cli", "ok": true, "exit_code": 0, "data": {}, "warnings": [], "errors": []}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let version_code = run_cli(argv3("--json", "--", "--version"))
+        assert version_code == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "gd-tools ${release_version()}\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "cli", "ok": true, "exit_code": 0, "data": {}, "warnings": [], "errors": []}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let no_cmd = run_cli(argv4("--", "--json", "config", "show"))
+        assert no_cmd == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such command '--json'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchCommand", "message": "No such command '--json'.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let missing_project = run_cli(argv5("--json", "--", "--project", ".", "config"))
+        assert missing_project == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such command '--project'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "cli", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchCommand", "message": "No such command '--project'.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let human_help = run_cli(argv2("--", "--help"))
+        assert human_help == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == pinned_root_help_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "config group reparse after dashdash mirrors click resolve_command" {
+    provide { std.os.Libc, std.sys.Poll.Live, std.sys.Tty.Live, std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let help_code = dispatch_config(.None, argv1("--help"), false)
+        assert help_code == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == config_help_text()
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let help_eq = dispatch_config(.None, argv1("--help=x"), true)
+        assert help_eq == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: Option '--help' does not take a value.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "BadOptionUsage", "message": "Option '--help' does not take a value.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let unknown_opt = dispatch_config(.None, argv1("--json"), false)
+        assert unknown_opt == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such option '--json'.\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let double_dash = dispatch_config(.None, argv2("--", "--"), false)
+        assert double_dash == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such command '--'.\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let nested_dashdash = dispatch_config(.None, argv3("--", "--", "--help"), false)
+        assert nested_dashdash == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such command '--'.\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let non_option = dispatch_config(.None, argv2("--", "bogus"), true)
+        assert non_option == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such command 'bogus'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "config", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchCommand", "message": "No such command 'bogus'.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let json_help = run_cli(argv4("--json", "config", "--", "--help"))
+        assert json_help == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == config_help_text()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
