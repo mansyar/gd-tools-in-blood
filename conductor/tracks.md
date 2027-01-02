@@ -18,4 +18,4 @@
 - [x] **Track: Implement native coverage planner, runtime collection, reporters, and CLI (RM-10)** — [20261229-native-coverage-planner-and-reporters](./archive/20261229-native-coverage-planner-and-reporters/index.md) — feature — high
 - [x] **Track: Fix shared-CLI repr Unicode escaping and resolve discovery order divergence (RM-19 + RM-21)** — [20261229-shared-cli-repr-and-discovery-parity](./archive/20261229-shared-cli-repr-and-discovery-parity/index.md) — bug — medium
 - [x] **Track: Implement native watch mode and combined check workflow (RM-11)** — [20270101-native-watch-and-check-workflow](./archive/20270101-native-watch-and-check-workflow/index.md) — feature — high
-- [~] **Track: Add a reusable performance eval harness comparing the Blood binary against the Python oracle** — [20270101-performance-eval-harness](./tracks/20270101-performance-eval-harness/index.md) — chore — medium
+- [x] **Track: Add a reusable performance eval harness comparing the Blood binary against the Python oracle** — [20270101-performance-eval-harness](./archive/20270101-performance-eval-harness/index.md) — chore — medium
