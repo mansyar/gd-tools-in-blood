@@ -5,7 +5,7 @@
 - **Date:** 2027-01-02
 - **Branch:** `feat/20270103-legacy-migrate-command`
 - **Base:** `53d2f27`
-- **Head:** `<PRIMARY_FIX_SHA>` (P4.T1 `9156712`, P4.T2 `11fd13e`, P4.T3 `bea4787`, `73b8b10`, primary parity fixes `<PRIMARY_FIX_SHA>`)
+- **Head:** `0ceeaa9` (P4.T1 `9156712`, P4.T2 `11fd13e`, P4.T3 `bea4787`, `73b8b10`, primary parity fixes `0ceeaa9`)
 - **Result:** `verified` — all 31 additive vectors are byte-exact against both the pinned Python oracle and the compiled native binary; exact Phase 4 chained verification exits 0.
 
 ## Summary
