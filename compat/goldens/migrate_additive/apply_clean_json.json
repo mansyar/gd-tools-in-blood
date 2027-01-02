@@ -1,0 +1,22 @@
+{
+  "after_files": {
+    "test/test_clean.gd": "extends GdToolsTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n\n\nfunc test_two():\n\tassert_ne(1, 2)\n"
+  },
+  "argv": [
+    "--json",
+    "migrate",
+    "--apply"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "Migration Report\n\n[OK] res://test/test_clean.gd (2 tests, no unsupported constructs)\nSummary: 0 suites need migration, 1 suite is ready\n\nProposed rewrites (--apply):\n\n--- res://test/test_clean.gd\n+++ res://test/test_clean.gd\n@@ -1,4 +1,4 @@\n-extends GutTest\n+extends GdToolsTest\n \n \n func test_one():\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n[OK] Renamed base class in 1 suite(s).\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": true, \"exit_code\": 0, \"data\": {\"suites\": 1, \"gutconfig_present\": false, \"has_findings\": true, \"applied\": true, \"config_only\": false}, \"warnings\": [], \"errors\": []}\n"
+  },
+  "cwd": ".",
+  "description": "Apply clean rewrite root --json with applied true",
+  "fixture": "clean_suite",
+  "group": "apply",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "apply_clean_json"
+}

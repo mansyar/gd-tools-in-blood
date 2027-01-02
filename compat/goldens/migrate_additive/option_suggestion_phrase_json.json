@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "migrate",
+    "--Did you mean"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such option '--Did you mean'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--Did you mean'.\", \"hint\": null}]}\n"
+  },
+  "cwd": ".",
+  "description": "Root --json NoSuchOption preserves option name containing suggestion phrase",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "option_suggestion_phrase_json"
+}

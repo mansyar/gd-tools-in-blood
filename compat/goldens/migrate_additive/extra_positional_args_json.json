@@ -1,0 +1,21 @@
+{
+  "argv": [
+    "--json",
+    "migrate",
+    "a",
+    "b",
+    "c"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Directory 'a' does not exist.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory 'a' does not exist.\", \"hint\": null}]}\n"
+  },
+  "cwd": ".",
+  "description": "Nonexistent PATH is validated before extra positional arguments under root --json",
+  "fixture": "empty_project",
+  "group": "usage_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "extra_positional_args_json"
+}

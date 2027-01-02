@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: project.godot not found in any parent directory starting from <TEMP_DIR>/work\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Missing project.godot produces ConfigError exit 2",
+  "fixture": "no_project",
+  "group": "config_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "missing_project"
+}

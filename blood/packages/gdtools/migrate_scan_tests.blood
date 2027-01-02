@@ -1,0 +1,257 @@
+namespace gdtools;
+
+// Blood unit tests for the legacy GUT migration scanner, report assembly,
+// conservative rewrite, and unified diff generation (FR-2, FR-3, FR-4, AC-2,
+// AC-3, AC-12). Upstream Python remains the compatibility oracle.
+
+/// Assert exact `(name, 1-based line)` pairs in source order.
+priv fn assert_hit_list(hits: Vec<ConstructHit>, expected: Vec<(str, u64)>) needs { std.test.Asserts } {
+    std.test.assert_eq("hit count", hits.len(), expected.len())
+    for i in 0..expected.len() {
+        std.test.assert_eq("hit name", hits[i].name, expected[i].0)
+        std.test.assert_eq("hit line ${i} for ${hits[i].name}: got ${hits[i].line}, want ${expected[i].1}", hits[i].line, expected[i].1)
+    }
+}
+
+/// Write a fixture file below `work`, creating parent directories.
+priv fn migrate_write(
+    work: str,
+    rel: str,
+    content: str
+) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    let parent = std.path.parent(path.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(path, content)?
+}
+
+test "migrate_scan unsupported constructs capture full names with 1-based lines" {
+    let source = "extends GutTest\nfunc test_a():\n    assert_property_with_backing_variable(self, \"a\")\n    assert_push_error(\"warning\")\n\n    pause_before_teardown()\n    assert_engine_error(CALL_PREREQUISITE, \"get_node\", \"nope\")\n    assert_setget(self, \"b\")\n    assert_accessors(self, \"c\")\n    assert_exports(self, \"d\")\n    assert_freed(node)\n    assert_freed   (node2)\n"
+    let hits = find_unsupported_constructs(source)
+    assert_hit_list(hits, [
+        ("assert_property_with_backing_variable", 3u64),
+        ("assert_push_error", 4u64),
+        ("pause_before_teardown", 6u64),
+        ("assert_engine_error", 7u64),
+        ("assert_setget", 8u64),
+        ("assert_accessors", 9u64),
+        ("assert_exports", 10u64),
+        ("assert_freed", 11u64),
+        ("assert_freed", 12u64),
+    ])
+}
+
+test "migrate_scan respects word and dot lookbehind and caller whitespace" {
+    let source = "extends GutTest\n    obj.assert_freed(node)\n    my_assert_freed(node)\n    _assert_push_warning(\"x\")\n    assert_setget (self, \"a\")\n    assert_setget\n        (self, \"b\")\n    assert_property_not_a_call\n"
+    let hits = find_unsupported_constructs(source)
+    assert_hit_list(hits, [
+        ("assert_setget", 5u64),
+        ("assert_setget", 6u64),
+    ])
+}
+
+test "migrate_scan counts CRLF lines and scans aliases in source order" {
+    let source = "extends GutTest\r\nfunc test_a():\r\n    assert_in(1, [1, 2])\r\n    pending_test(\"todo\")\r\n    obj.assert_in(2, [1, 2])\r\n    my_pending_test(\"nope\")\r\n    assert_in_x(1, [1])\r\n    assert_freed(node)\r\n    assert_in\n        (3, [3])\r\n    pending_test (\"later\")\r\n"
+    let findings = scan_source(source)
+    assert_hit_list(findings.unsupported, [("assert_freed", 8u64)])
+    assert_hit_list(findings.aliases, [
+        ("assert_in", 3u64),
+        ("pending_test", 4u64),
+        ("assert_in", 9u64),
+        ("pending_test", 11u64),
+    ])
+}
+
+test "migrate_scan clean source has no findings" {
+    let findings = scan_source("extends GdToolsTest\nfunc test_a():\n    assert_eq(1, 1)\n")
+    assert findings.unsupported.len() == 0u64
+    assert findings.aliases.len() == 0u64
+}
+
+test "migrate_report scans only legacy GUT suites and detects root gutconfig" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-report")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        migrate_write(work.clone(), "test/test_legacy.gd",
+            "extends GutTest\nfunc test_one():\n    assert_freed(node)\n")?
+        migrate_write(work.clone(), "test/test_native.gd",
+            "extends GdToolsTest\nfunc test_two():\n    assert_eq(1, 1)\n")?
+        migrate_write(work.clone(), ".gutconfig.json", "{\"dirs\": [\"test\"]}\n")?
+        let suites = discover_migration_suites(work.clone(), ["test"])?
+        assert suites.len() == 2u64
+        let report = build_migration_report(work.clone(), suites)?
+        assert report.gutconfig_path is .Some("res://.gutconfig.json")
+        assert report.suites.len() == 1u64
+        let legacy = report.suites[0].clone()
+        assert legacy.path == "res://test/test_legacy.gd"
+        assert legacy.test_count == 1u64
+        assert !suite_is_clean(legacy.clone())
+        assert_hit_list(legacy.unsupported, [("assert_freed", 3u64)])
+        assert_hit_list(legacy.aliases, [])
+    }
+}
+
+test "migrate_report without gutconfig has none and clean suite stays clean" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-clean")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        migrate_write(work.clone(), "tests/test_clean.gd",
+            "extends GutTest\nfunc test_ok():\n    assert_in(1, [1])\n")?
+        let suites = discover_migration_suites(work.clone(), ["tests"])?
+        let report = build_migration_report(work.clone(), suites)?
+        assert report.gutconfig_path is .None
+        assert report.suites.len() == 1u64
+        let clean = report.suites[0].clone()
+        assert suite_is_clean(clean.clone())
+        assert_hit_list(clean.unsupported, [])
+        assert_hit_list(clean.aliases, [("assert_in", 3u64)])
+    }
+}
+
+test "migrate_report preserves deterministic suite order and multiple test counts" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-order")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        migrate_write(work.clone(), "test/z_suite.gd",
+            "extends GutTest\nfunc test_z1():\n    pass\nfunc test_z2():\n    pass\n")?
+        migrate_write(work.clone(), "test/a_suite.gd",
+            "extends GutTest\nfunc test_a1():\n    pass\n")?
+        let suites = discover_migration_suites(work.clone(), ["test"])?
+        let report = build_migration_report(work.clone(), suites)?
+        assert report.suites.len() == 2u64
+        assert report.suites[0].path == "res://test/a_suite.gd"
+        assert report.suites[0].test_count == 1u64
+        assert report.suites[1].path == "res://test/z_suite.gd"
+        assert report.suites[1].test_count == 2u64
+        let again = build_migration_report(work.clone(), discover_migration_suites(work.clone(), ["test"])?)?
+        assert again.suites.len() == report.suites.len()
+        assert again.suites[0].path == report.suites[0].path
+        assert again.suites[0].test_count == report.suites[0].test_count
+        assert again.suites[1].path == report.suites[1].path
+        assert again.suites[1].test_count == report.suites[1].test_count
+        assert again.gutconfig_path is .None
+    }
+}
+
+test "migrate_report fails with MigrationScanError on unreadable suite" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-missing")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        let missing = DiscoveredSuite {
+            name: "MissingSuite",
+            path: "res://test/missing.gd",
+            runtime: "gut",
+            isolated: false,
+            integration_declared: false,
+            integration: .None,
+            tags: [],
+            tests: [],
+        }
+        let error: Option<str> = try {
+            let _report = build_migration_report(work.clone(), [missing])?
+            .None
+        } catch {
+            MigrationScanError { message } => Option.Some(message),
+        }
+        let message = match error {
+            .Some(found) => found,
+            .None => "",
+        }
+        assert std.text.contains(message, "Cannot read suite 'res://test/missing.gd':")
+    }
+}
+
+test "migrate_report ignores a directory named .gutconfig.json" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-gutconfig-dir")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let work = tmp.join("work")?
+        std.sys.Fs.make_dir_all(std.path.join(work.clone(), ".gutconfig.json"))?
+        let report = build_migration_report(work.clone(), [])?
+        assert report.suites.len() == 0u64
+        assert report.gutconfig_path is .None
+    }
+}
+
+test "migrate_rewrite renames top-level extends GutTest and records changes" {
+    let source = "extends GutTest # legacy\nfunc test_one():\n    assert_eq(1, 1)\n"
+    let result = rewrite_suite(source)
+    assert result.new_source == "extends GdToolsTest # legacy\nfunc test_one():\n    assert_eq(1, 1)\n"
+    assert result.changes.len() == 1u64
+    assert result.changes[0].line == 1u64
+    assert result.changes[0].old == "extends GutTest # legacy"
+    assert result.changes[0].new == "extends GdToolsTest # legacy"
+    assert rewrite_changed_lines(result.clone()) == [1u64]
+}
+
+test "migrate_rewrite preserves CRLF whitespace and missing final newline" {
+    let crlf = "extends   GutTest\t# keep\r\nfunc test_one():\r\n    pass\r\n"
+    let crlf_result = rewrite_suite(crlf)
+    assert crlf_result.new_source == "extends   GdToolsTest\t# keep\r\nfunc test_one():\r\n    pass\r\n"
+    assert crlf_result.changes[0].old == "extends   GutTest\t# keep\r"
+    assert crlf_result.changes[0].new == "extends   GdToolsTest\t# keep\r"
+    let no_nl = "extends GutTest\nfunc test_one():\n    pass"
+    let no_nl_result = rewrite_suite(no_nl)
+    assert no_nl_result.new_source == "extends GdToolsTest\nfunc test_one():\n    pass"
+    assert no_nl_result.changes[0].old == "extends GutTest"
+}
+
+test "migrate_rewrite ignores indented quoted and non-boundary matches" {
+    let source = "extends GdToolsTest\nvar s = \"extends GutTest\"\n    extends GutTest\nextends GutTestHelper\nextendsGutTest\n# extends GutTest\nfunc test_one():\n    pass\n"
+    let result = rewrite_suite(source.clone())
+    assert result.new_source == source
+    assert result.changes.len() == 0u64
+    assert rewrite_changed_lines(result.clone()).len() == 0u64
+    assert generate_diff("res://test/safe.gd", source, result.new_source) == ""
+}
+
+test "migrate_rewrite handles multiple declarations on exact line numbers" {
+    let source = "extends GutTest\nfunc test_a():\n    pass\nextends GutTest\n"
+    let result = rewrite_suite(source)
+    assert result.new_source == "extends GdToolsTest\nfunc test_a():\n    pass\nextends GdToolsTest\n"
+    assert rewrite_changed_lines(result.clone()) == [1u64, 4u64]
+    assert result.changes[1].line == 4u64
+    assert result.changes[1].old == "extends GutTest"
+    assert result.changes[1].new == "extends GdToolsTest"
+}
+
+test "migrate_diff matches upstream unified diff headers range and context" {
+    let old = "extends GutTest\nfunc test_a():\n    pass\n"
+    let new = "extends GdToolsTest\nfunc test_a():\n    pass\n"
+    let diff = generate_diff("res://test/test_a.gd", old, new)
+    assert diff == "--- res://test/test_a.gd\n+++ res://test/test_a.gd\n@@ -1,3 +1,3 @@\n-extends GutTest\n+extends GdToolsTest\n func test_a():\n     pass\n"
+}
+
+test "migrate_diff preserves missing final newline in diff lines" {
+    let old = "extends GutTest\nfunc test_a():\n    pass"
+    let new = "extends GdToolsTest\nfunc test_a():\n    pass"
+    let diff = generate_diff("res://test/test_a.gd", old, new)
+    assert diff == "--- res://test/test_a.gd\n+++ res://test/test_a.gd\n@@ -1,3 +1,3 @@\n-extends GutTest\n+extends GdToolsTest\n func test_a():\n     pass"
+}
+
+test "migrate_diff splits distant changes into separate three-context hunks" {
+    let old = "extends GutTest\nline_0\nline_1\nline_2\nline_3\nline_4\nline_5\nline_6\nline_7\nline_8\nline_9\nextends GutTest\nend\n"
+    let new = "extends GdToolsTest\nline_0\nline_1\nline_2\nline_3\nline_4\nline_5\nline_6\nline_7\nline_8\nline_9\nextends GdToolsTest\nend\n"
+    let diff = generate_diff("res://test/multi.gd", old, new)
+    assert diff == "--- res://test/multi.gd\n+++ res://test/multi.gd\n@@ -1,4 +1,4 @@\n-extends GutTest\n+extends GdToolsTest\n line_0\n line_1\n line_2\n@@ -9,5 +9,5 @@\n line_7\n line_8\n line_9\n-extends GutTest\n+extends GdToolsTest\n end\n"
+}
+
+test "migrate_diff follows difflib longest-match alignment with repeated lines" {
+    let old = "extends GutTest\nextends GdToolsTest\n"
+    let new = "extends GdToolsTest\nextends GdToolsTest\n"
+    let diff = generate_diff("res://test/repeat.gd", old, new)
+    assert diff == "--- res://test/repeat.gd\n+++ res://test/repeat.gd\n@@ -1,2 +1,2 @@\n-extends GutTest\n extends GdToolsTest\n+extends GdToolsTest\n"
+}
+
+test "migrate_diff is deterministic across repeated runs" {
+    let old = "extends GutTest\nfunc test_a():\n    assert_freed(node)\n"
+    let new = rewrite_suite(old).new_source
+    let first = generate_diff("res://test/det.gd", old, new)
+    let second = generate_diff("res://test/det.gd", old, rewrite_suite(old).new_source)
+    assert first == second
+    assert std.text.contains(first, "--- res://test/det.gd\n+++ res://test/det.gd\n")
+}

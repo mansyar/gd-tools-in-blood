@@ -1,0 +1,136 @@
+namespace gdtools;
+
+// Inventory and classification of `.gutconfig.json` keys (FR-5, AC-4).
+//
+// Ported from `gd_tools.migration.gutconfig`. The eight curated keys follow
+// the exact upstream inventory order; unknown keys appear last in the order
+// they occurred in the JSON object. The source file is never modified.
+
+/// One `.gutconfig.json` key and how migration treats it.
+pub struct GutconfigOption {
+    pub key: str,
+    pub handling: str,
+    pub target: Option<str>,
+    pub note: str,
+}
+
+/// Classification of one `.gutconfig.json`'s keys.
+///
+/// `mapped` holds `(gut_key, gd_tools_target)` pairs in JSON key order; the
+/// remaining buckets preserve JSON key order too.
+pub struct ConfigTranslation {
+    pub mapped: Vec<(str, str)>,
+    pub noop: Vec<str>,
+    pub dropped: Vec<str>,
+    pub unknown: Vec<str>,
+}
+
+/// Ordered migration inventory, matching upstream `GUTCONFIG_OPTIONS`.
+priv fn gutconfig_options() -> Vec<GutconfigOption> {
+    [
+        GutconfigOption {
+            key: "dirs",
+            handling: "translate",
+            target: .Some("test.test_dirs"),
+            note: "Test directories become test.test_dirs in gd-tools.toml.",
+        },
+        GutconfigOption {
+            key: "prefix",
+            handling: "translate",
+            target: .Some("test.prefix"),
+            note: "Test file prefix becomes test.prefix in gd-tools.toml.",
+        },
+        GutconfigOption {
+            key: "suffix",
+            handling: "translate",
+            target: .Some("test.suffix"),
+            note: "Test file suffix becomes test.suffix in gd-tools.toml.",
+        },
+        GutconfigOption {
+            key: "junit_xml_file",
+            handling: "translate",
+            target: .Some("--junit-xml"),
+            note: "Pass the path to 'gd-tools test --junit-xml'; there is no gd-tools.toml key for it.",
+        },
+        GutconfigOption {
+            key: "include_subdirs",
+            handling: "no-op",
+            target: .None,
+            note: "gd-tools test discovery always scans test directories recursively.",
+        },
+        GutconfigOption {
+            key: "should_exit",
+            handling: "no-op",
+            target: .None,
+            note: "gd-tools always exits when the run finishes.",
+        },
+        GutconfigOption {
+            key: "pre_run_script",
+            handling: "drop",
+            target: .None,
+            note: "Coverage hook scripts are replaced by the native coverage autoload installed by 'gd-tools init --coverage'.",
+        },
+        GutconfigOption {
+            key: "post_run_script",
+            handling: "drop",
+            target: .None,
+            note: "Coverage hook scripts are replaced by the native coverage autoload installed by 'gd-tools init --coverage'.",
+        },
+    ]
+}
+
+/// Look up one inventory entry by key.
+priv fn gutconfig_option_for(key: str) -> Option<GutconfigOption> {
+    let options = gutconfig_options()
+    for i in 0..options.len() {
+        if options[i].key == key {
+            return .Some(options[i].clone())
+        }
+    }
+    .None
+}
+
+/// Keys of a JSON object in insertion order; empty for non-object values.
+priv fn gutconfig_object_keys(obj: std.json.Value) -> Vec<str> {
+    let keys: Vec<str> = []
+    if obj is std.json.Value.Object { keys: entries, .. } {
+        for i in 0..entries.len() {
+            keys.push(std.buf.get(entries, i).clone())
+        }
+    }
+    keys
+}
+
+/// Classify parsed `.gutconfig.json` keys against the migration inventory.
+priv fn translate_gutconfig(options: std.json.Value) -> ConfigTranslation {
+    let mapped: Vec<(str, str)> = []
+    let noop: Vec<str> = []
+    let dropped: Vec<str> = []
+    let unknown: Vec<str> = []
+    let keys = gutconfig_object_keys(options)
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match gutconfig_option_for(key) {
+            .Some(option) => {
+                if option.handling == "translate" {
+                    let target = match option.target {
+                        .Some(value) => value,
+                        .None => "",
+                    }
+                    mapped.push((option.key.clone(), target))
+                } else if option.handling == "no-op" {
+                    noop.push(option.key.clone())
+                } else {
+                    dropped.push(option.key.clone())
+                }
+            }
+            .None => unknown.push(key.clone()),
+        }
+    }
+    ConfigTranslation {
+        mapped: mapped,
+        noop: noop,
+        dropped: dropped,
+        unknown: unknown,
+    }
+}

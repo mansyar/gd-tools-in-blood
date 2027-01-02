@@ -1241,6 +1241,9 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys
             if cmd == "completion" {
                 return run_completion_command(root_json, tail)
             }
+            if cmd == "migrate" {
+                return run_migrate_command(root_json, proj, tail)
+            }
             let message = "No such command '$cmd'."
             if root_json {
                 write_stderr("Error: $message\n")

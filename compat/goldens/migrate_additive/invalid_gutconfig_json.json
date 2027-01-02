@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Cannot read .gutconfig.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Malformed .gutconfig.json exits 2 with read error",
+  "fixture": "gutconfig_invalid_json",
+  "group": "config_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "invalid_gutconfig_json"
+}

@@ -1,0 +1,427 @@
+{
+  "schema_version": 1,
+  "phase": 4,
+  "native_binary": "blood/.blood/bin/gdtools",
+  "goldens_root": "compat/goldens/migrate_additive",
+  "fixtures": {
+    "empty_project": {
+      "files": {
+        "project.godot": "config_version=5\n"
+      }
+    },
+    "no_project": {
+      "files": {
+        "a.gd": "extends Node\n"
+      }
+    },
+    "clean_suite": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n\n\nfunc test_two():\n\tassert_ne(1, 2)\n"
+      }
+    },
+    "aliases_suite": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_aliases.gd": "extends GutTest\n\n\nfunc test_aliases():\n\tassert_in(1, [1, 2])\n\tassert_eq(1, 1)\n\tpending_test(\"later\")\n"
+      }
+    },
+    "dirty_catalog": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_catalog.gd": "extends GutTest\n\n\nfunc test_catalog():\n\tassert_setget(obj, \"x\")\n\tassert_accessors(obj, \"y\")\n\tassert_exports(obj, \"z\")\n\tassert_property(obj, \"p\")\n\tassert_property_with_backing_variable(obj, \"p\", \"_p\")\n\tassert_freed(obj)\n\tpause_before_teardown()\n\tassert_engine_error(\"ERR\")\n\tassert_push_error(\"boom\")\n\tassert_push_warning(\"careful\")\n\tassert_in(1, [1])\n"
+      }
+    },
+    "mixed_suites": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_a_clean.gd": "extends GutTest\n\n\nfunc test_clean():\n\tassert_eq(1, 1)\n",
+        "test/test_b_dirty.gd": "extends GutTest\n\n\nfunc test_dirty():\n\tassert_setget(self, \"value\")\n",
+        "test/test_c_native.gd": "extends GdToolsTest\n\n\nfunc test_native():\n\tassert_eq(2, 2)\n"
+      }
+    },
+    "gutconfig_only": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gutconfig.json": "{\"dirs\": [\"res://test/\"]}\n"
+      }
+    },
+    "gutconfig_full": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gutconfig.json": "{\n  \"dirs\": [\"res://test/\", \"res://tests/unit/\"],\n  \"prefix\": \"test_\",\n  \"suffix\": \".gd\",\n  \"junit_xml_file\": \"res://junit.xml\",\n  \"include_subdirs\": true,\n  \"should_exit\": true,\n  \"pre_run_script\": \"res://pre.gd\",\n  \"post_run_script\": \"res://post.gd\",\n  \"unknown_option\": 42\n}\n",
+        "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+      }
+    },
+    "gutconfig_bad_dirs": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gutconfig.json": "{\"dirs\": \"res://test/\"}\n",
+        "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+      }
+    },
+    "gutconfig_invalid_json": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gutconfig.json": "{not json}\n"
+      }
+    },
+    "gutconfig_non_object": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        ".gutconfig.json": "[1, 2, 3]\n"
+      }
+    },
+    "gdtools_existing": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "gd-tools.toml": "[test]\ntest_dirs = [\"tests\"]\nprefix = \"spec_\"\n",
+        ".gutconfig.json": "{\n  \"dirs\": [\"res://test/\"],\n  \"prefix\": \"test_\",\n  \"suffix\": \".gd\",\n  \"junit_xml_file\": \"res://junit.xml\",\n  \"include_subdirs\": true\n}\n",
+        "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+      }
+    },
+    "gdtools_invalid_config": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "gd-tools.toml": "[test]\nbogus = true\n",
+        ".gutconfig.json": "{\"dirs\": [\"res://test/\"]}\n",
+        "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+      }
+    },
+    "markup_suite": {
+      "files": {
+        "project.godot": "config_version=5\n",
+        "test/test_markup.gd": "extends GutTest # [Translate] [CYAN] yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n# [Translate] [CYAN] review note\nvar x = 1\nfunc test_one():\n"
+      }
+    },
+    "explicit_path": {
+      "dirs": ["sub", "sub/nested"],
+      "files": {
+        "sub/project.godot": "config_version=5\n",
+        "sub/test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+      }
+    }
+  },
+  "vectors": [
+    {
+      "id": "migrate_help",
+      "group": "options",
+      "description": "Exact migrate --help text",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--help"]
+    },
+    {
+      "id": "unknown_option",
+      "group": "usage_errors",
+      "description": "Unknown migrate option exits 2 with Click usage error",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--bogus"]
+    },
+    {
+      "id": "option_suggestion_appl",
+      "group": "options",
+      "description": "Click NoSuchOption close-match suggestion for --appl",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--appl"]
+    },
+    {
+      "id": "option_suggestion_appl_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption rendering for --appl (no suggestion)",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--appl"]
+    },
+    {
+      "id": "option_suggestion_config_onl",
+      "group": "options",
+      "description": "Click NoSuchOption close-match suggestion for --config-onl",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--config-onl"]
+    },
+    {
+      "id": "option_suggestion_config_onl_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption rendering for --config-onl (no suggestion)",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--config-onl"]
+    },
+    {
+      "id": "option_suggestion_multi",
+      "group": "options",
+      "description": "Multiple close-match possibilities sorted with repr quoting",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--ap"]
+    },
+    {
+      "id": "option_suggestion_none",
+      "group": "options",
+      "description": "No close match above cutoff produces bare NoSuchOption message",
+      "fixture": "empty_project",
+      "argv": ["migrate", "--zzzz"]
+    },
+    {
+      "id": "option_suggestion_phrase_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption preserves option name containing suggestion phrase",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--Did you mean"]
+    },
+    {
+      "id": "extra_positional_args",
+      "group": "usage_errors",
+      "description": "Nonexistent PATH is validated before extra positional arguments",
+      "fixture": "empty_project",
+      "argv": ["migrate", "a", "b", "c"]
+    },
+    {
+      "id": "extra_positional_args_json",
+      "group": "usage_errors",
+      "description": "Nonexistent PATH is validated before extra positional arguments under root --json",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "a", "b", "c"]
+    },
+    {
+      "id": "extra_positional_single",
+      "group": "usage_errors",
+      "description": "Singular unexpected positional argument after PATH",
+      "fixture": "empty_project",
+      "argv": ["migrate", ".", "b"]
+    },
+    {
+      "id": "extra_positional_args_valid_path",
+      "group": "usage_errors",
+      "description": "Multiple unexpected positional arguments joined in usage error",
+      "fixture": "empty_project",
+      "argv": ["migrate", ".", "b", "c"]
+    },
+    {
+      "id": "extra_positional_args_valid_path_json",
+      "group": "usage_errors",
+      "description": "Multiple unexpected positional arguments under root --json",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", ".", "b", "c"]
+    },
+    {
+      "id": "missing_path_dir",
+      "group": "usage_errors",
+      "description": "Missing PATH directory exits 2 with BadParameter",
+      "fixture": "empty_project",
+      "argv": ["migrate", "does_not_exist"]
+    },
+    {
+      "id": "missing_project",
+      "group": "config_errors",
+      "description": "Missing project.godot produces ConfigError exit 2",
+      "fixture": "no_project",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "missing_project_json",
+      "group": "config_errors",
+      "description": "Missing project.godot under root --json envelope",
+      "fixture": "no_project",
+      "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "invalid_gutconfig_json",
+      "group": "config_errors",
+      "description": "Malformed .gutconfig.json exits 2 with read error",
+      "fixture": "gutconfig_invalid_json",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "non_object_gutconfig",
+      "group": "config_errors",
+      "description": "Non-object .gutconfig.json exits 2",
+      "fixture": "gutconfig_non_object",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "no_findings_text",
+      "group": "no_findings",
+      "description": "Empty project reports nothing to migrate with exit 0",
+      "fixture": "empty_project",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "no_findings_json",
+      "group": "no_findings",
+      "description": "Empty project root --json envelope with exit 0",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "explicit_path",
+      "group": "discovery",
+      "description": "Explicit PATH argument points at nested project root",
+      "fixture": "explicit_path",
+      "argv": ["migrate", "sub"]
+    },
+    {
+      "id": "root_discovery",
+      "group": "discovery",
+      "description": "Project root discovered from nested cwd with no PATH",
+      "fixture": "explicit_path",
+      "cwd": "sub/nested",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "clean_report",
+      "group": "read_only",
+      "description": "Clean GutTest suite report with proposed unified diff",
+      "fixture": "clean_suite",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "clean_report_json",
+      "group": "read_only",
+      "description": "Clean suite read-only report under root --json",
+      "fixture": "clean_suite",
+      "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "markup_diff_report",
+      "group": "read_only",
+      "description": "Proposed diff preserves Rich-like tags and width-100 wrapping",
+      "fixture": "markup_suite",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "aliases_report",
+      "group": "read_only",
+      "description": "assert_in and pending_test aliases with exact line numbers",
+      "fixture": "aliases_suite",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "aliases_report_json",
+      "group": "read_only",
+      "description": "Legacy aliases reported under root --json",
+      "fixture": "aliases_suite",
+      "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "dirty_catalog",
+      "group": "read_only",
+      "description": "Full unsupported catalog and suffix variants with line numbers",
+      "fixture": "dirty_catalog",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "mixed_suites",
+      "group": "read_only",
+      "description": "Mixed clean, dirty, and native suites in one report",
+      "fixture": "mixed_suites",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "gutconfig_only_report",
+      "group": "read_only",
+      "description": "No GUT suites with .gutconfig.json inventory",
+      "fixture": "gutconfig_only",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "gutconfig_full_report",
+      "group": "read_only",
+      "description": "Full .gutconfig.json key inventory classification",
+      "fixture": "gutconfig_full",
+      "argv": ["migrate"]
+    },
+    {
+      "id": "gutconfig_full_report_json",
+      "group": "read_only",
+      "description": "Full .gutconfig.json inventory under root --json",
+      "fixture": "gutconfig_full",
+      "argv": ["--json", "migrate"]
+    },
+    {
+      "id": "config_only_full",
+      "group": "config_only",
+      "description": "Translate full .gutconfig.json without rewriting suites",
+      "fixture": "gutconfig_full",
+      "argv": ["migrate", "--config-only"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json", "test/test_clean.gd"]
+    },
+    {
+      "id": "config_only_full_json",
+      "group": "config_only",
+      "description": "Config-only translation root --json payload and warnings",
+      "fixture": "gutconfig_full",
+      "argv": ["--json", "migrate", "--config-only"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json", "test/test_clean.gd"]
+    },
+    {
+      "id": "config_only_existing",
+      "group": "config_only",
+      "description": "Merge-never-clobber skipped keys and suggested flags",
+      "fixture": "gdtools_existing",
+      "argv": ["migrate", "--config-only"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json"]
+    },
+    {
+      "id": "config_only_no_gutconfig",
+      "group": "config_only",
+      "description": "Config-only with no .gutconfig.json leaves suites untouched",
+      "fixture": "clean_suite",
+      "argv": ["migrate", "--config-only"],
+      "after_files": ["test/test_clean.gd"]
+    },
+    {
+      "id": "config_only_non_list_dirs",
+      "group": "config_only",
+      "description": "Non-list dirs value is reported untouched",
+      "fixture": "gutconfig_bad_dirs",
+      "argv": ["migrate", "--config-only"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json"]
+    },
+    {
+      "id": "apply_clean",
+      "group": "apply",
+      "description": "Apply clean-only base class rewrite",
+      "fixture": "clean_suite",
+      "argv": ["migrate", "--apply"],
+      "after_files": ["test/test_clean.gd"]
+    },
+    {
+      "id": "apply_clean_json",
+      "group": "apply",
+      "description": "Apply clean rewrite root --json with applied true",
+      "fixture": "clean_suite",
+      "argv": ["--json", "migrate", "--apply"],
+      "after_files": ["test/test_clean.gd"]
+    },
+    {
+      "id": "apply_dirty_preservation",
+      "group": "apply",
+      "description": "Apply rewrites clean suites only and preserves dirty suites",
+      "fixture": "mixed_suites",
+      "argv": ["migrate", "--apply"],
+      "after_files": ["test/test_a_clean.gd", "test/test_b_dirty.gd", "test/test_c_native.gd"]
+    },
+    {
+      "id": "apply_full",
+      "group": "apply",
+      "description": "Apply rewrites and full config translation preserving gutconfig",
+      "fixture": "gutconfig_full",
+      "argv": ["migrate", "--apply"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json", "test/test_clean.gd"]
+    },
+    {
+      "id": "apply_full_json",
+      "group": "apply",
+      "description": "Apply full migration root --json with applied true",
+      "fixture": "gutconfig_full",
+      "argv": ["--json", "migrate", "--apply"],
+      "after_files": ["gd-tools.toml", ".gutconfig.json", "test/test_clean.gd"]
+    },
+    {
+      "id": "apply_no_partial_write",
+      "group": "apply",
+      "description": "Invalid gd-tools.toml aborts before any suite rewrite",
+      "fixture": "gdtools_invalid_config",
+      "argv": ["migrate", "--apply"],
+      "after_files": ["test/test_clean.gd", "gd-tools.toml", ".gutconfig.json"]
+    }
+  ]
+}

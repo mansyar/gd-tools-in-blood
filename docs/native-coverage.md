@@ -215,9 +215,9 @@ and `clean` without a flag only prints an inventory.
   both sorted and raw-order `std.sys.Fs.list` hosts. Upstream `os.walk` uses
   raw filesystem directory order, which varies by filesystem and creation
   history; raw readdir parity on arbitrary hosts remains a Host capability gap.
-- Root `--help` lists `coverage` but still omits five lifecycle commands added
-  after Phase 1 (`init`, `addons`, `clean`, `install-hooks`, `completion`) for
-  contract-golden compatibility (debt F8).
+- Root `--help` matches the pinned upstream 14-command surface verbatim,
+  including `coverage`, `init`, `addons`, `clean`, `install-hooks`,
+  `completion`, and `migrate` (see [`cli-contract.md`](cli-contract.md)).
 - RM-11 (`--watch`, `--changed`, `--base` on `test`, and `check --coverage`) is
   delivered; see [`native-watch-and-check.md`](native-watch-and-check.md).
   RM-13+ remains outside this capability's scope.

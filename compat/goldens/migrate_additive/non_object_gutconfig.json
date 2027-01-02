@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: .gutconfig.json must contain a JSON object.\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Non-object .gutconfig.json exits 2",
+  "fixture": "gutconfig_non_object",
+  "group": "config_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "non_object_gutconfig"
+}

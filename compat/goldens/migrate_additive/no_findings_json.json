@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "[OK] Nothing to migrate: no GUT suites and no .gutconfig.json found.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": true, \"exit_code\": 0, \"data\": {\"suites\": 0, \"gutconfig_present\": false, \"has_findings\": false, \"applied\": false, \"config_only\": false}, \"warnings\": [], \"errors\": []}\n"
+  },
+  "cwd": ".",
+  "description": "Empty project root --json envelope with exit 0",
+  "fixture": "empty_project",
+  "group": "no_findings",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "no_findings_json"
+}

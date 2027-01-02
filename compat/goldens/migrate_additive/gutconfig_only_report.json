@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "Migration Report\n\nNo GUT suites found\n\n.gutconfig.json (res://.gutconfig.json):\n   dirs -> test.test_dirs - Test directories become test.test_dirs in gd-tools.toml.\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n"
+  },
+  "cwd": ".",
+  "description": "No GUT suites with .gutconfig.json inventory",
+  "fixture": "gutconfig_only",
+  "group": "read_only",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "gutconfig_only_report"
+}

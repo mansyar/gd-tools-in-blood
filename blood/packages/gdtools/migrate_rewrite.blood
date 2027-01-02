@@ -1,0 +1,109 @@
+namespace gdtools;
+
+// Conservative GUT suite rewrites and reviewable diffs (FR-4, AC-3).
+//
+// Rewrites are deliberately limited to the base-class rename
+// `extends GutTest` -> `extends GdToolsTest`. Nothing is written to disk here:
+// callers receive the new source and a unified diff for review, and only the
+// opt-in apply flow (a later phase) may mutate files.
+
+/// A single rewritten line within a suite.
+pub struct RewriteChange {
+    pub line: u64,
+    pub old: str,
+    pub new: str,
+}
+
+/// The outcome of rewriting one suite's source.
+pub struct RewriteResult {
+    pub new_source: str,
+    pub changes: Vec<RewriteChange>,
+}
+
+/// 1-based numbers of the lines that were rewritten.
+priv fn rewrite_changed_lines(result: RewriteResult) -> Vec<u64> {
+    let lines: Vec<u64> = []
+    for i in 0..result.changes.len() {
+        lines.push(result.changes[i].line)
+    }
+    lines
+}
+
+/// Match `(?m)^(extends\s+)GutTest\b(.*)$` against one `splitlines(keepends=True)` line.
+///
+/// Indented text and quoted strings never match because `^` anchors at line
+/// start; trailing content (such as comments and `\r` in CRLF endings) is
+/// preserved group-by-group.
+priv fn rewrite_extends_line(line: str) -> Option<str> {
+    if !line.starts_with("extends") {
+        return .None
+    }
+    let i: u64 = 7u64
+    let ws_end = i
+    while ws_end < line.len() && scan_is_space_at(line, ws_end) {
+        ws_end = scan_next_char(line, ws_end)
+    }
+    if ws_end == i || !std.text.matches_at(line, ws_end, "GutTest") {
+        return .None
+    }
+    let after = ws_end + 7u64
+    if scan_is_word_at(line, after) {
+        return .None
+    }
+    let content_end = if line.ends_with("\n") { line.len() - 1u64 } else { line.len() }
+    let builder = std.text.Builder.new()
+    builder.push_str(line[0u64..ws_end].clone())
+    builder.push_str("GdToolsTest")
+    builder.push_str(line[after..content_end].clone())
+    if line.ends_with("\n") {
+        builder.push_str("\n")
+    }
+    .Some(builder.finish())
+}
+
+/// Rename the GUT base class in a suite's source.
+///
+/// Suites that do not declare top-level `extends GutTest` are returned
+/// unchanged with no changes. Line endings and trailing comments are kept.
+priv fn rewrite_suite(source: str) -> RewriteResult {
+    let lines = diff_splitlines_keepends(source.clone())
+    let changes: Vec<RewriteChange> = []
+    for index in 0..lines.len() {
+        match rewrite_extends_line(lines[index].clone()) {
+            .Some(rewritten) => {
+                let old_line = lines[index].clone()
+                let old = if old_line.ends_with("\n") {
+                    old_line[0u64..old_line.len() - 1u64].clone()
+                } else {
+                    old_line
+                }
+                let new = if rewritten.ends_with("\n") {
+                    rewritten[0u64..rewritten.len() - 1u64].clone()
+                } else {
+                    rewritten.clone()
+                }
+                changes.push(RewriteChange {
+                    line: index + 1u64,
+                    old: old,
+                    new: new,
+                })
+                lines[index] = rewritten
+            }
+            .None => {}
+        }
+    }
+    RewriteResult {
+        new_source: std.text.join(lines, ""),
+        changes: changes,
+    }
+}
+
+/// Render a unified diff matching upstream `difflib.unified_diff` byte-for-byte.
+///
+/// Returns an empty string when the sources are identical.
+priv fn generate_diff(path: str, old_source: str, new_source: str) -> str {
+    if old_source == new_source {
+        return ""
+    }
+    format_unified_diff(old_source, new_source, path)
+}

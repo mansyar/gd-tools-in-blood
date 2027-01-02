@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "migrate",
+    "--config-onl"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such option '--config-onl'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--config-onl'.\", \"hint\": null}]}\n"
+  },
+  "cwd": ".",
+  "description": "Root --json NoSuchOption rendering for --config-onl (no suggestion)",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "option_suggestion_config_onl_json"
+}

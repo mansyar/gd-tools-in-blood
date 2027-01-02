@@ -23,6 +23,7 @@ Implemented commands:
 | `config schema` | Print the deterministic JSON Schema for `gd-tools.toml`, or write it with `--output/-o PATH`. |
 | `lint` | Lint GDScript files with the native linter (see [`native-linter.md`](native-linter.md)). |
 | `format` | Format GDScript files with the native formatter (see [`native-formatter.md`](native-formatter.md)). |
+| `migrate` | Inspect and migrate legacy GUT suites and `.gutconfig.json` to the native runtime (see [`native-migrate.md`](native-migrate.md)). |
 | `test` | Run the native GdToolsTest suites (see [`native-test-runner.md`](native-test-runner.md)). |
 | `coverage` | Generate, report, merge, diff, and playtest GDScript coverage (see [`native-coverage.md`](native-coverage.md)). |
 | `version` | Display release identity and component version information. |
@@ -70,11 +71,11 @@ Commands:
   version        Display version information for all components.
 ```
 
-Root `--help` advertises the full upstream 14-command surface, including
-`migrate` (still unimplemented under RM-14; `gdtools migrate` exits 2 with
-`No such command 'migrate'.`). The frozen Phase 1 Python-snapshot root help
-vector in `compat/goldens/contract/` lists 15 commands and compares stdout
-`exit_only`; exact byte parity is pinned by the additive
+Root `--help` matches the full upstream 14-command surface byte-for-byte,
+including `migrate`, which is now implemented natively (see
+[`native-migrate.md`](native-migrate.md)). The frozen Phase 1 Python-snapshot
+root help vector in `compat/goldens/contract/` lists 15 commands and compares
+stdout `exit_only`; exact byte parity is pinned by the additive
 `root_help_exact_stdout` vector in `compat/goldens/contract_additive/` and by
 the Blood unit test in `root_help_tests.blood`. Compare `check` and `coverage`
 behavior with `compare-native` and `compare-native-test-runner`, and lifecycle
@@ -107,6 +108,12 @@ Command-local options:
   [`native-formatter.md`](native-formatter.md) for the full `format` contract
   (`format.exclude`, `format.max_line_length`, safety checks, warnings, diffs,
   envelopes, errors).
+- `migrate`: `[PATH]` (existing directory), `--apply`, `--config-only`,
+  `--help`. Read-only by default (exit 1 on findings); `--apply` rewrites clean
+  GUT suites and translates `.gutconfig.json` into `gd-tools.toml` with
+  merge-never-clobber semantics, while `--config-only` translates config only.
+  See [`native-migrate.md`](native-migrate.md) for the full migration contract
+  (scan catalog, report/ANSI bytes, JSON envelope, exit codes, and limits).
 - `test`: `PATHS...`, `--runtime [native|gut]`, `--parallel [INTEGER]`,
   `--durations [INTEGER]`, `--suite TEXT`, `--test TEXT`, `--tag TEXT`,
   `--test-timeout FLOAT`, `--timeout INTEGER`, `--junit-xml PATH`,
@@ -493,22 +500,22 @@ oracle suite (see divergences below for the remaining deferred surface).
   update checks or addon-version notices. This is equivalent to running the
   Python snapshot with `GD_TOOLS_NO_UPDATE_CHECK=1` and is intentional; no
   network capability is declared or used.
-- **Deferred lifecycle command (`migrate`).** Only `migrate` (RM-14) remains
-  unimplemented. The parser, linter (`lint`), formatter (`format`), test runner
-  (`test`, including RM-9a/RM-9b/RM-10/RM-11 flags, config fallback, ordering,
-  snapshot env, coverage collection, and artifact index; see
+- **Full root command surface implemented.** All 14 root commands are
+  implemented natively: the parser, linter (`lint`), formatter (`format`), test
+  runner (`test`, including RM-9a/RM-9b/RM-10/RM-11 flags, config fallback,
+  ordering, snapshot env, coverage collection, and artifact index; see
   [`native-test-runner.md`](native-test-runner.md)), combined `check` command,
   interactive `test --watch` mode, `--changed`/`--base` selection, coverage
   planner/reporters (`coverage`, plus `test --coverage` / `check --coverage`,
   see [`native-coverage.md`](native-coverage.md)), `version`, `doctor`, `init`,
-  `addons`, `clean`, `install-hooks`, and `completion` are implemented; see
+  `addons`, `clean`, `install-hooks`, `completion`, and legacy `migrate` (see
+  [`native-migrate.md`](native-migrate.md) and
   [`native-watch-and-check.md`](native-watch-and-check.md) for the RM-11
-  workflow contract. Root `--help` matches the pinned upstream text verbatim
-  and therefore advertises `migrate` as well, while `gdtools migrate` still
-  exits 2 with `NoSuchCommand` until RM-14 ships. The former root-help omission
-  (F8) and Click `--` group-reparse gap (F6 / RM-20) are retired: exact root
-  help bytes are pinned by the additive `root_help_exact_stdout` vector, and
-  after-`--` reparse parity is pinned by the `contract_additive` vectors.
+  workflow contract). No CLI command remains deferred. Root `--help` matches
+  the pinned upstream text verbatim. The former root-help omission (F8) and
+  Click `--` group-reparse gap (F6 / RM-20) are retired: exact root help bytes
+  are pinned by the additive `root_help_exact_stdout` vector, and after-`--`
+  reparse parity is pinned by the `contract_additive` vectors.
 - **Linter divergences.** Structured gdlint config/YAML/path errors exit 2
   instead of bare Python tracebacks; interactive ANSI styling is not
   byte-matched while non-TTY `text`/`json`/`sarif`/`github-actions` bytes are

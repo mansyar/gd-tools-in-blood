@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "migrate",
+    ".",
+    "b",
+    "c"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\nError: Got unexpected extra arguments (b c)\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Multiple unexpected positional arguments joined in usage error",
+  "fixture": "empty_project",
+  "group": "usage_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "extra_positional_args_valid_path"
+}

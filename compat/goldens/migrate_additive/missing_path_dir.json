@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "migrate",
+    "does_not_exist"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli migrate [OPTIONS] [PATH]\nTry 'cli migrate --help' for help.\n\nError: Invalid value for '[PATH]': Directory 'does_not_exist' does not exist.\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Missing PATH directory exits 2 with BadParameter",
+  "fixture": "empty_project",
+  "group": "usage_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "missing_path_dir"
+}

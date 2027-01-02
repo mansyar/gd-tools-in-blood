@@ -1,0 +1,231 @@
+namespace gdtools;
+
+// Translation of `.gutconfig.json` into `gd-tools.toml` settings (FR-6, AC-5).
+//
+// Ported from `gd_tools.migration.translate`. Translation is pure: it never
+// writes files, never clobbers keys already present in `[test]`, and lists
+// keys with no gd-tools target under `untouched_keys` so the preserved
+// `.gutconfig.json` stays the source of truth for them.
+
+/// Values proposed for the `[test]` section of `gd-tools.toml`, in order.
+pub struct ConfigUpdate {
+    pub test_values: Vec<toml.Entry>,
+    pub cli_flags: Vec<(str, str)>,
+    pub skipped: Vec<(str, str)>,
+    pub untouched_keys: Vec<str>,
+}
+
+/// Convert a GUT test directory to a gd-tools test directory.
+///
+/// Mirrors Python `directory.removeprefix("res://").rstrip("/")`.
+priv fn normalize_gut_dir(directory: str) -> str {
+    let stripped: view str = if directory.starts_with("res://") {
+        directory[6u64..directory.len()]
+    } else {
+        directory
+    }
+    let end: u64 = stripped.len()
+    while end > 0u64 && stripped.byte(end - 1u64) == 47u8 {
+        end -= 1u64
+    }
+    stripped[0u64..end].clone()
+}
+
+/// Preserve integer/float distinction when converting a JSON number to TOML.
+priv fn json_number_to_toml(text: str) -> toml.Value {
+    if !text.contains(".") && !text.contains("e") && !text.contains("E") {
+        let parsed = try {
+            std.num.parse_i64(text.clone())?
+        } catch {
+            std.Malformed { .. } => return toml.Value.Str { v: text.clone() },
+            std.Overflow { .. } => return toml.Value.Str { v: text.clone() },
+        }
+        return toml.Value.Int { v: parsed }
+    }
+    let parsed_f = try {
+        std.num.parse_f64(text.clone())?
+    } catch {
+        std.Malformed { .. } => return toml.Value.Str { v: text.clone() },
+    }
+    toml.Value.Float { v: parsed_f }
+}
+
+/// Convert a JSON scalar/array/object into the corresponding TOML value.
+priv fn gutconfig_json_to_toml(value: std.json.Value) -> toml.Value {
+    match value {
+        std.json.Value.Str { value: s } => toml.Value.Str { v: s.clone() },
+        std.json.Value.Bool { value: b } => toml.Value.Bool { v: b },
+        std.json.Value.Number { value: n } => json_number_to_toml(n.text.clone()),
+        std.json.Value.List { items } => {
+            let out: Vec<toml.Value> = []
+            let i: u64 = 0
+            while i < std.buf.len(items) {
+                out.push(gutconfig_json_to_toml(std.buf.get(items, i).clone()))
+                i += 1u64
+            }
+            toml.Value.Array { items: out }
+        }
+        std.json.Value.Object { keys, values } => {
+            let out: Vec<toml.Entry> = []
+            let i: u64 = 0
+            while i < std.buf.len(keys) {
+                out.push(toml.Entry {
+                    key: std.buf.get(keys, i).clone(),
+                    value: gutconfig_json_to_toml(std.buf.get(values, i).clone()),
+                })
+                i += 1u64
+            }
+            toml.Value.Table { entries: out }
+        }
+        std.json.Value.Null => toml.Value.Str { v: "" },
+    }
+}
+
+/// Python `str()` for a parsed JSON value, used for `--junit-xml`.
+priv fn gutconfig_json_python_str(value: std.json.Value) -> str {
+    match value {
+        std.json.Value.Str { value: s } => s.clone(),
+        std.json.Value.Null => "None",
+        std.json.Value.Bool { value: b } => if b { "True" } else { "False" },
+        std.json.Value.Number { value: n } => n.text.clone(),
+        std.json.Value.List { items } => {
+            let out = std.text.Builder.new()
+            out.push_str("[")
+            let i: u64 = 0
+            while i < std.buf.len(items) {
+                if i > 0u64 {
+                    out.push_str(", ")
+                }
+                let item = std.buf.get(items, i).clone()
+                if item is std.json.Value.Str { value: s } {
+                    out.push_str("'${s}'")
+                } else {
+                    out.push_str(gutconfig_json_python_str(item))
+                }
+                i += 1u64
+            }
+            out.push_str("]")
+            out.finish()
+        }
+        std.json.Value.Object { keys, values } => {
+            let out = std.text.Builder.new()
+            out.push_str("{")
+            let i: u64 = 0
+            while i < std.buf.len(keys) {
+                if i > 0u64 {
+                    out.push_str(", ")
+                }
+                out.push_str("'${std.buf.get(keys, i)}': ")
+                out.push_str(gutconfig_json_python_str(std.buf.get(values, i).clone()))
+                i += 1u64
+            }
+            out.push_str("}")
+            out.finish()
+        }
+    }
+}
+
+/// Entries of a TOML table with the given section name, or empty when missing.
+priv fn existing_section_entries(existing: toml.Value, section: str) -> Vec<toml.Entry> {
+    match existing {
+        toml.Value.Table { entries } => {
+            let i: u64 = 0
+            while i < entries.len() {
+                if entries[i].key == section {
+                    if entries[i].value is toml.Value.Table { entries: rows } {
+                        return rows.clone()
+                    }
+                    return []
+                }
+                i += 1u64
+            }
+            []
+        }
+        _ => [],
+    }
+}
+
+/// Whether `entries` contains `key`.
+priv fn toml_entries_have(entries: Vec<toml.Entry>, key: str) -> bool {
+    let i: u64 = 0
+    while i < entries.len() {
+        if entries[i].key == key {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Translate parsed `.gutconfig.json` keys into a `ConfigUpdate`.
+///
+/// `existing` is the parsed `gd-tools.toml` tree (use an empty `Table` when
+/// the file does not exist). Keys already present in `[test]` are recorded
+/// in `skipped` instead of being overwritten.
+priv fn build_config_update(options: std.json.Value, existing: toml.Value) -> ConfigUpdate {
+    let existing_test = existing_section_entries(existing, "test")
+    let test_values: Vec<toml.Entry> = []
+    let cli_flags: Vec<(str, str)> = []
+    let skipped: Vec<(str, str)> = []
+    let untouched: Vec<str> = []
+    let keys = gutconfig_object_keys(options)
+    let values = match options {
+        std.json.Value.Object { keys: _, values } => values,
+        _ => std.buf.new<std.json.Value>(),
+    }
+    let i: u64 = 0
+    while i < keys.len() {
+        let key: str = keys[i].clone()
+        let value = std.buf.get(values, i).clone()
+        match gutconfig_option_for(key.clone()) {
+            .Some(option) if option.handling == "translate" => {
+                if option.target is .Some(target) {
+                    if target == "test.test_dirs" {
+                        if toml_entries_have(existing_test, "test_dirs") {
+                            skipped.push((key.clone(), target.clone()))
+                        } else if value is std.json.Value.List { items } {
+                            let dirs: Vec<toml.Value> = []
+                            let j: u64 = 0
+                            while j < std.buf.len(items) {
+                                let dir = std.buf.get(items, j).clone()
+                                let text = if dir is std.json.Value.Str { value: s } {
+                                    s.clone()
+                                } else {
+                                    gutconfig_json_python_str(dir)
+                                }
+                                dirs.push(toml.Value.Str { v: normalize_gut_dir(text) })
+                                j += 1u64
+                            }
+                            test_values.push(toml.Entry {
+                                key: "test_dirs",
+                                value: toml.Value.Array { items: dirs },
+                            })
+                        } else {
+                            untouched.push(key.clone())
+                        }
+                    } else if target == "test.prefix" || target == "test.suffix" {
+                        let toml_key = if target == "test.prefix" { "prefix" } else { "suffix" }
+                        if toml_entries_have(existing_test, toml_key) {
+                            skipped.push((key.clone(), target.clone()))
+                        } else {
+                            test_values.push(toml.Entry {
+                                key: toml_key,
+                                value: gutconfig_json_to_toml(value),
+                            })
+                        }
+                    } else if target == "--junit-xml" {
+                        cli_flags.push(("--junit-xml", gutconfig_json_python_str(value)))
+                    }
+                }
+            }
+            _ => untouched.push(key.clone()),
+        }
+        i += 1u64
+    }
+    ConfigUpdate {
+        test_values: test_values,
+        cli_flags: cli_flags,
+        skipped: skipped,
+        untouched_keys: untouched,
+    }
+}

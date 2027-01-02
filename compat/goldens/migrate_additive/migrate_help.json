@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "migrate",
+    "--help"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Usage: cli migrate [OPTIONS] [PATH]\n\n  Migrate GUT suites to the native runtime.\n\n  Without flags, prints a read-only migration report with proposed rewrites\n  (exit 1 when items are found, nothing is written). See docs/gut-migration.md.\n\nOptions:\n  --apply        Apply the proposed rewrites and config translation.\n  --config-only  Only translate .gutconfig.json into gd-tools.toml; never\n                 rewrite suites.\n  --help         Show this message and exit.\n"
+  },
+  "cwd": ".",
+  "description": "Exact migrate --help text",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "migrate_help"
+}

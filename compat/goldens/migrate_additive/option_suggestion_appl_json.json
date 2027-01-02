@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "migrate",
+    "--appl"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: No such option '--appl'.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"NoSuchOption\", \"message\": \"No such option '--appl'.\", \"hint\": null}]}\n"
+  },
+  "cwd": ".",
+  "description": "Root --json NoSuchOption rendering for --appl (no suggestion)",
+  "fixture": "empty_project",
+  "group": "options",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "option_suggestion_appl_json"
+}

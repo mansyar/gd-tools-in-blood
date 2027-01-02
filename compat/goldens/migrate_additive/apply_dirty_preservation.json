@@ -1,0 +1,23 @@
+{
+  "after_files": {
+    "test/test_a_clean.gd": "extends GdToolsTest\n\n\nfunc test_clean():\n\tassert_eq(1, 1)\n",
+    "test/test_b_dirty.gd": "extends GutTest\n\n\nfunc test_dirty():\n\tassert_setget(self, \"value\")\n",
+    "test/test_c_native.gd": "extends GdToolsTest\n\n\nfunc test_native():\n\tassert_eq(2, 2)\n"
+  },
+  "argv": [
+    "migrate",
+    "--apply"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Migration Report\n\n[OK] res://test/test_a_clean.gd (1 tests, no unsupported constructs)\n[FAIL] res://test/test_b_dirty.gd (1 tests)\n    Unsupported constructs (the native runtime cannot run these):\n      line 5: assert_setget\n\nSummary: 1 suite needs migration, 1 suite is ready\n\nProposed rewrites (--apply):\n\n--- res://test/test_a_clean.gd\n+++ res://test/test_a_clean.gd\n@@ -1,4 +1,4 @@\n-extends GutTest\n+extends GdToolsTest\n \n \n func test_clean():\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n[OK] Renamed base class in 1 suite(s).\n1 suite(s) still need manual migration; see the report above.\n"
+  },
+  "cwd": ".",
+  "description": "Apply rewrites clean suites only and preserves dirty suites",
+  "fixture": "mixed_suites",
+  "group": "apply",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "apply_dirty_preservation"
+}

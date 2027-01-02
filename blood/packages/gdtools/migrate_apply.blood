@@ -1,0 +1,194 @@
+namespace gdtools;
+
+// Two-phase atomic application of migration rewrites and config translation
+// (FR-8, NFR-5, AC-6).
+//
+// Phase A reads and rewrites every clean suite in memory; Phase B parses the
+// existing `gd-tools.toml` and plans the merge. Only after both phases succeed
+// does Phase C write anything, so an unreadable suite or invalid TOML never
+// leaves a partially migrated project. `.gutconfig.json` is never written.
+
+/// The outcome of applying a migration.
+pub struct ApplyResult {
+    pub rewritten: Vec<str>,
+    pub config_updated: bool,
+    pub cli_flags: Vec<(str, str)>,
+    pub skipped: Vec<(str, str)>,
+}
+
+/// One in-memory suite rewrite: `(res:// path, file_path, old, new)`.
+priv struct SuiteRewritePlan {
+    pub path: str,
+    pub file_path: str,
+    pub old_source: str,
+    pub new_source: str,
+}
+
+/// Resolve a project root the same way `build_migration_report` does.
+priv fn apply_resolve_root(project_root: str) -> str needs { std.sys.Fs } {
+    try {
+        std.path.resolve(project_root.clone())?
+    } catch {
+        std.sys.IoError { .. } => project_root.clone(),
+    }
+}
+
+/// Read and rewrite clean suites in memory, without writing (upstream `plan_rewrites`).
+///
+/// Suites with unsupported constructs are skipped so they stay untouched
+/// (FR-3). Any read failure aborts with `MigrationScanError` before writes.
+priv fn plan_rewrites(
+    project_root: str,
+    report: MigrationReport
+) -> Vec<SuiteRewritePlan> needs { std.sys.Fs } fails { MigrationScanError } {
+    let root = apply_resolve_root(project_root)
+    let plans: Vec<SuiteRewritePlan> = []
+    for i in 0..report.suites.len() {
+        let suite = report.suites[i]
+        if !suite_is_clean(suite.clone()) {
+            continue
+        }
+        let rel = if suite.path.starts_with("res://") {
+            suite.path[6u64..suite.path.len()].clone()
+        } else {
+            suite.path.clone()
+        }
+        let file_path = std.path.join(root, rel)
+        let source = try {
+            std.sys.Fs.read_text(file_path.clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => fail MigrationScanError { message: "Cannot read suite '${suite.path}': ${std.sys.IoKind.message(kind)}" },
+            std.Malformed { .. } => fail MigrationScanError { message: "Cannot read suite '${suite.path}': invalid UTF-8" },
+        }
+        let rewritten = rewrite_suite(source.clone())
+        if rewritten.changes.len() > 0u64 {
+            plans.push(SuiteRewritePlan {
+                path: suite.path.clone(),
+                file_path: file_path,
+                old_source: source,
+                new_source: rewritten.new_source,
+            })
+        }
+    }
+    plans
+}
+
+/// Apply the updates planned by `build_config_update` to a loaded config.
+priv fn apply_test_values(
+    move config: GdToolsConfig,
+    values: Vec<toml.Entry>
+) -> GdToolsConfig {
+    for i in 0..values.len() {
+        let entry = values[i]
+        if entry.key == "test_dirs" {
+            let dirs: Vec<str> = []
+            if entry.value is toml.Value.Array { items } {
+                for j in 0..items.len() {
+                    if items[j] is toml.Value.Str { v } {
+                        dirs.push(v.clone())
+                    }
+                }
+            }
+            config.r#test.test_dirs = dirs
+        } else if entry.key == "prefix" {
+            if entry.value is toml.Value.Str { v } {
+                config.r#test.prefix = v.clone()
+            }
+        } else if entry.key == "suffix" {
+            if entry.value is toml.Value.Str { v } {
+                config.r#test.suffix = v.clone()
+            }
+        }
+    }
+    config
+}
+
+/// Apply migration rewrites and config translation (upstream `apply_migration`).
+///
+/// `options` is the parsed `.gutconfig.json` content, ignored when the report
+/// has no gutconfig path. `config_only` leaves all suite files untouched.
+priv fn apply_migration(
+    project_root: str,
+    report: MigrationReport,
+    options: std.json.Value,
+    config_only: bool
+) -> ApplyResult needs { std.sys.Fs } fails { MigrationScanError, ConfigError, std.sys.IoError } {
+    let root = apply_resolve_root(project_root)
+
+    // Phase A — read and rewrite every suite in memory.
+    let plans = if config_only {
+        []
+    } else {
+        plan_rewrites(root.clone(), report.clone())?
+    }
+    let rewritten: Vec<str> = []
+    for i in 0..plans.len() {
+        rewritten.push(plans[i].path.clone())
+    }
+
+    // Phase B — parse existing `gd-tools.toml` and plan its translation.
+    let update: Option<ConfigUpdate> = .None
+    let config_to_save: Option<GdToolsConfig> = .None
+    if report.gutconfig_path is .Some(_) {
+        let config_file = config_file_path(root.clone())
+        let existing = if path_is_file(config_file.clone()) {
+            let text = try {
+                std.sys.Fs.read_text(config_file.clone())?
+            } catch {
+                std.sys.IoError { kind, .. } => fail MigrationScanError { message: "Invalid TOML in $config_file: ${std.sys.IoKind.message(kind)}" },
+                std.Malformed { .. } => fail MigrationScanError { message: "Invalid TOML in $config_file: invalid UTF-8" },
+            }
+            try {
+                toml.parse(text)?
+            } catch {
+                toml.Error { msg, .. } => fail MigrationScanError { message: "Invalid TOML in $config_file: ${msg.clone()}" },
+            }
+        } else {
+            toml.Value.Table { entries: [] }
+        }
+        let planned = build_config_update(options, existing)
+        // Validate the resolved config before any file is written, so an
+        // invalid gd-tools.toml cannot cause partial suite rewrites.
+        if planned.test_values.len() > 0u64 {
+            match load_config(root.clone()) {
+                ConfigLoadResult.Missing { config: cfg, .. } => {
+                    config_to_save = .Some(apply_test_values(move cfg, planned.test_values.clone()))
+                }
+                ConfigLoadResult.Loaded { config: cfg, .. } => {
+                    config_to_save = .Some(apply_test_values(move cfg, planned.test_values.clone()))
+                }
+                ConfigLoadResult.InvalidToml { config_file: file, detail } => {
+                    fail MigrationScanError { message: "Invalid TOML in $file: $detail" }
+                }
+                ConfigLoadResult.InvalidConfig { config_file: file, issues } => {
+                    fail ConfigError.Message("Invalid configuration in $file: ${format_pydantic_issues(issues)}")
+                }
+            }
+        }
+        update = .Some(planned)
+    }
+
+    // Phase C — nothing above this point mutated the project.
+    for i in 0..plans.len() {
+        std.sys.write_text(plans[i].file_path.clone(), plans[i].new_source.clone())?
+    }
+
+    let config_updated = false
+    if config_to_save is .Some(cfg) {
+        std.sys.write_text(config_file_path(root.clone()), format_config_toml(cfg))?
+        config_updated = true
+    }
+
+    let cli_flags: Vec<(str, str)> = []
+    let skipped: Vec<(str, str)> = []
+    if update is .Some(chosen) {
+        cli_flags = chosen.cli_flags
+        skipped = chosen.skipped
+    }
+    ApplyResult {
+        rewritten: rewritten,
+        config_updated: config_updated,
+        cli_flags: cli_flags,
+        skipped: skipped,
+    }
+}
