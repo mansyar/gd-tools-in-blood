@@ -1,0 +1,405 @@
+namespace gdtools;
+
+// Rich-compatible ANSI rendering of migration reports (FR-7, AC-6, AC-13).
+//
+// Ported from `gd_tools.migration.reporter`: a fixed-width 100-column
+// force-terminal console with `NullHighlighter` produces ANSI-colored text
+// with upstream's exact wrapping, blank lines, and summary/plural wording.
+
+/// Width of the inner force-terminal console.
+pub const MIGRATE_REPORT_WIDTH: u64 = 100;
+
+pub const MIGRATE_ANSI_CYAN: str = "\x1b[36m";
+pub const MIGRATE_ANSI_GREEN: str = "\x1b[32m";
+pub const MIGRATE_ANSI_RED: str = "\x1b[31m";
+pub const MIGRATE_ANSI_RESET: str = "\x1b[0m";
+
+/// Upstream guidance printed at the end of every migration report.
+pub const GUT_MIGRATION_DOC_POINTER: str = "GUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate` or see docs/gut-migration.md.";
+
+/// Terminal cell length of `text` (Rich `cell_len`).
+priv fn rich_cell_len(text: str) -> u64 {
+    std.text.str_width(text)
+}
+
+/// Python `str.rstrip()` using the same whitespace predicate as Rich.
+priv fn rich_rstrip(text: str) -> str {
+    let end: u64 = text.len()
+    while end > 0u64 {
+        let start = std.text.char_start_before(text, end)
+        if !scan_is_space_at(text, start) {
+            break
+        }
+        end = start
+    }
+    text[0u64..end].clone()
+}
+
+/// Rich `words(text)`: `\s*\S+\s*` spans as `(byte_offset, word)`.
+priv fn rich_words(text: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let at: u64 = 0
+    let n: u64 = text.len()
+    while at < n {
+        let word_start: u64 = at
+        while at < n && scan_is_space_at(text, at) {
+            at = scan_next_char(text, at)
+        }
+        let non_space_start: u64 = at
+        while at < n && !scan_is_space_at(text, at) {
+            at = scan_next_char(text, at)
+        }
+        if at == non_space_start {
+            break
+        }
+        while at < n && scan_is_space_at(text, at) {
+            at = scan_next_char(text, at)
+        }
+        out.push((word_start, text[word_start..at].clone()))
+    }
+    out
+}
+
+/// Rich `chop_cells(text, width)`: split into chunks of at most `width` cells.
+priv fn rich_chop_cells(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    if width == 0u64 {
+        return lines
+    }
+    let line_start: u64 = 0
+    let cell_size: u64 = 0
+    let at: u64 = 0
+    let n: u64 = text.len()
+    while at < n {
+        let next = scan_next_char(text, at)
+        let decoded = std.text.decode_char(text, at)
+        let char_cells = std.text.char_width(std.text.Char(decoded.c))
+        if cell_size + char_cells > width {
+            lines.push(text[line_start..at].clone())
+            line_start = at
+            cell_size = 0u64
+        }
+        cell_size += char_cells
+        at = next
+    }
+    if cell_size > 0u64 || line_start < n {
+        lines.push(text[line_start..n].clone())
+    }
+    lines
+}
+
+/// Rich `divide_line(text, width, fold=True)`: byte offsets where to wrap.
+priv fn rich_divide_line(text: str, width: u64) -> Vec<u64> {
+    let breaks: Vec<u64> = []
+    let words = rich_words(text)
+    let cell_offset: i64 = 0
+    let width_i: i64 = width.to_i64()
+    let i: u64 = 0
+    while i < words.len() {
+        let (start, word) = words[i]
+        let word_length = rich_cell_len(rich_rstrip(word)).to_i64()
+        let remaining = width_i - cell_offset
+        if remaining >= word_length {
+            cell_offset += rich_cell_len(word).to_i64()
+        } else if word_length > width_i {
+            let chunks = rich_chop_cells(word, width)
+            let pos: u64 = start
+            let last = chunks.len() - 1u64
+            let ci: u64 = 0
+            while ci < chunks.len() {
+                if pos > 0u64 {
+                    breaks.push(pos)
+                }
+                if ci == last {
+                    cell_offset = rich_cell_len(chunks[ci]).to_i64()
+                } else {
+                    pos += chunks[ci].len()
+                }
+                ci += 1u64
+            }
+        } else if cell_offset > 0 && start > 0u64 {
+            breaks.push(start)
+            cell_offset = rich_cell_len(word).to_i64()
+        }
+        i += 1u64
+    }
+    breaks
+}
+
+/// Rich `Text.rstrip_end(size)` on one line (with `overflow="fold"`).
+priv fn rich_trim_line(line: str, width: u64) -> str {
+    let end: u64 = line.len()
+    let count = std.text.char_count(line)
+    if count > width {
+        let excess = count - width
+        let whitespace: u64 = 0
+        let at = end
+        while at > 0u64 {
+            let start = std.text.char_start_before(line, at)
+            if !scan_is_space_at(line, start) {
+                break
+            }
+            whitespace += 1u64
+            at = start
+        }
+        let drop = if whitespace < excess { whitespace } else { excess }
+        let i: u64 = 0
+        while i < drop {
+            end = std.text.char_start_before(line, end)
+            i += 1u64
+        }
+    }
+    line[0u64..end].clone()
+}
+
+/// Word-wrap one plain line at `width` columns the way Rich does.
+priv fn rich_wrap_line(line: str, width: u64) -> Vec<str> {
+    let breaks = rich_divide_line(line, width)
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < breaks.len() {
+        out.push(rich_trim_line(line[start..breaks[i]].clone(), width))
+        start = breaks[i]
+        i += 1u64
+    }
+    out.push(rich_trim_line(line[start..line.len()].clone(), width))
+    out
+}
+
+/// Rich markup tag names start with `[a-z#/@]`; `console.print(str)` parses
+/// markup and removes tags before wrapping (upstream `_render_config` emits
+/// `[translate]`, `[no-op]`, `[drop]`, `[unknown]`).
+priv fn rich_is_markup_start(text: str, at: u64) -> bool {
+    if at >= text.len() {
+        return false
+    }
+    let b = text.byte(at)
+    (b >= 97u8 && b <= 122u8) || b == 35u8 || b == 47u8 || b == 64u8
+}
+
+/// Strip Rich markup tags from a plain `console.print(str)` line.
+priv fn rich_strip_markup(text: str) -> str {
+    let out = std.text.Builder.new()
+    let at: u64 = 0
+    let n: u64 = text.len()
+    while at < n {
+        let next = scan_next_char(text, at)
+        if text[at..next] == "[" && rich_is_markup_start(text, next) {
+            let close: u64 = 0
+            let valid = true
+            let scan = next
+            while scan < n && close == 0u64 {
+                let char_end = scan_next_char(text, scan)
+                if text[scan..char_end] == "]" {
+                    close = char_end
+                } else if text.byte(scan) == 91u8 || text.byte(scan) == 10u8 {
+                    valid = false
+                    close = n
+                }
+                scan = char_end
+            }
+            if valid && close > 0u64 {
+                at = close
+            } else {
+                out.push_str(text[at..next])
+                at = next
+            }
+        } else {
+            out.push_str(text[at..next])
+            at = next
+        }
+    }
+    out.finish()
+}
+
+/// Emit one `console.print(str)` call: Rich markup stripping, trailing
+/// newline, and width-100 wrapping.
+priv fn rich_print_plain(text: str) -> str {
+    let out = std.text.Builder.new()
+    let lines = rich_strip_markup(text).split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let wrapped = rich_wrap_line(lines[i].clone(), MIGRATE_REPORT_WIDTH)
+        let j: u64 = 0
+        while j < wrapped.len() {
+            out.push_str(wrapped[j])
+            out.push_str("\n")
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out.finish()
+}
+
+/// Emit one `console.print(Text(text, style=...))` call.
+priv fn rich_print_styled(text: str, style: str) -> str {
+    let out = std.text.Builder.new()
+    let lines = text.split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let wrapped = rich_wrap_line(lines[i].clone(), MIGRATE_REPORT_WIDTH)
+        let j: u64 = 0
+        while j < wrapped.len() {
+            out.push_str(style)
+            out.push_str(wrapped[j])
+            out.push_str(MIGRATE_ANSI_RESET)
+            out.push_str("\n")
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out.finish()
+}
+
+/// `<count> <singular|plural>` matching upstream `_plural`.
+priv fn migration_plural(count: u64, singular: str, plural: str) -> str {
+    let word = if count == 1u64 { singular } else { plural }
+    "${count} ${word}"
+}
+
+/// Render one suite's migration status (upstream `_render_suite`).
+priv fn render_migration_suite(suite: SuiteReport) -> str {
+    let out = std.text.Builder.new()
+    if suite_is_clean(suite) {
+        out.push_str(rich_print_styled(
+            "[OK] ${suite.path} (${suite.test_count} tests, no unsupported constructs)",
+            MIGRATE_ANSI_GREEN,
+        ))
+        if suite.aliases.len() > 0u64 {
+            out.push_str(rich_print_plain("    Legacy aliases (rename during migration):"))
+            let i: u64 = 0
+            while i < suite.aliases.len() {
+                out.push_str(rich_print_plain("      line ${suite.aliases[i].line}: ${suite.aliases[i].name}"))
+                i += 1u64
+            }
+            out.push_str(rich_print_plain(""))
+        }
+        return out.finish()
+    }
+    out.push_str(rich_print_styled(
+        "[FAIL] ${suite.path} (${suite.test_count} tests)",
+        MIGRATE_ANSI_RED,
+    ))
+    out.push_str(rich_print_plain("    Unsupported constructs (the native runtime cannot run these):"))
+    let i: u64 = 0
+    while i < suite.unsupported.len() {
+        out.push_str(rich_print_plain("      line ${suite.unsupported[i].line}: ${suite.unsupported[i].name}"))
+        i += 1u64
+    }
+    if suite.aliases.len() > 0u64 {
+        out.push_str(rich_print_plain("    Legacy aliases (rename during migration):"))
+        let j: u64 = 0
+        while j < suite.aliases.len() {
+            out.push_str(rich_print_plain("      line ${suite.aliases[j].line}: ${suite.aliases[j].name}"))
+            j += 1u64
+        }
+    }
+    out.push_str(rich_print_plain(""))
+    out.finish()
+}
+
+/// Render the `.gutconfig.json` classification section (upstream `_render_config`).
+priv fn render_migration_config(gutconfig_path: str, translation: ConfigTranslation) -> str {
+    let out = std.text.Builder.new()
+    out.push_str(rich_print_plain(".gutconfig.json (${gutconfig_path}):"))
+    let i: u64 = 0
+    while i < translation.mapped.len() {
+        let (key, target) = translation.mapped[i]
+        let note = match gutconfig_option_for(key.clone()) {
+            .Some(option) => option.note,
+            .None => "",
+        }
+        out.push_str(rich_print_plain("  [translate] ${key} -> ${target} - ${note}"))
+        i += 1u64
+    }
+    let j: u64 = 0
+    while j < translation.noop.len() {
+        out.push_str(rich_print_plain("  [no-op] ${translation.noop[j]} (handled automatically)"))
+        j += 1u64
+    }
+    let k: u64 = 0
+    while k < translation.dropped.len() {
+        let key = translation.dropped[k]
+        let note = match gutconfig_option_for(key.clone()) {
+            .Some(option) => option.note,
+            .None => "",
+        }
+        out.push_str(rich_print_plain("  [drop] ${key} (no equivalent, file preserved) - ${note}"))
+        k += 1u64
+    }
+    let m: u64 = 0
+    while m < translation.unknown.len() {
+        out.push_str(rich_print_plain("  [unknown] ${translation.unknown[m]} (not in the migration inventory)"))
+        m += 1u64
+    }
+    out.push_str(rich_print_plain(""))
+    out.finish()
+}
+
+/// Render the migration report as an ANSI-colored string matching upstream bytes.
+///
+/// `diffs` is a `(res:// path, unified diff)` list in insertion order; only
+/// non-empty diffs for clean suites are rendered under `Proposed rewrites`.
+priv fn render_migration_report(
+    report: MigrationReport,
+    translation: ConfigTranslation,
+    diffs: Vec<(str, str)>
+) -> str {
+    let out = std.text.Builder.new()
+    out.push_str(rich_print_styled("Migration Report", MIGRATE_ANSI_CYAN))
+    out.push_str(rich_print_plain(""))
+    if report.suites.len() == 0u64 {
+        out.push_str(rich_print_plain("No GUT suites found"))
+    } else {
+        let dirty_count: u64 = 0
+        let clean_count: u64 = 0
+        let i: u64 = 0
+        while i < report.suites.len() {
+            out.push_str(render_migration_suite(report.suites[i]))
+            if suite_is_clean(report.suites[i]) {
+                clean_count += 1u64
+            } else {
+                dirty_count += 1u64
+            }
+            i += 1u64
+        }
+        out.push_str(rich_print_plain(
+            "Summary: ${migration_plural(dirty_count, "suite needs", "suites need")} migration, ${migration_plural(clean_count, "suite is", "suites are")} ready"
+        ))
+    }
+    let clean_paths: Vec<str> = []
+    let i: u64 = 0
+    while i < report.suites.len() {
+        if suite_is_clean(report.suites[i]) {
+            clean_paths.push(report.suites[i].path.clone())
+        }
+        i += 1u64
+    }
+    let proposed: Vec<(str, str)> = []
+    let j: u64 = 0
+    while j < diffs.len() {
+        let (path, diff) = diffs[j]
+        if clean_paths.contains(path.clone()) && !diff.is_empty() {
+            proposed.push((path.clone(), diff.clone()))
+        }
+        j += 1u64
+    }
+    if proposed.len() > 0u64 {
+        out.push_str(rich_print_plain(""))
+        out.push_str(rich_print_styled("Proposed rewrites (--apply):", MIGRATE_ANSI_CYAN))
+        let k: u64 = 0
+        while k < proposed.len() {
+            out.push_str(rich_print_plain(""))
+            out.push_str(rich_print_plain(proposed[k].1))
+            k += 1u64
+        }
+    }
+    if report.gutconfig_path is .Some(gutconfig_path) {
+        out.push_str(rich_print_plain(""))
+        out.push_str(render_migration_config(gutconfig_path, translation))
+    }
+    out.push_str(rich_print_plain(""))
+    out.push_str(rich_print_plain(GUT_MIGRATION_DOC_POINTER))
+    out.finish()
+}
