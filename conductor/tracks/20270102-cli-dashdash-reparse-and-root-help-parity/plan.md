@@ -69,3 +69,16 @@
   - [x] **P3.T1.2: Retire F8 and F6 from intentional divergences/limits; state that `migrate` stays RM-14 while advertised in help**
 - [x] **P3.T2: Retire RM-20 in `conductor/roadmap.md`** — covers: FR-6, AC-9
 - [x] **P3.T3: Record integrated verification evidence** — covers: NFR-1, NFR-2, NFR-3, AC-10, AC-11
+
+## Phase R1: Review Fixes
+
+- **Goal:** Resolve review findings F1 (High), F2 (Medium), and F4 (Low) without expanding the strict touch boundary.
+- **Depends on:** Phase 3
+- **Covers:** F1, F2, F4 (FR-3, NFR-2, NFR-4, AC-5)
+- **Touches:** `blood/packages/gdtools/cli.blood`, `blood/packages/gdtools/cli_tests.blood`, `compat/fixtures/contract_additive/`, `compat/goldens/contract_additive/`, `compat/tests/test_contract_additive_dashdash.py`
+- **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json`
+- **Status:** pending
+
+- [ ] **R1.T1: Resolve F1 — validate `--project`/`-p` path values during reparse** — covers: F1, FR-3, AC-5
+- [ ] **R1.T2: Resolve F2 — skip `--project`/`-p` option values when detecting `--`** — covers: F2, FR-3, NFR-4
+- [ ] **R1.T3: Add additive vectors and unit tests for F1/F2 and wrap F4 lines** — covers: F1, F2, F4, NFR-2
