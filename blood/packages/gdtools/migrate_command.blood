@@ -14,8 +14,7 @@ pub const MIGRATE_HELP_TEXT: str = r##"Usage: cli migrate [OPTIONS] [PATH]
   Migrate GUT suites to the native runtime.
 
   Without flags, prints a read-only migration report with proposed rewrites
-  (exit 1 when items are found, nothing is written). See docs/gut-
-  migration.md.
+  (exit 1 when items are found, nothing is written). See docs/gut-migration.md.
 
 Options:
   --apply        Apply the proposed rewrites and config translation.
@@ -81,6 +80,32 @@ priv fn migrate_strip_ansi(text: str) -> str {
         at = next
     }
     out.finish()
+}
+
+/// Render CPython-compatible `json.JSONDecodeError` text from the std JSON
+/// parser's failure offset so `.gutconfig.json` errors match the Python oracle.
+priv fn migrate_json_error_detail(text: str, at: u64, expected: str) -> str {
+    let line: u64 = 1u64
+    let column: u64 = 1u64
+    let char_index: u64 = 0u64
+    let i: u64 = 0u64
+    while i < at && i < text.len() {
+        let next = scan_next_char(text, i)
+        if text.byte(i) == 10u8 {
+            line += 1u64
+            column = 1u64
+        } else {
+            column += 1u64
+        }
+        char_index += 1u64
+        i = next
+    }
+    let reason = if expected == "str" {
+        "Expecting property name enclosed in double quotes"
+    } else {
+        "Expecting value"
+    }
+    "$reason: line $line column $column (char $char_index)"
 }
 
 /// Parse the exact `migrate [OPTIONS] [PATH]` option grammar.
@@ -250,10 +275,16 @@ pub fn run_migrate_command(
     let apply = parsed.apply
     let zero_payload = migrate_payload(0u64, false, false, false, config_only)
 
-    let root: str = try {
-        find_project_root(explicit.clone(), .None)?
-    } catch {
-        ConfigError.Message(message) => return migrate_captured_error(root_json, "ConfigError", message.clone(), zero_payload.clone()),
+    // An explicit PATH is used directly as the project root (matching
+    // `Path(path) if path else find_project_root()` in the Python command).
+    let root: str = if parsed.path is .Some(raw_path) {
+        resolve_root_path(raw_path.clone())
+    } else {
+        try {
+            find_project_root(explicit.clone(), .None)?
+        } catch {
+            ConfigError.Message(message) => return migrate_captured_error(root_json, "ConfigError", message.clone(), zero_payload.clone()),
+        }
     }
 
     let cfg = match load_config(root.clone()) {
@@ -292,7 +323,7 @@ pub fn run_migrate_command(
         let parsed_json = try {
             std.json.Value.parse(text)?
         } catch {
-            std.json.Bad { .. } => return migrate_command_failure(root_json, "Cannot read .gutconfig.json: invalid JSON", "{}"),
+            std.json.Bad { at, expected, .. } => return migrate_command_failure(root_json, "Cannot read .gutconfig.json: ${migrate_json_error_detail(text.clone(), at, expected.clone())}", "{}"),
         }
         if !(parsed_json is std.json.Value.Object { .. }) {
             return migrate_command_failure(root_json, ".gutconfig.json must contain a JSON object.", "{}")

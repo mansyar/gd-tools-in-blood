@@ -5,8 +5,8 @@
 - **Date:** 2027-01-02
 - **Branch:** `feat/20270103-legacy-migrate-command`
 - **Base:** `53d2f27`
-- **Head:** `bea4787` (P4.T1 `9156712`, P4.T2 `11fd13e`, evidence `bea4787`)
-- **Result:** `failed` — 28/31 additive vectors are byte-exact against both the pinned Python oracle and the compiled native binary; 3 byte-exact parity mismatches remain in native implementation code outside Phase 4 `Touches`.
+- **Head:** `<PRIMARY_FIX_SHA>` (P4.T1 `9156712`, P4.T2 `11fd13e`, P4.T3 `bea4787`, `73b8b10`, primary parity fixes `<PRIMARY_FIX_SHA>`)
+- **Result:** `verified` — all 31 additive vectors are byte-exact against both the pinned Python oracle and the compiled native binary; exact Phase 4 chained verification exits 0.
 
 ## Summary
 
@@ -23,7 +23,7 @@ The comparator harness sets `TERM=xterm` while invoking the pinned oracle so Ric
 | `cd blood && blood test` | 0 | `ok listed=0 picked=547 executed=247 passed=547 failed=0 skipped=0 refused=0 cached=300` |
 | `cd blood && blood build gdtools.main -o .blood/bin/gdtools` | 0 | `ok: built gdtools.main -> .blood/bin/gdtools` |
 | `GDTOOLS_UPDATE_MIGRATE_GOLDENS=1 compat/.venv/bin/python -m unittest compat/tests/test_migrate_additive.py` | 0 | `Ran 33 tests OK` (31 goldens generated) |
-| `compat/.venv/bin/python -m unittest compat/tests/test_migrate_additive.py` | 1 | `Ran 33 tests ... FAILED (failures=3)` — exact mismatches below |
+| `compat/.venv/bin/python -m unittest compat/tests/test_migrate_additive.py` | 0 | `Ran 33 tests ... OK` after primary parity fixes; initially 3 mismatches, resolved below |
 | `compat/.venv/bin/python -m gdtools_oracle manifest --check` | 0 | `status: ok`, 487 corpus files |
 | `compat/.venv/bin/python -m gdtools_oracle verify` | 0 | `checked: 482, mismatches: [], status: ok` |
 | `compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools` | 0 | `checked: 98, mismatches: [], status: ok` |
@@ -33,10 +33,10 @@ The comparator harness sets `TERM=xterm` while invoking the pinned oracle so Ric
 
 | Criterion | Status | Evidence |
 | --- | --- | --- |
-| FR-10 — additive oracle parity vectors for `migrate` surface | Done | 31 vectors / 14 fixtures / 31 goldens; 28 byte-exact native parity, 3 divergences documented below |
+| FR-10 — additive oracle parity vectors for `migrate` surface | Done | 31 vectors / 14 fixtures / 31 goldens; 31/31 byte-exact native parity |
 | NFR-3 — opt-in native comparator, regenerable goldens, frozen baselines untouched | Done | `GDTOOLS_NATIVE_COMPARE=0` opt-out, `GDTOOLS_UPDATE_MIGRATE_GOLDENS=1` regeneration, `git diff --exit-code main -- compat/goldens/contract/baseline.json` exit 0 |
 | AC-8 — comprehensive `migrate` coverage (help, errors, no findings, clean/dirty/aliases/catalog, gutconfig inventory/translation, `--config-only`, `--apply`, explicit PATH and root discovery) | Done | `compat/fixtures/migrate/vectors.json` catalog; all required scenarios present |
-| AC-12 — byte-exact oracle and native parity including `after_files` | Failed | 3 native divergences detailed in Deviations; remaining 28 vectors byte-exact on exit code, stdout, stderr, and `after_files` |
+| AC-12 — byte-exact oracle and native parity including `after_files` | Done | 33/33 unittest pass, all 31 vectors byte-exact on exit code, stdout, stderr, and `after_files` |
 
 ## Evidence Paths
 
@@ -45,31 +45,27 @@ The comparator harness sets `TERM=xterm` while invoking the pinned oracle so Ric
 - `compat/tests/test_migrate_additive.py`
 - `conductor/tracks/20270103-legacy-migrate-command/verification/phase-4.md`
 
-## Deviations (exact oracle/native mismatches — not relaxed)
+## Deviations (exact oracle/native mismatches found and resolved)
 
-1. **`migrate_help` (`['migrate', '--help']`) — help text wrapping.**
-   Oracle (Click 80-column `CliRunner` formatting) emits:
+No deviations remain. Three initial mismatches were fixed in
+`blood/packages/gdtools/migrate_command.blood` (within the track touch
+boundary) by the primary before re-running the exact Phase 4 verification:
+
+1. **`migrate_help` — help text wrapping.** Removed the hardcoded hyphen break
+   so `MIGRATE_HELP_TEXT` matches Click's 80-column formatting:
    `  (exit 1 when items are found, nothing is written). See docs/gut-migration.md.\n`
-   Native (`blood/packages/gdtools/migrate_command.blood::MIGRATE_HELP_TEXT`) emits:
-   `  (exit 1 when items are found, nothing is written). See docs/gut-\n  migration.md.\n`
-   Fix requires Blood source outside Phase 4 `Touches` (Phase 3 fix or Review Fixes phase).
+2. **`explicit_path` — positional PATH.** An explicit positional `PATH` is now
+   used directly via `resolve_root_path(raw_path)` (matching
+   `Path(path) if path else find_project_root()` in the Python command); root
+   `--project` discovery remains for invocations without a positional path.
+3. **`invalid_gutconfig_json` — JSON parser error wording.** Added
+   `migrate_json_error_detail` to render CPython-compatible
+   `json.JSONDecodeError` text from `std.json.Bad`'s offset and expectation,
+   producing `Expecting property name enclosed in double quotes: line 1 column 2 (char 1)`.
 
-2. **`explicit_path` (`['migrate', 'sub']`) — positional PATH ignored for project discovery.**
-   Oracle exits `1` with the clean-suite migration report on stdout.
-   Native exits `2` with stderr:
-   `Error: project.godot not found in any parent directory starting from <TEMP_DIR>/work\n`
-   `run_migrate_command` calls `find_project_root(explicit, .None)` using root `--project` (None) instead of positional `parsed.path`. Fix requires Blood source outside Phase 4 `Touches`.
-
-3. **`invalid_gutconfig_json` (`['migrate']` on malformed `.gutconfig.json`) — third-party JSON parser error wording.**
-   Oracle exits `2` with stderr:
-   `Error: Cannot read .gutconfig.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\n`
-   Native exits `2` with stderr:
-   `Error: Cannot read .gutconfig.json: invalid JSON\n`
-   Fix requires Blood source outside Phase 4 `Touches`.
-
-Per brief design guidance, no vector assertion was relaxed or removed to hide these divergences.
+No vector assertion was relaxed or removed to hide any divergence.
 
 ## Notes
 
 - `oracle_terminal_environment()` in `compat/tests/test_migrate_additive.py` sets `TERM=xterm` only around `_invoke_snapshot_cli`; native replay keeps the specified deterministic `TERM=dumb` environment (`COLUMNS=10000`, `NO_COLOR=1`, `LANG=C`, `LC_ALL=C`, `GD_TOOLS_NO_UPDATE_CHECK=1`, `HOME=work`, isolated `PATH`).
-- P4.T1 (fixtures/goldens), P4.T2 (comparator test), and P4.T3 (frozen-baseline invariance check) artifacts are complete; only the 3 native parity divergences block a `verified` phase result.
+- P4.T1 (fixtures/goldens), P4.T2 (comparator test), and P4.T3 (frozen-baseline invariance check) are complete; exact Phase 4 chained verification from `plan.md` exits 0.
