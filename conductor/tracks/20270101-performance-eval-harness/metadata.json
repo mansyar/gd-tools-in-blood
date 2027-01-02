@@ -23,9 +23,9 @@
     "tasks_done": 42
   },
   "last_checkpoint": "19f725f4d1cac63c8bd70f3d742112d3bbb22de8",
-  "review_verdict": "BLOCK",
-  "review_rounds": 1,
-  "doc_sync": "pending",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
   "pr_url": null,
   "reverted_at": null,
   "revert_commit": null,
