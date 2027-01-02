@@ -21,7 +21,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | bug | medium | 20261223-shared-cli-contract | — | review:20261223-shared-cli-contract |
 
 ## Later
 
@@ -37,6 +36,7 @@
 
 | id | title | reason |
 | --- | --- | --- |
+| RM-20 | Match Click group reparse semantics for `--` followed by option-like tokens | Fixed in 20270102-cli-dashdash-reparse-and-root-help-parity via pure-Blood `Group.resolve_command` reparse at root and `config`, exact pinned root `--help` (F8), 26 additive parity vectors, and full integrated verification (phase 2 checkpoint `0e60bab`) |
 | RM-31 | Fix doctor legacy GUT check to require a directory rather than a file | Fixed in 20261227-doctor-gut-fidelity-and-doc-sync via `doctor_is_dir` and green additive vector `doctor_legacy_gut_plain_file` (checkpoint `fec031c`) |
 | RM-19 | Escape non-printable Unicode in Python-style repr parity | Fixed in 20261229-shared-cli-repr-and-discovery-parity via pure-Blood Unicode-category range table in `config_unicode.blood`, rewritten `python_str_repr`, 57 additive vectors, red/green proof, and exhaustive `[0, 0x110000)` codepoint parity (checkpoint `6224939`) |
 | RM-21 | Decide raw directory traversal order support for discovery | Accepted intentional sorted-order divergence in 20261229-shared-cli-repr-and-discovery-parity via `docs/cli-contract.md` decision and additive sorted-order discovery vector (checkpoint `4c8ce3f`); raw `os.walk` order deliberately not reproduced |
