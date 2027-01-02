@@ -5,7 +5,7 @@
 - **Date:** 2027-01-02
 - **Branch:** `feat/20270103-legacy-migrate-command`
 - **Base:** `53d2f27`
-- **Head:** `53d2f27` (pre-commit verification; task commits follow)
+- **Head:** `bea4787` (P4.T1 `9156712`, P4.T2 `11fd13e`, evidence `bea4787`)
 - **Result:** `failed` — 28/31 additive vectors are byte-exact against both the pinned Python oracle and the compiled native binary; 3 byte-exact parity mismatches remain in native implementation code outside Phase 4 `Touches`.
 
 ## Summary
