@@ -269,22 +269,21 @@ class ProvisioningTests(unittest.TestCase):
         ))
 
     def test_build_success_returns_output_path(self) -> None:
-        def _create(_cmd: list[str], **_kwargs: object):
-            Path("/tmp/opencode/test-gdtools-build").write_bytes(b"binary")
-            return subprocess.CompletedProcess(
-                args=_cmd, returncode=0, stdout="ok", stderr=""
-            )
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "test-gdtools-build"
 
-        with mock.patch.object(
-            perf_workloads.subprocess, "run", side_effect=_create
-        ):
-            result = perf_workloads.build_blood_binary(
-                "/tmp/opencode/test-gdtools-build"
-            )
-        self.assertEqual(
-            result, Path("/tmp/opencode/test-gdtools-build")
-        )
-        result.unlink(missing_ok=True)
+            def _create(_cmd: list[str], **_kwargs: object):
+                output.write_bytes(b"binary")
+                return subprocess.CompletedProcess(
+                    args=_cmd, returncode=0, stdout="ok", stderr=""
+                )
+
+            with mock.patch.object(
+                perf_workloads.subprocess, "run", side_effect=_create
+            ):
+                result = perf_workloads.build_blood_binary(str(output))
+            self.assertEqual(result, output)
+            result.unlink(missing_ok=True)
 
     def test_provision_binaries_uses_prebuilt_and_builds_probe(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
