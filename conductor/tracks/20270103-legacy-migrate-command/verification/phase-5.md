@@ -5,7 +5,7 @@
 - **Date:** 2027-01-02
 - **Branch:** `feat/20270103-legacy-migrate-command`
 - **Base commit:** `fb887c6`
-- **Head commit:** final Phase 5 evidence commit (`git log --oneline --max-count=1` after commit)
+- **Head commit:** Phase 5 task commits `58d02fd`, `73d906e`, `55b9fa6`, plus primary evidence commits
 - **Result:** verified
 
 ## Commands
