@@ -95,6 +95,7 @@
 - Phase 3: `verification/phase-3.md`
 - Phase 4: `verification/phase-4.md`
 - Phase 5: `verification/phase-5.md` and `verification/integrated.md`
+- Phase R1: `verification/phase-R1.md`
 
 ## Phase R1: Review Fixes
 
@@ -103,10 +104,12 @@
 - **Covers:** F1, F2, F3, F4
 - **Touches:** `blood/packages/gdtools/migrate_command.blood`, `blood/packages/gdtools/migrate_report.blood`, `blood/packages/gdtools/migrate_command_tests.blood`, `blood/packages/gdtools/migrate_config_tests.blood`, `compat/fixtures/migrate/vectors.json`, `compat/goldens/migrate_additive/`, `compat/tests/test_migrate_additive.py`, `conductor/tracks/20270103-legacy-migrate-command/verification/phase-2.md`, `conductor/tracks/20270103-legacy-migrate-command/plan.md`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m unittest compat/tests/test_migrate_additive.py && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/*/baseline.json`
-- **Status:** pending
+- **Status:** verified
 
-- [ ] **R1.T1: Resolve F1 — Click close-match option suggestions + additive vectors** — covers: F1, FR-1, AC-1, AC-7
-- [ ] **R1.T2: Resolve F2 — plural extra positional argument error + additive vectors** — covers: F2, FR-1, AC-1, AC-7
-- [ ] **R1.T3: Resolve F3 — raw diff body rendering (`markup=False`) + additive vector** — covers: F3, FR-4, FR-7, AC-3
-- [ ] **R1.T4: Resolve F4 — plan-state sync and phase-2 evidence AC-12 typo** — covers: F4
-- [ ] **R1.T5: Write `verification/phase-R1.md` evidence** — covers: F1, F2, F3, F4
+- [x] **R1.T1: Resolve F1 — Click close-match option suggestions + additive vectors** — covers: F1, FR-1, AC-1, AC-7
+- [x] **R1.T2: Resolve F2 — plural extra positional argument error + additive vectors** — covers: F2, FR-1, AC-1, AC-7
+- [x] **R1.T3: Resolve F3 — raw diff body rendering (`markup=False`) + additive vector** — covers: F3, FR-4, FR-7, AC-3
+- [x] **R1.T4: Resolve F4 — plan-state sync and phase-2 evidence AC-12 typo** — covers: F4
+- [x] **R1.T5: Write `verification/phase-R1.md` evidence** — covers: F1, F2, F3, F4
+
+Evidence: `verification/phase-R1.md`.
