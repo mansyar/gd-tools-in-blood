@@ -20,4 +20,4 @@
 - [x] **Track: Implement native watch mode and combined check workflow (RM-11)** — [20270101-native-watch-and-check-workflow](./archive/20270101-native-watch-and-check-workflow/index.md) — feature — high
 - [x] **Track: Add a reusable performance eval harness comparing the Blood binary against the Python oracle** — [20270101-performance-eval-harness](./archive/20270101-performance-eval-harness/index.md) — chore — medium
 - [x] **Track: Run first-release parity sweep, notices audit, and portable Linux/Windows packaging (RM-13)** — [20270101-first-release-parity-sweep-and-packaging](./archive/20270101-first-release-parity-sweep-and-packaging/index.md) — chore — high
-- [~] **Track: Fix Click `--` group-reparse and root `--help` framing parity (RM-20 + F8)** — [20270102-cli-dashdash-reparse-and-root-help-parity](./tracks/20270102-cli-dashdash-reparse-and-root-help-parity/index.md) — bug — medium
+- [x] **Track: Fix Click `--` group-reparse and root `--help` framing parity (RM-20 + F8)** — [20270102-cli-dashdash-reparse-and-root-help-parity](./archive/20270102-cli-dashdash-reparse-and-root-help-parity/index.md) — bug — medium

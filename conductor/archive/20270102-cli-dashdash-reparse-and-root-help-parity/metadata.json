@@ -2,13 +2,13 @@
   "id": "20270102-cli-dashdash-reparse-and-root-help-parity",
   "title": "Fix Click `--` group-reparse and root `--help` framing parity (RM-20 + F8)",
   "type": "bug",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "medium",
   "depends_on": [
     "20261223-shared-cli-contract"
   ],
   "created_at": "2027-01-02T03:56:24Z",
-  "updated_at": "2027-01-02T11:55:00Z",
+  "updated_at": "2027-01-02T06:29:15Z",
   "spec": "spec.md",
   "plan": "plan.md",
   "branch": "fix/20270102-cli-dashdash-reparse-and-root-help-parity",
@@ -24,10 +24,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "updated",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/21",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2027-01-02T06:29:15Z",
+  "archive_path": "conductor/archive/20270102-cli-dashdash-reparse-and-root-help-parity"
 }
