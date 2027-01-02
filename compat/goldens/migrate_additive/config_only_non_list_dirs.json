@@ -1,0 +1,22 @@
+{
+  "after_files": {
+    ".gutconfig.json": "{\"dirs\": \"res://test/\"}\n",
+    "gd-tools.toml": null
+  },
+  "argv": [
+    "migrate",
+    "--config-only"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Migration Report\n\n[OK] res://test/test_clean.gd (1 tests, no unsupported constructs)\nSummary: 0 suites need migration, 1 suite is ready\n\n.gutconfig.json (res://.gutconfig.json):\n   dirs -> test.test_dirs - Test directories become test.test_dirs in gd-tools.toml.\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n"
+  },
+  "cwd": ".",
+  "description": "Non-list dirs value is reported untouched",
+  "fixture": "gutconfig_bad_dirs",
+  "group": "config_only",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "config_only_non_list_dirs"
+}

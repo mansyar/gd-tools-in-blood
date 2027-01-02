@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "[OK] Nothing to migrate: no GUT suites and no .gutconfig.json found.\n"
+  },
+  "cwd": ".",
+  "description": "Empty project reports nothing to migrate with exit 0",
+  "fixture": "empty_project",
+  "group": "no_findings",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "no_findings_text"
+}

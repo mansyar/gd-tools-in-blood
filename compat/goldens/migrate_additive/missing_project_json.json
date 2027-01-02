@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "--json",
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: project.godot not found in any parent directory starting from <TEMP_DIR>/work\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"migrate\", \"ok\": false, \"exit_code\": 2, \"data\": {\"suites\": 0, \"gutconfig_present\": false, \"has_findings\": false, \"applied\": false, \"config_only\": false}, \"warnings\": [], \"errors\": [{\"code\": \"ConfigError\", \"message\": \"project.godot not found in any parent directory starting from <TEMP_DIR>/work\", \"hint\": null}]}\n"
+  },
+  "cwd": ".",
+  "description": "Missing project.godot under root --json envelope",
+  "fixture": "no_project",
+  "group": "config_errors",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "missing_project_json"
+}

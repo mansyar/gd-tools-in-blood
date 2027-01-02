@@ -1,0 +1,23 @@
+{
+  "after_files": {
+    ".gutconfig.json": "{\n  \"dirs\": [\"res://test/\", \"res://tests/unit/\"],\n  \"prefix\": \"test_\",\n  \"suffix\": \".gd\",\n  \"junit_xml_file\": \"res://junit.xml\",\n  \"include_subdirs\": true,\n  \"should_exit\": true,\n  \"pre_run_script\": \"res://pre.gd\",\n  \"post_run_script\": \"res://post.gd\",\n  \"unknown_option\": 42\n}\n",
+    "gd-tools.toml": "[godot]\n\n[test]\ntest_dirs = [\n    \"test\",\n    \"tests/unit\",\n]\nprefix = \"test_\"\nsuffix = \".gd\"\nruntime = \"native\"\ntimeout_seconds = 5.0\nretries = 0\ntags = []\nrandom_order = false\nstrict_orphans = false\nsnapshot_check = false\n\n[lint]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ncache = true\n\n[format]\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\nmax_line_length = 100\ncache = true\n\n[coverage]\nenabled = false\nmin_percent = 0\nformat = \"html\"\noutput_dir = \".gd-tools/coverage\"\nexclude = [\n    \"addons\",\n    \".godot\",\n    \".gd-tools\",\n    \".git\",\n]\ntest_dirs = [\n    \"test\",\n    \"tests\",\n]\n",
+    "test/test_clean.gd": "extends GdToolsTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+  },
+  "argv": [
+    "migrate",
+    "--apply"
+  ],
+  "capture": {
+    "exit_code": 0,
+    "stderr": "",
+    "stdout": "Migration Report\n\n[OK] res://test/test_clean.gd (1 tests, no unsupported constructs)\nSummary: 0 suites need migration, 1 suite is ready\n\nProposed rewrites (--apply):\n\n--- res://test/test_clean.gd\n+++ res://test/test_clean.gd\n@@ -1,4 +1,4 @@\n-extends GutTest\n+extends GdToolsTest\n \n \n func test_one():\n\n\n.gutconfig.json (res://.gutconfig.json):\n   dirs -> test.test_dirs - Test directories become test.test_dirs in gd-tools.toml.\n   prefix -> test.prefix - Test file prefix becomes test.prefix in gd-tools.toml.\n   suffix -> test.suffix - Test file suffix becomes test.suffix in gd-tools.toml.\n   junit_xml_file -> --junit-xml - Pass the path to 'gd-tools test --junit-xml'; there is no \ngd-tools.toml key for it.\n   include_subdirs (handled automatically)\n   should_exit (handled automatically)\n   pre_run_script (no equivalent, file preserved) - Coverage hook scripts are replaced by the native\ncoverage autoload installed by 'gd-tools init --coverage'.\n   post_run_script (no equivalent, file preserved) - Coverage hook scripts are replaced by the \nnative coverage autoload installed by 'gd-tools init --coverage'.\n   unknown_option (not in the migration inventory)\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n[OK] Renamed base class in 1 suite(s).\n[OK] Updated gd-tools.toml with translated settings.\nSuggested flag: --junit-xml res://junit.xml\n"
+  },
+  "cwd": ".",
+  "description": "Apply rewrites and full config translation preserving gutconfig",
+  "fixture": "gutconfig_full",
+  "group": "apply",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "apply_full"
+}

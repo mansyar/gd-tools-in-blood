@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "Migration Report\n\n[FAIL] res://test/test_catalog.gd (1 tests)\n    Unsupported constructs (the native runtime cannot run these):\n      line 5: assert_setget\n      line 6: assert_accessors\n      line 7: assert_exports\n      line 8: assert_property\n      line 9: assert_property_with_backing_variable\n      line 10: assert_freed\n      line 11: pause_before_teardown\n      line 12: assert_engine_error\n      line 13: assert_push_error\n      line 14: assert_push_warning\n    Legacy aliases (rename during migration):\n      line 15: assert_in\n\nSummary: 1 suite needs migration, 0 suites are ready\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n"
+  },
+  "cwd": ".",
+  "description": "Full unsupported catalog and suffix variants with line numbers",
+  "fixture": "dirty_catalog",
+  "group": "read_only",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "dirty_catalog"
+}

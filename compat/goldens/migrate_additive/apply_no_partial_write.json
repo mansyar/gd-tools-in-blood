@@ -1,0 +1,23 @@
+{
+  "after_files": {
+    ".gutconfig.json": "{\"dirs\": [\"res://test/\"]}\n",
+    "gd-tools.toml": "[test]\nbogus = true\n",
+    "test/test_clean.gd": "extends GutTest\n\n\nfunc test_one():\n\tassert_eq(1, 1)\n"
+  },
+  "argv": [
+    "migrate",
+    "--apply"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Invalid configuration in <TEMP_DIR>/work/gd-tools.toml: 1 validation error for GdToolsConfig\ntest.bogus\n  Extra inputs are not permitted [type=extra_forbidden, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden\n",
+    "stdout": ""
+  },
+  "cwd": ".",
+  "description": "Invalid gd-tools.toml aborts before any suite rewrite",
+  "fixture": "gdtools_invalid_config",
+  "group": "apply",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "apply_no_partial_write"
+}
