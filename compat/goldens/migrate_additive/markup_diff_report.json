@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "migrate"
+  ],
+  "capture": {
+    "exit_code": 1,
+    "stderr": "",
+    "stdout": "Migration Report\n\n[OK] res://test/test_markup.gd (1 tests, no unsupported constructs)\nSummary: 0 suites need migration, 1 suite is ready\n\nProposed rewrites (--apply):\n\n--- res://test/test_markup.gd\n+++ res://test/test_markup.gd\n@@ -1,4 +1,4 @@\n-extends GutTest # [Translate] [CYAN] \nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n+extends GdToolsTest # [Translate] [CYAN] \nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n # [Translate] [CYAN] review note\n var x = 1\n func test_one():\n\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n\n"
+  },
+  "cwd": ".",
+  "description": "Proposed diff preserves Rich-like tags and width-100 wrapping",
+  "fixture": "markup_suite",
+  "group": "read_only",
+  "phase": 4,
+  "schema_version": 1,
+  "vector_id": "markup_diff_report"
+}

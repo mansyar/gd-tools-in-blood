@@ -206,3 +206,19 @@ test "migrate_report renders empty suites singular summary and width-100 wrappin
     let expected_word = "\x1b[36mMigration Report\x1b[0m\n\n\x1b[32m[OK] \x1b[0m\n\x1b[32mres://test/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\x1b[0m\n\x1b[32mbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.gd (1 tests, no unsupported constructs)\x1b[0m\nSummary: 0 suites need migration, 1 suite is ready\n\nGUT runtime support was removed in v0.6.0. The native runtime is the default. Run `gd-tools migrate`\nor see docs/gut-migration.md.\n"
     std.test.assert_eq("long word fold", long_word, expected_word)
 }
+
+/// Upstream prints diff bodies with `console.print(diff, markup=False)`, so
+/// `[...]` tags in reviewed source lines must survive while other report
+/// lines continue through Rich markup stripping.
+test "rich_print_raw preserves diff markup tags and wraps at 100 columns" {
+    let line = "-extends GutTest # [translate] [cyan]"
+    std.test.assert_eq("raw keeps tags", rich_print_raw(line), "${line}\n")
+    std.test.assert_eq("plain strips tags", rich_print_plain(line), "-extends GutTest #  \n")
+    let tail = std.text.repeat("y", 90u64)
+    let long_line = "+extends GdToolsTest # [translate] [cyan] ${tail}"
+    std.test.assert_eq(
+        "raw wraps at 100 columns without stripping tags",
+        rich_print_raw(long_line),
+        "+extends GdToolsTest # [translate] [cyan] \n${tail}\n",
+    )
+}

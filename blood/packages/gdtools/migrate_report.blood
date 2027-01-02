@@ -232,6 +232,26 @@ priv fn rich_print_plain(text: str) -> str {
     out.finish()
 }
 
+/// Emit one `console.print(str, markup=False)` call: identical wrapping and
+/// trailing newline to `rich_print_plain`, but preserving `[...]` tags in the
+/// text (used for diff bodies, where upstream disables markup parsing).
+priv fn rich_print_raw(text: str) -> str {
+    let out = std.text.Builder.new()
+    let lines = text.split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let wrapped = rich_wrap_line(lines[i].clone(), MIGRATE_REPORT_WIDTH)
+        let j: u64 = 0
+        while j < wrapped.len() {
+            out.push_str(wrapped[j])
+            out.push_str("\n")
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out.finish()
+}
+
 /// Emit one `console.print(Text(text, style=...))` call.
 priv fn rich_print_styled(text: str, style: str) -> str {
     let out = std.text.Builder.new()
@@ -391,7 +411,7 @@ priv fn render_migration_report(
         let k: u64 = 0
         while k < proposed.len() {
             out.push_str(rich_print_plain(""))
-            out.push_str(rich_print_plain(proposed[k].1))
+            out.push_str(rich_print_raw(proposed[k].1))
             k += 1u64
         }
     }
