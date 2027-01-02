@@ -21,4 +21,4 @@
 - [x] **Track: Add a reusable performance eval harness comparing the Blood binary against the Python oracle** — [20270101-performance-eval-harness](./archive/20270101-performance-eval-harness/index.md) — chore — medium
 - [x] **Track: Run first-release parity sweep, notices audit, and portable Linux/Windows packaging (RM-13)** — [20270101-first-release-parity-sweep-and-packaging](./archive/20270101-first-release-parity-sweep-and-packaging/index.md) — chore — high
 - [x] **Track: Fix Click `--` group-reparse and root `--help` framing parity (RM-20 + F8)** — [20270102-cli-dashdash-reparse-and-root-help-parity](./archive/20270102-cli-dashdash-reparse-and-root-help-parity/index.md) — bug — medium
-- [~] **Track: Implement legacy `migrate` command (RM-14)** — [20270103-legacy-migrate-command](./tracks/20270103-legacy-migrate-command/index.md) — feature — low
+- [x] **Track: Implement legacy `migrate` command (RM-14)** — [20270103-legacy-migrate-command](./archive/20270103-legacy-migrate-command/index.md) — feature — low

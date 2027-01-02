@@ -2,7 +2,7 @@
   "id": "20270103-legacy-migrate-command",
   "title": "Implement legacy `migrate` command (RM-14)",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "priority": "low",
   "depends_on": [
     "20270101-first-release-parity-sweep-and-packaging",
@@ -26,10 +26,10 @@
   "review_verdict": "PASS",
   "review_rounds": 2,
   "doc_sync": "updated",
-  "pr_url": null,
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/22",
   "reverted_at": null,
   "revert_commit": null,
   "revert_pr_url": null,
-  "archived_at": null,
-  "archive_path": null
+  "archived_at": "2027-01-02T21:45:00Z",
+  "archive_path": "conductor/archive/20270103-legacy-migrate-command"
 }
