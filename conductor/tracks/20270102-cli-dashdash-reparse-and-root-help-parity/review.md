@@ -3,20 +3,20 @@
 - **Track:** `20270102-cli-dashdash-reparse-and-root-help-parity`
 - **Type:** `bug`
 - **Branch:** `fix/20270102-cli-dashdash-reparse-and-root-help-parity`
-- **Range:** `ebd2c10e06c4121128fe42e34675f72b40f547fc..66ef9d5`
+- **Range:** `ebd2c10e06c4121128fe42e34675f72b40f547fc..73e449d`
 - **Date:** 2027-01-02
-- **Verdict:** `BLOCK`
+- **Verdict:** `PASS`
 
 ## Summary
 
-Exact 1556-byte upstream root `--help`, core Click after-`--` reparse at root and
-`config`, and 26 additive parity vectors are delivered and verified with all six
-comparators and live Godot 4.8 green. However, the new reparse path does not
-validate `--project`/`-p` path existence and mis-scans `--` consumed as a
-`--project` value, breaking exact root `--json` envelope parity on in-scope
-edge cases. One High (F1) and one Medium (F2) finding require a Review Fixes
-phase; two Low findings are recorded as style nit (F4) and out-of-scope docs
-debt (F3).
+Exact 1556-byte upstream root `--help`, Click after-`--` reparse at root and
+`config`, `--project`/`-p` path validation across both root parse passes, and
+37 additive parity vectors are delivered and verified with all six comparators,
+`addon-assets --check`, and live Godot 4.8 green. Round 1 findings F1 (High),
+F2 (Medium), and F4 (Low) were resolved in Phase R1 (`b06eef2`); the round 2
+delta re-review returned `PASS WITH FINDINGS` with one new Low doc-comment nit
+(N1), resolved by the trivial-fix fast path (`73e449d`). F3 remains out-of-scope
+documentation debt under NFR-2.
 
 ## Verification
 
@@ -26,10 +26,15 @@ debt (F3).
 | Phase 2 (Blood chain, additive unittest, `manifest --check`, `verify`, `compare-native`, frozen baseline diff) | exact Phase 2 command in `plan.md` | pass | `verification/phase-2.md` (28 additive tests, 482 goldens, 98 vectors) |
 | Phase 3 integrated chain | exact Phase 3 command in `plan.md` | pass | `verification/phase-3.md`, `verification/integrated.md`; primary re-run exit 0 (6 comparators 0 mismatches, `addon-assets --check` ok, 429 compat tests default and live Godot 4.8, frozen boundary clean) |
 | Frozen boundary | `git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json` | pass | clean |
-| Oracle-vs-native edge probes | `_capture_cli_vector` / `_run_vector` on `--project` paths and `--project --` | fail | reproduced F1 and F2 |
+| Oracle-vs-native edge probes (round 1) | `_capture_cli_vector` / `_run_vector` on `--project` paths and `--project --` | fail | reproduced F1 and F2 |
+| Phase R1 review-fix chain | exact Phase R1 command in `plan.md` | pass | `verification/phase-R1.md` § Primary verification (510 Blood tests, 440 compat tests default and live Godot 4.8, 39 additive tests, six comparators 0 mismatches, `addon-assets --check` ok, frozen boundary clean) |
+| N1 trivial-fix checks | `(cd blood && blood check && blood lint >/dev/null && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m unittest compat/tests/test_contract_additive_dashdash.py && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools` | pass | comment-only deletion; 510 Blood tests, 39 additive tests, 98/98 frozen vectors |
 | Root help byte check | `docs/cli-contract.md` vs `root_help.blood` vs `root_help_exact_stdout.json` | pass | all 1556 bytes identical |
 
-Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only e5ff90d..HEAD -- . ':!conductor'` is empty.
+Freshness reuse applied per `conductor-review` §3.1 for the delta re-review: the
+full Phase R1 chain was independently re-run after the fix checkpoint `b06eef2`
+and reused by the round 2 reviewer; the final `73e449d` delta removes only a
+stale 4-line `///` comment.
 
 ## Requirements
 
@@ -37,7 +42,7 @@ Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only e5ff
 | --- | --- | --- | --- |
 | FR-1 | P1.T1, P2.T1 | `cli_tests.blood`, `test_contract_additive_dashdash.py`, `compat/fixtures/contract_additive/vectors.json` | covered |
 | FR-2 | P1.T2, P2.T1 | `cli_tests.blood`, `test_contract_additive_dashdash.py` | covered |
-| FR-3 | P1.T1.4, P1.T4, P2.T1, P2.T2 | `cli_tests.blood`, `compat/goldens/contract_additive/root_json_*.json`, oracle probes | partial (F1, F2) |
+| FR-3 | P1.T1.4, P1.T4, P2.T1, P2.T2, R1.T1..T3 | `cli_tests.blood`, `compat/goldens/contract_additive/root_json_*.json`, oracle probes | covered |
 | FR-4 | P1.T3, P2.T1.3 | `root_help_tests.blood`, `root_help_exact_stdout.json`, `docs/cli-contract.md` | covered |
 | FR-5 | P2.T1..T3 | `test_contract_additive_dashdash.py`, `verification/phase-2.md` | covered |
 | FR-6 | P3.T1, P3.T2 | `docs/cli-contract.md`, `conductor/roadmap.md` | covered |
@@ -50,7 +55,7 @@ Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only e5ff
 | AC-2 | P1.T1 | `cli_tests.blood`, `root_dashdash_project_{long,short}.json` | covered |
 | AC-3 | P1.T1 | `cli_tests.blood`, `root_dashdash_{verbose,help,bogus,lint}.json` | covered |
 | AC-4 | P1.T2 | `cli_tests.blood`, `config_dashdash_*.json` | covered |
-| AC-5 | P1.T1.4, P2.T1 | `compat/goldens/contract_additive/root_json_*.json`, oracle probes | partial (F1, F2) |
+| AC-5 | P1.T1.4, P2.T1, R1.T1..T3 | `compat/goldens/contract_additive/root_json_*.json`, oracle probes | covered |
 | AC-6 | P1.T3 | `root_help_tests.blood`, `root_help_exact_stdout.json` | covered |
 | AC-7 | P2.T1..T3 | `test_contract_additive_dashdash.py`, `verification/phase-2.md` | covered |
 | AC-8 | P3.T1 | `docs/cli-contract.md` | covered |
@@ -63,6 +68,21 @@ Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only e5ff
 ### Critical
 
 - <none>
+
+### Dispositions (round 2 delta re-review)
+
+- **F1 (High):** Fixed in `b06eef2` (`apply_root_project_validation` via
+  `validate_project_option` in both root parse passes, plus 6 additive vectors
+  and 2 Blood unit tests). Verified by delta reviewer and primary full chain.
+- **F2 (Medium):** Fixed in `b06eef2` (`unconsumed_dashdash_index`,
+  `first_pass_eager`, `unframed_reparse_help`, `skip_next` in
+  `reparse_triggered`, plus exact goldens). Verified by delta reviewer.
+- **F3 (Low):** Out of scope under NFR-2; retained as documented debt below.
+- **F4 (Low):** Fixed in `b06eef2` (all five >80-char lines wrapped; zero
+  violations).
+- **N1 (Low, new in round 2):** Stale 4-line `///` doc comment left above
+  `first_pass_eager` in `blood/packages/gdtools/cli.blood:231-234`. Fixed in
+  `73e449d` by deleting the contradictory comment; affected checks pass.
 
 ### High
 
@@ -136,12 +156,12 @@ Freshness reuse applied per `conductor-review` §3.1: `git diff --name-only e5ff
 
 ## Plan compliance
 
-All three phases are `verified` with checkpoints (`1b5e4bb`, `0e60bab`,
-`e5ff90d`) and evidence files; P1.T1..T4, P2.T1..T3, and P3.T1..T3 are `[x]`
-and implemented. `git diff --name-only e5ff90d..HEAD -- . ':!conductor'` is
-empty. `conductor/roadmap.md` and `verification/integrated.md` are authorized
-Phase 3 deliverables listed in `plan.md` `Touches`. Review findings F1, F2, and
-F4 are routed to Phase R1; F3 is out of scope under NFR-2.
+All three phases plus Phase R1 are `verified` with checkpoints (`1b5e4bb`,
+`0e60bab`, `e5ff90d`, `b06eef2`) and evidence files; P1.T1..T4, P2.T1..T3,
+P3.T1..T3, and R1.T1..T3 are `[x]` and implemented. `conductor/roadmap.md` and
+`verification/integrated.md` are authorized Phase 3 deliverables listed in
+`plan.md` `Touches`. Review findings F1, F2, and F4 were resolved in Phase R1;
+N1 was resolved by the trivial-fix fast path; F3 is out of scope under NFR-2.
 
 ## Out of scope
 
@@ -165,3 +185,4 @@ F4 are routed to Phase R1; F3 is out of scope under NFR-2.
 | Round | Verdict | Critical | High | Medium | Low | Fixed |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | BLOCK | 0 | 1 | 1 | 2 | 0 (Phase R1 queued) |
+| 2 | PASS WITH FINDINGS (delta re-review of `b06eef2`) | 0 | 0 | 0 | 1 (N1) | F1, F2, F4; N1 resolved by trivial fix `73e449d` → PASS |
