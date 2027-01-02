@@ -39,14 +39,17 @@
 - **Covers:** FR-5, NFR-2, NFR-3, AC-7, AC-11
 - **Touches:** `compat/fixtures/contract_additive/`, `compat/goldens/contract_additive/`, `compat/tests/test_contract_additive_dashdash.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m unittest compat/tests/test_contract_additive_dashdash.py && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && git diff --exit-code main -- compat/goldens/contract/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 0e60bab
+- **Evidence:** conductor/tracks/20270102-cli-dashdash-reparse-and-root-help-parity/verification/phase-2.md
 
-- [ ] **P2.T1: Author additive fixtures and golden vectors** — covers: FR-5, AC-7
-  - [ ] **P2.T1.1: Root after-`--` option-like cases (`-- --json=x`, `-- --project`, `-- -p`, `-- -v`, `-- --help`, `-- --bogus`, `-- lint`)**
-  - [ ] **P2.T1.2: `config -- --`, `config -- --help`, `config -- bogus`, and root `--json` framing cases**
-  - [ ] **P2.T1.3: Exact root `--help` stdout comparison case**
-- [ ] **P2.T2: Add opt-in test runner comparing Blood binary and pinned Python oracle** — covers: FR-5, NFR-3, AC-7
-- [ ] **P2.T3: Confirm frozen baseline and oracle invariance** — covers: NFR-2, AC-7, AC-11
+- [x] **P2.T1: Author additive fixtures and golden vectors** — covers: FR-5, AC-7
+  - [x] **P2.T1.1: Root after-`--` option-like cases (`-- --json=x`, `-- --project`, `-- -p`, `-- -v`, `-- --help`, `-- --bogus`, `-- lint`)**
+  - [x] **P2.T1.2: `config -- --`, `config -- --help`, `config -- bogus`, and root `--json` framing cases**
+  - [x] **P2.T1.3: Exact root `--help` stdout comparison case**
+- [x] **P2.T2: Add opt-in test runner comparing Blood binary and pinned Python oracle** — covers: FR-5, NFR-3, AC-7
+- [x] **P2.T3: Confirm frozen baseline and oracle invariance** — covers: NFR-2, AC-7, AC-11
 
 ## Phase 3: Documentation, roadmap retirement, and integrated verification
 
