@@ -232,19 +232,56 @@ enum RootAction {
 /// eager option was reached via Click's group reparse rather than the first
 /// option pass. In root JSON mode that path emits the envelope on stdout and
 /// sends the readable text to stderr.
-priv fn eager_after_dashdash(args: Vec<str>) -> bool {
+/// Whether an eager `--help`/`--version` appears in root option position
+/// before the first unconsumed `--` (Click's first pass).
+priv fn first_pass_eager(args: Vec<str>, dash_index: u64) -> bool {
     let i: u64 = 0
-    while i < args.len() {
+    let skip_next = false
+    while i < dash_index {
         let arg = args[i].clone()
-        if arg == "--" {
-            return true
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
         }
         if arg == "--help" || arg == "--version" {
-            return false
+            return true
         }
         i = i + 1
     }
     false
+}
+
+/// Whether `--help` lands in `ctx.args` after an unconsumed `--`, where
+/// `GdToolsGroup.invoke` bypasses JSON stdout framing.
+priv fn unframed_reparse_help(args: Vec<str>, dash_index: u64) -> bool {
+    let i: u64 = dash_index + 2
+    while i < args.len() {
+        if args[i].clone() == "--help" {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// Whether eager help/version arises from Click's group reparse after an
+/// unconsumed `--` (and therefore carries the JSON envelope), rather than
+/// from first-pass parsing or from `ctx.args` where `GdToolsGroup.invoke`
+/// bypasses JSON stdout framing when `--help` is present.
+priv fn eager_after_dashdash(args: Vec<str>) -> bool {
+    match unconsumed_dashdash_index(args.clone()) {
+        Option.None => false,
+        Option.Some(dash_index) => {
+            !first_pass_eager(args.clone(), dash_index)
+                && !unframed_reparse_help(args.clone(), dash_index)
+        }
+    }
 }
 
 priv fn parse_root_args(args: Vec<str>) -> RootAction {
@@ -421,6 +458,167 @@ priv fn validate_project_option(project: Option<str>) -> Option<EnvelopeError> n
     .None
 }
 
+/// Index of the first `--` that is not consumed as a `--project`/`-p` value,
+/// mirroring the raw-token scan used by `has_root_json_flag`.
+priv fn unconsumed_dashdash_index(args: Vec<str>) -> Option<u64> {
+    let i: u64 = 0
+    let skip_next = false
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg == "--" {
+            return Option.Some(i)
+        }
+        i = i + 1
+    }
+    Option.None
+}
+
+/// Final `--project`/`-p` value in root option position starting at `start`,
+/// stopping at an option terminator `--` or the first positional token.
+priv fn scan_root_project(args: Vec<str>, start: u64) -> Option<str> {
+    let project: Option<str> = .None
+    let skip_next = false
+    let i: u64 = start
+    while i < args.len() {
+        let arg = args[i].clone()
+        if skip_next {
+            project = .Some(arg)
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if arg == "--" {
+            return project
+        }
+        if arg == "--project" || arg == "-p" {
+            skip_next = true
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("--") {
+            let parts = split_long_option(arg.clone())
+            if parts.0 == "--project" {
+                if parts.1 is .Some(value) {
+                    project = .Some(value.clone())
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if arg.starts_with("-") && arg.len() > 1 {
+            let j: u64 = 1
+            while j < arg.len() {
+                let ch: str = arg[j..j + 1].clone()
+                if ch == "p" {
+                    if j + 1 < arg.len() {
+                        project = .Some(arg[j + 1..arg.len()].clone())
+                        break
+                    }
+                    skip_next = true
+                    break
+                }
+                j = j + 1
+            }
+            i = i + 1
+            continue
+        }
+        return project
+    }
+    project
+}
+
+/// `BadParameter` from the first root option pass (before the first unconsumed
+/// `--`), matching Click's `click.Path` type conversion in `Group.parse_args`.
+priv fn root_first_pass_project_error(args: Vec<str>) -> Option<EnvelopeError> needs { std.sys.Fs } {
+    validate_project_option(scan_root_project(args.clone(), 0))
+}
+
+/// `BadParameter` from Click's group reparse pass triggered by an option-like
+/// first token after the first unconsumed `--`.
+priv fn root_reparse_project_error(args: Vec<str>) -> Option<EnvelopeError> needs { std.sys.Fs } {
+    match unconsumed_dashdash_index(args.clone()) {
+        Option.None => return .None,
+        Option.Some(dash_index) => {
+            let start: u64 = dash_index + 1
+            if start >= args.len() || !args[start].starts_with("-") {
+                return .None
+            }
+            validate_project_option(scan_root_project(args.clone(), start))
+        }
+    }
+}
+
+/// Resolve `--project`/`-p` path validation across Click's two-pass root
+/// parse: parser errors and eager help/version of the active pass win, then
+/// first-pass `BadParameter`, then reparse `BadParameter`, then `NoSuchCommand`.
+priv fn apply_root_project_validation(args: Vec<str>, move action: RootAction) -> RootAction needs { std.sys.Fs } {
+    let first_err = root_first_pass_project_error(args.clone())
+    match move action {
+        RootAction.Help => {
+            match unconsumed_dashdash_index(args.clone()) {
+                Option.Some(dash_index) => {
+                    if !first_pass_eager(args.clone(), dash_index)
+                        && !unframed_reparse_help(args.clone(), dash_index)
+                    {
+                        if first_err is .Some(err) {
+                            return RootAction.Failure { failure: err.clone() }
+                        }
+                    }
+                }
+                Option.None => {}
+            }
+            RootAction.Help
+        }
+        RootAction.Version => {
+            match unconsumed_dashdash_index(args.clone()) {
+                Option.Some(dash_index) => {
+                    if !first_pass_eager(args.clone(), dash_index)
+                        && !unframed_reparse_help(args.clone(), dash_index)
+                    {
+                        if first_err is .Some(err) {
+                            return RootAction.Failure { failure: err.clone() }
+                        }
+                    }
+                }
+                Option.None => {}
+            }
+            RootAction.Version
+        }
+        RootAction.Failure { failure: err } => {
+            let code = err.code.clone()
+            if (code == "NoSuchCommand" || reparse_triggered(args.clone())) && first_err is .Some(first) {
+                return RootAction.Failure { failure: first.clone() }
+            }
+            if code == "NoSuchCommand" {
+                let reparse_err = root_reparse_project_error(args.clone())
+                if reparse_err is .Some(reparse_bad) {
+                    return RootAction.Failure { failure: reparse_bad.clone() }
+                }
+            }
+            RootAction.Failure { failure: err.clone() }
+        }
+        RootAction.Command { command: cmd, project: proj, verbose: v, quiet: q, rest: tail } => {
+            RootAction.Command {
+                command: cmd,
+                project: proj,
+                verbose: v,
+                quiet: q,
+                rest: tail
+            }
+        }
+    }
+}
+
 priv fn single_failure_envelope(command: str, exit_code: u8, data_json: str, failure: EnvelopeError) -> str {
     let errors: Vec<EnvelopeError> = []
     errors.push(failure.clone())
@@ -472,18 +670,25 @@ priv fn root_json_in_first_pass(args: Vec<str>) -> bool {
 priv fn reparse_triggered(args: Vec<str>) -> bool {
     let i: u64 = 0
     let end_of_options = false
+    let skip_next = false
     while i < args.len() {
         let arg = args[i].clone()
+        if skip_next {
+            skip_next = false
+            i = i + 1
+            continue
+        }
+        if !end_of_options && (arg == "--project" || arg == "-p") {
+            skip_next = true
+            i = i + 1
+            continue
+        }
         if !end_of_options && arg == "--" {
             end_of_options = true
             i = i + 1
             continue
         }
         if !end_of_options && arg.starts_with("-") {
-            if arg == "--project" || arg == "-p" {
-                i = i + 2
-                continue
-            }
             i = i + 1
             continue
         }
@@ -941,7 +1146,8 @@ priv fn dispatch_config(project: Option<str>, rest: Vec<str>, root_json: bool) -
 
 priv fn run_cli(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Poll, std.sys.Tty, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     let root_json = has_root_json_flag(args.clone())
-    match parse_root_args(args.clone()) {
+    let action = apply_root_project_validation(args.clone(), move parse_root_args(args.clone()))
+    match action {
         RootAction.Help => {
             if root_json && eager_after_dashdash(args.clone()) {
                 let warnings: Vec<str> = []

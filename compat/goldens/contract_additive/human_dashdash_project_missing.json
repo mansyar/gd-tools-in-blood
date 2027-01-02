@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--",
+    "--project",
+    "missing",
+    "config",
+    "show"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Usage: cli [OPTIONS] COMMAND [ARGS]...\nTry 'cli --help' for help.\n\nError: Invalid value for '--project' / '-p': Directory 'missing' does not exist.\n",
+    "stdout": ""
+  },
+  "description": "R1-F1: human reparse --project missing exit status parity",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_reparse_project_validation",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "human_dashdash_project_missing"
+}

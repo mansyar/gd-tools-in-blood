@@ -1,0 +1,29 @@
+{
+  "argv": [
+    "--json",
+    "--",
+    "-p",
+    "missing",
+    "config",
+    "show"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Directory 'missing' does not exist.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory 'missing' does not exist.\", \"hint\": null}]}\n"
+  },
+  "description": "R1-F1: reparse -p missing yields BadParameter envelope",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_reparse_project_validation",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_dashdash_short_project_missing"
+}

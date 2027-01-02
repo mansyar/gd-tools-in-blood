@@ -571,3 +571,97 @@ test "config group reparse after dashdash mirrors click resolve_command" {
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
+
+test "reparse project validation surfaces BadParameter before NoSuchCommand" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdclireparse")?
+        defer std.test.TempDir.close_quiet(move tmp)
+
+        let missing = tmp.join("missing")?
+        let project_file = tmp.join("projectfile")?
+        std.sys.write_text(project_file.clone(), "x")?
+
+        let eq_missing = argv6("--json", "--", "--project=$missing", "config", "show", "x")
+        match apply_root_project_validation(eq_missing, parse_root_args(eq_missing)) {
+            RootAction.Failure { failure: err } => {
+                assert err.code == "BadParameter"
+                assert err.message == "Directory '$missing' does not exist."
+            }
+            _ => assert false
+        }
+
+        let sep_missing = argv6("--json", "--", "--project", "$missing", "config", "show")
+        match apply_root_project_validation(sep_missing, parse_root_args(sep_missing)) {
+            RootAction.Failure { failure: err } => {
+                assert err.code == "BadParameter"
+                assert err.message == "Directory '$missing' does not exist."
+            }
+            _ => assert false
+        }
+
+        let short_missing = argv6("--json", "--", "-p", "$missing", "config", "show")
+        match apply_root_project_validation(short_missing, parse_root_args(short_missing)) {
+            RootAction.Failure { failure: err } => {
+                assert err.code == "BadParameter"
+                assert err.message == "Directory '$missing' does not exist."
+            }
+            _ => assert false
+        }
+
+        let file_arg = argv6("--json", "--", "--project=$project_file", "config", "show", "x")
+        match apply_root_project_validation(file_arg, parse_root_args(file_arg)) {
+            RootAction.Failure { failure: err } => {
+                assert err.code == "BadParameter"
+                assert err.message == "Directory '$project_file' is a file."
+            }
+            _ => assert false
+        }
+
+        let eager_help = argv3("--json", "--project=$missing", "--help")
+        match apply_root_project_validation(eager_help, parse_root_args(eager_help)) {
+            RootAction.Help => assert true,
+            _ => assert false
+        }
+
+        let project_eq_dash_help = argv4("--json", "--project", "--", "--help")
+        match apply_root_project_validation(project_eq_dash_help, parse_root_args(project_eq_dash_help)) {
+            RootAction.Help => assert true,
+            _ => assert false
+        }
+        assert !eager_after_dashdash(project_eq_dash_help)
+        assert !reparse_triggered(project_eq_dash_help)
+
+        let short_project_dash_help = argv4("--json", "-p", "--", "--help")
+        assert !eager_after_dashdash(short_project_dash_help)
+        assert !reparse_triggered(short_project_dash_help)
+
+        let double_dash_help = argv5("--json", "--project", "--", "--", "--help")
+        match apply_root_project_validation(double_dash_help, parse_root_args(double_dash_help)) {
+            RootAction.Failure { failure: err } => {
+                assert err.code == "BadParameter"
+                assert err.message == "Directory '--' does not exist."
+            }
+            _ => assert false
+        }
+        assert eager_after_dashdash(double_dash_help)
+        assert reparse_triggered(double_dash_help)
+
+        let reparse_help_unframed = argv5("--json", "--", "--project=$missing", "--help", "x")
+        assert !eager_after_dashdash(reparse_help_unframed)
+    }
+}
+
+test "root reparse BadParameter envelope framing matches pinned oracle" {
+    provide { std.os.Libc, std.sys.Poll.Live, std.sys.Tty.Live, std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdclireparseenv")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let missing = tmp.join("missing")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_cli(argv6("--json", "--", "--project=$missing", "config", "show", "x"))
+        assert code == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: Directory '$missing' does not exist.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory '$missing' does not exist.\", \"hint\": null}]}\n"
+    }
+}

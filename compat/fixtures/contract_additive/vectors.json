@@ -373,6 +373,168 @@
         "--help"
       ],
       "id": "root_help_exact_stdout"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F1: reparse --project=missing yields BadParameter envelope",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "--project=missing",
+        "config",
+        "show"
+      ],
+      "id": "root_json_dashdash_project_eq_missing"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F1: reparse --project missing yields BadParameter envelope",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "--project",
+        "missing",
+        "config",
+        "show"
+      ],
+      "id": "root_json_dashdash_project_missing"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F1: reparse -p missing yields BadParameter envelope",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "-p",
+        "missing",
+        "config",
+        "show"
+      ],
+      "id": "root_json_dashdash_short_project_missing"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "R1-F1: human reparse --project=missing exit status parity",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--",
+        "--project=missing",
+        "config",
+        "show"
+      ],
+      "id": "human_dashdash_project_eq_missing"
+    },
+    {
+      "compare": "human",
+      "cwd": "outside",
+      "description": "R1-F1: human reparse --project missing exit status parity",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--",
+        "--project",
+        "missing",
+        "config",
+        "show"
+      ],
+      "id": "human_dashdash_project_missing"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F1: reparse --project file path yields BadParameter envelope",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "--project=project/gd-tools.toml",
+        "config",
+        "show"
+      ],
+      "id": "root_json_dashdash_project_file"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F2: -- as first-pass -p value does not enable reparse",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--project",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_project_eq_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F2: second -- after -p value triggers BadParameter for '--'",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--project",
+        "--",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_project_dashdash_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F2: -- as first-pass -p short value does not enable reparse",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "-p",
+        "--",
+        "--help"
+      ],
+      "id": "root_json_short_project_dashdash_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F2: reparse --help after valid --project prints root help unwrapped",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "--project=../project",
+        "--help"
+      ],
+      "id": "root_json_dashdash_project_then_help"
+    },
+    {
+      "compare": "exact",
+      "cwd": "outside",
+      "description": "R1-F2: reparse --help after missing --project prints root help unwrapped",
+      "fixture": "project",
+      "group": "root_reparse_project_validation",
+      "argv": [
+        "--json",
+        "--",
+        "--project=missing",
+        "--help"
+      ],
+      "id": "root_json_dashdash_missing_project_then_help"
     }
   ]
 }

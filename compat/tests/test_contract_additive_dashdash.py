@@ -56,6 +56,13 @@ REQUIRED_VECTOR_IDS: tuple[str, ...] = (
     "root_json_dashdash_json_equals",
     "root_json_project_dashdash_json_equals",
     "root_help_exact_stdout",
+    "root_json_dashdash_project_eq_missing",
+    "root_json_dashdash_project_missing",
+    "root_json_dashdash_short_project_missing",
+    "human_dashdash_project_eq_missing",
+    "human_dashdash_project_missing",
+    "root_json_project_eq_dashdash_help",
+    "root_json_project_dashdash_dashdash_help",
 )
 
 
@@ -92,7 +99,10 @@ def _capture(spec: dict[str, Any]) -> dict[str, Any]:
     return _capture_cli_vector(spec)["expected"]
 
 
-def _golden_record(spec: dict[str, Any], capture: dict[str, Any]) -> dict[str, Any]:
+def _golden_record(
+    spec: dict[str, Any],
+    capture: dict[str, Any],
+) -> dict[str, Any]:
     """Build a deterministic additive golden document."""
     return {
         "argv": list(spec["argv"]),
@@ -140,7 +150,10 @@ def _load_golden(spec: dict[str, Any]) -> dict[str, Any]:
     return capture
 
 
-def _native_vector(spec: dict[str, Any], capture: dict[str, Any]) -> dict[str, Any]:
+def _native_vector(
+    spec: dict[str, Any],
+    capture: dict[str, Any],
+) -> dict[str, Any]:
     """Build a vector accepted by ``compare_native._run_vector``."""
     return {
         "id": spec["id"],
@@ -156,17 +169,21 @@ class ContractAdditiveDashdashTests(unittest.TestCase):
     """Pinned-oracle and native-binary parity for additive dashdash vectors."""
 
     def test_catalog_covers_required_parity_groups(self) -> None:
-        """Catalog includes all required after-``--``, config, JSON and help cases."""
+        """Catalog covers required after-``--``, config, JSON and help cases."""
         ids = {spec["id"] for spec in SPECS}
         self.assertTrue(set(REQUIRED_VECTOR_IDS).issubset(ids))
         self.assertEqual(len(ids), len(SPECS))
-        help_spec = next(spec for spec in SPECS if spec["id"] == "root_help_exact_stdout")
+        help_spec = next(
+            spec
+            for spec in SPECS
+            if spec["id"] == "root_help_exact_stdout"
+        )
         self.assertEqual(help_spec["argv"], ["--help"])
         self.assertEqual(help_spec["compare"]["stdout"], "exact")
         self.assertEqual(help_spec["compare"]["stderr"], "exact")
 
     def test_frozen_baseline_and_oracle_invariance(self) -> None:
-        """Frozen 98-vector contract baseline and oracle digest remain intact."""
+        """Frozen 98-vector baseline and oracle digest remain intact."""
         digest = hashlib.sha256(
             FROZEN_BASELINE_FILE.read_bytes()
         ).hexdigest()

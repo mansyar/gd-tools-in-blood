@@ -113,3 +113,13 @@ None. Every tracked file changed by Phase 3 is inside its `Touches` boundary plu
   `docs/native-lifecycle.md:138-140` — should be synced by the primary in a
   separate docs commit; they were deliberately not edited here to honor the
   strict touch boundary.
+
+## Phase R1 final chain re-verification
+
+The exact Phase R1 verification command (see `phase-R1.md`) subsequently passed
+synchronously with exit 0 on head `299e277` + evidence commit: Blood check,
+lint, 510 unit tests, build, manifest (487), verify (482), six comparators
+(499 parser, 994 linter, 490 formatter, 98 CLI vectors, 19 test runner, 37
+lifecycle; all `mismatches: []`), addon assets, both `compat/tests` discoveries
+(440 tests each; `OK (skipped=26)` default and `OK (skipped=10)` with live Godot
+4.8), and the clean frozen-boundary diff. Final evidence: `phase-R1.md`.

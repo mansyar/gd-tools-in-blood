@@ -1,0 +1,28 @@
+{
+  "argv": [
+    "--json",
+    "--project",
+    "--",
+    "--",
+    "--help"
+  ],
+  "capture": {
+    "exit_code": 2,
+    "stderr": "Error: Directory '--' does not exist.\n",
+    "stdout": "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory '--' does not exist.\", \"hint\": null}]}\n"
+  },
+  "description": "R1-F2: second -- after -p value triggers BadParameter for '--'",
+  "fixture": {
+    "dirs": [
+      "outside"
+    ],
+    "files": {
+      "project/gd-tools.toml": "[test]\nretries = 1\n",
+      "project/project.godot": "config_version=5\n"
+    }
+  },
+  "group": "root_reparse_project_validation",
+  "phase": 2,
+  "schema_version": 1,
+  "vector_id": "root_json_project_dashdash_dashdash_help"
+}
