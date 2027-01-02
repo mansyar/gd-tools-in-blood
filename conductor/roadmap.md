@@ -26,7 +26,6 @@
 
 | id | title | type | priority | depends_on | track | origin |
 | --- | --- | --- | --- | --- | --- | --- |
-| RM-14 | Implement legacy migrate command | feature | low | RM-13 | — | user |
 | RM-15 | Complete shell-completion edge cases and remaining command polish | feature | low | RM-13 | — | user |
 | RM-16 | Add macOS support | feature | low | RM-13 | — | user |
 | RM-17 | Add installer and code-signing distribution packaging | chore | low | RM-13 | — | user |
