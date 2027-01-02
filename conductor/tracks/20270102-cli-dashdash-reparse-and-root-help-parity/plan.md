@@ -77,8 +77,11 @@
 - **Covers:** F1, F2, F4 (FR-3, NFR-2, NFR-4, AC-5)
 - **Touches:** `blood/packages/gdtools/cli.blood`, `blood/packages/gdtools/cli_tests.blood`, `compat/fixtures/contract_additive/`, `compat/goldens/contract_additive/`, `compat/tests/test_contract_additive_dashdash.py`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle manifest --check && compat/.venv/bin/python -m gdtools_oracle verify && compat/.venv/bin/python -m gdtools_oracle compare-native-parser --binary blood/.blood/bin/gdscriptprobe && compat/.venv/bin/python -m gdtools_oracle compare-native-linter --probe blood/.blood/bin/lintprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-formatter --probe blood/.blood/bin/formatprobe --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-test-runner --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle compare-native-lifecycle --binary blood/.blood/bin/gdtools && compat/.venv/bin/python -m gdtools_oracle addon-assets --check && compat/.venv/bin/python -m unittest discover -s compat/tests && GODOT_BIN=/tmp/opencode/godot/Godot_v4.8-stable_linux.x86_64 compat/.venv/bin/python -m unittest discover -s compat/tests && git diff --exit-code main -- gd-tools compat/src/gdtools_oracle compat/goldens/contract/baseline.json`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** b06eef2
+- **Evidence:** conductor/tracks/20270102-cli-dashdash-reparse-and-root-help-parity/verification/phase-R1.md
 
-- [ ] **R1.T1: Resolve F1 — validate `--project`/`-p` path values during reparse** — covers: F1, FR-3, AC-5
-- [ ] **R1.T2: Resolve F2 — skip `--project`/`-p` option values when detecting `--`** — covers: F2, FR-3, NFR-4
-- [ ] **R1.T3: Add additive vectors and unit tests for F1/F2 and wrap F4 lines** — covers: F1, F2, F4, NFR-2
+- [x] **R1.T1: Resolve F1 — validate `--project`/`-p` path values during reparse** — covers: F1, FR-3, AC-5
+- [x] **R1.T2: Resolve F2 — skip `--project`/`-p` option values when detecting `--`** — covers: F2, FR-3, NFR-4
+- [x] **R1.T3: Add additive vectors and unit tests for F1/F2 and wrap F4 lines** — covers: F1, F2, F4, NFR-2
