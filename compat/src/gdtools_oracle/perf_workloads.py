@@ -238,8 +238,11 @@ def provision_binaries(
         workspace: Blood workspace directory; defaults to ``<root>/blood``.
 
     Returns:
-        Metadata dictionary with ``release``, ``dev``, ``probe`` entries and
-        the recorded ``blood_version`` string.
+        Metadata dictionary with ``release``, ``dev``, ``probe``, and
+        ``dev_probe`` entries and the recorded ``blood_version`` string.
+        ``dev_probe`` is populated when ``parse`` and ``--compare-dev`` are
+        both active, so the dev parse column uses ``gdscriptprobe --batch``
+        argv rather than the ``gdtools.main`` CLI.
 
     Raises:
         PerfConfigError: If provisioning fails.
@@ -277,6 +280,7 @@ def provision_binaries(
             dev = _binary_metadata(dev_path, "dev", (), provisioned=True)
 
     probe = None
+    dev_probe = None
     if need_probe:
         probe_path = temp_dir / ("gdscriptprobe-release" + EXE_SUFFIX)
         build_probe_binary(
@@ -288,11 +292,23 @@ def provision_binaries(
         probe = _binary_metadata(
             probe_path, "release", ("--release",), provisioned=True
         )
+        if config.compare_dev:
+            dev_probe_path = temp_dir / ("gdscriptprobe-dev" + EXE_SUFFIX)
+            build_probe_binary(
+                dev_probe_path,
+                release=False,
+                workspace=workspace,
+                blood_exe=blood_exe,
+            )
+            dev_probe = _binary_metadata(
+                dev_probe_path, "dev", (), provisioned=True
+            )
 
     return {
         "release": release,
         "dev": dev,
         "probe": probe,
+        "dev_probe": dev_probe,
         "blood_version": blood_version(blood_exe),
     }
 
@@ -645,7 +661,15 @@ def run_case(
     blood_binary = probe["path"] if driver == "parse" else (
         binaries["release"]["path"]
     )
-    dev_binary = binaries.get("dev")
+    dev_binary = None
+    if config.compare_dev:
+        dev_key = "dev_probe" if driver == "parse" else "dev"
+        dev_binary = binaries.get(dev_key)
+        if dev_binary is None:
+            raise PerfConfigError(
+                "missing %s binary for --compare-dev %s workload"
+                % (dev_key, driver)
+            )
     files = int(spec["files"])
     strategy = perf_eval.select_rss_strategy()
     no_cache_flag = str(

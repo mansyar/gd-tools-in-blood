@@ -422,14 +422,27 @@ def environment_metadata(
 
 
 def _strip_time_stderr(stderr: str) -> str:
-    """Remove GNU time's own non-zero exit note from captured stderr."""
-    lines = stderr.splitlines()
-    if lines and (
-        lines[0].startswith("Command exited with non-zero status ")
-        or lines[0].startswith("Command terminated by signal ")
-    ):
-        return "\n".join(lines[1:])
-    return stderr
+    """Remove GNU time's own non-zero exit note from captured stderr.
+
+    GNU ``time`` appends its note after the child's stderr, so matching note
+    lines are filtered from anywhere in the captured output.
+
+    Args:
+        stderr: Combined child stderr and GNU time wrapper stderr.
+
+    Returns:
+        Child stderr with GNU time note lines removed.
+    """
+    lines = stderr.splitlines(keepends=True)
+    filtered = [
+        line
+        for line in lines
+        if not (
+            line.startswith("Command exited with non-zero status ")
+            or line.startswith("Command terminated by signal ")
+        )
+    ]
+    return "".join(filtered) if len(filtered) != len(lines) else stderr
 
 
 def _run_with_time_wrapper(
@@ -583,7 +596,25 @@ def _run_with_windows_ctypes(
     env: Mapping[str, str] | None,
     timeout: float | None,
 ) -> tuple[float, int | None, int, str, str, str]:
-    """Run a command on Windows with ctypes peak working-set sampling."""
+    """Run a command on Windows with ctypes peak working-set sampling.
+
+    The poll loop enforces ``timeout`` with a monotonic deadline so a hung
+    child cannot block indefinitely; on expiry it kills and reaps the child
+    and raises ``subprocess.TimeoutExpired``.
+
+    Args:
+        argv: Command and arguments to execute.
+        cwd: Optional working directory for the child process.
+        env: Optional environment mapping for the child process.
+        timeout: Optional deadline in seconds for the whole invocation.
+
+    Returns:
+        Tuple of elapsed seconds, peak RSS bytes, exit code, stdout, stderr,
+        and the effective RSS strategy.
+
+    Raises:
+        subprocess.TimeoutExpired: If the child does not exit before timeout.
+    """
     process = subprocess.Popen(
         list(argv),
         cwd=cwd,
@@ -593,9 +624,13 @@ def _run_with_windows_ctypes(
         text=True,
     )
     started = time.perf_counter_ns()
+    deadline = (
+        time.perf_counter() + timeout if timeout is not None else None
+    )
     peak_bytes = 0
     handle = 0
     strategy = RSS_UNAVAILABLE
+    timed_out = False
     try:
         try:
             # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
@@ -613,8 +648,18 @@ def _run_with_windows_ctypes(
                     )
                 except (AttributeError, OSError):
                     handle = 0
+            if deadline is not None and time.perf_counter() >= deadline:
+                timed_out = True
+                break
             time.sleep(0.001)
-        stdout, stderr = process.communicate(timeout=timeout)
+        if timed_out:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            stdout, stderr = process.communicate()
+        else:
+            stdout, stderr = process.communicate(timeout=timeout)
         elapsed_ns = time.perf_counter_ns() - started
         if handle:
             try:
@@ -629,6 +674,13 @@ def _run_with_windows_ctypes(
         process.kill()
         process.communicate()
         raise
+    if timed_out:
+        raise subprocess.TimeoutExpired(
+            cmd=list(argv),
+            timeout=timeout,
+            output=stdout or "",
+            stderr=stderr or "",
+        )
     rss_bytes = peak_bytes if strategy == RSS_WINDOWS else None
     return (
         elapsed_ns / 1_000_000_000.0,

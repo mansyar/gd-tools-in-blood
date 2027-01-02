@@ -342,6 +342,58 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(sample.rss_measurement, RSS_MEASUREMENTS[RSS_WINDOWS])
         self.assertIn("polled", sample.rss_caveat or "")
 
+    def test_windows_ctypes_enforces_timeout_on_hung_process(self) -> None:
+        # perf_counter calls: deadline, first poll, expired second poll.
+        with mock.patch.object(
+            perf_eval.subprocess, "Popen",
+        ) as popen_cls, mock.patch.object(
+            perf_eval, "_windows_peak_working_set", return_value=4096
+        ), mock.patch.object(
+            perf_eval, "_windows_times_available", return_value=True
+        ), mock.patch.object(
+            perf_eval.ctypes, "windll", create=True
+        ) as windll, mock.patch.object(
+            perf_eval.time, "perf_counter", side_effect=[0.0, 0.0, 0.2]
+        ), mock.patch.object(perf_eval.time, "sleep") as sleeper:
+            process = popen_cls.return_value
+            process.pid = 123
+            process.poll.return_value = None
+            process.communicate.return_value = ("", "child output")
+            windll.kernel32.OpenProcess.return_value = 42
+            windll.kernel32.CloseHandle.return_value = 1
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                measure_invocation(
+                    ["gdtools.exe"],
+                    rss_strategy=RSS_WINDOWS,
+                    timeout=0.05,
+                )
+        self.assertAlmostEqual(raised.exception.timeout, 0.05)
+        self.assertEqual(raised.exception.stderr, "child output")
+        process.kill.assert_called_once()
+        process.communicate.assert_called_once_with()
+        windll.kernel32.CloseHandle.assert_called_once_with(42)
+        sleeper.assert_called_once_with(0.001)
+
+    def test_strip_time_stderr_filters_note_after_child_output(self) -> None:
+        stderr = (
+            "child warning: invalid config\n"
+            "Command exited with non-zero status 2\n"
+        )
+        self.assertEqual(
+            perf_eval._strip_time_stderr(stderr),
+            "child warning: invalid config\n",
+        )
+        self.assertEqual(
+            perf_eval._strip_time_stderr(
+                "child output\nCommand terminated by signal 9\n"
+            ),
+            "child output\n",
+        )
+        self.assertEqual(
+            perf_eval._strip_time_stderr("plain stderr\n"),
+            "plain stderr\n",
+        )
+
     def test_windows_ctypes_fallback_to_null_rss(self) -> None:
         with mock.patch.object(
             perf_eval,

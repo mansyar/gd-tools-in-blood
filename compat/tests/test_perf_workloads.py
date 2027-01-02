@@ -316,6 +316,51 @@ class ProvisioningTests(unittest.TestCase):
                 info["probe"]["sha256"],
                 hashlib.sha256(b"probe").hexdigest(),
             )
+            self.assertIsNone(info["dev_probe"])
+
+    def test_provision_binaries_builds_dev_probe_for_compare_dev_parse(
+        self,
+    ) -> None:
+        suffix = perf_workloads.EXE_SUFFIX
+        with tempfile.TemporaryDirectory() as temporary:
+            config = perf_eval.parse_args(
+                ["--compare-dev", "--workloads", "parse"]
+            )
+            calls: list[tuple[str, bool]] = []
+
+            def _build(
+                output: str | Path,
+                *,
+                release: bool = True,
+                **_kwargs: object,
+            ) -> Path:
+                calls.append((Path(output).name, release))
+                Path(output).write_bytes(b"binary")
+                return Path(output)
+
+            with mock.patch.object(
+                perf_workloads, "build_blood_binary", side_effect=_build
+            ), mock.patch.object(
+                perf_workloads, "build_probe_binary", side_effect=_build
+            ), mock.patch.object(
+                perf_workloads, "blood_version", return_value="blood 0.0.19"
+            ):
+                info = perf_workloads.provision_binaries(
+                    config, temporary, need_probe=True
+                )
+            self.assertEqual(
+                calls,
+                [
+                    ("gdtools-release" + suffix, True),
+                    ("gdtools-dev" + suffix, False),
+                    ("gdscriptprobe-release" + suffix, True),
+                    ("gdscriptprobe-dev" + suffix, False),
+                ],
+            )
+            self.assertEqual(info["dev"]["build_mode"], "dev")
+            self.assertEqual(info["probe"]["build_mode"], "release")
+            self.assertEqual(info["dev_probe"]["build_mode"], "dev")
+            self.assertEqual(info["dev_probe"]["build_flags"], [])
 
 
 class RunCaseTests(unittest.TestCase):
@@ -422,6 +467,87 @@ class RunCaseTests(unittest.TestCase):
                     binaries=self.binaries,
                     env=self.env,
                 )
+
+    def test_compare_dev_parse_selects_dev_probe(self) -> None:
+        config = perf_eval.parse_args(
+            [
+                "--samples", "1",
+                "--warmup", "0",
+                "--workloads", "parse",
+                "--compare-dev",
+            ]
+        )
+        dev_probe = Path(__file__).resolve()
+        binaries = {
+            "release": perf_workloads._binary_metadata(
+                self.binary, "release", ("--release",), provisioned=True
+            ),
+            "dev": perf_workloads._binary_metadata(
+                self.binary, "dev", (), provisioned=True
+            ),
+            "probe": perf_workloads._binary_metadata(
+                self.binary, "release", ("--release",), provisioned=True
+            ),
+            "dev_probe": perf_workloads._binary_metadata(
+                dev_probe, "dev", (), provisioned=True
+            ),
+            "blood_version": "blood 0.0.19",
+        }
+        parse_stdout = json.dumps(
+            {"inputs": [{"path": "scripts/a.gd", "status": "ok"}]}
+        )
+        calls: list[list[str]] = []
+
+        def _measure(
+            argv: list[str], **kwargs: object
+        ) -> InvocationMeasurement:
+            calls.append(list(argv))
+            return _measurement(
+                argv, str(kwargs["cwd"]), stdout=parse_stdout
+            )
+
+        with mock.patch.object(
+            perf_workloads.perf_eval, "measure_invocation", side_effect=_measure
+        ):
+            case = perf_workloads.run_case(
+                config,
+                self.workloads["parse"],
+                mode="cold",
+                binaries=binaries,
+                env=perf_workloads.oracle_environment(config),
+            )
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(
+            calls[0][0], os.path.abspath(binaries["probe"]["path"])
+        )
+        self.assertEqual(calls[2][0], os.path.abspath(str(dev_probe)))
+        self.assertEqual(calls[0][1:], calls[2][1:])
+        self.assertEqual(len(case["samples"]["dev"]), 1)
+
+    def test_compare_dev_parse_requires_dev_probe(self) -> None:
+        config = perf_eval.parse_args(
+            [
+                "--samples", "1",
+                "--warmup", "0",
+                "--workloads", "parse",
+                "--compare-dev",
+            ]
+        )
+        binaries = dict(self.binaries)
+        binaries["dev"] = perf_workloads._binary_metadata(
+            self.binary, "dev", (), provisioned=True
+        )
+        binaries["probe"] = perf_workloads._binary_metadata(
+            self.binary, "release", ("--release",), provisioned=True
+        )
+        with self.assertRaisesRegex(PerfConfigError, "dev_probe"):
+            perf_workloads.run_case(
+                config,
+                self.workloads["parse"],
+                mode="cold",
+                binaries=binaries,
+                env=perf_workloads.oracle_environment(config),
+            )
 
     def test_perf_eval_main_dispatches_workloads(self) -> None:
         result = {"schema_version": "1.0", "cases": []}

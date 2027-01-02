@@ -73,7 +73,10 @@ compat/.venv/bin/python -m gdtools_oracle.perf_eval \
 `--compare-dev` adds a third `Dev` aggregate/ratio row per case. When
 `--binary` is absent it builds a dev `gdtools.main` binary alongside the
 release binary; when `--binary` is present, `--compare-dev` requires
-`--dev-binary <path>` (otherwise exit `2`).
+`--dev-binary <path>` (otherwise exit `2`). For the `parse` workload,
+`--compare-dev` also builds a dev `gdscriptprobe.main` via
+`build_probe_binary(release=False)` and uses it for the `Dev` row, so all
+three implementations receive the same `--batch <path>...` argv.
 
 The committed Linux baseline snapshot is
 [`benchmarks/results/linux-baseline.json`](../benchmarks/results/linux-baseline.json)
@@ -105,7 +108,8 @@ explicitly if the venv or checkout layout differs.
 
 - The `parse` workload always compares the dev-only `gdscriptprobe` against
   the Python `gdtoolkit` parser. Even with `--binary`, `provision_binaries()`
-  builds `gdscriptprobe.main --release` via `blood build`, so the Blood
+  builds `gdscriptprobe.main --release` via `blood build`, and with
+  `--compare-dev` also builds `gdscriptprobe.main` (dev), so the Blood
   toolchain and `blood/` workspace must be available for `parse`. On an MSI
   machine without the Blood toolchain, omit `parse`:
   `--workloads lint,format,test,coverage,check`.
@@ -150,9 +154,16 @@ it to import `gd_tools`, while the native binary ignores it.
   addon `.gd` assets plus `_version.txt = "1.0.0\n"` into the identical
   per-case input copy so the Python runner can execute while the native runner
   overwrites managed addons with its bundled assets.
-- `coverage` consumes the pinned fixture's `plan.json` / `coverage.json`
-  through `coverage report --report-format json` (rather than `coverage run`,
-  which needs autoload/main-scene state on a fresh generated project).
+- `coverage` consumes the pinned fixture `compat/fixtures/coverage/projects/basic`'s
+  `plan.json` / `coverage.json` through `coverage report --report-format json`
+  (rather than `coverage run`, which needs autoload/main-scene state on a fresh
+  generated project). **Accepted debt (review F4, Low):** the spec's "coverage
+  planner" wording (FR-4 / AC-4) is not measured directly because Blood's
+  `coverage` CLI has no `coverage plan` subcommand; using the shared
+  `coverage report` path keeps argv and exit-code parity between the Blood
+  binary and the Python oracle while retaining all six workload families in
+  the committed baseline. Revisit only if a native planner CLI is added in a
+  later track; the approved specification is intentionally not weakened.
 - **Generated corpora:** seeded (`20270101`), generator v1, canonical-formatted
   GDScript with LF line endings; `benchmarks/corpora/manifest.json` records
   digests for the 200-file and 1000-file corpora
@@ -250,7 +261,13 @@ atomically via sibling temp file + `fsync` + `os.replace`:
    for full runner measurements.
 6. **Probe requirement:** `parse` measures the dev-only `gdscriptprobe`
    release build, not the shipped `gdtools` binary; the harness builds it when
-   `parse` is selected.
+   `parse` is selected. With `--compare-dev`, a dev `gdscriptprobe` is built
+   too, so the `Dev` row for `parse` also uses `--batch <path>...` argv rather
+   than the `gdtools.main` CLI.
+7. **Coverage planner caveat (accepted debt F4):** the `coverage` case measures
+   `coverage report --report-format json` on the pinned
+   `compat/fixtures/coverage/projects/basic` fixture because Blood has no
+   `coverage plan` subcommand; planner generation is not timed.
 
 ## Optional deeper profiling
 
