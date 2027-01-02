@@ -228,10 +228,6 @@ enum RootAction {
     Command { command: str, project: Option<str>, verbose: bool, quiet: bool, rest: Vec<str> }
 }
 
-/// True when `--` precedes the first `--help`/`--version` token, meaning the
-/// eager option was reached via Click's group reparse rather than the first
-/// option pass. In root JSON mode that path emits the envelope on stdout and
-/// sends the readable text to stderr.
 /// Whether an eager `--help`/`--version` appears in root option position
 /// before the first unconsumed `--` (Click's first pass).
 priv fn first_pass_eager(args: Vec<str>, dash_index: u64) -> bool {
