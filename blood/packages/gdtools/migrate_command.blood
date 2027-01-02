@@ -31,6 +31,7 @@ priv struct MigrateArgs {
     pub path: Option<str>,
     pub failure_code: str,
     pub failure_message: str,
+    pub bare_failure_message: str,
     pub failure_prefix: str,
 }
 
@@ -290,6 +291,7 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
     let extras: Vec<str> = []
     let failure_code: str = ""
     let failure_message: str = ""
+    let bare_failure_message: str = ""
     let failure_prefix: str = ""
     let end_of_options = false
     let i: u64 = 0
@@ -308,6 +310,7 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
                 if explicit is .Some(_) {
                     failure_code = "BadOptionUsage"
                     failure_message = "Option '$name' does not take a value."
+                    bare_failure_message = failure_message.clone()
                     break
                 }
                 if name == "--help" {
@@ -322,12 +325,14 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
             }
             failure_code = "NoSuchOption"
             failure_message = migrate_no_such_option_message(name.clone())
+            bare_failure_message = "No such option '$name'."
             break
         }
         if !end_of_options && arg.starts_with("-") && arg.len() > 1u64 {
             let short: str = arg[1..2].clone()
             failure_code = "NoSuchOption"
             failure_message = "No such option '-$short'."
+            bare_failure_message = failure_message.clone()
             break
         }
         if path is .Some(_) {
@@ -347,6 +352,7 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
         } else {
             "Got unexpected extra arguments ($joined)"
         }
+        bare_failure_message = failure_message.clone()
     }
     MigrateArgs {
         apply: apply,
@@ -355,6 +361,7 @@ priv fn migrate_parse_args(args: Vec<str>) -> MigrateArgs {
         path: path,
         failure_code: failure_code,
         failure_message: failure_message,
+        bare_failure_message: bare_failure_message,
         failure_prefix: failure_prefix,
     }
 }
@@ -364,19 +371,17 @@ priv fn migrate_usage_failure(
     root_json: bool,
     code: str,
     message: str,
+    bare: str,
     prefix: str
 ) -> u8 needs { std.sys.Stdio } {
     if root_json {
         // Upstream `gd_tools.cli.main` catches ClickException in non-standalone
         // mode and renders `str(exc)` (bare message), bypassing Click's
-        // `format_message()` suggestion suffix in root --json mode.
-        let json_message = if code == "NoSuchOption" && message.contains("Did you mean") {
-            let head = message.split("Did you mean")[0].clone()
-            if head.ends_with(" (") {
-                head[0..head.len() - 2u64].clone()
-            } else {
-                head.trim().clone()
-            }
+        // `format_message()` suggestion suffix in root --json mode. The bare
+        // string is carried from the parser so user-controlled option names
+        // containing suggestion phrases are never truncated.
+        let json_message = if bare.len() > 0u64 {
+            bare.clone()
         } else {
             message.clone()
         }
@@ -459,12 +464,12 @@ pub fn run_migrate_command(
                 } else {
                     "Directory '$raw_path' does not exist."
                 }
-                return migrate_usage_failure(root_json, "BadParameter", message.clone(), "Invalid value for '[PATH]': ")
+                return migrate_usage_failure(root_json, "BadParameter", message.clone(), message.clone(), "Invalid value for '[PATH]': ")
             }
         }
     }
     if parsed.failure_code.len() > 0u64 {
-        return migrate_usage_failure(root_json, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.failure_prefix.clone())
+        return migrate_usage_failure(root_json, parsed.failure_code.clone(), parsed.failure_message.clone(), parsed.bare_failure_message.clone(), parsed.failure_prefix.clone())
     }
     if parsed.help {
         let _unused = write_stdout(MIGRATE_HELP_TEXT.clone())
@@ -477,7 +482,7 @@ pub fn run_migrate_command(
             } else {
                 "Directory '$raw_path' does not exist."
             }
-            return migrate_usage_failure(root_json, "BadParameter", message.clone(), "Invalid value for '[PATH]': ")
+            return migrate_usage_failure(root_json, "BadParameter", message.clone(), message.clone(), "Invalid value for '[PATH]': ")
         }
     }
 

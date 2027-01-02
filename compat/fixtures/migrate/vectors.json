@@ -160,6 +160,13 @@
       "argv": ["migrate", "--zzzz"]
     },
     {
+      "id": "option_suggestion_phrase_json",
+      "group": "options",
+      "description": "Root --json NoSuchOption preserves option name containing suggestion phrase",
+      "fixture": "empty_project",
+      "argv": ["--json", "migrate", "--Did you mean"]
+    },
+    {
       "id": "extra_positional_args",
       "group": "usage_errors",
       "description": "Nonexistent PATH is validated before extra positional arguments",
