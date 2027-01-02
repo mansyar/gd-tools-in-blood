@@ -1,0 +1,35 @@
+{
+  "id": "20270103-legacy-migrate-command",
+  "title": "Implement legacy `migrate` command (RM-14)",
+  "type": "feature",
+  "status": "new",
+  "priority": "low",
+  "depends_on": [
+    "20270101-first-release-parity-sweep-and-packaging",
+    "20261223-shared-cli-contract",
+    "20261227-test-runner-execution-parity"
+  ],
+  "created_at": "2027-01-02T12:26:03Z",
+  "updated_at": "2027-01-02T12:26:03Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "feat/20270103-legacy-migrate-command",
+  "base_branch": "main",
+  "base_sha": "4ccd721718615eca32b7d10b604d487c69139d0e",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 0,
+    "tasks_total": 22,
+    "tasks_done": 0
+  },
+  "last_checkpoint": null,
+  "review_verdict": null,
+  "review_rounds": 0,
+  "doc_sync": "pending",
+  "pr_url": null,
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": null,
+  "archive_path": null
+}
