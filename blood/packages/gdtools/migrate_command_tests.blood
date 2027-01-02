@@ -1,0 +1,263 @@
+// Unit tests for the `migrate` command, two-phase atomic apply, and JSON
+// envelope contract (FR-1, FR-8, FR-9, NFR-5, NFR-6, AC-1, AC-5, AC-6, AC-7).
+// Upstream Python remains the compatibility oracle.
+namespace gdtools;
+
+/// Write a fixture file below `work`, creating parent directories.
+priv fn mc_write(
+    work: str,
+    rel: str,
+    content: str
+) needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let path = std.path.join(work, rel)
+    let parent = std.path.parent(path.clone())?
+    std.sys.Fs.make_dir_all(parent)?
+    std.sys.write_text(path, content)?
+}
+
+/// Build a fresh temporary Godot project root.
+priv fn mc_project(tmp: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let root = std.path.join(tmp, "work")
+    std.sys.Fs.make_dir_all(root.clone())?
+    std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+    root
+}
+
+priv fn mc_args(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..values.len() {
+        out.push(values[i].clone())
+    }
+    out
+}
+
+test "migrate_parse_args enforces exact option grammar" {
+    let opts = migrate_parse_args(mc_args(["--apply", "--config-only", "--", "."]))
+    assert opts.apply
+    assert opts.config_only
+    assert !opts.help
+    assert opts.failure_code.len() == 0u64
+    if opts.path is .Some(p) {
+        assert p == "."
+    } else {
+        assert false
+    }
+
+    let unknown = migrate_parse_args(mc_args(["--bogus"]))
+    assert unknown.failure_code == "NoSuchOption"
+    assert unknown.failure_message == "No such option '--bogus'."
+
+    let equals = migrate_parse_args(mc_args(["--apply=x"]))
+    assert equals.failure_code == "BadOptionUsage"
+    assert equals.failure_message == "Option '--apply' does not take a value."
+
+    let extra = migrate_parse_args(mc_args([".", "."]))
+    assert extra.failure_code == "UsageError"
+}
+
+test "migrate --help and usage failures match Click strings" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-help")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(false, Option.Some(root.clone()), mc_args(["--help"]))
+        assert code == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == MIGRATE_HELP_TEXT.clone()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let bad = run_migrate_command(false, Option.Some(root.clone()), mc_args(["--bogus"]))
+        assert bad == 2u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "${MIGRATE_USAGE_HEADER}Error: No such option '--bogus'.\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let bad_json = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--bogus"]))
+        assert bad_json == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: No such option '--bogus'.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "NoSuchOption", "message": "No such option '--bogus'.", "hint": null}]}
+"##
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let missing = run_migrate_command(false, Option.Some(root.clone()), mc_args(["/nonexistent"]))
+        assert missing == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "${MIGRATE_USAGE_HEADER}Error: Invalid value for '[PATH]': Directory '/nonexistent' does not exist.\n"
+    }
+}
+
+test "migrate empty project succeeds with zeroed payload" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-empty")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(false, Option.Some(root.clone()), mc_args([]))
+        assert code == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[OK] Nothing to migrate: no GUT suites and no .gutconfig.json found.\n"
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code_json = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--config-only"]))
+        assert code_json == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "[OK] Nothing to migrate: no GUT suites and no .gutconfig.json found.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": true, "exit_code": 0, "data": {"suites": 0, "gutconfig_present": false, "has_findings": false, "applied": false, "config_only": true}, "warnings": [], "errors": []}
+"##
+    }
+}
+
+test "migrate report is read only and exits 1 with CommandError in JSON mode" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-report")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        let suite = "extends GutTest\n\nfunc test_one():\n    pass\n"
+        mc_write(root.clone(), "test/test_a.gd", suite.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(false, Option.Some(root.clone()), mc_args([]))
+        assert code == 1u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(out, "Migration Report")
+        assert std.text.contains(out, "+extends GdToolsTest")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_a.gd"))? == suite.clone()
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code_json = run_migrate_command(true, Option.Some(root.clone()), mc_args([]))
+        assert code_json == 1u8
+        assert std.text.contains(std.sys.Stdio.Capture.stderr_text()?, "Migration Report")
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": false, "exit_code": 1, "data": {"suites": 1, "gutconfig_present": false, "has_findings": true, "applied": false, "config_only": false}, "warnings": [], "errors": [{"code": "CommandError", "message": "Command 'migrate' exited with status 1.", "hint": null}]}
+"##
+    }
+}
+
+test "migrate --apply rewrites suites and emits applied envelope" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-apply")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        mc_write(root.clone(), "test/test_a.gd", "extends GutTest\n\nfunc test_one():\n    pass\n")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--apply"]))
+        assert code == 0u8
+        assert std.text.contains(std.sys.Stdio.Capture.stderr_text()?, "[OK] Renamed base class in 1 suite(s).\n")
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": true, "exit_code": 0, "data": {"suites": 1, "gutconfig_present": false, "has_findings": true, "applied": true, "config_only": false}, "warnings": [], "errors": []}
+"##
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_a.gd"))? == "extends GdToolsTest\n\nfunc test_one():\n    pass\n"
+        assert !(std.sys.Fs.exists(std.path.join(root.clone(), "gd-tools.toml"))?)
+    }
+}
+
+test "migrate --config-only translates gutconfig without rewriting suites" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-cfgonly")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        let suite = "extends GutTest\n\nfunc test_one():\n    pass\n"
+        mc_write(root.clone(), "test/test_a.gd", suite.clone())?
+        mc_write(root.clone(), ".gutconfig.json", "{\"dirs\": [\"test\"]}\n")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(false, Option.Some(root.clone()), mc_args(["--config-only"]))
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(out, "[OK] Updated gd-tools.toml with translated settings.\n")
+        assert !(std.text.contains(out, "Proposed rewrites"))
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_a.gd"))? == suite.clone()
+        let toml_text = std.sys.Fs.read_text(std.path.join(root.clone(), "gd-tools.toml"))?
+        assert std.text.contains(toml_text, "test_dirs = [")
+        assert std.text.contains(toml_text, "\"test\"")
+    }
+}
+
+test "migrate never clobbers existing gd-tools.toml test keys" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-merge")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        mc_write(root.clone(), ".gutconfig.json", "{\"dirs\": [\"test\"]}\n")?
+        let existing = "[test]\ntest_dirs = [\"keep\"]\nruntime = \"native\"\n"
+        mc_write(root.clone(), "gd-tools.toml", existing.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(false, Option.Some(root.clone()), mc_args(["--config-only"]))
+        assert code == 0u8
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert std.text.contains(out, "Kept existing test.test_dirs;")
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "gd-tools.toml"))? == existing.clone()
+    }
+}
+
+test "migrate aborts atomically on invalid TOML without writing suites" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-atomic")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        let suite = "extends GutTest\n\nfunc test_one():\n    pass\n"
+        mc_write(root.clone(), "test/test_a.gd", suite.clone())?
+        mc_write(root.clone(), ".gutconfig.json", "{\"dirs\": [\"test\"]}\n")?
+        mc_write(root.clone(), "gd-tools.toml", "[test\nbroken =\n")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--apply"]))
+        assert code == 2u8
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert std.text.contains(stderr, "Invalid TOML in ")
+        assert std.text.contains(std.sys.Stdio.Capture.stdout_text()?, "\"code\": \"ConfigError\"")
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_a.gd"))? == suite.clone()
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "gd-tools.toml"))? == "[test\nbroken =\n"
+    }
+}
+
+test "migrate reports malformed gutconfig as command failure with zeroed data" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-badgut")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        mc_write(root.clone(), ".gutconfig.json", "[1, 2]\n")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--apply"]))
+        assert code == 2u8
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error: .gutconfig.json must contain a JSON object.\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == r##"{"schema_version": 1, "command": "migrate", "ok": false, "exit_code": 2, "data": {}, "warnings": [], "errors": [{"code": "CommandError", "message": "Command 'migrate' exited with status 2.", "hint": null}]}
+"##
+    }
+}
+
+test "migrate dirty suites stay untouched and emit manual migration warning" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.test.TempDir.with_prefix("gdtools-migrate-dirty")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = mc_project(tmp.join("sandbox")?)?
+        let clean = "extends GutTest\n\nfunc test_one():\n    pass\n"
+        let dirty = "extends GutTest\n\nfunc test_two():\n    assert_freed(node)\n"
+        mc_write(root.clone(), "test/test_a.gd", clean)?
+        mc_write(root.clone(), "test/test_c.gd", dirty.clone())?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_migrate_command(true, Option.Some(root.clone()), mc_args(["--apply"]))
+        assert code == 0u8
+        let stderr = std.sys.Stdio.Capture.stderr_text()?
+        assert std.text.contains(stderr, "[OK] Renamed base class in 1 suite(s).\n")
+        assert std.text.contains(stderr, "1 suite(s) still need manual migration; see the report above.\n")
+        assert std.text.contains(std.sys.Stdio.Capture.stdout_text()?, "\"warnings\": [\"1 suite(s) still need manual migration; see the report above.\"]")
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_a.gd"))? == "extends GdToolsTest\n\nfunc test_one():\n    pass\n"
+        assert std.sys.Fs.read_text(std.path.join(root.clone(), "test/test_c.gd"))? == dirty
+    }
+}

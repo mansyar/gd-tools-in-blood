@@ -665,3 +665,20 @@ test "root reparse BadParameter envelope framing matches pinned oracle" {
         assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema_version\": 1, \"command\": \"cli\", \"ok\": false, \"exit_code\": 2, \"data\": {}, \"warnings\": [], \"errors\": [{\"code\": \"BadParameter\", \"message\": \"Directory '$missing' does not exist.\", \"hint\": null}]}\n"
     }
 }
+
+test "root dispatch wires migrate command to the native implementation" {
+    provide { std.os.Libc, std.sys.Poll.Live, std.sys.Tty.Live, std.sys.Stdio.Capture, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Signals.Live, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.with_prefix("gdclimigrate")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("work")?
+        std.sys.Fs.make_dir_all(root.clone())?
+        std.sys.write_text(std.path.join(root.clone(), "project.godot"), "config_version=5\n")?
+
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = run_cli(argv4("--project", root.clone(), "migrate", "--help"))
+        assert code == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == MIGRATE_HELP_TEXT.clone()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
