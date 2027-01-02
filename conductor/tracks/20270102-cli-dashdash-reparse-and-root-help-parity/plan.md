@@ -14,20 +14,23 @@
 - **Covers:** FR-1, FR-2, FR-3, FR-4, NFR-3, NFR-4, AC-1, AC-2, AC-3, AC-4, AC-5, AC-6
 - **Touches:** `blood/packages/gdtools/cli.blood`, `blood/packages/gdtools/root_help.blood`, `blood/packages/gdtools/cli_tests.blood`, `blood/packages/gdtools/root_help_tests.blood`
 - **Verification:** `(cd blood && blood check && blood lint && blood test && blood build gdtools.main -o .blood/bin/gdtools) && compat/.venv/bin/python -m gdtools_oracle compare-native --binary blood/.blood/bin/gdtools`
-- **Status:** pending
+- **Status:** verified
+- **Result:** verified
+- **Checkpoint:** 1b5e4bb
+- **Evidence:** conductor/tracks/20270102-cli-dashdash-reparse-and-root-help-parity/verification/phase-1.md
 
-- [ ] **P1.T1: Implement Click-style after-`--` group reparse at root** — covers: FR-1, FR-3, AC-1, AC-2, AC-3, AC-5
-  - [ ] **P1.T1.1: Detect option-like first token after `--` and reparse remaining tokens as root group options**
-  - [ ] **P1.T1.2: Emit Click `BadOptionUsage` for `--json=x` and missing argument errors for `-p`/`--project`**
-  - [ ] **P1.T1.3: Handle `-- -v`, `-- --help`, `-- --version`, unknown options, and non-option tokens as `NoSuchCommand`/help**
-  - [ ] **P1.T1.4: Preserve root `--json` envelope framing for reparse outcomes**
-- [ ] **P1.T2: Apply the same reparse rule to `config` dispatch** — covers: FR-2, AC-4
-  - [ ] **P1.T2.1: `config -- --` and option-like first tokens reparse as config group options**
-  - [ ] **P1.T2.2: Non-option-like first tokens yield `NoSuchCommand` using the original token**
-- [ ] **P1.T3: Emit exact pinned upstream root `--help` text** — covers: FR-4, AC-6
-  - [ ] **P1.T3.1: Add `root_help.blood` holding the byte-exact upstream help string (options + 14-command list)**
-  - [ ] **P1.T3.2: Wire root `--help` to return that text verbatim**
-- [ ] **P1.T4: Add Blood unit tests for reparse and help bytes** — covers: FR-1, FR-2, FR-3, FR-4, NFR-4, AC-1..AC-6
+- [x] **P1.T1: Implement Click-style after-`--` group reparse at root** — covers: FR-1, FR-3, AC-1, AC-2, AC-3, AC-5
+  - [x] **P1.T1.1: Detect option-like first token after `--` and reparse remaining tokens as root group options**
+  - [x] **P1.T1.2: Emit Click `BadOptionUsage` for `--json=x` and missing argument errors for `-p`/`--project`**
+  - [x] **P1.T1.3: Handle `-- -v`, `-- --help`, `-- --version`, unknown options, and non-option tokens as `NoSuchCommand`/help**
+  - [x] **P1.T1.4: Preserve root `--json` envelope framing for reparse outcomes**
+- [x] **P1.T2: Apply the same reparse rule to `config` dispatch** — covers: FR-2, AC-4
+  - [x] **P1.T2.1: `config -- --` and option-like first tokens reparse as config group options**
+  - [x] **P1.T2.2: Non-option-like first tokens yield `NoSuchCommand` using the original token**
+- [x] **P1.T3: Emit exact pinned upstream root `--help` text** — covers: FR-4, AC-6
+  - [x] **P1.T3.1: Add `root_help.blood` holding the byte-exact upstream help string (options + 14-command list)**
+  - [x] **P1.T3.2: Wire root `--help` to return that text verbatim**
+- [x] **P1.T4: Add Blood unit tests for reparse and help bytes** — covers: FR-1, FR-2, FR-3, FR-4, NFR-4, AC-1..AC-6
 
 ## Phase 2: Additive parity vectors with frozen baselines intact
 
