@@ -480,7 +480,7 @@ compat/.venv/bin/python -m unittest discover -s compat/tests -k parser
 
 CI `.github/workflows/ci.yml` keeps the `linux` Blood job Python-free (`blood
 check`, `blood test`, `gdtools` build, `--smoke`) and runs native parser parity
-in the Linux `contract` job with pinned Blood 0.0.19 and Python 3.11: bootstrap
+in the Linux `contract` job with pinned Blood 0.0.23 and Python 3.11: bootstrap
 the pinned oracle, fetch pinned Blood packages, build `gdscriptprobe.main`, run
 `manifest --check`, `verify`, `compare-native-parser`, and the oracle unit
 tests. `gd-tools/` must remain unchanged

@@ -1,0 +1,36 @@
+{
+  "id": "20270101-first-release-parity-sweep-and-packaging",
+  "title": "Run first-release parity sweep, notices audit, and portable Linux/Windows packaging (RM-13)",
+  "type": "chore",
+  "status": "complete",
+  "priority": "high",
+  "depends_on": [
+    "20261224-native-linter",
+    "20261226-native-formatter",
+    "20270101-native-watch-and-check-workflow",
+    "20261227-native-lifecycle-version-doctor"
+  ],
+  "created_at": "2027-01-01T11:26:18Z",
+  "updated_at": "2027-01-02T07:10:00Z",
+  "spec": "spec.md",
+  "plan": "plan.md",
+  "branch": "chore/20270101-first-release-parity-sweep-and-packaging",
+  "base_branch": "main",
+  "base_sha": "c852c16b6203a8fb281cce77401516eac8464347",
+  "progress": {
+    "phases_total": 5,
+    "phases_verified": 5,
+    "tasks_total": 50,
+    "tasks_done": 50
+  },
+  "last_checkpoint": "82ef724",
+  "review_verdict": "PASS",
+  "review_rounds": 2,
+  "doc_sync": "updated",
+  "pr_url": "https://github.com/mansyar/gd-tools-in-blood/pull/19",
+  "reverted_at": null,
+  "revert_commit": null,
+  "revert_pr_url": null,
+  "archived_at": "2027-01-02T07:10:00Z",
+  "archive_path": "conductor/archive/20270101-first-release-parity-sweep-and-packaging"
+}

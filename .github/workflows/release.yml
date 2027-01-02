@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Serialize overlapping runs on the same ref; artifact names additionally carry
+# github.run_id so manual dispatch and tag pushes can never collide.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.23"
+
+jobs:
+  linux:
+    name: Linux x86_64 (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Clang/LLD 18
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+          sudo update-alternatives --install /usr/bin/lld lld /usr/bin/lld-18 100
+          clang --version
+
+      - name: Install Blood 0.0.23 (pinned)
+        run: |
+          set -euo pipefail
+          download_dir="$RUNNER_TEMP/blood-download"
+          install_dir="$HOME/.local/blood"
+          asset="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p "$download_dir" "$install_dir"
+          curl -fsSL -o "$download_dir/$asset" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${asset}"
+          curl -fsSL -o "$download_dir/SHA256SUMS.txt" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/SHA256SUMS.txt"
+          (cd "$download_dir" && grep -F "$asset" SHA256SUMS.txt | sha256sum -c -)
+          tar -xzf "$download_dir/$asset" -C "$install_dir"
+          blood_bin_dir="$(dirname "$(find "$install_dir" -type f -name blood -perm -u+x -print -quit)")"
+          test -x "$blood_bin_dir/blood"
+          test -d "$blood_bin_dir/std-store"
+          echo "$blood_bin_dir" >> "$GITHUB_PATH"
+
+      - name: Verify pinned Blood version
+        run: |
+          set -euo pipefail
+          blood --version
+          blood --version | grep -Fq "${BLOOD_VERSION}"
+
+      - name: Build and package Linux release
+        run: bash scripts/release.sh linux
+
+      - name: Verify Linux release archive and checksums
+        run: bash scripts/release-verify.sh linux
+
+      - name: Verify Linux smoke marker and SHA256SUMS
+        run: |
+          set -euo pipefail
+          smoke="$(.release/linux/gdtools-0.1.0-linux-x86_64/gdtools --smoke)"
+          echo "$smoke"
+          [ "$smoke" = "gdtools-dev-smoke-ok" ]
+          [ -f .release/linux/SHA256SUMS ]
+          (cd .release/linux && sha256sum -c SHA256SUMS)
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdtools-linux-x86_64-${{ github.run_id }}
+          path: |
+            .release/linux/gdtools-*.tar.gz
+            .release/linux/SHA256SUMS
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64 (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.23 (pinned)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = "blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          $base = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION"
+          $downloadDir = Join-Path $env:RUNNER_TEMP 'blood-download'
+          $installDir = Join-Path $env:USERPROFILE '.local\blood'
+          New-Item -ItemType Directory -Force -Path $downloadDir, $installDir | Out-Null
+          $sumsPath = Join-Path $downloadDir 'SHA256SUMS.txt'
+          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sumsPath -UseBasicParsing
+          $pattern = '^\s*([0-9a-fA-F]{64})\s+' + [regex]::Escape($asset) + '\s*$'
+          $line = @(Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match $pattern } | Select-Object -First 1)
+          if ($line.Count -eq 0) { throw "official SHA256SUMS.txt lacks $asset" }
+          $expected = $line[0].Trim().Split(@(' ', "`t"), [StringSplitOptions]::RemoveEmptyEntries)[0].ToLowerInvariant()
+          $zip = Join-Path $downloadDir $asset
+          Invoke-WebRequest -Uri "$base/$asset" -OutFile $zip -UseBasicParsing
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Blood archive sha256 mismatch: expected $expected, got $actual" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $installDir)
+          $found = Get-ChildItem -LiteralPath $installDir -Filter 'blood.exe' -Recurse -File | Select-Object -First 1
+          if (-not $found) { throw 'blood.exe not found in official Windows archive' }
+          Add-Content -Path $env:GITHUB_PATH -Value $found.DirectoryName
+          Add-Content -Path $env:GITHUB_ENV -Value "BLOOD_EXE=$($found.FullName)"
+
+      - name: Verify pinned Blood version
+        shell: pwsh
+        run: |
+          blood --version
+          if ((blood --version) -notmatch [regex]::Escape($env:BLOOD_VERSION)) {
+            throw "expected pinned Blood $env:BLOOD_VERSION"
+          }
+
+      - name: Build and package Windows release
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1 -Platform windows
+
+      - name: Verify Windows smoke marker and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binary = '.release\windows\gdtools-0.1.0-windows-x86_64\gdtools.exe'
+          $smoke = @(& $binary --smoke)
+          if ($smoke.Count -ne 1 -or $smoke[0] -ne 'gdtools-dev-smoke-ok') {
+            throw "unexpected --smoke output: $($smoke -join '|')"
+          }
+          Write-Host $smoke[0]
+          $sumsPath = '.release\windows\SHA256SUMS'
+          if (-not (Test-Path -LiteralPath $sumsPath -PathType Leaf)) { throw "missing $sumsPath" }
+          foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})  (.+)$') { throw "malformed SHA256SUMS line: $line" }
+            $expected = $Matches[1].ToLowerInvariant()
+            $rel = $Matches[2].Replace('/', '\')
+            $full = Join-Path '.release\windows' $rel
+            $actual = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "checksum mismatch for $rel" }
+          }
+          Write-Host 'windows SHA256SUMS: OK'
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdtools-windows-x86_64-${{ github.run_id }}
+          path: |
+            .release/windows/gdtools-*.zip
+            .release/windows/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish tagged release assets
+    needs: [linux, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: gdtools-*-${{ github.run_id }}
+
+      - name: Stage uniquely named release assets
+        run: |
+          set -euo pipefail
+          linux_dir="release-assets/gdtools-linux-x86_64-${RUN_ID}"
+          windows_dir="release-assets/gdtools-windows-x86_64-${RUN_ID}"
+          mkdir -p publish
+          cp "$linux_dir"/gdtools-*.tar.gz publish/
+          cp "$linux_dir/SHA256SUMS" publish/gdtools-linux-x86_64-SHA256SUMS.txt
+          cp "$windows_dir"/gdtools-*.zip publish/
+          cp "$windows_dir/SHA256SUMS" publish/gdtools-windows-x86_64-SHA256SUMS.txt
+          (cd publish && sha256sum gdtools-*.tar.gz gdtools-*.zip *-SHA256SUMS.txt > ALL-SHA256SUMS.txt)
+          ls -la publish
+
+      - name: Create GitHub release with checksummed assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes publish/*

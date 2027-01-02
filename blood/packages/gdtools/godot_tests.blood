@@ -351,6 +351,14 @@ test "Godot resolution returns oracle info and unsupported gate" {
     }
 }
 
+test "Windows Godot executable names accept standard executable extensions" {
+    godot_check_bool(is_windows_executable_name("C:\\Godot\\Godot_v4.8.exe"))
+    godot_check_bool(is_windows_executable_name("C:\\Godot\\godot.cmd"))
+    godot_check_bool(is_windows_executable_name("D:\\bin\\godot.BAT"))
+    godot_check_bool(!is_windows_executable_name("C:\\Godot\\Godot_v4.8.txt"))
+    godot_check_bool(!is_windows_executable_name("C:\\Godot\\godot"))
+}
+
 test "Godot common locations use HOME local bin and probe real binary when present" {
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
         let tmp = std.test.TempDir.with_prefix("gdtools-godot")?
